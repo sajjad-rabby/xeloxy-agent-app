@@ -137,9 +137,7 @@ fn strip_inline_markers(input: &str) -> String {
     input
         .replace("**", "")
         .replace("__", "")
-        .replace('`', "")
-        .replace('*', "")
-        .replace('_', "")
+        .replace(['`', '*', '_'], "")
 }
 
 /// Rank a cost tier so it can be used inside an ordered tuple.

@@ -8,7 +8,7 @@ const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwx
 
 /// Encode bytes as standard base64 with padding.
 pub fn base64_encode(data: &[u8]) -> String {
-    let mut out = String::with_capacity((data.len() + 2) / 3 * 4);
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for chunk in data.chunks(3) {
         let b0 = chunk[0] as u32;
         let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
@@ -33,7 +33,7 @@ pub fn base64_encode(data: &[u8]) -> String {
 /// Decode a lowercase or uppercase hex string into bytes.
 pub fn hex_decode(input: &str) -> Option<Vec<u8>> {
     let trimmed = input.trim();
-    if trimmed.len() % 2 != 0 {
+    if !trimmed.len().is_multiple_of(2) {
         return None;
     }
     let mut out = Vec::with_capacity(trimmed.len() / 2);
@@ -78,7 +78,7 @@ mod tests {
     fn base64_round_trips_binary_payloads() {
         let payload: Vec<u8> = (0..=255u8).collect();
         let encoded = base64_encode(&payload);
-        assert!(encoded.len() % 4 == 0);
+        assert!(encoded.len().is_multiple_of(4));
         assert!(encoded.ends_with("=="));
         // Spot check the first group: 0x00 0x01 0x02 -> "AAEC".
         assert!(encoded.starts_with("AAEC"));

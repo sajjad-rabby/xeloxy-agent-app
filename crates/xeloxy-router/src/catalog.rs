@@ -55,7 +55,7 @@ fn vision(mut def: ProviderDefinition) -> ProviderDefinition {
 
 /// The default provider catalog (>= 75 entries), sorted by priority.
 pub fn default_catalog() -> Vec<ProviderDefinition> {
-    let mut catalog = Vec::new();
+    let mut catalog = Vec::with_capacity(128);
 
     // ---- Priority 1-4: pre-wired providers --------------------------------
     catalog.push(voice(vision(p(
@@ -1023,31 +1023,43 @@ pub fn catalog_summary() -> Vec<(String, String, bool)> {
         .collect()
 }
 
+/// Numeric limits for a catalog model.
+#[derive(Debug, Clone, Copy)]
+struct Limits {
+    context_window: u32,
+    cost_tier: CostTier,
+    ttft_ms: u32,
+}
+
+/// Boolean traits of a catalog model.
+#[derive(Debug, Clone, Copy)]
+struct Flags {
+    voice_capable: bool,
+    local: bool,
+}
+
 fn m(
     id: &str,
     provider_id: &str,
     model: &str,
     display_name: &str,
-    context_window: u32,
-    cost_tier: CostTier,
-    ttft_ms: u32,
+    limits: Limits,
     capabilities: &[TaskClass],
-    voice_capable: bool,
-    local: bool,
+    flags: Flags,
 ) -> ModelDefinition {
     ModelDefinition {
         id: id.to_string(),
         provider_id: provider_id.to_string(),
         model: model.to_string(),
         display_name: display_name.to_string(),
-        context_window,
-        cost_tier,
-        ttft_ms,
+        context_window: limits.context_window,
+        cost_tier: limits.cost_tier,
+        ttft_ms: limits.ttft_ms,
         capabilities: capabilities.to_vec(),
-        voice_capable,
+        voice_capable: flags.voice_capable,
         tts_capable: false,
         stt_capable: false,
-        local,
+        local: flags.local,
     }
 }
 
@@ -1082,24 +1094,32 @@ pub fn default_models() -> Vec<ModelDefinition> {
             "nvidia-nim",
             "meta/llama-3.3-70b-instruct",
             "Llama 3.3 70B (NIM)",
-            128_000,
-            CostTier::Low,
-            180,
+            Limits {
+                context_window: 128_000,
+                cost_tier: CostTier::Low,
+                ttft_ms: 180,
+            },
             ALL,
-            true,
-            false,
+            Flags {
+                voice_capable: true,
+                local: false,
+            },
         ),
         m(
             "nvidia-nim/nemotron-flash",
             "nvidia-nim",
             "nvidia/nemotron-mini-4b-instruct",
             "Nemotron Flash 4B (NIM)",
-            8_000,
-            CostTier::Free,
-            90,
+            Limits {
+                context_window: 8_000,
+                cost_tier: CostTier::Free,
+                ttft_ms: 90,
+            },
             FAST,
-            true,
-            false,
+            Flags {
+                voice_capable: true,
+                local: false,
+            },
         ),
         // MiniMax
         m(
@@ -1107,24 +1127,32 @@ pub fn default_models() -> Vec<ModelDefinition> {
             "minimax",
             "MiniMax-M2",
             "MiniMax M2",
-            200_000,
-            CostTier::Low,
-            140,
+            Limits {
+                context_window: 200_000,
+                cost_tier: CostTier::Low,
+                ttft_ms: 140,
+            },
             ALL,
-            true,
-            false,
+            Flags {
+                voice_capable: true,
+                local: false,
+            },
         ),
         m(
             "minimax/3.1-flash",
             "minimax",
             "MiniMax-3.1-Flash",
             "MiniMax 3.1 Flash",
-            128_000,
-            CostTier::Low,
-            120,
+            Limits {
+                context_window: 128_000,
+                cost_tier: CostTier::Low,
+                ttft_ms: 120,
+            },
             FAST,
-            true,
-            false,
+            Flags {
+                voice_capable: true,
+                local: false,
+            },
         ),
         // Ollama (local)
         m(
@@ -1132,24 +1160,32 @@ pub fn default_models() -> Vec<ModelDefinition> {
             "ollama",
             "qwen2.5-coder:7b",
             "Qwen2.5 Coder 7B (local)",
-            32_000,
-            CostTier::Free,
-            80,
+            Limits {
+                context_window: 32_000,
+                cost_tier: CostTier::Free,
+                ttft_ms: 80,
+            },
             CODE,
-            true,
-            true,
+            Flags {
+                voice_capable: true,
+                local: true,
+            },
         ),
         m(
             "ollama/llama3.1-8b",
             "ollama",
             "llama3.1:8b",
             "Llama 3.1 8B (local)",
-            128_000,
-            CostTier::Free,
-            90,
+            Limits {
+                context_window: 128_000,
+                cost_tier: CostTier::Free,
+                ttft_ms: 90,
+            },
             ALL,
-            true,
-            true,
+            Flags {
+                voice_capable: true,
+                local: true,
+            },
         ),
         // Laya / LAI (local)
         m(
@@ -1157,12 +1193,16 @@ pub fn default_models() -> Vec<ModelDefinition> {
             "laya-lai",
             "laya-local",
             "Laya Local (LAI)",
-            32_000,
-            CostTier::Free,
-            70,
+            Limits {
+                context_window: 32_000,
+                cost_tier: CostTier::Free,
+                ttft_ms: 70,
+            },
             ALL,
-            true,
-            true,
+            Flags {
+                voice_capable: true,
+                local: true,
+            },
         ),
         // OpenAI
         m(
@@ -1170,24 +1210,32 @@ pub fn default_models() -> Vec<ModelDefinition> {
             "openai",
             "gpt-4o",
             "GPT-4o",
-            128_000,
-            CostTier::Medium,
-            250,
+            Limits {
+                context_window: 128_000,
+                cost_tier: CostTier::Medium,
+                ttft_ms: 250,
+            },
             ALL,
-            true,
-            false,
+            Flags {
+                voice_capable: true,
+                local: false,
+            },
         ),
         m(
             "openai/gpt-4o-mini",
             "openai",
             "gpt-4o-mini",
             "GPT-4o mini",
-            128_000,
-            CostTier::Low,
-            150,
+            Limits {
+                context_window: 128_000,
+                cost_tier: CostTier::Low,
+                ttft_ms: 150,
+            },
             FAST,
-            true,
-            false,
+            Flags {
+                voice_capable: true,
+                local: false,
+            },
         ),
         // Anthropic
         m(
@@ -1195,24 +1243,32 @@ pub fn default_models() -> Vec<ModelDefinition> {
             "anthropic",
             "claude-sonnet-4-5",
             "Claude Sonnet 4.5",
-            200_000,
-            CostTier::High,
-            300,
+            Limits {
+                context_window: 200_000,
+                cost_tier: CostTier::High,
+                ttft_ms: 300,
+            },
             CODE,
-            false,
-            false,
+            Flags {
+                voice_capable: false,
+                local: false,
+            },
         ),
         m(
             "anthropic/claude-haiku",
             "anthropic",
             "claude-haiku-4-5",
             "Claude Haiku 4.5",
-            200_000,
-            CostTier::Low,
-            180,
+            Limits {
+                context_window: 200_000,
+                cost_tier: CostTier::Low,
+                ttft_ms: 180,
+            },
             FAST,
-            false,
-            false,
+            Flags {
+                voice_capable: false,
+                local: false,
+            },
         ),
         // Google
         m(
@@ -1220,12 +1276,16 @@ pub fn default_models() -> Vec<ModelDefinition> {
             "google-gemini",
             "gemini-2.0-flash",
             "Gemini 2.0 Flash",
-            1_000_000,
-            CostTier::Low,
-            110,
+            Limits {
+                context_window: 1_000_000,
+                cost_tier: CostTier::Low,
+                ttft_ms: 110,
+            },
             ALL,
-            true,
-            false,
+            Flags {
+                voice_capable: true,
+                local: false,
+            },
         ),
         // OpenRouter
         m(
@@ -1233,12 +1293,16 @@ pub fn default_models() -> Vec<ModelDefinition> {
             "openrouter",
             "openrouter/auto",
             "OpenRouter Auto",
-            128_000,
-            CostTier::Low,
-            200,
+            Limits {
+                context_window: 128_000,
+                cost_tier: CostTier::Low,
+                ttft_ms: 200,
+            },
             ALL,
-            false,
-            false,
+            Flags {
+                voice_capable: false,
+                local: false,
+            },
         ),
         // Groq
         m(
@@ -1246,12 +1310,16 @@ pub fn default_models() -> Vec<ModelDefinition> {
             "groq",
             "llama-3.3-70b-versatile",
             "Llama 3.3 70B (Groq)",
-            128_000,
-            CostTier::Free,
-            100,
+            Limits {
+                context_window: 128_000,
+                cost_tier: CostTier::Free,
+                ttft_ms: 100,
+            },
             ALL,
-            true,
-            false,
+            Flags {
+                voice_capable: true,
+                local: false,
+            },
         ),
         // DeepSeek
         m(
@@ -1259,12 +1327,16 @@ pub fn default_models() -> Vec<ModelDefinition> {
             "deepseek",
             "deepseek-chat",
             "DeepSeek Chat",
-            64_000,
-            CostTier::Low,
-            220,
+            Limits {
+                context_window: 64_000,
+                cost_tier: CostTier::Low,
+                ttft_ms: 220,
+            },
             CODE,
-            false,
-            false,
+            Flags {
+                voice_capable: false,
+                local: false,
+            },
         ),
         // Cerebras
         m(
@@ -1272,12 +1344,16 @@ pub fn default_models() -> Vec<ModelDefinition> {
             "cerebras",
             "llama-3.3-70b",
             "Llama 3.3 70B (Cerebras)",
-            128_000,
-            CostTier::Free,
-            80,
+            Limits {
+                context_window: 128_000,
+                cost_tier: CostTier::Free,
+                ttft_ms: 80,
+            },
             FAST,
-            true,
-            false,
+            Flags {
+                voice_capable: true,
+                local: false,
+            },
         ),
         // Together
         m(
@@ -1285,12 +1361,16 @@ pub fn default_models() -> Vec<ModelDefinition> {
             "together",
             "meta-llama/Llama-3.3-70B-Instruct-Turbo",
             "Llama 3.3 70B (Together)",
-            128_000,
-            CostTier::Low,
-            160,
+            Limits {
+                context_window: 128_000,
+                cost_tier: CostTier::Low,
+                ttft_ms: 160,
+            },
             ALL,
-            false,
-            false,
+            Flags {
+                voice_capable: false,
+                local: false,
+            },
         ),
         // xAI
         m(
@@ -1298,12 +1378,16 @@ pub fn default_models() -> Vec<ModelDefinition> {
             "xai",
             "grok-4",
             "Grok 4",
-            256_000,
-            CostTier::High,
-            240,
+            Limits {
+                context_window: 256_000,
+                cost_tier: CostTier::High,
+                ttft_ms: 240,
+            },
             ALL,
-            false,
-            false,
+            Flags {
+                voice_capable: false,
+                local: false,
+            },
         ),
         // Mistral
         m(
@@ -1311,12 +1395,16 @@ pub fn default_models() -> Vec<ModelDefinition> {
             "mistral",
             "mistral-large-latest",
             "Mistral Large",
-            128_000,
-            CostTier::Medium,
-            230,
+            Limits {
+                context_window: 128_000,
+                cost_tier: CostTier::Medium,
+                ttft_ms: 230,
+            },
             ALL,
-            false,
-            false,
+            Flags {
+                voice_capable: false,
+                local: false,
+            },
         ),
     ]
 }

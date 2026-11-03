@@ -7,7 +7,8 @@ use xeloxy_core::EventBus;
 use crate::client::{extract_reply, EngineClient};
 use crate::config::EngineConfig;
 use crate::events::{parse_sse_block, parse_sse_line};
-use crate::supervisor::{backoff_delays, EngineState, EngineSupervisor};
+use crate::readiness::Readiness;
+use crate::supervisor::{backoff_delays, EngineSupervisor};
 
 #[test]
 fn sse_line_parsing_handles_event_and_data() {
@@ -69,7 +70,7 @@ fn base_url_is_built_from_host_and_port() {
 #[test]
 fn supervisor_starts_stopped() {
     let supervisor = EngineSupervisor::new(EngineConfig::default(), EventBus::new(16));
-    assert_eq!(supervisor.state(), EngineState::Stopped);
+    assert_eq!(supervisor.readiness(), Readiness::Stopped);
     assert_eq!(supervisor.base_url(), "http://127.0.0.1:4096");
     assert!(supervisor.pid().is_none());
 }
@@ -77,7 +78,8 @@ fn supervisor_starts_stopped() {
 #[tokio::test]
 async fn client_health_against_dead_port_errors() {
     let client = EngineClient::new("http://127.0.0.1:1");
-    assert!(client.health().await.is_err());
+    assert!(client.api_health().await.is_err());
+    assert!(client.reachable().await.is_err());
 }
 
 #[test]

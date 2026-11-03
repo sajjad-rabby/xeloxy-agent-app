@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tower_http::services::ServeDir;
 use xeloxy_core::{AppEvent, RoutingMode, VoiceMode};
+use xeloxy_engine::Readiness;
 
 use crate::state::SharedState;
 
@@ -88,15 +89,33 @@ async fn status(State(state): State<SharedState>) -> Json<Value> {
     let providers = router.registry().providers();
     let connected = providers.iter().filter(|p| p.connected).count();
 
+    // The engine reports four separate facts. They are surfaced separately so
+    // the UI never claims more than has been proven.
+    let report = state.engine.report().await;
+
     Json(json!({
         "product": xeloxy_core::PRODUCT_NAME,
         "tagline": xeloxy_core::PRODUCT_TAGLINE,
         "version": xeloxy_core::VERSION,
         "uptime_seconds": state.uptime_seconds(),
         "engine": {
-            "state": state.engine.state().as_str(),
+            "state": report.state.as_str(),
+            "label": report.label,
             "base_url": state.engine.base_url(),
-            "pid": state.engine.pid(),
+            "pid": report.pid,
+            "server_version": report.server_version,
+            "binary": report.binary,
+            "prompt_transport": report.prompt_transport,
+            "prompt_transport_reason": report.prompt_transport_reason,
+            "provider_connected": report.provider_connected,
+            "active_model": report.active_model,
+            "detail": report.detail,
+            "readiness": {
+                "process_started": report.state.rank() >= Readiness::ProcessStarted.rank(),
+                "http_reachable": report.state.rank() >= Readiness::HttpReachable.rank(),
+                "api_authenticated": report.state.rank() >= Readiness::ApiAuthenticated.rank(),
+                "model_ready": report.state.rank() >= Readiness::ModelReady.rank(),
+            },
         },
         "routing_mode": config.routing_mode,
         "voice_mode": config.voice_mode,

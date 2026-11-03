@@ -147,7 +147,7 @@ async fn serve(paths: XeloxyPaths, port: Option<u16>, with_engine: bool) -> anyh
     println!(
         "Engine: {} ({})",
         shared.engine.base_url(),
-        shared.engine.state().as_str()
+        shared.engine.readiness().as_str()
     );
     println!("Press Ctrl+C to stop.");
 
@@ -377,10 +377,10 @@ async fn engine_action(action: EngineAction) -> anyhow::Result<()> {
             );
             println!("base_url: {}", config.base_url());
             let client = xeloxy_engine::EngineClient::new(config.base_url());
-            match client.health().await {
-                Ok(true) => println!("health:   READY"),
-                Ok(false) => println!("health:   responding but not healthy"),
-                Err(err) => println!("health:   unreachable ({err})"),
+            match client.api_health().await {
+                Ok(Some(version)) => println!("health:   AUTHENTICATED (opencode {version})"),
+                Ok(None) => println!("health:   responding but not healthy"),
+                Err(err) => println!("health:   unreachable or unauthenticated ({err})"),
             }
         }
         EngineAction::Start => {

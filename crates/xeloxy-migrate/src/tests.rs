@@ -1,6 +1,6 @@
 //! Migration engine tests.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use xeloxy_core::XeloxyPaths;
 
@@ -22,7 +22,7 @@ fn temp_root(tag: &str) -> PathBuf {
     dir
 }
 
-fn fake_opencode_setup(root: &PathBuf) {
+fn fake_opencode_setup(root: &Path) {
     let skills = root.join("skills").join("research");
     std::fs::create_dir_all(&skills).expect("skills dir");
     std::fs::write(

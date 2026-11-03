@@ -6,37 +6,27 @@ use crate::error::{Result, XeloxyError};
 use crate::paths::XeloxyPaths;
 
 /// How the router picks a model for a prompt.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RoutingMode {
     /// Always use the model the user selected.
     Manual,
     /// Score every connected model and pick the best one.
+    #[default]
     AutoRoute,
 }
 
-impl Default for RoutingMode {
-    fn default() -> Self {
-        RoutingMode::AutoRoute
-    }
-}
-
 /// How the voice subsystem picks its brain and speech engines.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum VoiceMode {
     /// Pick the best connected voice stack automatically.
+    #[default]
     AutoBest,
     /// Use the explicitly configured voice stack.
     Manual,
     /// Never touch the network for voice.
     OfflineOnly,
-}
-
-impl Default for VoiceMode {
-    fn default() -> Self {
-        VoiceMode::AutoBest
-    }
 }
 
 /// Top level configuration file (`config/xeloxy.json`).

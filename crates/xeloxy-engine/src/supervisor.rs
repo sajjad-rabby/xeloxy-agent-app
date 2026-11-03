@@ -1,4 +1,16 @@
 //! Supervises the `opencode serve` child process.
+//!
+//! The supervisor distinguishes four separate facts and reports them
+//! separately, because they are not the same thing:
+//!
+//! 1. the child process was started;
+//! 2. the HTTP server is reachable;
+//! 3. the API is authenticated and healthy;
+//! 4. a real session/model request can be issued.
+//!
+//! Credentials are read from the OS credential vault and injected into the
+//! child process environment. They are never written to disk, to a log line
+//! or to the frontend.
 
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -8,31 +20,19 @@ use std::time::Duration;
 use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
 use xeloxy_core::{AppEvent, EventBus, Result, XeloxyError};
+use xeloxy_security::{CredentialKind, CredentialVault};
 
-use crate::client::EngineClient;
+use crate::client::{EngineClient, ServerAuth};
+use crate::compat::{PromptDispatcher, PromptTransport};
 use crate::config::EngineConfig;
+use crate::readiness::{Readiness, ReadinessReport};
 
-/// Lifecycle state of the supervised engine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EngineState {
-    Stopped,
-    Starting,
-    Ready,
-    Degraded,
-    Failed,
-}
-
-impl EngineState {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            EngineState::Stopped => "stopped",
-            EngineState::Starting => "starting",
-            EngineState::Ready => "ready",
-            EngineState::Degraded => "degraded",
-            EngineState::Failed => "failed",
-        }
-    }
-}
+/// Name of the vault entry holding the OpenCode server password.
+pub const SERVER_PASSWORD_CREDENTIAL: &str = "opencode.server.password";
+/// Name of the vault entry holding the OpenCode server username.
+pub const SERVER_USERNAME_CREDENTIAL: &str = "opencode.server.username";
+/// Default username presented to the OpenCode server.
+pub const DEFAULT_SERVER_USERNAME: &str = "xeloxy";
 
 /// Exponential backoff schedule: 500ms, 1s, 2s, 4s ... capped at 30s.
 pub fn backoff_delays(max_restarts: u32) -> Vec<Duration> {
@@ -47,7 +47,8 @@ pub fn backoff_delays(max_restarts: u32) -> Vec<Duration> {
 
 struct Inner {
     child: Option<Child>,
-    state: EngineState,
+    readiness: Readiness,
+    report: ReadinessReport,
 }
 
 /// Owns the OpenCode server process and its lifecycle.
@@ -56,6 +57,7 @@ pub struct EngineSupervisor {
     bus: EventBus,
     inner: Arc<Mutex<Inner>>,
     restarts: Arc<AtomicU32>,
+    vault: CredentialVault,
 }
 
 impl EngineSupervisor {
@@ -65,22 +67,40 @@ impl EngineSupervisor {
             bus,
             inner: Arc::new(Mutex::new(Inner {
                 child: None,
-                state: EngineState::Stopped,
+                readiness: Readiness::Stopped,
+                report: ReadinessReport::new(Readiness::Stopped),
             })),
             restarts: Arc::new(AtomicU32::new(0)),
+            vault: CredentialVault::new(),
         }
+    }
+
+    /// Use a specific credential vault (used by the CLI and the tests).
+    pub fn with_vault(mut self, vault: CredentialVault) -> Self {
+        self.vault = vault;
+        self
     }
 
     pub fn config(&self) -> &EngineConfig {
         &self.config
     }
 
-    pub fn state(&self) -> EngineState {
-        // The lock is only held briefly; state reads never block on IO.
+    /// The current readiness state.
+    pub fn readiness(&self) -> Readiness {
         match self.inner.try_lock() {
-            Ok(inner) => inner.state,
-            Err(_) => EngineState::Starting,
+            Ok(inner) => inner.readiness,
+            Err(_) => Readiness::ProcessStarted,
         }
+    }
+
+    /// The full readiness report, including the evidence behind it.
+    pub async fn report(&self) -> ReadinessReport {
+        let mut report = match self.inner.try_lock() {
+            Ok(inner) => inner.report.clone(),
+            Err(_) => ReadinessReport::new(Readiness::ProcessStarted),
+        };
+        report.pid = self.pid();
+        report
     }
 
     pub fn base_url(&self) -> String {
@@ -94,14 +114,51 @@ impl EngineSupervisor {
         }
     }
 
-    /// Start the server and wait until it answers the health endpoint.
+    /// Read the server credentials from the vault.
+    ///
+    /// When no password is stored, a strong random one is generated and
+    /// persisted so the same credentials survive a restart.
+    pub fn server_auth(&self) -> Result<ServerAuth> {
+        let username = self
+            .vault
+            .load(SERVER_USERNAME_CREDENTIAL)
+            .map(|secret| secret.into_value())
+            .unwrap_or_else(|_| DEFAULT_SERVER_USERNAME.to_string());
+
+        let password = match self.vault.load(SERVER_PASSWORD_CREDENTIAL) {
+            Ok(secret) => secret.into_value(),
+            Err(_) => {
+                let generated = generate_password();
+                self.vault
+                    .store(
+                        SERVER_PASSWORD_CREDENTIAL,
+                        &generated,
+                        CredentialKind::ServerPassword,
+                    )
+                    .map_err(|e| {
+                        XeloxyError::Engine(format!("could not store the server password: {e}"))
+                    })?;
+                self.vault.remember_name(SERVER_PASSWORD_CREDENTIAL);
+                generated
+            }
+        };
+
+        Ok(ServerAuth::new(username, password))
+    }
+
+    /// Start the server and walk the readiness ladder.
     pub async fn start(&self) -> Result<()> {
         let binary = self.config.resolve_binary().ok_or_else(|| {
             XeloxyError::Engine("opencode binary not found (set XELOXY_OPENCODE_BIN)".into())
         })?;
 
-        self.set_state(EngineState::Starting, Some(format!("launching {binary}")))
-            .await;
+        let auth = self.server_auth()?;
+
+        self.set_readiness(
+            Readiness::ProcessStarted,
+            Some(format!("launching {binary}")),
+        )
+        .await;
 
         let mut command = Command::new(&binary);
         command
@@ -110,6 +167,11 @@ impl EngineSupervisor {
             .arg(self.config.port.to_string())
             .arg("--hostname")
             .arg(&self.config.hostname)
+            // The OpenCode server reads its Basic-auth credentials from these
+            // two environment variables. They are injected here and never
+            // written anywhere else.
+            .env("OPENCODE_SERVER_USERNAME", auth.username())
+            .env("OPENCODE_SERVER_PASSWORD", auth.password())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -146,38 +208,111 @@ impl EngineSupervisor {
         {
             let mut inner = self.inner.lock().await;
             inner.child = Some(child);
+            inner.report.binary = Some(binary.clone());
         }
 
         let timeout = Duration::from_millis(self.config.startup_timeout_ms);
         match self.wait_ready(timeout).await {
-            Ok(()) => {
-                self.set_state(EngineState::Ready, None).await;
-                Ok(())
-            }
+            Ok(()) => Ok(()),
             Err(err) => {
-                self.set_state(EngineState::Failed, Some(err.to_string()))
+                self.set_readiness(Readiness::Failed, Some(err.to_string()))
                     .await;
                 Err(err)
             }
         }
     }
 
-    /// Poll the server until it answers HTTP (any status) or the timeout expires.
+    /// Walk the readiness ladder until the engine can serve a real request.
+    ///
+    /// Each rung is proven, not assumed:
+    ///
+    /// * `HttpReachable` — the port answers *any* HTTP status;
+    /// * `ApiAuthenticated` — `/api/health` answers 200 with credentials;
+    /// * `ModelReady` — a session can be created against the v2 contract.
     pub async fn wait_ready(&self, timeout: Duration) -> Result<()> {
-        let client = EngineClient::new(self.base_url());
         let deadline = std::time::Instant::now() + timeout;
-        while std::time::Instant::now() < deadline {
-            // Any HTTP response (including 401 from auth-gated builds) proves
-            // the daemon is up; connection refused keeps us waiting.
-            if client.reachable().await.unwrap_or(false) {
-                return Ok(());
+        let auth = self.server_auth()?;
+
+        // Rung 1: the process is running.
+        self.set_readiness(Readiness::ProcessStarted, None).await;
+
+        // Rung 2: something answers HTTP.
+        let probe = EngineClient::new(self.base_url());
+        loop {
+            if std::time::Instant::now() >= deadline {
+                return Err(XeloxyError::Engine(format!(
+                    "engine did not become reachable within {} ms",
+                    timeout.as_millis()
+                )));
             }
-            tokio::time::sleep(Duration::from_millis(250)).await;
+            if probe.reachable().await.unwrap_or(false) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
         }
-        Err(XeloxyError::Engine(format!(
-            "engine did not become ready within {} ms",
-            timeout.as_millis()
-        )))
+        self.set_readiness(Readiness::HttpReachable, None).await;
+
+        // Rung 3: the API is authenticated and healthy.
+        let client = EngineClient::with_auth(self.base_url(), auth);
+        let version;
+        loop {
+            if std::time::Instant::now() >= deadline {
+                return Err(XeloxyError::Engine(
+                    "engine did not become authenticated within the startup timeout".into(),
+                ));
+            }
+            match client.api_health().await {
+                Ok(Some(reported)) => {
+                    version = reported;
+                    break;
+                }
+                Ok(None) => {
+                    // The endpoint answered but did not report healthy.
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+                Err(_) => {
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                }
+            }
+        }
+        self.set_readiness(Readiness::ApiAuthenticated, None).await;
+        {
+            let mut inner = self.inner.lock().await;
+            inner.report.server_version = Some(version.clone());
+        }
+
+        // Rung 4: a real session can be created.
+        loop {
+            if std::time::Instant::now() >= deadline {
+                return Err(XeloxyError::Engine(
+                    "engine did not become session-ready within the startup timeout".into(),
+                ));
+            }
+            let workdir = self
+                .config
+                .workdir
+                .as_ref()
+                .map(|p| p.to_string_lossy().to_string());
+            match client.create_session(None, None, workdir.as_deref()).await {
+                Ok(session) => {
+                    let mut inner = self.inner.lock().await;
+                    inner.report.active_model = session
+                        .model
+                        .as_ref()
+                        .map(|m| format!("{}/{}", m.provider_id, m.id));
+                    inner.report.provider_connected = session.model.is_some();
+                    inner.report.prompt_transport = PromptTransport::V2.as_str().to_string();
+                    inner.report.prompt_transport_reason =
+                        PromptTransport::V2.explain().to_string();
+                    drop(inner);
+                    self.set_readiness(Readiness::ModelReady, None).await;
+                    return Ok(());
+                }
+                Err(_) => {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
+        }
     }
 
     /// Stop the server and reap the child.
@@ -187,9 +322,11 @@ impl EngineSupervisor {
             let _ = child.kill().await;
             let _ = child.wait().await;
         }
-        inner.state = EngineState::Stopped;
+        inner.readiness = Readiness::Stopped;
+        inner.report = ReadinessReport::new(Readiness::Stopped);
+        drop(inner);
         self.bus.publish(AppEvent::EngineState {
-            state: "stopped".into(),
+            state: Readiness::Stopped.as_str().to_string(),
             detail: None,
         });
         Ok(())
@@ -206,7 +343,8 @@ impl EngineSupervisor {
         let delays = backoff_delays(self.config.max_restarts);
         loop {
             // Never hold the state lock across an await that can block:
-            // try_wait() returns immediately, so state()/pid() stay responsive.
+            // try_wait() returns immediately, so readiness()/pid() stay
+            // responsive.
             let exited = {
                 let mut inner = self.inner.lock().await;
                 match inner.child.as_mut() {
@@ -217,22 +355,22 @@ impl EngineSupervisor {
 
             match exited {
                 Some(status) if status.success() => {
-                    self.set_state(EngineState::Stopped, Some("engine exited cleanly".into()))
+                    self.set_readiness(Readiness::Stopped, Some("engine exited cleanly".into()))
                         .await;
                     return;
                 }
                 Some(_status) => {
                     let attempt = self.restarts.fetch_add(1, Ordering::SeqCst) as usize;
                     if attempt >= delays.len() {
-                        self.set_state(
-                            EngineState::Failed,
+                        self.set_readiness(
+                            Readiness::Failed,
                             Some("restart budget exhausted".into()),
                         )
                         .await;
                         return;
                     }
-                    self.set_state(
-                        EngineState::Degraded,
+                    self.set_readiness(
+                        Readiness::Degraded,
                         Some(format!("restarting in {} ms", delays[attempt].as_millis())),
                     )
                     .await;
@@ -249,14 +387,80 @@ impl EngineSupervisor {
         }
     }
 
-    async fn set_state(&self, state: EngineState, detail: Option<String>) {
+    /// Record a prompt transport change so the UI can show it truthfully.
+    pub async fn note_prompt_transport(&self, transport: PromptTransport, reason: &str) {
+        let mut inner = self.inner.lock().await;
+        inner.report.prompt_transport = transport.as_str().to_string();
+        inner.report.prompt_transport_reason = reason.to_string();
+    }
+
+    async fn set_readiness(&self, readiness: Readiness, detail: Option<String>) {
         {
             let mut inner = self.inner.lock().await;
-            inner.state = state;
+            inner.readiness = readiness;
+            inner.report.state = readiness;
+            inner.report.label = readiness.label().to_string();
+            if detail.is_some() {
+                inner.report.detail = detail.clone();
+            }
         }
         self.bus.publish(AppEvent::EngineState {
-            state: state.as_str().to_string(),
+            state: readiness.as_str().to_string(),
             detail,
         });
+    }
+}
+
+/// Generate a strong random password for the local server.
+fn generate_password() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id() as u128;
+    let mut state = nanos ^ (pid << 64) ^ 0x9E37_79B9_7F4A_7C15;
+    let mut out = String::with_capacity(48);
+    const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    for _ in 0..48 {
+        // xorshift64*
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        let value = state.wrapping_mul(0x2545_F491_4F6C_DD1D);
+        out.push(ALPHABET[(value % ALPHABET.len() as u128) as usize] as char);
+    }
+    out
+}
+
+/// Build a prompt dispatcher bound to the supervisor's credentials.
+pub fn dispatcher_for(supervisor: &EngineSupervisor) -> Result<PromptDispatcher> {
+    let auth = supervisor.server_auth()?;
+    Ok(PromptDispatcher::new(EngineClient::with_auth(
+        supervisor.base_url(),
+        auth,
+    )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn generated_passwords_are_long_and_unique() {
+        let a = generate_password();
+        let b = generate_password();
+        assert_eq!(a.len(), 48);
+        assert_ne!(a, b);
+        assert!(a.chars().all(|c| c.is_ascii_alphanumeric()));
+    }
+
+    #[test]
+    fn backoff_grows_and_caps() {
+        let delays = backoff_delays(5);
+        assert_eq!(delays[0], Duration::from_millis(500));
+        assert_eq!(delays[1], Duration::from_millis(1000));
+        assert_eq!(delays[2], Duration::from_millis(2000));
+        assert!(delays.len() == 5);
     }
 }

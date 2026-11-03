@@ -1993,6 +1993,7 @@ name = "xeloxy-engine"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "futures-util",
  "reqwest",
  "serde",
@@ -2001,6 +2002,7 @@ dependencies = [
  "tokio",
  "tracing",
  "xeloxy-core",
+ "xeloxy-security",
 ]
 
 [[package]]
@@ -2089,6 +2091,22 @@ dependencies = [
  "thiserror",
  "tokio",
  "tracing",
+ "xeloxy-core",
+]
+
+[[package]]
+name = "xeloxy-security"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "dirs",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "uuid",
  "xeloxy-core",
 ]
 
