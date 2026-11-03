@@ -1,0 +1,192 @@
+//! The four OpenWork-style core capability tools, implemented natively.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+use xeloxy_core::{Result, XeloxyError};
+
+use crate::supervisor::McpSupervisor;
+
+/// A capability discovered by [`CapabilityHub::search_capabilities`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct CapabilityMatch {
+    pub name: String,
+    pub summary: String,
+    /// `mcp` or `skill`.
+    pub kind: String,
+    pub server_id: String,
+}
+
+/// A skill discovered in the local skills directory.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct SkillDescriptor {
+    pub name: String,
+    pub description: String,
+    pub source: String,
+}
+
+/// Native implementation of `search_capabilities`, `execute_capability`,
+/// `list_skills` and `get_skill`.
+pub struct CapabilityHub {
+    supervisor: McpSupervisor,
+    skills_dir: PathBuf,
+}
+
+impl CapabilityHub {
+    pub fn new(supervisor: McpSupervisor, skills_dir: PathBuf) -> Self {
+        Self {
+            supervisor,
+            skills_dir,
+        }
+    }
+
+    pub fn supervisor(&self) -> &McpSupervisor {
+        &self.supervisor
+    }
+
+    /// Search MCP tools and local skills for a query.
+    pub async fn search_capabilities(&self, query: &str) -> Result<Vec<CapabilityMatch>> {
+        let needle = query.trim().to_lowercase();
+        let mut matches = Vec::new();
+
+        for server_id in self.supervisor.running_servers() {
+            let tools = self
+                .supervisor
+                .list_tools(&server_id)
+                .await
+                .unwrap_or_default();
+            for tool in tools {
+                let haystack = format!("{} {}", tool.name, tool.description).to_lowercase();
+                if needle.is_empty() || haystack.contains(&needle) {
+                    matches.push(CapabilityMatch {
+                        name: format!("{server_id}::{}", tool.name),
+                        summary: tool.description,
+                        kind: "mcp".to_string(),
+                        server_id: server_id.clone(),
+                    });
+                }
+            }
+        }
+
+        for skill in self.list_skills()? {
+            let haystack = format!("{} {}", skill.name, skill.description).to_lowercase();
+            if needle.is_empty() || haystack.contains(&needle) {
+                matches.push(CapabilityMatch {
+                    name: skill.name.clone(),
+                    summary: skill.description,
+                    kind: "skill".to_string(),
+                    server_id: "local".to_string(),
+                });
+            }
+        }
+
+        Ok(matches)
+    }
+
+    /// Execute a capability by name. Accepts `server::tool` or a bare tool name.
+    pub async fn execute_capability(&self, name: &str, args: Value) -> Result<Value> {
+        if let Some((server_id, tool)) = name.split_once("::") {
+            return self.supervisor.call_tool(server_id, tool, args).await;
+        }
+
+        for server_id in self.supervisor.running_servers() {
+            let tools = self
+                .supervisor
+                .list_tools(&server_id)
+                .await
+                .unwrap_or_default();
+            if tools.iter().any(|t| t.name == name) {
+                return self.supervisor.call_tool(&server_id, name, args).await;
+            }
+        }
+
+        Err(XeloxyError::NotFound(format!("capability `{name}`")))
+    }
+
+    /// List the skills stored under the skills directory.
+    pub fn list_skills(&self) -> Result<Vec<SkillDescriptor>> {
+        let mut skills = Vec::new();
+        let Ok(entries) = std::fs::read_dir(&self.skills_dir) else {
+            return Ok(skills);
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let skill_file = path.join("SKILL.md");
+            if !skill_file.is_file() {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&skill_file) else {
+                continue;
+            };
+            let name = frontmatter_value(&text, "name").unwrap_or_else(|| {
+                path.file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default()
+            });
+            let description = frontmatter_value(&text, "description").unwrap_or_default();
+            skills.push(SkillDescriptor {
+                name,
+                description,
+                source: skill_file.to_string_lossy().to_string(),
+            });
+        }
+        skills.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(skills)
+    }
+
+    /// Read the full `SKILL.md` for one skill.
+    pub fn get_skill(&self, name: &str) -> Result<String> {
+        let direct = self.skills_dir.join(name).join("SKILL.md");
+        if direct.is_file() {
+            return std::fs::read_to_string(&direct).map_err(|e| XeloxyError::io(&direct, e));
+        }
+
+        let entries = std::fs::read_dir(&self.skills_dir)
+            .map_err(|e| XeloxyError::io(&self.skills_dir, e))?;
+        for entry in entries.flatten() {
+            let path = entry.path().join("SKILL.md");
+            if !path.is_file() {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let declared = frontmatter_value(&text, "name").unwrap_or_default();
+            if declared == name {
+                return Ok(text);
+            }
+        }
+
+        Err(XeloxyError::NotFound(format!("skill `{name}`")))
+    }
+}
+
+/// Read a scalar value from the YAML frontmatter of a markdown document.
+pub fn frontmatter_value(text: &str, key: &str) -> Option<String> {
+    let mut in_frontmatter = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed == "---" {
+            in_frontmatter = !in_frontmatter;
+            continue;
+        }
+        if !in_frontmatter {
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix(&format!("{key}:")) {
+            let value = rest.trim().trim_matches('"').trim_matches('\'');
+            if !value.is_empty() {
+                return Some(value.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Convenience: the skills directory used by the UI.
+pub fn default_skills_dir(root: &Path) -> PathBuf {
+    root.join("skills")
+}

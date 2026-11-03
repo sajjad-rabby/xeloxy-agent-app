@@ -1,0 +1,221 @@
+//! Runtime provider registry: catalog + connection state + health.
+
+use std::collections::HashMap;
+
+use xeloxy_core::{
+    mask_key, now_ms, ConnectedProvider, HealthReport, HealthState, ModelDefinition,
+    ProviderDefinition, Result, XeloxyError,
+};
+
+use crate::catalog::{default_catalog, default_models};
+
+/// Holds the default catalog, per-provider connection state, API keys and
+/// the latest health reports.
+#[derive(Debug, Default)]
+pub struct ProviderRegistry {
+    catalog: Vec<ProviderDefinition>,
+    models: Vec<ModelDefinition>,
+    state: HashMap<String, ProviderState>,
+}
+
+#[derive(Debug, Default, Clone)]
+struct ProviderState {
+    connected: bool,
+    api_key: Option<String>,
+    health: Option<HealthReport>,
+}
+
+impl ProviderRegistry {
+    /// Registry preloaded with the default 75+ provider catalog.
+    pub fn new() -> Self {
+        Self::with_catalog(default_catalog(), default_models())
+    }
+
+    pub fn with_catalog(catalog: Vec<ProviderDefinition>, models: Vec<ModelDefinition>) -> Self {
+        let mut state = HashMap::with_capacity(catalog.len());
+        for def in &catalog {
+            let connected = def
+                .env_key
+                .as_deref()
+                .map(xeloxy_core::has_env)
+                .unwrap_or(false);
+            state.insert(
+                def.id.clone(),
+                ProviderState {
+                    connected,
+                    api_key: None,
+                    health: None,
+                },
+            );
+        }
+        Self {
+            catalog,
+            models,
+            state,
+        }
+    }
+
+    pub fn catalog(&self) -> &[ProviderDefinition] {
+        &self.catalog
+    }
+
+    pub fn models(&self) -> &[ModelDefinition] {
+        &self.models
+    }
+
+    /// Every provider with its runtime state (connection, masked key, health).
+    pub fn providers(&self) -> Vec<ConnectedProvider> {
+        self.catalog
+            .iter()
+            .map(|def| self.connected_view(def))
+            .collect()
+    }
+
+    /// Alias of [`ProviderRegistry::providers`] returning only connected ones.
+    pub fn connected(&self) -> Vec<ConnectedProvider> {
+        self.catalog
+            .iter()
+            .filter(|def| self.is_connected(&def.id))
+            .map(|def| self.connected_view(def))
+            .collect()
+    }
+
+    pub fn provider(&self, id: &str) -> Option<&ProviderDefinition> {
+        self.catalog.iter().find(|def| def.id == id)
+    }
+
+    pub fn model(&self, id: &str) -> Option<&ModelDefinition> {
+        self.models.iter().find(|m| m.id == id)
+    }
+
+    /// Add or replace a provider definition (used by tests and migration).
+    pub fn register_provider(&mut self, def: ProviderDefinition) {
+        let connected = def
+            .env_key
+            .as_deref()
+            .map(xeloxy_core::has_env)
+            .unwrap_or(false);
+        self.state.insert(
+            def.id.clone(),
+            ProviderState {
+                connected,
+                api_key: None,
+                health: None,
+            },
+        );
+        self.catalog.retain(|d| d.id != def.id);
+        self.catalog.push(def);
+        self.catalog.sort_by_key(|d| d.priority);
+    }
+
+    /// Add or replace a model definition.
+    pub fn register_model(&mut self, model: ModelDefinition) {
+        self.models.retain(|m| m.id != model.id);
+        self.models.push(model);
+    }
+
+    pub fn set_connected(&mut self, provider_id: &str, connected: bool) {
+        self.state
+            .entry(provider_id.to_string())
+            .or_default()
+            .connected = connected;
+    }
+
+    pub fn is_connected(&self, provider_id: &str) -> bool {
+        self.state
+            .get(provider_id)
+            .map(|s| s.connected)
+            .unwrap_or(false)
+    }
+
+    /// Mark a provider connected, optionally storing its API key.
+    pub fn connect(&mut self, provider_id: &str, key: Option<String>) -> Result<ConnectedProvider> {
+        let def = self
+            .provider(provider_id)
+            .cloned()
+            .ok_or_else(|| XeloxyError::NotFound(format!("provider `{provider_id}`")))?;
+        let entry = self.state.entry(provider_id.to_string()).or_default();
+        entry.connected = true;
+        if let Some(k) = key {
+            entry.api_key = Some(k);
+        }
+        Ok(self.connected_view(&def))
+    }
+
+    /// Disconnect a provider and drop its cached key and health report.
+    pub fn disconnect(&mut self, provider_id: &str) {
+        if let Some(entry) = self.state.get_mut(provider_id) {
+            entry.connected = false;
+            entry.api_key = None;
+            entry.health = None;
+        }
+    }
+
+    /// Stored API key: explicit key first, then the environment variable.
+    pub fn api_key(&self, provider_id: &str) -> Option<String> {
+        if let Some(entry) = self.state.get(provider_id) {
+            if let Some(key) = &entry.api_key {
+                return Some(key.clone());
+            }
+        }
+        self.provider(provider_id)
+            .and_then(|def| def.env_key.as_deref())
+            .and_then(xeloxy_core::env_var)
+    }
+
+    pub fn set_health(&mut self, report: HealthReport) {
+        let provider_id = report.provider_id.clone();
+        self.state.entry(provider_id).or_default().health = Some(report);
+    }
+
+    pub fn health(&self, provider_id: &str) -> Option<&HealthReport> {
+        self.state.get(provider_id).and_then(|s| s.health.as_ref())
+    }
+
+    /// Health for a provider, synthesising an `Unknown` report when none exists.
+    pub fn health_or_unknown(&self, provider_id: &str) -> HealthReport {
+        self.health(provider_id).cloned().unwrap_or(HealthReport {
+            provider_id: provider_id.to_string(),
+            state: HealthState::Unknown,
+            latency_ms: None,
+            checked_at_ms: now_ms(),
+            detail: None,
+        })
+    }
+
+    /// Models whose provider is currently connected.
+    pub fn connected_models(&self) -> Vec<ModelDefinition> {
+        self.models
+            .iter()
+            .filter(|m| self.is_connected(&m.provider_id))
+            .cloned()
+            .collect()
+    }
+
+    fn connected_view(&self, def: &ProviderDefinition) -> ConnectedProvider {
+        let state = self.state.get(&def.id).cloned().unwrap_or_default();
+        let key: Option<String> = state
+            .api_key
+            .clone()
+            .or_else(|| def.env_key.as_deref().and_then(xeloxy_core::env_var));
+        let key_from_env = state.api_key.is_none()
+            && def
+                .env_key
+                .as_deref()
+                .map(xeloxy_core::has_env)
+                .unwrap_or(false);
+        ConnectedProvider {
+            definition: def.clone(),
+            connected: state.connected,
+            key_from_env,
+            masked_key: key.as_deref().map(mask_key),
+            health: state.health.clone().unwrap_or(HealthReport {
+                provider_id: def.id.clone(),
+                state: HealthState::Unknown,
+                latency_ms: None,
+                checked_at_ms: now_ms(),
+                detail: None,
+            }),
+        }
+    }
+}

@@ -1,0 +1,401 @@
+//! XELOXY local UI server.
+//!
+//! Serves the holographic interface and a JSON API that exposes the provider
+//! directory, the voice stack, the memory engine, the migration engine and
+//! live telemetry over Server-Sent Events.
+
+pub mod state;
+
+use std::net::SocketAddr;
+
+use axum::extract::{Query, State};
+use axum::http::{header, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use axum::{Json, Router};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tower_http::services::ServeDir;
+use xeloxy_core::{AppEvent, RoutingMode, VoiceMode};
+
+use crate::state::SharedState;
+
+const INDEX_HTML: &str = include_str!("assets/index.html");
+const APP_CSS: &str = include_str!("assets/styles.css");
+const APP_JS: &str = include_str!("assets/app.js");
+
+/// Build the axum router.
+pub fn router(state: SharedState) -> Router {
+    Router::new()
+        .route("/", get(index))
+        .route("/assets/styles.css", get(styles))
+        .route("/assets/app.js", get(script))
+        .route("/api/status", get(status))
+        .route("/api/hal", get(hal))
+        .route("/api/providers", get(providers))
+        .route("/api/providers/connect", post(connect_provider))
+        .route("/api/providers/disconnect", post(disconnect_provider))
+        .route("/api/voices", get(voices))
+        .route("/api/memory", get(memory_search))
+        .route("/api/skills", get(skills))
+        .route("/api/migration/sources", get(migration_sources))
+        .route("/api/migration/plan", post(migration_plan))
+        .route("/api/migration/apply", post(migration_apply))
+        .route("/api/chat", post(chat))
+        .route("/api/events", get(events))
+        .fallback_service(ServeDir::new("assets"))
+        .with_state(state)
+}
+
+/// Start the UI server on the configured port.
+pub async fn serve(state: SharedState, port: u16) -> anyhow::Result<()> {
+    let app = router(state);
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    tracing::info!(target: "xeloxy::ui", "XELOXY UI listening on http://{addr}");
+    axum::serve(listener, app).await?;
+    Ok(())
+}
+
+// ---------------------------------------------------------------- handlers
+
+async fn index() -> Response {
+    (
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        INDEX_HTML,
+    )
+        .into_response()
+}
+
+async fn styles() -> Response {
+    ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], APP_CSS).into_response()
+}
+
+async fn script() -> Response {
+    (
+        [(
+            header::CONTENT_TYPE,
+            "application/javascript; charset=utf-8",
+        )],
+        APP_JS,
+    )
+        .into_response()
+}
+
+async fn status(State(state): State<SharedState>) -> Json<Value> {
+    let config = state.config.read().await;
+    let router = state.router.read().await;
+    let providers = router.registry().providers();
+    let connected = providers.iter().filter(|p| p.connected).count();
+
+    Json(json!({
+        "product": xeloxy_core::PRODUCT_NAME,
+        "tagline": xeloxy_core::PRODUCT_TAGLINE,
+        "version": xeloxy_core::VERSION,
+        "uptime_seconds": state.uptime_seconds(),
+        "engine": {
+            "state": state.engine.state().as_str(),
+            "base_url": state.engine.base_url(),
+            "pid": state.engine.pid(),
+        },
+        "routing_mode": config.routing_mode,
+        "voice_mode": config.voice_mode,
+        "providers_total": providers.len(),
+        "providers_connected": connected,
+        "mcp_servers": state.mcp.running_servers().len(),
+        "memory_enabled": config.memory_enabled,
+        "python_enabled": config.python_enabled,
+    }))
+}
+
+async fn hal(State(_state): State<SharedState>) -> Json<Value> {
+    let profile = xeloxy_hal::detect();
+    Json(serde_json::to_value(profile).unwrap_or_else(|_| json!({})))
+}
+
+async fn providers(State(state): State<SharedState>) -> Json<Value> {
+    let router = state.router.read().await;
+    let providers = router.registry().providers();
+    let models = router.registry().models();
+    Json(json!({
+        "providers": providers,
+        "models": models,
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+struct ConnectRequest {
+    id: String,
+    #[serde(default)]
+    key: Option<String>,
+}
+
+async fn connect_provider(
+    State(state): State<SharedState>,
+    Json(request): Json<ConnectRequest>,
+) -> Response {
+    let mut router = state.router.write().await;
+    match router.registry_mut().connect(&request.id, request.key) {
+        Ok(provider) => {
+            state.bus.publish(AppEvent::Status {
+                message: format!("Provider `{}` connected", provider.definition.name),
+            });
+            (
+                StatusCode::OK,
+                Json(json!({ "ok": true, "provider": provider })),
+            )
+                .into_response()
+        }
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct DisconnectRequest {
+    id: String,
+}
+
+async fn disconnect_provider(
+    State(state): State<SharedState>,
+    Json(request): Json<DisconnectRequest>,
+) -> Response {
+    let mut router = state.router.write().await;
+    router.registry_mut().disconnect(&request.id);
+    state.bus.publish(AppEvent::Status {
+        message: format!("Provider `{}` disconnected", request.id),
+    });
+    (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+}
+
+async fn voices(State(state): State<SharedState>) -> Json<Value> {
+    let router = state.router.read().await;
+    let discovered = state.voice.discover_all(router.registry()).await;
+    let selection = xeloxy_voice::select_voice_stack(router.registry(), &discovered);
+    Json(json!({
+        "voices": discovered,
+        "selection": selection,
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+struct SearchQuery {
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+async fn memory_search(
+    State(state): State<SharedState>,
+    Query(query): Query<SearchQuery>,
+) -> Json<Value> {
+    let limit = query.limit.unwrap_or(10).clamp(1, 50);
+    match state.memory.search(&query.q, limit).await {
+        Ok(hits) => Json(json!({ "hits": hits })),
+        Err(err) => Json(json!({ "hits": [], "error": err.to_string() })),
+    }
+}
+
+async fn skills(State(state): State<SharedState>) -> Json<Value> {
+    let hub = xeloxy_mcp::CapabilityHub::new((*state.mcp).clone(), state.paths.skills_dir());
+    match hub.list_skills() {
+        Ok(list) => Json(json!({ "skills": list })),
+        Err(err) => Json(json!({ "skills": [], "error": err.to_string() })),
+    }
+}
+
+async fn migration_sources(State(state): State<SharedState>) -> Json<Value> {
+    let detected = state.migration.detect_sources();
+    Json(json!({
+        "detected": detected,
+        "all": xeloxy_migrate::MigrationSource::all(),
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+struct MigrationRequest {
+    source: String,
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    dry_run: Option<bool>,
+}
+
+async fn migration_plan(
+    State(state): State<SharedState>,
+    Json(request): Json<MigrationRequest>,
+) -> Response {
+    let Some(source) = xeloxy_migrate::MigrationSource::parse(&request.source) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "unknown migration source" })),
+        )
+            .into_response();
+    };
+    let path = request.path.map(std::path::PathBuf::from);
+    match state.migration.plan(source, path.as_deref()) {
+        Ok(plan) => (StatusCode::OK, Json(json!({ "ok": true, "plan": plan }))).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn migration_apply(
+    State(state): State<SharedState>,
+    Json(request): Json<MigrationRequest>,
+) -> Response {
+    let Some(source) = xeloxy_migrate::MigrationSource::parse(&request.source) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "unknown migration source" })),
+        )
+            .into_response();
+    };
+    let path = request.path.map(std::path::PathBuf::from);
+    let plan = match state.migration.plan(source, path.as_deref()) {
+        Ok(plan) => plan,
+        Err(err) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": err.to_string() })),
+            )
+                .into_response()
+        }
+    };
+    let dry_run = request.dry_run.unwrap_or(false);
+    match state.migration.apply(&plan, dry_run) {
+        Ok(report) => {
+            state.bus.publish(AppEvent::Migration {
+                source: source.as_str().to_string(),
+                imported: report.imported,
+                skipped: report.skipped,
+            });
+            (
+                StatusCode::OK,
+                Json(json!({ "ok": true, "report": report })),
+            )
+                .into_response()
+        }
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct ChatRequest {
+    message: String,
+}
+
+async fn chat(State(state): State<SharedState>, Json(request): Json<ChatRequest>) -> Response {
+    let prompt = request.message.trim().to_string();
+    if prompt.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "empty message" })),
+        )
+            .into_response();
+    }
+
+    let router = state.router.read().await;
+    let decision = match router.route(&prompt) {
+        Ok(decision) => decision,
+        Err(err) => {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({ "ok": false, "error": err.to_string() })),
+            )
+                .into_response()
+        }
+    };
+
+    let provider = decision.model.provider_id.clone();
+    let model = decision.model.model.clone();
+    let key = router.registry().api_key(&provider);
+    let definition = router.registry().provider(&provider).cloned();
+
+    let client = definition.map(|def| xeloxy_router::ProviderClient::new(&def, key));
+    let messages = vec![
+        xeloxy_core::ChatMessage::system(
+            "You are XELOXY, a precise and friendly personal assistant.",
+        ),
+        xeloxy_core::ChatMessage::user(prompt.clone()),
+    ];
+
+    let reply = match client {
+        Some(client) => client.chat(&model, &messages, 0.4, 2048).await,
+        None => Err(xeloxy_core::XeloxyError::ProviderNotConnected(
+            provider.clone(),
+        )),
+    };
+
+    match reply {
+        Ok(text) => {
+            state.bus.publish(AppEvent::Status {
+                message: format!("Routed to {}", decision.model.display_name),
+            });
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "reply": text,
+                    "task": decision.task,
+                    "model": decision.model,
+                    "score": decision.score,
+                    "rationale": decision.rationale,
+                })),
+            )
+                .into_response()
+        }
+        Err(err) => (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({
+                "ok": false,
+                "error": err.to_string(),
+                "task": decision.task,
+                "model": decision.model,
+            })),
+        )
+            .into_response(),
+    }
+}
+
+async fn events(State(state): State<SharedState>) -> Response {
+    let receiver = state.bus.subscribe();
+    let stream = futures_util::stream::unfold(receiver, |mut receiver| async move {
+        loop {
+            match receiver.recv().await {
+                Ok(event) => {
+                    let payload =
+                        serde_json::to_string(&event).unwrap_or_else(|_| "{}".to_string());
+                    let bytes = axum::body::Bytes::from(format!("data: {payload}\n\n"));
+                    return Some((Ok::<_, std::convert::Infallible>(bytes), receiver));
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    });
+
+    Response::builder()
+        .header(header::CONTENT_TYPE, "text/event-stream")
+        .header(header::CACHE_CONTROL, "no-cache")
+        .body(axum::body::Body::from_stream(stream))
+        .expect("event stream response")
+}
+
+/// Serialisable view of the routing mode for the UI.
+#[derive(Debug, Serialize)]
+pub struct ModeView {
+    pub routing: RoutingMode,
+    pub voice: VoiceMode,
+}

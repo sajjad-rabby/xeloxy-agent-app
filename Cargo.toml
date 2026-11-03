@@ -1,0 +1,69 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/xeloxy-core",
+    "crates/xeloxy-hal",
+    "crates/xeloxy-router",
+    "crates/xeloxy-voice",
+    "crates/xeloxy-engine",
+    "crates/xeloxy-mcp",
+    "crates/xeloxy-memory",
+    "crates/xeloxy-py",
+    "crates/xeloxy-migrate",
+    "crates/xeloxy-ui",
+    "crates/xeloxy",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["XELOXY"]
+repository = "https://github.com/xeloxy/xeloxy"
+
+[workspace.dependencies]
+# internal
+xeloxy-core = { path = "crates/xeloxy-core" }
+xeloxy-hal = { path = "crates/xeloxy-hal" }
+xeloxy-router = { path = "crates/xeloxy-router" }
+xeloxy-voice = { path = "crates/xeloxy-voice" }
+xeloxy-engine = { path = "crates/xeloxy-engine" }
+xeloxy-mcp = { path = "crates/xeloxy-mcp" }
+xeloxy-memory = { path = "crates/xeloxy-memory" }
+xeloxy-py = { path = "crates/xeloxy-py" }
+xeloxy-migrate = { path = "crates/xeloxy-migrate" }
+xeloxy-ui = { path = "crates/xeloxy-ui" }
+
+# runtime
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "fs", "io-util", "io-std", "time", "sync", "signal", "net"] }
+tokio-util = "0.7"
+futures-util = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "native-tls"] }
+axum = "0.8"
+tower = "0.5"
+tower-http = { version = "0.6", features = ["fs"] }
+clap = { version = "4", features = ["derive"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+sysinfo = "0.33"
+rustfft = "6"
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "6"
+once_cell = "1"
+
+[profile.dev]
+opt-level = 0
+debug = 1
+incremental = true
+
+[profile.release]
+opt-level = 2
+lto = "thin"
+codegen-units = 4
+panic = "unwind"
+strip = "debuginfo"

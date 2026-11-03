@@ -1,0 +1,320 @@
+//! Router crate tests: catalog coverage, classification, scoring and failover.
+
+use xeloxy_core::{
+    ApiStyle, CostTier, HealthReport, HealthState, ModelDefinition, ProviderDefinition,
+    ProviderKind, TaskClass,
+};
+
+use crate::catalog::{catalog_summary, default_catalog, default_models};
+use crate::classify::classify;
+use crate::failover::{build_failover_plan, is_retryable_status};
+use crate::registry::ProviderRegistry;
+use crate::router::Router;
+use crate::score::score_model;
+
+fn provider(id: &str, priority: u8, local: bool, voice: bool) -> ProviderDefinition {
+    ProviderDefinition {
+        id: id.to_string(),
+        name: id.to_string(),
+        kind: if local {
+            ProviderKind::Local
+        } else {
+            ProviderKind::Cloud
+        },
+        base_url: format!("https://api.{id}.example.com/v1"),
+        env_key: None,
+        api_style: ApiStyle::OpenAiCompatible,
+        docs_url: None,
+        priority,
+        tags: Vec::new(),
+        supports_vision: false,
+        supports_tools: true,
+        supports_streaming: true,
+        local,
+        voice_capable: voice,
+    }
+}
+
+fn model(
+    id: &str,
+    provider_id: &str,
+    ttft_ms: u32,
+    tier: CostTier,
+    local: bool,
+) -> ModelDefinition {
+    ModelDefinition {
+        id: id.to_string(),
+        provider_id: provider_id.to_string(),
+        model: id.split('/').next_back().unwrap_or(id).to_string(),
+        display_name: id.to_string(),
+        context_window: 32_000,
+        cost_tier: tier,
+        ttft_ms,
+        capabilities: vec![TaskClass::DeepCoding, TaskClass::FastToolCall],
+        voice_capable: false,
+        tts_capable: false,
+        stt_capable: false,
+        local,
+    }
+}
+
+fn health(state: HealthState) -> HealthReport {
+    HealthReport {
+        provider_id: "p".into(),
+        state,
+        latency_ms: Some(50),
+        checked_at_ms: 0,
+        detail: None,
+    }
+}
+
+#[test]
+fn catalog_has_at_least_75_providers() {
+    let catalog = default_catalog();
+    assert!(
+        catalog.len() >= 75,
+        "expected 75+ providers, found {}",
+        catalog.len()
+    );
+}
+
+#[test]
+fn priority_providers_are_pre_wired() {
+    let catalog = default_catalog();
+    let by_id = |id: &str| catalog.iter().find(|p| p.id == id).expect("provider");
+
+    assert_eq!(by_id("nvidia-nim").priority, 1);
+    assert_eq!(by_id("minimax").priority, 2);
+    assert_eq!(by_id("ollama").priority, 3);
+    assert_eq!(by_id("laya-lai").priority, 4);
+
+    assert_eq!(
+        by_id("nvidia-nim").env_key.as_deref(),
+        Some("NVIDIA_API_KEY")
+    );
+    assert_eq!(by_id("minimax").env_key.as_deref(), Some("MINIMAX_API_KEY"));
+    assert!(by_id("ollama").local);
+    assert!(by_id("laya-lai").local);
+    assert!(by_id("nvidia-nim").voice_capable);
+    assert!(by_id("minimax").voice_capable);
+}
+
+#[test]
+fn catalog_is_sorted_by_priority() {
+    let catalog = default_catalog();
+    let priorities: Vec<u8> = catalog.iter().map(|p| p.priority).collect();
+    let mut sorted = priorities.clone();
+    sorted.sort_unstable();
+    assert_eq!(priorities, sorted);
+}
+
+#[test]
+fn catalog_summary_matches_catalog() {
+    let summary = catalog_summary();
+    assert_eq!(summary.len(), default_catalog().len());
+    assert!(summary.iter().any(|(_, _, local)| *local));
+}
+
+#[test]
+fn default_models_include_a_fast_voice_model() {
+    let models = default_models();
+    assert!(models.iter().any(|m| m.voice_capable && m.ttft_ms <= 150));
+    assert!(models.iter().any(|m| m.local));
+    assert!(models.iter().any(|m| m.provider_id == "nvidia-nim"));
+    assert!(models.iter().any(|m| m.provider_id == "minimax"));
+}
+
+#[test]
+fn classifier_maps_representative_prompts() {
+    assert_eq!(
+        classify("fix this rust borrow checker error"),
+        TaskClass::DeepCoding
+    );
+    assert_eq!(
+        classify("```rust\nfn main() {}\n```"),
+        TaskClass::DeepCoding
+    );
+    assert_eq!(
+        classify("speak this out loud to me"),
+        TaskClass::VoiceConversation
+    );
+    assert_eq!(
+        classify("design the system architecture for the router"),
+        TaskClass::ArchitecturePlanning
+    );
+    assert_eq!(
+        classify("analyze this screenshot of the dashboard"),
+        TaskClass::VisionAnalysis
+    );
+    assert_eq!(
+        classify("write a blog post about agents"),
+        TaskClass::CreativeContent
+    );
+    assert_eq!(
+        classify("remember that the deploy key rotates weekly"),
+        TaskClass::BackgroundMemory
+    );
+    assert_eq!(
+        classify("search the web for rust 1.99 release notes"),
+        TaskClass::FastToolCall
+    );
+}
+
+#[test]
+fn classifier_is_fast_on_large_prompts() {
+    let big = "please refactor this code ".repeat(500);
+    let started = std::time::Instant::now();
+    let _ = classify(&big);
+    assert!(
+        started.elapsed().as_millis() < 50,
+        "classifier must stay fast"
+    );
+}
+
+#[test]
+fn scoring_prefers_capable_healthy_fast_models() {
+    let good = model("p/good", "p", 100, CostTier::Low, false);
+    let slow = model("p/slow", "p", 2000, CostTier::High, false);
+    let healthy = health(HealthState::Healthy);
+    let unhealthy = health(HealthState::Unhealthy);
+
+    let good_score = score_model(&good, TaskClass::DeepCoding, &healthy);
+    let slow_score = score_model(&slow, TaskClass::DeepCoding, &healthy);
+    let broken_score = score_model(&good, TaskClass::DeepCoding, &unhealthy);
+
+    assert!(good_score > slow_score);
+    assert!(good_score > broken_score);
+}
+
+#[test]
+fn scoring_prefers_local_models() {
+    let remote = model("p/remote", "p", 200, CostTier::Low, false);
+    let local = model("p/local", "p", 200, CostTier::Low, true);
+    let healthy = health(HealthState::Healthy);
+    assert!(
+        score_model(&local, TaskClass::DeepCoding, &healthy)
+            > score_model(&remote, TaskClass::DeepCoding, &healthy)
+    );
+}
+
+#[test]
+fn scoring_penalises_incapable_models() {
+    let capable = model("p/a", "p", 100, CostTier::Low, false);
+    let mut incapable = capable.clone();
+    incapable.capabilities = vec![TaskClass::CreativeContent];
+    let healthy = health(HealthState::Healthy);
+    assert!(
+        score_model(&capable, TaskClass::DeepCoding, &healthy)
+            > score_model(&incapable, TaskClass::DeepCoding, &healthy)
+    );
+}
+
+#[test]
+fn router_picks_the_best_connected_model() {
+    let mut registry = ProviderRegistry::new();
+    registry.register_provider(provider("fast", 1, false, false));
+    registry.register_provider(provider("slow", 2, false, false));
+    registry.set_connected("fast", true);
+    registry.set_connected("slow", true);
+    registry.register_model(model("fast/flash", "fast", 100, CostTier::Low, false));
+    registry.register_model(model("slow/thinker", "slow", 3000, CostTier::High, false));
+
+    let router = Router::new(registry);
+    let decision = router.route("fix the bug in this module").expect("route");
+    assert_eq!(decision.model.id, "fast/flash");
+    assert_eq!(decision.task, TaskClass::DeepCoding);
+    assert!(!decision.alternatives.is_empty());
+    assert!(decision.rationale.contains("DeepCoding"));
+}
+
+#[test]
+fn router_errors_when_nothing_is_connected() {
+    let router = Router::new(ProviderRegistry::new());
+    let err = router.route("hello").expect_err("must fail");
+    assert!(matches!(err, xeloxy_core::XeloxyError::NoModelForTask(_)));
+}
+
+#[test]
+fn retryable_statuses_are_recognised() {
+    for status in [401, 402, 408, 425, 429, 500, 502, 503] {
+        assert!(is_retryable_status(status), "{status} should be retryable");
+    }
+    for status in [200, 201, 204, 400, 404, 422] {
+        assert!(
+            !is_retryable_status(status),
+            "{status} should not be retryable"
+        );
+    }
+}
+
+#[test]
+fn failover_plan_is_ordered_and_skips_disconnected_providers() {
+    let mut registry = ProviderRegistry::new();
+    registry.register_provider(provider("a", 1, false, false));
+    registry.register_provider(provider("b", 2, false, false));
+    registry.register_provider(provider("c", 3, false, false));
+    registry.set_connected("a", true);
+    registry.set_connected("b", false);
+    registry.set_connected("c", true);
+    registry.register_model(model("a/one", "a", 100, CostTier::Low, false));
+    registry.register_model(model("b/two", "b", 50, CostTier::Free, false));
+    registry.register_model(model("c/three", "c", 900, CostTier::Medium, false));
+
+    let plan = build_failover_plan(&registry, TaskClass::DeepCoding);
+    assert_eq!(plan.len(), 2);
+    assert_eq!(plan[0], ("a".to_string(), "a/one".to_string()));
+    assert!(!plan.iter().any(|(provider, _)| provider == "b"));
+}
+
+#[test]
+fn registry_connect_disconnect_and_health() {
+    let mut registry = ProviderRegistry::new();
+    registry.register_provider(provider("x", 1, false, false));
+
+    let connected = registry
+        .connect("x", Some("secret-key-value".into()))
+        .expect("connect");
+    assert!(connected.connected);
+    assert!(connected.masked_key.is_some());
+    assert!(!connected
+        .masked_key
+        .as_deref()
+        .unwrap()
+        .contains("secret-key-value"));
+
+    registry.set_health(HealthReport {
+        provider_id: "x".into(),
+        state: HealthState::Healthy,
+        latency_ms: Some(42),
+        checked_at_ms: 1,
+        detail: None,
+    });
+    assert_eq!(
+        registry.health("x").map(|h| h.state),
+        Some(HealthState::Healthy)
+    );
+
+    registry.disconnect("x");
+    assert!(!registry.is_connected("x"));
+    assert!(registry.health_or_unknown("x").state == HealthState::Unknown);
+}
+
+#[test]
+fn registry_connect_unknown_provider_fails() {
+    let mut registry = ProviderRegistry::new();
+    assert!(registry.connect("nope", None).is_err());
+}
+
+#[test]
+fn connected_models_only_lists_connected_providers() {
+    let mut registry = ProviderRegistry::new();
+    registry.register_provider(provider("a", 1, false, false));
+    registry.register_provider(provider("b", 2, false, false));
+    registry.set_connected("a", true);
+    registry.register_model(model("a/one", "a", 100, CostTier::Low, false));
+    registry.register_model(model("b/two", "b", 100, CostTier::Low, false));
+
+    let connected = registry.connected_models();
+    assert_eq!(connected.len(), 1);
+    assert_eq!(connected[0].provider_id, "a");
+}

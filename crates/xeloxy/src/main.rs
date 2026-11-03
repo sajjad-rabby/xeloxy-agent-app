@@ -1,0 +1,410 @@
+//! XELOXY command line entry point.
+
+use std::sync::Arc;
+
+use clap::{Parser, Subcommand};
+use xeloxy_core::{AppConfig, XeloxyPaths};
+use xeloxy_engine::EngineConfig;
+use xeloxy_mcp::{CapabilityHub, McpRegistry, McpSupervisor};
+use xeloxy_memory::MemoryStore;
+use xeloxy_migrate::MigrationEngine;
+use xeloxy_router::ProviderRegistry;
+
+/// XELOXY — Dream • Plan • Execute
+#[derive(Debug, Parser)]
+#[command(name = "xeloxy", version, about, long_about = None)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Start the local holographic UI and JSON API server.
+    Serve {
+        /// Port for the UI server (overrides config).
+        #[arg(long)]
+        port: Option<u16>,
+        /// Also start the OpenCode engine supervisor.
+        #[arg(long, default_value_t = true)]
+        with_engine: bool,
+    },
+    /// Audit hardware, toolchain and connected providers.
+    Doctor,
+    /// List the default provider catalog and connection state.
+    Providers {
+        /// Only show connected providers.
+        #[arg(long)]
+        connected: bool,
+    },
+    /// Discover available voices across connected providers.
+    Voices,
+    /// Search the memory wiki.
+    Memory {
+        /// Search query.
+        query: String,
+        /// Maximum hits.
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+    },
+    /// List synthesised skills.
+    Skills,
+    /// Import a setup from another agent platform.
+    Migrate {
+        /// Source platform (opencode, claude-code, openclaw, hermes, cursor, windsurf, cline, dot, openwork, laya).
+        #[arg(long)]
+        from: String,
+        /// Optional explicit path to scan.
+        #[arg(long)]
+        path: Option<String>,
+        /// Apply the plan (default is a dry run).
+        #[arg(long)]
+        apply: bool,
+    },
+    /// Inspect or control the OpenCode engine.
+    Engine {
+        #[command(subcommand)]
+        action: EngineAction,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum EngineAction {
+    /// Start the engine and wait until healthy.
+    Start,
+    /// Show the engine state.
+    Status,
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
+        )
+        .compact()
+        .init();
+
+    let cli = Cli::parse();
+    let paths = XeloxyPaths::discover_default();
+    paths.ensure()?;
+
+    match cli.command {
+        Command::Serve { port, with_engine } => serve(paths, port, with_engine).await,
+        Command::Doctor => doctor(&paths).await,
+        Command::Providers { connected } => providers(&paths, connected),
+        Command::Voices => voices(&paths).await,
+        Command::Memory { query, limit } => memory(&paths, &query, limit).await,
+        Command::Skills => skills(&paths),
+        Command::Migrate { from, path, apply } => migrate(&paths, &from, path, apply),
+        Command::Engine { action } => engine_action(action).await,
+    }
+}
+
+async fn serve(paths: XeloxyPaths, port: Option<u16>, with_engine: bool) -> anyhow::Result<()> {
+    let config = AppConfig::load(&paths)?;
+    let ui_port = port.unwrap_or(config.ui_port);
+
+    let state = xeloxy_ui::state::AppState::bootstrap(paths).await?;
+    let shared = Arc::new(state);
+
+    if with_engine && config.engine_enabled {
+        let engine = shared.engine.clone();
+        let bus = shared.bus.clone();
+        tokio::spawn(async move {
+            match engine.start().await {
+                Ok(()) => {
+                    let supervisor = Arc::clone(&engine);
+                    tokio::spawn(async move { supervisor.supervise().await });
+                }
+                Err(err) => {
+                    tracing::warn!(target: "xeloxy", "engine did not start: {err}");
+                    bus.publish(xeloxy_core::AppEvent::EngineState {
+                        state: "failed".into(),
+                        detail: Some(err.to_string()),
+                    });
+                }
+            }
+        });
+    }
+
+    if config.mcp_enabled {
+        let mcp = shared.mcp.clone();
+        tokio::spawn(async move {
+            if let Err(err) = mcp.start_all().await {
+                tracing::warn!(target: "xeloxy", "mcp startup: {err}");
+            }
+        });
+    }
+
+    println!(
+        "{} v{} — {}",
+        xeloxy_core::PRODUCT_NAME,
+        xeloxy_core::VERSION,
+        xeloxy_core::PRODUCT_TAGLINE
+    );
+    println!("UI:  http://127.0.0.1:{ui_port}");
+    println!(
+        "Engine: {} ({})",
+        shared.engine.base_url(),
+        shared.engine.state().as_str()
+    );
+    println!("Press Ctrl+C to stop.");
+
+    xeloxy_ui::serve(shared, ui_port).await
+}
+
+async fn doctor(paths: &XeloxyPaths) -> anyhow::Result<()> {
+    println!(
+        "=== {} v{} doctor ===",
+        xeloxy_core::PRODUCT_NAME,
+        xeloxy_core::VERSION
+    );
+
+    let profile = xeloxy_hal::detect();
+    println!("\n-- Hardware --");
+    println!("OS:            {}", profile.os);
+    println!(
+        "CPU:           {} ({}C/{}T, {} MHz)",
+        profile.cpu.brand,
+        profile.cpu.physical_cores,
+        profile.cpu.logical_cores,
+        profile.cpu.max_clock_mhz
+    );
+    println!(
+        "RAM:           {:.1} GB total / {:.1} GB available",
+        profile.memory.total_bytes as f64 / 1024.0 / 1024.0 / 1024.0,
+        profile.memory.available_bytes as f64 / 1024.0 / 1024.0 / 1024.0
+    );
+    for gpu in &profile.gpus {
+        println!(
+            "GPU:           {} [{}] {:.1} GB (driver {})",
+            gpu.name,
+            gpu.backend.as_str().to_uppercase(),
+            gpu.vram_bytes as f64 / 1024.0 / 1024.0 / 1024.0,
+            gpu.driver_version.as_deref().unwrap_or("?")
+        );
+    }
+    println!(
+        "Backend:       {} | VRAM budget {} MB (avatar {} MB, local models {} MB) | workers {}",
+        profile.backend.as_str(),
+        profile.vram_budget_mb,
+        profile.avatar_vram_budget_mb,
+        profile.local_model_vram_budget_mb,
+        profile.worker_threads
+    );
+    for note in &profile.notes {
+        println!("note:          {note}");
+    }
+
+    println!("\n-- Toolchain --");
+    println!(
+        "opencode:      {}",
+        EngineConfig::default()
+            .resolve_binary()
+            .unwrap_or_else(|| "NOT FOUND".into())
+    );
+    println!(
+        "uv:            {}",
+        xeloxy_py::find_uv()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|| "NOT FOUND".into())
+    );
+    println!(
+        "protoc:        {}",
+        which("protoc").unwrap_or_else(|| "NOT FOUND".into())
+    );
+
+    println!("\n-- Providers --");
+    let registry = ProviderRegistry::new();
+    let connected = registry.connected();
+    println!(
+        "catalog:       {} providers, {} connected",
+        registry.catalog().len(),
+        connected.len()
+    );
+    for provider in &connected {
+        println!(
+            "  ✓ {} ({}) key {}",
+            provider.definition.name,
+            provider.definition.id,
+            provider.masked_key.as_deref().unwrap_or("?")
+        );
+    }
+
+    println!("\n-- Storage --");
+    println!("root:          {}", paths.root().display());
+    println!("config:        {}", paths.config_file().display());
+    println!("memory:        {}", paths.wiki_dir().display());
+
+    Ok(())
+}
+
+fn providers(paths: &XeloxyPaths, connected_only: bool) -> anyhow::Result<()> {
+    let _ = paths;
+    let registry = ProviderRegistry::new();
+    let mut index = 0;
+    for provider in registry.providers() {
+        if connected_only && !provider.connected {
+            continue;
+        }
+        index += 1;
+        let state = if provider.connected { "✓" } else { " " };
+        println!(
+            "{:>3}. [{state}] {:<28} {:<34} prio {}",
+            index,
+            provider.definition.name,
+            provider.definition.base_url,
+            provider.definition.priority
+        );
+    }
+    println!(
+        "\n{} providers in catalog, {} connected via environment",
+        registry.catalog().len(),
+        registry.connected().len()
+    );
+    Ok(())
+}
+
+async fn voices(paths: &XeloxyPaths) -> anyhow::Result<()> {
+    let registry = ProviderRegistry::new();
+    let discovery = xeloxy_voice::VoiceDiscovery::new();
+    println!("Discovering voices across connected providers…");
+    let found = discovery.discover_all(&registry).await;
+    let selection = xeloxy_voice::select_voice_stack(&registry, &found);
+
+    if found.is_empty() {
+        println!("No voices discovered (no voice provider connected).");
+        println!("Connect NVIDIA NIM, MiniMax, OpenAI, Groq or ElevenLabs, or install Kokoro/Piper locally.");
+    }
+    for voice in &found {
+        println!(
+            "  {:<34} {:<22} {:<6} {}ms q{}{}",
+            voice.display_name,
+            voice.engine,
+            voice.language,
+            voice.latency_ms,
+            voice.quality,
+            if voice.local { "  [local]" } else { "" }
+        );
+    }
+    println!("\nSelection: {}", selection.rationale);
+    let _ = paths;
+    Ok(())
+}
+
+async fn memory(paths: &XeloxyPaths, query: &str, limit: usize) -> anyhow::Result<()> {
+    let store = MemoryStore::new(paths);
+    let hits = store.search(query, limit).await?;
+    if hits.is_empty() {
+        println!("No memories match `{query}`.");
+        return Ok(());
+    }
+    for hit in hits {
+        println!(
+            "{:.2}  {}  (confidence {:.2})\n     {}",
+            hit.score, hit.title, hit.confidence, hit.snippet
+        );
+    }
+    Ok(())
+}
+
+fn skills(paths: &XeloxyPaths) -> anyhow::Result<()> {
+    let registry = McpRegistry::load(&paths.mcp_servers_file()).unwrap_or_default();
+    let supervisor = McpSupervisor::new(registry, xeloxy_core::EventBus::default());
+    let hub = CapabilityHub::new(supervisor, paths.skills_dir());
+    let skills = hub.list_skills()?;
+    if skills.is_empty() {
+        println!("No skills yet. Completed workflows are synthesised into skills automatically.");
+        return Ok(());
+    }
+    for skill in skills {
+        println!("• {}\n    {}", skill.name, skill.description);
+    }
+    Ok(())
+}
+
+fn migrate(
+    paths: &XeloxyPaths,
+    from: &str,
+    path: Option<String>,
+    apply: bool,
+) -> anyhow::Result<()> {
+    let Some(source) = xeloxy_migrate::MigrationSource::parse(from) else {
+        eprintln!("Unknown source `{from}`. Options: opencode, claude-code, openclaw, hermes, cursor, windsurf, cline, dot, openwork, laya");
+        std::process::exit(2);
+    };
+
+    let engine = MigrationEngine::discover(paths.clone());
+    let plan_path = path.map(std::path::PathBuf::from);
+    let plan = engine.plan(source, plan_path.as_deref())?;
+
+    println!("Plan for {} — {} items", source.label(), plan.items.len());
+    for (kind, count) in plan.counts() {
+        println!("  {:<14} {count}", kind.as_str());
+    }
+    for warning in &plan.warnings {
+        println!("  ! {warning}");
+    }
+
+    let report = engine.apply(&plan, !apply)?;
+    println!(
+        "\n{}: imported {}, skipped {}{}",
+        if apply { "Applied" } else { "Dry run" },
+        report.imported,
+        report.skipped,
+        if apply {
+            ""
+        } else {
+            " (use --apply to write files)"
+        }
+    );
+    for written in report.written.iter().take(20) {
+        println!("  + {written}");
+    }
+    Ok(())
+}
+
+async fn engine_action(action: EngineAction) -> anyhow::Result<()> {
+    let config = EngineConfig::default();
+    match action {
+        EngineAction::Status => {
+            println!(
+                "binary:   {}",
+                config
+                    .resolve_binary()
+                    .unwrap_or_else(|| "NOT FOUND".into())
+            );
+            println!("base_url: {}", config.base_url());
+            let client = xeloxy_engine::EngineClient::new(config.base_url());
+            match client.health().await {
+                Ok(true) => println!("health:   READY"),
+                Ok(false) => println!("health:   responding but not healthy"),
+                Err(err) => println!("health:   unreachable ({err})"),
+            }
+        }
+        EngineAction::Start => {
+            let supervisor =
+                xeloxy_engine::EngineSupervisor::new(config, xeloxy_core::EventBus::default());
+            println!("Starting OpenCode engine…");
+            supervisor.start().await?;
+            println!("Engine ready at {}", supervisor.base_url());
+            tokio::signal::ctrl_c().await?;
+            supervisor.stop().await?;
+        }
+    }
+    Ok(())
+}
+
+/// Minimal PATH lookup used by doctor.
+fn which(name: &str) -> Option<String> {
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        for candidate in [dir.join(name), dir.join(format!("{name}.exe"))] {
+            if candidate.is_file() {
+                return Some(candidate.to_string_lossy().to_string());
+            }
+        }
+    }
+    None
+}

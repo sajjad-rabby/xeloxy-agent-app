@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>XELOXY — Dream • Plan • Execute</title>
+<link rel="stylesheet" href="/assets/styles.css" />
+</head>
+<body>
+<div id="app">
+
+  <!-- ================= HEADER ================= -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <span class="diamond"></span>
+      </div>
+      <div class="brand-text">
+        <h1>XELOXY</h1>
+        <p>Dream • Plan • Execute</p>
+      </div>
+    </div>
+
+    <div class="topbar-right">
+      <div class="pill pill-power" id="engine-pill" title="OpenCode engine status">
+        <span class="bolt">⚡</span>
+        <span>Powered by OpenCode</span>
+        <span class="dot" id="engine-dot"></span>
+      </div>
+
+      <button class="pill pill-select" id="model-selector" title="Choose the model router">
+        <span id="model-selector-label">Any LLM via API</span>
+        <span class="chevron">▾</span>
+      </button>
+
+      <button class="pill pill-select" id="voice-selector" title="Choose the voice stack">
+        <span id="voice-selector-label">Auto-Best Voice LLM + TTS</span>
+        <span class="chevron">▾</span>
+      </button>
+
+      <button class="icon-btn" id="mic-header" title="Voice mode">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8">
+          <rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>
+        </svg>
+      </button>
+      <button class="icon-btn" id="bell" title="Notifications">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8">
+          <path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>
+        </svg>
+      </button>
+      <div class="user-orb" title="Sajjad"><span>SA</span></div>
+    </div>
+  </header>
+
+  <!-- ================= BODY ================= -->
+  <div class="layout">
+
+    <!-- ---------- LEFT SIDEBAR ---------- -->
+    <nav class="sidebar">
+      <ul class="nav-list">
+        <li><button class="nav-item active" data-view="home"><span class="ico">⌂</span>Home</button></li>
+        <li><button class="nav-item" data-view="agents"><span class="ico">◈</span>Agents</button></li>
+        <li><button class="nav-item" data-view="skills"><span class="ico">✦</span>Skills</button></li>
+        <li><button class="nav-item" data-view="plugins"><span class="ico">◧</span>Plugins</button></li>
+        <li><button class="nav-item" data-view="mcp"><span class="ico">⌘</span>MCP</button></li>
+        <li><button class="nav-item" data-view="workflows"><span class="ico">⛭</span>Workflows</button></li>
+        <li><button class="nav-item" data-view="projects"><span class="ico">▤</span>Projects</button></li>
+        <li><button class="nav-item" data-view="knowledge"><span class="ico">◉</span>Knowledge</button></li>
+        <li><button class="nav-item" data-view="history"><span class="ico">◷</span>History</button></li>
+        <li><button class="nav-item" data-view="settings"><span class="ico">⚙</span>Settings</button></li>
+      </ul>
+    </nav>
+
+    <!-- ---------- LEFT COLUMN ---------- -->
+    <aside class="column column-left">
+
+      <section class="card agent-card">
+        <header class="card-head">
+          <span class="card-title"><span class="live-dot"></span>Active Agent</span>
+          <button class="card-close" title="Collapse">×</button>
+        </header>
+        <div class="agent-body">
+          <div class="agent-row">
+            <div class="agent-avatar">✦</div>
+            <div class="agent-meta">
+              <strong>XELOXY Agent</strong>
+              <span>AI-Powered Personal Assistant</span>
+            </div>
+            <span class="chevron">›</span>
+          </div>
+          <ul class="agent-steps" id="agent-steps">
+            <li><span class="tick">✓</span>Planning your tasks…</li>
+            <li><span class="tick">✓</span>Analyzing context…</li>
+            <li><span class="tick">✓</span>Connecting tools…</li>
+            <li><span class="tick">✓</span>Ready to help!</li>
+          </ul>
+          <canvas class="agent-wave" id="agent-wave" width="220" height="34"></canvas>
+        </div>
+      </section>
+
+      <section class="card caps-card">
+        <header class="card-head">
+          <span class="card-title"><span class="live-dot"></span>Live Capabilities</span>
+        </header>
+        <div class="caps-grid">
+          <button class="cap" data-cap="Chat"><span class="cap-ico">▤</span>Chat</button>
+          <button class="cap" data-cap="Voice"><span class="cap-ico">◉</span>Voice</button>
+          <button class="cap" data-cap="Upload"><span class="cap-ico">⇧</span>Upload</button>
+          <button class="cap" data-cap="Web Search"><span class="cap-ico">◌</span>Web Search</button>
+          <button class="cap" data-cap="Code"><span class="cap-ico">‹/›</span>Code</button>
+          <button class="cap" data-cap="Analyze"><span class="cap-ico">◭</span>Analyze</button>
+          <button class="cap" data-cap="Automate"><span class="cap-ico">⚙</span>Automate</button>
+          <button class="cap" data-cap="More"><span class="cap-ico">•••</span>More</button>
+        </div>
+      </section>
+
+      <section class="card status-card">
+        <header class="card-head">
+          <span class="card-title"><span class="live-dot"></span>System Status</span>
+        </header>
+        <div class="status-rows">
+          <div class="status-row ok"><span class="badge-ico">✓</span><span>All Systems Online</span></div>
+          <div class="status-row"><span class="badge-ico purple">◈</span><span>Local Agent: <b id="engine-state">Running via OpenCode</b></span></div>
+          <div class="status-row"><span class="badge-ico cyan">▣</span><span id="gpu-badge">Detecting GPU…</span></div>
+        </div>
+        <canvas class="meter" id="meter" width="220" height="46"></canvas>
+      </section>
+    </aside>
+
+    <!-- ---------- CENTER STAGE ---------- -->
+    <main class="stage">
+      <canvas id="avatar-canvas" class="avatar-canvas"></canvas>
+
+      <div class="globe" aria-hidden="true">
+        <canvas id="globe-canvas" width="120" height="120"></canvas>
+      </div>
+
+      <div class="bubble" id="bubble">
+        <p class="bubble-text">Hello Sajjad! <span class="heart">💜</span> I'm XELOXY.<br />How can I assist you today?</p>
+        <canvas class="bubble-wave" id="bubble-wave" width="260" height="26"></canvas>
+      </div>
+
+      <div class="stage-caption">
+        <span class="chip" id="task-chip">Idle</span>
+        <span class="chip ghost" id="model-chip">No model connected</span>
+      </div>
+    </main>
+
+    <!-- ---------- RIGHT COLUMN ---------- -->
+    <aside class="column column-right">
+
+      <section class="card quick-card">
+        <header class="card-head">
+          <span class="card-title">Quick Actions</span>
+          <button class="link-btn" id="see-all">See All →</button>
+        </header>
+        <div class="quick-grid">
+          <button class="quick" data-action="Plan Project"><span class="q-ico">▣</span>Plan<br />Project</button>
+          <button class="quick" data-action="Write Code"><span class="q-ico">✎</span>Write<br />Code</button>
+          <button class="quick" data-action="Create Content"><span class="q-ico">◈</span>Create<br />Content</button>
+          <button class="quick" data-action="Automate Task"><span class="q-ico">⚙</span>Automate<br />Task</button>
+          <button class="quick" data-action="More"><span class="q-ico">•••</span>More</button>
+        </div>
+      </section>
+
+      <section class="card tools-card">
+        <header class="card-head">
+          <span class="card-title">Connected Tools & MCP</span>
+          <span class="active-tag" id="mcp-active">Active</span>
+        </header>
+        <div class="tool-grid">
+          <button class="tool" data-tool="Google Drive"><span class="tool-ico drive">▲</span>Google<br />Drive</button>
+          <button class="tool" data-tool="Notion"><span class="tool-ico notion">N</span>Notion</button>
+          <button class="tool" data-tool="Slack"><span class="tool-ico slack">✣</span>Slack</button>
+          <button class="tool" data-tool="GitHub"><span class="tool-ico gh">◍</span>GitHub</button>
+          <button class="tool" data-tool="Zapier"><span class="tool-ico zap">✳</span>Zapier</button>
+        </div>
+        <button class="add-more" id="add-connectors">＋ Add More Connectors</button>
+        <button class="migrate-btn" id="migrate-btn">⇄ Migrate Existing Setup</button>
+      </section>
+
+      <section class="card activity-card">
+        <header class="card-head">
+          <span class="card-title">Recent Activity</span>
+          <button class="link-btn">View All →</button>
+        </header>
+        <ul class="activity" id="activity">
+          <li><span class="act-ico green">✓</span><div><b>Created project:</b> AI Automation Hub<span class="act-time">2m ago</span></div></li>
+          <li><span class="act-ico purple">◈</span><div><b>Analyzed file:</b> business_plan.pdf<span class="act-time">5m ago</span></div></li>
+          <li><span class="act-ico blue">▷</span><div><b>Ran workflow:</b> Content Pipeline<span class="act-time">8m ago</span></div></li>
+        </ul>
+      </section>
+    </aside>
+  </div>
+
+  <!-- ================= COMMAND DOCK ================= -->
+  <footer class="dock">
+    <button class="mic-btn" id="mic-btn" title="Toggle voice input">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8">
+        <rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>
+      </svg>
+      <span class="mic-ring"></span>
+    </button>
+    <input id="prompt" class="prompt-input" type="text" placeholder="Talk or type your message..." autocomplete="off" />
+    <button class="attach-btn" id="attach-btn" title="Attach file">⌕</button>
+    <button class="send-btn" id="send-btn" title="Send">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+        <path d="M12 19V5"/><path d="M5 12l7-7 7 7"/>
+      </svg>
+    </button>
+    <div class="dock-pills">
+      <button class="pill-action" data-pill="Upload File">⇧ Upload File</button>
+      <button class="pill-action" data-pill="Take Screenshot">▣ Take Screenshot</button>
+      <button class="pill-action" data-pill="Use Tools">⌘ Use Tools</button>
+      <button class="pill-action" data-pill="Set Task">☑ Set Task</button>
+    </div>
+  </footer>
+
+  <div class="corner-badge">
+    <div class="cb-mark"><span class="diamond small"></span></div>
+    <div class="cb-text"><strong>XELOXY</strong><span>Your AI-Powered Personal Assistant</span></div>
+  </div>
+
+  <!-- ================= MODALS ================= -->
+  <div class="modal-backdrop" id="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true">
+      <header class="modal-head">
+        <h2 id="modal-title">Provider Directory</h2>
+        <input id="modal-search" class="modal-search" type="text" placeholder="Search…" />
+        <button class="modal-close" id="modal-close">×</button>
+      </header>
+      <div class="modal-body" id="modal-body"></div>
+    </div>
+  </div>
+
+  <div class="toast-stack" id="toasts"></div>
+</div>
+
+<script src="/assets/app.js"></script>
+</body>
+</html>

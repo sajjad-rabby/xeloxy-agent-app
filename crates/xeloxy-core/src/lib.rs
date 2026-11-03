@@ -1,0 +1,32 @@
+//! Shared vocabulary, configuration and event plumbing for XELOXY.
+//!
+//! `xeloxy-core` deliberately has no heavyweight dependencies: every other
+//! crate depends on it, so it stays cheap to compile and free of native
+//! dependencies.
+
+pub mod config;
+pub mod error;
+pub mod events;
+pub mod paths;
+pub mod types;
+pub mod util;
+
+pub use config::{AppConfig, RoutingMode, VoiceMode};
+pub use error::{Result, XeloxyError};
+pub use events::{AppEvent, EventBus};
+pub use paths::XeloxyPaths;
+pub use types::{
+    ApiStyle, AudioChunk, ChatMessage, ConnectedProvider, CostTier, GpuBackend, HealthReport,
+    HealthState, ModelDefinition, ProviderDefinition, ProviderKind, RouteDecision, TaskClass,
+    Viseme, VisemeFrame, VoiceProfile, VoiceSelection,
+};
+pub use util::{clamp01, env_var, format_ms, has_env, mask_key, now_ms, slugify, truncate};
+
+/// Name of the platform, used in banners and the UI header.
+pub const PRODUCT_NAME: &str = "XELOXY";
+
+/// Tagline shown under the logo.
+pub const PRODUCT_TAGLINE: &str = "Dream • Plan • Execute";
+
+/// Version of the workspace, kept in sync with `Cargo.toml`.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");

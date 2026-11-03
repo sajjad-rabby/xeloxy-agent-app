@@ -1,0 +1,72 @@
+//! Shared application state for the XELOXY UI server.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use tokio::sync::RwLock;
+use xeloxy_core::{AppConfig, EventBus, XeloxyPaths};
+use xeloxy_engine::{EngineConfig, EngineSupervisor};
+use xeloxy_mcp::{McpRegistry, McpSupervisor};
+use xeloxy_memory::MemoryStore;
+use xeloxy_migrate::MigrationEngine;
+use xeloxy_router::Router;
+use xeloxy_voice::VoiceDiscovery;
+
+/// Everything the UI server needs.
+pub struct AppState {
+    pub paths: XeloxyPaths,
+    pub config: RwLock<AppConfig>,
+    pub bus: EventBus,
+    pub router: RwLock<Router>,
+    pub voice: VoiceDiscovery,
+    pub engine: Arc<EngineSupervisor>,
+    pub mcp: Arc<McpSupervisor>,
+    pub memory: MemoryStore,
+    pub migration: MigrationEngine,
+    pub started_at: Instant,
+}
+
+impl AppState {
+    /// Build the state from the configuration on disk.
+    pub async fn bootstrap(paths: XeloxyPaths) -> anyhow::Result<Self> {
+        paths.ensure()?;
+        let config = AppConfig::load(&paths)?;
+        let bus = EventBus::default();
+
+        let router = Router::new(xeloxy_router::ProviderRegistry::new());
+        let engine = Arc::new(EngineSupervisor::new(
+            EngineConfig {
+                port: config.engine_port,
+                ..Default::default()
+            },
+            bus.clone(),
+        ));
+
+        let mcp_registry = McpRegistry::load(&paths.mcp_servers_file()).unwrap_or_default();
+        let mcp = Arc::new(McpSupervisor::new(mcp_registry, bus.clone()));
+
+        let memory = MemoryStore::new(&paths);
+        let migration = MigrationEngine::discover(paths.clone());
+
+        Ok(Self {
+            paths,
+            config: RwLock::new(config),
+            bus,
+            router: RwLock::new(router),
+            voice: VoiceDiscovery::new(),
+            engine,
+            mcp,
+            memory,
+            migration,
+            started_at: Instant::now(),
+        })
+    }
+
+    /// Seconds since the server started.
+    pub fn uptime_seconds(&self) -> u64 {
+        self.started_at.elapsed().as_secs()
+    }
+}
+
+/// Convenient alias for the shared state.
+pub type SharedState = Arc<AppState>;

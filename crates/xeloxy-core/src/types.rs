@@ -1,0 +1,348 @@
+//! Shared vocabulary for every XELOXY subsystem.
+//!
+//! Every crate in the workspace speaks in these types so the UI, the router,
+//! the voice engine and the memory engine can be wired together without
+//! adapters in between.
+
+use serde::{Deserialize, Serialize};
+
+/// The work classification used by the router to pick a model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum TaskClass {
+    DeepCoding,
+    FastToolCall,
+    VoiceConversation,
+    ArchitecturePlanning,
+    VisionAnalysis,
+    CreativeContent,
+    BackgroundMemory,
+}
+
+impl TaskClass {
+    pub const ALL: [TaskClass; 7] = [
+        TaskClass::DeepCoding,
+        TaskClass::FastToolCall,
+        TaskClass::VoiceConversation,
+        TaskClass::ArchitecturePlanning,
+        TaskClass::VisionAnalysis,
+        TaskClass::CreativeContent,
+        TaskClass::BackgroundMemory,
+    ];
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            TaskClass::DeepCoding => "DeepCoding",
+            TaskClass::FastToolCall => "FastToolCall",
+            TaskClass::VoiceConversation => "VoiceConversation",
+            TaskClass::ArchitecturePlanning => "ArchitecturePlanning",
+            TaskClass::VisionAnalysis => "VisionAnalysis",
+            TaskClass::CreativeContent => "CreativeContent",
+            TaskClass::BackgroundMemory => "BackgroundMemory",
+        }
+    }
+
+    /// Human readable label used by the UI.
+    pub fn label(&self) -> &'static str {
+        match self {
+            TaskClass::DeepCoding => "Deep Coding",
+            TaskClass::FastToolCall => "Fast Tool Call",
+            TaskClass::VoiceConversation => "Voice Conversation",
+            TaskClass::ArchitecturePlanning => "Architecture Planning",
+            TaskClass::VisionAnalysis => "Vision Analysis",
+            TaskClass::CreativeContent => "Creative Content",
+            TaskClass::BackgroundMemory => "Background Memory",
+        }
+    }
+}
+
+/// Where a provider lives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ProviderKind {
+    /// Hosted API operated by a vendor.
+    Cloud,
+    /// Runs on this machine (Ollama, LM Studio, Laya/LAI, local TTS).
+    Local,
+    /// Self hosted but reachable over the network.
+    SelfHosted,
+    /// Aggregator that fronts many vendors.
+    Gateway,
+}
+
+/// Wire protocol used to talk to a provider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ApiStyle {
+    OpenAiCompatible,
+    Anthropic,
+    Gemini,
+    Ollama,
+    NvidiaNim,
+    MiniMax,
+    Custom,
+}
+
+/// Cost band of a model, used as a weight in the routing score.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CostTier {
+    Free,
+    Low,
+    Medium,
+    High,
+}
+
+impl CostTier {
+    /// Multiplier applied to the routing score. Free is cheapest.
+    pub fn weight(&self) -> f64 {
+        match self {
+            CostTier::Free => 0.5,
+            CostTier::Low => 1.0,
+            CostTier::Medium => 2.0,
+            CostTier::High => 4.0,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            CostTier::Free => "free",
+            CostTier::Low => "low",
+            CostTier::Medium => "medium",
+            CostTier::High => "high",
+        }
+    }
+}
+
+/// Live health of a provider endpoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum HealthState {
+    Unknown,
+    Healthy,
+    Degraded,
+    RateLimited,
+    Unauthorized,
+    Unhealthy,
+}
+
+impl HealthState {
+    /// Reliability factor used by the routing score.
+    pub fn reliability(&self) -> f64 {
+        match self {
+            HealthState::Healthy => 1.0,
+            HealthState::Degraded => 0.6,
+            HealthState::RateLimited => 0.25,
+            HealthState::Unknown => 0.5,
+            HealthState::Unauthorized => 0.05,
+            HealthState::Unhealthy => 0.05,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            HealthState::Unknown => "unknown",
+            HealthState::Healthy => "healthy",
+            HealthState::Degraded => "degraded",
+            HealthState::RateLimited => "rate_limited",
+            HealthState::Unauthorized => "unauthorized",
+            HealthState::Unhealthy => "unhealthy",
+        }
+    }
+}
+
+/// GPU backend selected by the hardware abstraction layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum GpuBackend {
+    Vulkan,
+    DirectX12,
+    Cuda,
+    Cpu,
+}
+
+impl GpuBackend {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            GpuBackend::Vulkan => "vulkan",
+            GpuBackend::DirectX12 => "dx12",
+            GpuBackend::Cuda => "cuda",
+            GpuBackend::Cpu => "cpu",
+        }
+    }
+}
+
+/// A provider entry in the default catalog.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProviderDefinition {
+    /// Stable slug, e.g. `nvidia-nim`.
+    pub id: String,
+    /// Display name shown in the provider directory.
+    pub name: String,
+    pub kind: ProviderKind,
+    /// Base URL for the OpenAI-compatible surface.
+    pub base_url: String,
+    /// Environment variable that holds the API key, when the provider uses one.
+    pub env_key: Option<String>,
+    pub api_style: ApiStyle,
+    pub docs_url: Option<String>,
+    /// Lower number = higher priority in the directory.
+    pub priority: u8,
+    pub tags: Vec<String>,
+    pub supports_vision: bool,
+    pub supports_tools: bool,
+    pub supports_streaming: bool,
+    /// True when the endpoint runs on this machine.
+    pub local: bool,
+    /// True when the provider can serve a conversational voice brain.
+    pub voice_capable: bool,
+}
+
+impl ProviderDefinition {
+    pub fn is_local(&self) -> bool {
+        self.local || self.kind == ProviderKind::Local
+    }
+}
+
+/// A model exposed by a provider.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelDefinition {
+    /// Fully qualified id: `<provider_id>/<model>`.
+    pub id: String,
+    pub provider_id: String,
+    /// Bare model name sent to the API.
+    pub model: String,
+    pub display_name: String,
+    pub context_window: u32,
+    pub cost_tier: CostTier,
+    /// Expected time to first token in milliseconds.
+    pub ttft_ms: u32,
+    /// Task classes this model is a good fit for.
+    pub capabilities: Vec<TaskClass>,
+    pub voice_capable: bool,
+    pub tts_capable: bool,
+    pub stt_capable: bool,
+    pub local: bool,
+}
+
+impl ModelDefinition {
+    pub fn supports(&self, task: TaskClass) -> bool {
+        self.capabilities.contains(&task)
+    }
+}
+
+/// Result of a provider health probe.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HealthReport {
+    pub provider_id: String,
+    pub state: HealthState,
+    pub latency_ms: Option<u32>,
+    pub checked_at_ms: u64,
+    pub detail: Option<String>,
+}
+
+/// A selectable voice (TTS or STT engine).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VoiceProfile {
+    pub id: String,
+    pub provider_id: String,
+    /// Engine family, e.g. `nvidia-magpie`, `minimax-t2a`, `kokoro`.
+    pub engine: String,
+    pub display_name: String,
+    pub language: String,
+    pub gender: Option<String>,
+    /// 0..=100 quality estimate.
+    pub quality: u8,
+    /// Expected latency to first audio chunk in milliseconds.
+    pub latency_ms: u32,
+    pub local: bool,
+    pub available: bool,
+}
+
+/// The auto-selected voice stack.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VoiceSelection {
+    pub brain: Option<ModelDefinition>,
+    pub tts: Option<VoiceProfile>,
+    pub stt: Option<VoiceProfile>,
+    /// Why this combination was chosen.
+    pub rationale: String,
+}
+
+/// The outcome of routing one prompt to one model.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RouteDecision {
+    pub task: TaskClass,
+    pub model: ModelDefinition,
+    pub score: f64,
+    /// Ranked fallbacks as `(model_id, score)`.
+    pub alternatives: Vec<(String, f64)>,
+    pub rationale: String,
+}
+
+/// A connected provider: catalog definition plus runtime state.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConnectedProvider {
+    pub definition: ProviderDefinition,
+    pub connected: bool,
+    /// True when the key was found in the environment.
+    pub key_from_env: bool,
+    /// Masked key for display, e.g. `nvapi-…9f2a`.
+    pub masked_key: Option<String>,
+    pub health: HealthReport,
+}
+
+/// A single chat turn exchanged with a provider.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChatMessage {
+    pub role: String,
+    pub content: String,
+}
+
+impl ChatMessage {
+    pub fn system(content: impl Into<String>) -> Self {
+        Self {
+            role: "system".into(),
+            content: content.into(),
+        }
+    }
+    pub fn user(content: impl Into<String>) -> Self {
+        Self {
+            role: "user".into(),
+            content: content.into(),
+        }
+    }
+    pub fn assistant(content: impl Into<String>) -> Self {
+        Self {
+            role: "assistant".into(),
+            content: content.into(),
+        }
+    }
+}
+
+/// A chunk of synthesised speech.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AudioChunk {
+    /// Base64 encoded PCM bytes.
+    pub pcm_base64: String,
+    pub sample_rate: u32,
+    pub channels: u16,
+    pub is_final: bool,
+}
+
+/// A viseme the avatar can render.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Viseme {
+    Rest,
+    Open,
+    Wide,
+    Round,
+    Narrow,
+    Closed,
+}
+
+/// Frame of lip-sync data derived from the audio stream.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VisemeFrame {
+    pub viseme: Viseme,
+    /// 0..=1 mouth openness.
+    pub openness: f32,
+    /// 0..=1 overall energy.
+    pub energy: f32,
+    /// Normalised spectrum, 0..=1 per bin.
+    pub spectrum: Vec<f32>,
+}

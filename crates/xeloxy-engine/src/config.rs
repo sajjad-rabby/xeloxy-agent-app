@@ -1,0 +1,77 @@
+//! Engine configuration and binary discovery.
+
+use std::path::PathBuf;
+
+/// How the engine is launched and supervised.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EngineConfig {
+    /// Explicit binary path. `None` means auto-detect.
+    pub binary: Option<String>,
+    pub port: u16,
+    pub hostname: String,
+    pub workdir: Option<PathBuf>,
+    pub startup_timeout_ms: u64,
+    pub max_restarts: u32,
+    pub heartbeat_ms: u64,
+}
+
+impl Default for EngineConfig {
+    fn default() -> Self {
+        Self {
+            binary: None,
+            port: 4096,
+            hostname: "127.0.0.1".to_string(),
+            workdir: None,
+            startup_timeout_ms: 20_000,
+            max_restarts: 5,
+            heartbeat_ms: 10_000,
+        }
+    }
+}
+
+impl EngineConfig {
+    /// Resolve the OpenCode binary: explicit path, then `XELOXY_OPENCODE_BIN`,
+    /// then `opencode` on PATH, then the OpenWork desktop sidecar.
+    pub fn resolve_binary(&self) -> Option<String> {
+        if let Some(binary) = &self.binary {
+            if !binary.is_empty() {
+                return Some(binary.clone());
+            }
+        }
+        if let Ok(explicit) = std::env::var("XELOXY_OPENCODE_BIN") {
+            if !explicit.trim().is_empty() {
+                return Some(explicit.trim().to_string());
+            }
+        }
+        if let Some(found) = find_on_path("opencode.exe").or_else(|| find_on_path("opencode")) {
+            return Some(found);
+        }
+        let sidecar = PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_default())
+            .join("Programs")
+            .join("@openworkdesktop")
+            .join("resources")
+            .join("sidecars")
+            .join("opencode.exe");
+        if sidecar.exists() {
+            return Some(sidecar.to_string_lossy().to_string());
+        }
+        None
+    }
+
+    /// Base URL of the supervised server.
+    pub fn base_url(&self) -> String {
+        format!("http://{}:{}", self.hostname, self.port)
+    }
+}
+
+/// Look for an executable on `PATH`.
+pub fn find_on_path(name: &str) -> Option<String> {
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Some(candidate.to_string_lossy().to_string());
+        }
+    }
+    None
+}

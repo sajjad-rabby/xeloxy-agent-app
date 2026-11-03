@@ -1,0 +1,8 @@
+/target
+/.research_cache
+/.xeloxy
+*.log
+.env
+.env.*
+!.env.example
+/.backups

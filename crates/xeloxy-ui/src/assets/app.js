@@ -1,0 +1,915 @@
+/* ============================================================
+   XELOXY interface engine
+   - holographic avatar (canvas particles + rings)
+   - FFT-style waveforms (agent card + speech bubble)
+   - rotating globe, CPU/RAM meter
+   - provider directory, voice picker, migration wizard
+   - live telemetry over SSE
+   ============================================================ */
+
+"use strict";
+
+const $ = (sel) => document.querySelector(sel);
+const $$ = (sel) => Array.from(document.querySelectorAll(sel));
+
+/* roundRect fallback for older canvases */
+if (!CanvasRenderingContext2D.prototype.roundRect) {
+  CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r) {
+    const radius = Math.min(r, w / 2, h / 2);
+    this.moveTo(x + radius, y);
+    this.arcTo(x + w, y, x + w, y + h, radius);
+    this.arcTo(x + w, y + h, x, y + h, radius);
+    this.arcTo(x, y + h, x, y, radius);
+    this.arcTo(x, y, x + w, y, radius);
+    this.closePath();
+    return this;
+  };
+}
+
+const state = {
+  status: null,
+  hal: null,
+  providers: [],
+  models: [],
+  voices: [],
+  selection: null,
+  listening: false,
+  speaking: false,
+  activity: [],
+};
+
+/* ------------------------------------------------------------
+   Toasts
+   ------------------------------------------------------------ */
+
+function toast(message, isError = false) {
+  const el = document.createElement("div");
+  el.className = "toast" + (isError ? " error" : "");
+  el.textContent = message;
+  $("#toasts").appendChild(el);
+  setTimeout(() => {
+    el.style.opacity = "0";
+    el.style.transition = "opacity .4s";
+    setTimeout(() => el.remove(), 420);
+  }, 3400);
+}
+
+/* ------------------------------------------------------------
+   API helpers
+   ------------------------------------------------------------ */
+
+async function api(path, options) {
+  const response = await fetch(path, options);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok && data.error) throw new Error(data.error);
+  return data;
+}
+
+async function refreshStatus() {
+  try {
+    state.status = await api("/api/status");
+    renderStatus();
+  } catch (err) {
+    console.warn("status failed", err);
+  }
+}
+
+async function refreshHal() {
+  try {
+    state.hal = await api("/api/hal");
+    renderHal();
+  } catch (err) {
+    console.warn("hal failed", err);
+  }
+}
+
+async function refreshProviders() {
+  try {
+    const data = await api("/api/providers");
+    state.providers = data.providers || [];
+    state.models = data.models || [];
+    renderModelChip();
+  } catch (err) {
+    console.warn("providers failed", err);
+  }
+}
+
+async function refreshVoices() {
+  try {
+    const data = await api("/api/voices");
+    state.voices = data.voices || [];
+    state.selection = data.selection || null;
+    renderVoiceLabel();
+  } catch (err) {
+    console.warn("voices failed", err);
+  }
+}
+
+/* ------------------------------------------------------------
+   Rendering
+   ------------------------------------------------------------ */
+
+function renderStatus() {
+  const s = state.status;
+  if (!s) return;
+
+  const dot = $("#engine-dot");
+  const engineState = s.engine?.state || "stopped";
+  const online = engineState === "ready";
+  dot.classList.toggle("off", !online);
+  $("#engine-state").textContent =
+    engineState === "ready"
+      ? "Running via OpenCode"
+      : engineState === "starting"
+        ? "Starting…"
+        : engineState === "degraded"
+          ? "Degraded (restarting)"
+          : engineState === "failed"
+            ? "Engine failed"
+            : "Stopped";
+
+  $("#model-chip").textContent =
+    s.providers_connected > 0
+      ? `${s.providers_connected}/${s.providers_total} providers connected`
+      : "No provider connected";
+}
+
+function renderHal() {
+  const h = state.hal;
+  if (!h) return;
+  const gpu = h.primary_gpu;
+  const backend = (h.backend || "cpu").toUpperCase();
+  $("#gpu-badge").textContent = gpu
+    ? `${gpu.name} [${backend}]`
+    : `CPU only [${backend}]`;
+}
+
+function renderModelChip() {
+  const connected = state.providers.filter((p) => p.connected);
+  const label = $("#model-selector-label");
+  if (connected.length === 0) {
+    label.textContent = "Any LLM via API";
+  } else if (connected.length === 1) {
+    label.textContent = connected[0].definition.name;
+  } else {
+    label.textContent = `Auto-Route (${connected.length} connected)`;
+  }
+  renderStatus();
+}
+
+function renderVoiceLabel() {
+  const label = $("#voice-selector-label");
+  const sel = state.selection;
+  if (sel && (sel.brain || sel.tts)) {
+    const brain = sel.brain ? sel.brain.display_name : "no brain";
+    const tts = sel.tts ? sel.tts.display_name : "no TTS";
+    label.textContent = `Auto: ${brain} + ${tts}`.slice(0, 42);
+  } else {
+    label.textContent = "Auto-Best Voice LLM + TTS";
+  }
+}
+
+function pushActivity(icon, cls, html) {
+  const list = $("#activity");
+  const li = document.createElement("li");
+  li.innerHTML = `<span class="act-ico ${cls}">${icon}</span><div>${html}<span class="act-time">just now</span></div>`;
+  list.prepend(li);
+  while (list.children.length > 8) list.lastChild.remove();
+}
+
+/* ------------------------------------------------------------
+   Modal
+   ------------------------------------------------------------ */
+
+const modal = {
+  open(title, bodyHtml) {
+    $("#modal-title").textContent = title;
+    $("#modal-body").innerHTML = bodyHtml;
+    $("#modal-backdrop").hidden = false;
+  },
+  close() {
+    $("#modal-backdrop").hidden = true;
+    $("#modal-search").value = "";
+  },
+};
+
+$("#modal-close").addEventListener("click", () => modal.close());
+$("#modal-backdrop").addEventListener("click", (e) => {
+  if (e.target === $("#modal-backdrop")) modal.close();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") modal.close();
+});
+
+/* ------------------------- provider directory ------------------------- */
+
+async function openProviderDirectory(filter = "") {
+  await refreshProviders();
+  const needle = filter.trim().toLowerCase();
+  const providers = state.providers.filter((p) => {
+    if (!needle) return true;
+    const hay = `${p.definition.name} ${p.definition.id} ${(p.definition.tags || []).join(" ")}`.toLowerCase();
+    return hay.includes(needle);
+  });
+
+  const cards = providers
+    .map((p) => {
+      const d = p.definition;
+      const tags = [
+        d.local ? '<span class="p-tag local">local</span>' : "",
+        d.voice_capable ? '<span class="p-tag voice">voice</span>' : "",
+        ...(d.tags || []).slice(0, 2).map((t) => `<span class="p-tag">${t}</span>`),
+      ].join("");
+      const btn = p.connected
+        ? `<button class="connect-btn connected disconnect" data-id="${d.id}" data-action="disconnect">✓ Connected — click to disconnect</button>`
+        : `<button class="connect-btn" data-id="${d.id}" data-action="connect">Connect</button>`;
+      const key = p.masked_key ? `<div class="p-meta">key ${p.masked_key}</div>` : "";
+      return `<div class="provider-card">
+        <div class="p-name">${d.name}</div>
+        <div class="p-meta">${d.base_url}</div>
+        ${key}
+        <div class="p-tags">${tags}</div>
+        ${btn}
+      </div>`;
+    })
+    .join("");
+
+  modal.open(
+    `Provider Directory — ${state.providers.length} providers`,
+    `<p class="section-note">One-click connect for every provider. Keys are read from environment variables or entered on connect.</p>
+     <div class="provider-grid">${cards}</div>`,
+  );
+
+  $$("#modal-body .connect-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const id = btn.dataset.id;
+      const action = btn.dataset.action;
+      try {
+        if (action === "connect") {
+          await api("/api/providers/connect", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id }),
+          });
+          toast(`Connected ${id}`);
+        } else {
+          await api("/api/providers/disconnect", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ id }),
+          });
+          toast(`Disconnected ${id}`);
+        }
+        openProviderDirectory($("#modal-search").value);
+        refreshProviders();
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+  });
+}
+
+$("#model-selector").addEventListener("click", () => openProviderDirectory());
+$("#modal-search").addEventListener("input", (e) => {
+  const needle = e.target.value.trim().toLowerCase();
+  $$("#modal-body .provider-card").forEach((card) => {
+    card.style.display = card.textContent.toLowerCase().includes(needle) ? "" : "none";
+  });
+});
+
+/* ------------------------- voice picker ------------------------- */
+
+async function openVoicePicker() {
+  await refreshVoices();
+  const sel = state.selection;
+  const rows = state.voices
+    .slice(0, 40)
+    .map((v) => {
+      const badge = v.local ? '<span class="v-badge local">local</span>' : '<span class="v-badge">cloud</span>';
+      return `<div class="voice-row">
+        <div class="v-meta"><strong>${v.display_name}</strong>
+          <span class="v-sub">${v.engine} · ${v.language} · ${v.latency_ms}ms · quality ${v.quality}</span>
+        </div>
+        ${badge}
+      </div>`;
+    })
+    .join("");
+
+  const rationale = sel?.rationale
+    ? `<p class="section-note">Auto-selection: ${sel.rationale}</p>`
+    : '<p class="section-note">Connect a provider with voice support (NVIDIA NIM, MiniMax, OpenAI, Groq, ElevenLabs) or use local engines.</p>';
+
+  modal.open(
+    `Voice Stack — ${state.voices.length} voices discovered`,
+    rationale + (rows || '<p class="section-note">No voices discovered yet.</p>'),
+  );
+}
+
+$("#voice-selector").addEventListener("click", () => openVoicePicker());
+
+/* ------------------------- migration wizard ------------------------- */
+
+async function openMigration() {
+  let sources;
+  try {
+    sources = await api("/api/migration/sources");
+  } catch (err) {
+    toast(err.message, true);
+    return;
+  }
+  const all = sources.all || [];
+  const detected = new Set(sources.detected || []);
+  const rows = all
+    .map((s) => {
+      const found = detected.has(s);
+      return `<div class="voice-row">
+        <div class="v-meta"><strong>${s.label}</strong>
+          <span class="v-sub">${found ? "Setup detected on this machine" : "Not detected (can still scan a folder)"}</span>
+        </div>
+        <button class="connect-btn" data-source="${s.id}" data-found="${found}">${found ? "Scan & Import" : "Scan Folder"}</button>
+      </div>`;
+    })
+    .join("");
+
+  modal.open(
+    "Migrate Existing Setup",
+    `<p class="section-note">Import skills, memories, rules, provider keys and MCP servers from another agent platform. A dry run runs first so you can review the plan.</p>${rows}`,
+  );
+
+  $$("#modal-body [data-source]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const source = btn.dataset.source;
+      try {
+        const planData = await api("/api/migration/plan", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ source }),
+        });
+        const plan = planData.plan;
+        const counts = (plan.counts || [])
+          .map(([kind, count]) => `${count} ${kind}`)
+          .join(", ");
+        const preview = (plan.items || [])
+          .slice(0, 12)
+          .map((i) => `<div class="voice-row"><div class="v-meta"><strong>${i.label}</strong><span class="v-sub">${i.target_path}</span></div></div>`)
+          .join("");
+        modal.open(
+          `Migration plan — ${plan.items.length} items`,
+          `<p class="section-note">${counts || "Nothing found"}. ${plan.warnings?.join(" ") || ""}</p>
+           ${preview}
+           <button class="connect-btn" id="apply-migration" style="margin-top:10px">Apply Migration</button>`,
+        );
+        $("#apply-migration").addEventListener("click", async () => {
+          try {
+            const report = await api("/api/migration/apply", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ source }),
+            });
+            toast(`Imported ${report.report.imported} items (${report.report.skipped} skipped)`);
+            pushActivity("⇄", "purple", `<b>Migrated from</b> ${source}`);
+            modal.close();
+          } catch (err) {
+            toast(err.message, true);
+          }
+        });
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+  });
+}
+
+$("#migrate-btn").addEventListener("click", () => openMigration());
+
+/* ------------------------------------------------------------
+   Chat
+   ------------------------------------------------------------ */
+
+async function sendPrompt(text) {
+  const prompt = (text ?? $("#prompt").value).trim();
+  if (!prompt) return;
+  $("#prompt").value = "";
+  setAgentSteps([`Routing: "${prompt.slice(0, 34)}…"`, "Selecting best model…", "Waiting for reply…"]);
+  state.speaking = true;
+
+  try {
+    const data = await api("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: prompt }),
+    });
+    setBubbleReply(data.reply);
+    $("#task-chip").textContent = data.task?.replace(/([a-z])([A-Z])/g, "$1 $2") || "Done";
+    pushActivity("✓", "green", `<b>Replied via</b> ${data.model?.display_name || "model"}`);
+    setAgentSteps([
+      `Task: ${data.task}`,
+      `Model: ${data.model?.display_name}`,
+      `Score: ${Number(data.score).toFixed(2)}`,
+      "Ready to help!",
+    ]);
+  } catch (err) {
+    toast(err.message, true);
+    setAgentSteps(["Routing failed", err.message.slice(0, 40), "Connect a provider", "Ready to help!"]);
+  } finally {
+    state.speaking = false;
+  }
+}
+
+$("#send-btn").addEventListener("click", () => sendPrompt());
+$("#prompt").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") sendPrompt();
+});
+
+/* ------------------------- agent steps ------------------------- */
+
+function setAgentSteps(steps) {
+  const list = $("#agent-steps");
+  list.innerHTML = steps
+    .map((s) => `<li><span class="tick">✓</span>${s}</li>`)
+    .join("");
+}
+
+/* ------------------------- voice input ------------------------- */
+
+const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+let recognition = null;
+
+function toggleListening() {
+  if (state.listening) {
+    state.listening = false;
+    $("#mic-btn").classList.remove("listening");
+    if (recognition) recognition.stop();
+    return;
+  }
+
+  state.listening = true;
+  $("#mic-btn").classList.add("listening");
+
+  if (!SpeechRecognition) {
+    toast("Voice input needs a browser with the Web Speech API — type instead", true);
+    setTimeout(() => toggleListening(), 1200);
+    return;
+  }
+
+  recognition = new SpeechRecognition();
+  recognition.lang = "en-US";
+  recognition.interimResults = false;
+  recognition.onresult = (event) => {
+    const text = event.results[0][0].transcript;
+    $("#prompt").value = text;
+    toggleListening();
+    sendPrompt(text);
+  };
+  recognition.onerror = () => toggleListening();
+  recognition.start();
+}
+
+$("#mic-btn").addEventListener("click", toggleListening);
+$("#mic-header").addEventListener("click", toggleListening);
+
+/* ------------------------- misc buttons ------------------------- */
+
+$$(".nav-item").forEach((item) => {
+  item.addEventListener("click", () => {
+    $$(".nav-item").forEach((i) => i.classList.remove("active"));
+    item.classList.add("active");
+    const view = item.dataset.view;
+    if (view === "settings") openProviderDirectory();
+    if (view === "mcp") openMigration();
+    if (view === "skills") openSkills();
+    if (view === "knowledge") openKnowledge();
+  });
+});
+
+async function openSkills() {
+  try {
+    const data = await api("/api/skills");
+    const rows = (data.skills || [])
+      .map((s) => `<div class="voice-row"><div class="v-meta"><strong>${s.name}</strong><span class="v-sub">${s.description || s.source}</span></div></div>`)
+      .join("");
+    modal.open(`Skills — ${(data.skills || []).length}`, rows || '<p class="section-note">No skills synthesised yet. Completed workflows create skills automatically.</p>');
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+async function openKnowledge() {
+  try {
+    const data = await api("/api/memory?q=&limit=20");
+    const rows = (data.hits || [])
+      .map((h) => `<div class="voice-row"><div class="v-meta"><strong>${h.title}</strong><span class="v-sub">${h.snippet}</span></div><span class="v-badge">score ${h.score.toFixed(1)}</span></div>`)
+      .join("");
+    modal.open("Knowledge — memory wiki", rows || '<p class="section-note">Memory is empty. Everything you do is remembered here.</p>');
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+$$(".quick").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const action = btn.dataset.action;
+    if (action === "More") {
+      openProviderDirectory();
+      return;
+    }
+    $("#prompt").value = `${action}: `;
+    $("#prompt").focus();
+  });
+});
+
+$$(".cap").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const cap = btn.dataset.cap;
+    if (cap === "Voice") toggleListening();
+    else if (cap === "Chat") $("#prompt").focus();
+    else toast(`${cap} — coming online`);
+  });
+});
+
+$$(".pill-action").forEach((btn) => {
+  btn.addEventListener("click", () => toast(`${btn.dataset.pill} — coming online`));
+});
+
+$("#add-connectors").addEventListener("click", () => openMigration());
+$("#see-all").addEventListener("click", () => openProviderDirectory());
+
+/* ------------------------------------------------------------
+   SSE telemetry
+   ------------------------------------------------------------ */
+
+function connectEvents() {
+  const source = new EventSource("/api/events");
+  source.onmessage = (event) => {
+    try {
+      const data = JSON.parse(event.data);
+      if (data.type === "status") toast(data.message);
+      if (data.type === "engine_state") {
+        refreshStatus();
+        toast(`Engine: ${data.state}`);
+      }
+      if (data.type === "provider_health") refreshProviders();
+      if (data.type === "skill_created") pushActivity("✦", "blue", `<b>Skill created:</b> ${data.name}`);
+      if (data.type === "memory_write") pushActivity("◉", "purple", `<b>Remembered:</b> ${data.title}`);
+    } catch {
+      /* ignore malformed frames */
+    }
+  };
+  source.onerror = () => {
+    source.close();
+    setTimeout(connectEvents, 4000);
+  };
+}
+
+/* ------------------------------------------------------------
+   Canvas: holographic avatar
+   ------------------------------------------------------------ */
+
+const avatar = {
+  canvas: $("#avatar-canvas"),
+  particles: [],
+  t: 0,
+};
+
+function initAvatar() {
+  const canvas = avatar.canvas;
+  const resize = () => {
+    canvas.width = canvas.clientWidth * devicePixelRatio;
+    canvas.height = canvas.clientHeight * devicePixelRatio;
+  };
+  resize();
+  window.addEventListener("resize", resize);
+
+  const count = 150;
+  for (let i = 0; i < count; i += 1) {
+    avatar.particles.push({
+      angle: Math.random() * Math.PI * 2,
+      radius: 0.18 + Math.random() * 0.42,
+      speed: 0.0015 + Math.random() * 0.004,
+      size: 0.6 + Math.random() * 1.8,
+      y: Math.random(),
+      drift: 0.0004 + Math.random() * 0.0012,
+      hue: Math.random() > 0.5 ? 187 : 265,
+    });
+  }
+}
+
+function drawAvatar() {
+  const canvas = avatar.canvas;
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width;
+  const h = canvas.height;
+  avatar.t += 1;
+
+  ctx.clearRect(0, 0, w, h);
+  const cx = w / 2;
+  const cy = h * 0.56;
+  const scale = Math.min(w, h) / 620;
+
+  /* pedestal glow */
+  const pedestal = ctx.createRadialGradient(cx, h * 0.86, 10, cx, h * 0.86, 240 * scale);
+  pedestal.addColorStop(0, "rgba(53, 230, 255, 0.30)");
+  pedestal.addColorStop(0.5, "rgba(139, 92, 246, 0.12)");
+  pedestal.addColorStop(1, "rgba(0, 0, 0, 0)");
+  ctx.fillStyle = pedestal;
+  ctx.beginPath();
+  ctx.ellipse(cx, h * 0.86, 250 * scale, 60 * scale, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  /* rotating rings */
+  for (let r = 0; r < 3; r += 1) {
+    const radius = (120 + r * 46) * scale;
+    const squash = 0.28;
+    ctx.save();
+    ctx.translate(cx, h * 0.84);
+    ctx.rotate(avatar.t * 0.004 * (r % 2 === 0 ? 1 : -1) + r);
+    ctx.strokeStyle = `rgba(${r === 1 ? "139, 92, 246" : "53, 230, 255"}, ${0.5 - r * 0.12})`;
+    ctx.lineWidth = 1.4 * scale;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, radius, radius * squash, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    /* orbit node */
+    const nodeAngle = avatar.t * 0.02 + r * 2.1;
+    ctx.fillStyle = "rgba(53, 230, 255, 0.9)";
+    ctx.beginPath();
+    ctx.arc(Math.cos(nodeAngle) * radius, Math.sin(nodeAngle) * radius * squash, 2.6 * scale, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  /* holographic bust: layered silhouette */
+  const bob = Math.sin(avatar.t * 0.02) * 6 * scale;
+  const bodyGrad = ctx.createLinearGradient(cx, cy - 180 * scale, cx, cy + 160 * scale);
+  bodyGrad.addColorStop(0, "rgba(53, 230, 255, 0.34)");
+  bodyGrad.addColorStop(0.45, "rgba(139, 92, 246, 0.26)");
+  bodyGrad.addColorStop(1, "rgba(217, 70, 239, 0.10)");
+
+  ctx.save();
+  ctx.translate(0, bob);
+  ctx.fillStyle = bodyGrad;
+  ctx.shadowColor = "rgba(53, 230, 255, 0.55)";
+  ctx.shadowBlur = 26 * scale;
+
+  /* head */
+  ctx.beginPath();
+  ctx.ellipse(cx, cy - 118 * scale, 62 * scale, 76 * scale, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  /* neck + shoulders */
+  ctx.beginPath();
+  ctx.moveTo(cx - 34 * scale, cy - 52 * scale);
+  ctx.quadraticCurveTo(cx - 30 * scale, cy - 20 * scale, cx - 120 * scale, cy + 40 * scale);
+  ctx.quadraticCurveTo(cx - 150 * scale, cy + 120 * scale, cx - 150 * scale, cy + 170 * scale);
+  ctx.lineTo(cx + 150 * scale, cy + 170 * scale);
+  ctx.quadraticCurveTo(cx + 150 * scale, cy + 120 * scale, cx + 120 * scale, cy + 40 * scale);
+  ctx.quadraticCurveTo(cx + 30 * scale, cy - 20 * scale, cx + 34 * scale, cy - 52 * scale);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  /* face hint: eyes */
+  const eyeY = cy - 128 * scale + bob;
+  const blink = Math.sin(avatar.t * 0.05) > 0.97 ? 0.15 : 1;
+  for (const side of [-1, 1]) {
+    ctx.fillStyle = "rgba(233, 250, 255, 0.95)";
+    ctx.shadowColor = "rgba(53, 230, 255, 0.9)";
+    ctx.shadowBlur = 12 * scale;
+    ctx.beginPath();
+    ctx.ellipse(cx + side * 22 * scale, eyeY, 9 * scale, 4.5 * scale * blink, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.shadowBlur = 0;
+
+  /* scan lines */
+  ctx.strokeStyle = "rgba(53, 230, 255, 0.05)";
+  ctx.lineWidth = 1;
+  const scanY = ((avatar.t * 1.4) % (h * 0.7)) + h * 0.15;
+  ctx.beginPath();
+  ctx.moveTo(cx - 170 * scale, scanY);
+  ctx.lineTo(cx + 170 * scale, scanY);
+  ctx.stroke();
+
+  /* particle field */
+  for (const p of avatar.particles) {
+    p.angle += p.speed * (state.speaking ? 2.4 : 1);
+    p.y -= p.drift;
+    if (p.y < -0.05) p.y = 1.05;
+    const px = cx + Math.cos(p.angle) * p.radius * 300 * scale;
+    const py = h * 0.15 + p.y * h * 0.72 + Math.sin(p.angle * 3) * 8 * scale;
+    ctx.fillStyle = `hsla(${p.hue}, 95%, 70%, ${0.35 + 0.4 * Math.sin(p.angle * 2)})`;
+    ctx.beginPath();
+    ctx.arc(px, py, p.size * scale, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  /* floating cubes */
+  for (let i = 0; i < 5; i += 1) {
+    const a = avatar.t * 0.008 + i * 1.256;
+    const px = cx + Math.cos(a) * (200 + i * 26) * scale;
+    const py = h * 0.3 + Math.sin(a * 1.4) * 90 * scale + i * 18 * scale;
+    const size = (7 + i * 2.4) * scale;
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(a);
+    ctx.strokeStyle = `rgba(${i % 2 ? "139, 92, 246" : "53, 230, 255"}, 0.55)`;
+    ctx.lineWidth = 1.2 * scale;
+    ctx.strokeRect(-size / 2, -size / 2, size, size);
+    ctx.restore();
+  }
+}
+
+/* ------------------------------------------------------------
+   Canvas: globe
+   ------------------------------------------------------------ */
+
+const globe = { canvas: $("#globe-canvas"), t: 0 };
+
+function drawGlobe() {
+  const canvas = globe.canvas;
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width;
+  const h = canvas.height;
+  globe.t += 0.012;
+  ctx.clearRect(0, 0, w, h);
+
+  const cx = w / 2;
+  const cy = h / 2;
+  const r = w * 0.36;
+
+  const grad = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.3, r * 0.2, cx, cy, r);
+  grad.addColorStop(0, "rgba(53, 230, 255, 0.55)");
+  grad.addColorStop(0.7, "rgba(20, 60, 160, 0.5)");
+  grad.addColorStop(1, "rgba(10, 16, 40, 0.9)");
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = "rgba(53, 230, 255, 0.5)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.stroke();
+
+  /* latitude lines */
+  for (let i = -2; i <= 2; i += 1) {
+    const y = cy + (i / 2.6) * r;
+    const width = Math.sqrt(Math.max(0, r * r - (y - cy) * (y - cy)));
+    ctx.strokeStyle = "rgba(53, 230, 255, 0.28)";
+    ctx.beginPath();
+    ctx.ellipse(cx, y, width, width * 0.16, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  /* rotating longitude lines */
+  for (let i = 0; i < 4; i += 1) {
+    const phase = globe.t + (i * Math.PI) / 4;
+    const rx = Math.abs(Math.cos(phase)) * r;
+    ctx.strokeStyle = "rgba(139, 92, 246, 0.4)";
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, Math.max(rx, 1), r, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  /* landmass dots */
+  for (let i = 0; i < 26; i += 1) {
+    const a = globe.t * 0.6 + i * 2.399;
+    const lat = Math.sin(i * 1.7) * r * 0.72;
+    const lon = Math.cos(a) * Math.sqrt(Math.max(0, r * r - lat * lat));
+    if (Math.cos(a) > -0.15) {
+      ctx.fillStyle = "rgba(120, 255, 214, 0.75)";
+      ctx.beginPath();
+      ctx.arc(cx + lon, cy + lat, 1.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+/* ------------------------------------------------------------
+   Canvas: waveforms (agent card + bubble)
+   ------------------------------------------------------------ */
+
+function makeWave(canvasId, bars, colorA, colorB) {
+  const canvas = $(canvasId);
+  const ctx = canvas.getContext("2d");
+  let t = 0;
+  return function draw() {
+    t += 0.09;
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    const energy = state.speaking ? 1 : state.listening ? 0.7 : 0.32;
+    const barWidth = w / bars;
+    for (let i = 0; i < bars; i += 1) {
+      const wave =
+        (Math.sin(t + i * 0.55) * 0.5 + 0.5) *
+        (Math.sin(t * 0.6 + i * 0.21) * 0.5 + 0.5);
+      const amp = Math.max(2, wave * h * energy);
+      const x = i * barWidth + barWidth * 0.22;
+      const grad = ctx.createLinearGradient(0, h / 2 - amp / 2, 0, h / 2 + amp / 2);
+      grad.addColorStop(0, colorA);
+      grad.addColorStop(1, colorB);
+      ctx.fillStyle = grad;
+      const bw = barWidth * 0.56;
+      const y = h / 2 - amp / 2;
+      ctx.beginPath();
+      ctx.roundRect(x, y, bw, amp, bw / 2);
+      ctx.fill();
+    }
+  };
+}
+
+const drawAgentWave = makeWave("#agent-wave", 26, "rgba(53, 230, 255, 0.95)", "rgba(139, 92, 246, 0.75)");
+const drawBubbleWave = makeWave("#bubble-wave", 30, "rgba(217, 70, 239, 0.9)", "rgba(53, 230, 255, 0.8)");
+
+/* ------------------------------------------------------------
+   Canvas: CPU / RAM meter
+   ------------------------------------------------------------ */
+
+const meter = { canvas: $("#meter"), cpu: [], ram: [] };
+
+async function sampleMeter() {
+  try {
+    const data = await api("/api/hal");
+    if (data.memory) {
+      const total = data.memory.total_bytes || 1;
+      const available = data.memory.available_bytes ?? total * 0.5;
+      meter.ram.push(1 - available / total);
+      if (meter.ram.length > 40) meter.ram.shift();
+    }
+  } catch {
+    /* offline sampling */
+  }
+}
+setInterval(sampleMeter, 3000);
+
+function drawMeter() {
+  const canvas = meter.canvas;
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  const series = [
+    { data: meter.ram, color: "rgba(139, 92, 246, 0.85)", label: "RAM" },
+  ];
+  const barWidth = w / 40;
+  series.forEach((s, si) => {
+    s.data.forEach((v, i) => {
+      const barH = Math.max(2, v * (h - 14));
+      ctx.fillStyle = s.color;
+      ctx.globalAlpha = 0.35 + 0.5 * (i / Math.max(1, s.data.length));
+      ctx.beginPath();
+      ctx.roundRect(i * barWidth, h - barH - 12, barWidth * 0.6, barH, 2);
+      ctx.fill();
+    });
+  });
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = "rgba(154, 163, 199, 0.9)";
+  ctx.font = "9px Segoe UI";
+  ctx.fillText("RAM pressure (last 2 min)", 4, 9);
+}
+
+/* ------------------------------------------------------------
+   Bubble reply helper
+   ------------------------------------------------------------ */
+
+function setBubbleReply(text) {
+  const bubble = $("#bubble");
+  const short = String(text).slice(0, 220);
+  const safe = short.replace(/&/g, "&").replace(/</g, "<").replace(/>/g, ">");
+  bubble.querySelector(".bubble-text").innerHTML =
+    `${safe}<br /><span style="opacity:.6; font-size:11px">— XELOXY</span>`;
+}
+
+/* ------------------------------------------------------------
+   Main loop
+   ------------------------------------------------------------ */
+
+function frame() {
+  drawAvatar();
+  drawGlobe();
+  drawAgentWave();
+  drawBubbleWave();
+  drawMeter();
+  requestAnimationFrame(frame);
+}
+
+/* ------------------------------------------------------------
+   Boot
+   ------------------------------------------------------------ */
+
+function boot() {
+  initAvatar();
+  frame();
+  refreshStatus();
+  refreshHal();
+  refreshProviders();
+  refreshVoices();
+  connectEvents();
+  setInterval(refreshStatus, 8000);
+  setInterval(refreshHal, 15000);
+  pushActivity("⚡", "blue", "<b>XELOXY online</b> — all systems nominal");
+}
+
+boot();
