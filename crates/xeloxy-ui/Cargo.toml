@@ -11,6 +11,7 @@ xeloxy-core.workspace = true
 xeloxy-hal.workspace = true
 xeloxy-router.workspace = true
 xeloxy-voice.workspace = true
+xeloxy-vision.workspace = true
 xeloxy-engine.workspace = true
 xeloxy-mcp.workspace = true
 xeloxy-memory.workspace = true

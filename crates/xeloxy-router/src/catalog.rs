@@ -1063,7 +1063,30 @@ fn m(
     }
 }
 
+/// Every task class except vision.
+///
+/// Vision is deliberately excluded: image input is a property of the
+/// concrete model, not of the provider, and a text-only model must never be
+/// offered for image analysis.
 const ALL: &[TaskClass] = &[
+    TaskClass::DeepCoding,
+    TaskClass::FastToolCall,
+    TaskClass::VoiceConversation,
+    TaskClass::ArchitecturePlanning,
+    TaskClass::CreativeContent,
+    TaskClass::BackgroundMemory,
+];
+
+/// Models that accept image input.
+const VISION: &[TaskClass] = &[
+    TaskClass::VisionAnalysis,
+    TaskClass::FastToolCall,
+    TaskClass::ArchitecturePlanning,
+    TaskClass::CreativeContent,
+];
+
+/// Text-capable models that also accept image input.
+const MULTIMODAL: &[TaskClass] = &[
     TaskClass::DeepCoding,
     TaskClass::FastToolCall,
     TaskClass::VoiceConversation,
@@ -1090,10 +1113,10 @@ pub fn default_models() -> Vec<ModelDefinition> {
     vec![
         // NVIDIA NIM
         m(
-            "nvidia-nim/llama-3.3-70b",
+            "nvidia-nim/nemotron-3.5-lightning",
             "nvidia-nim",
-            "meta/llama-3.3-70b-instruct",
-            "Llama 3.3 70B (NIM)",
+            "nvidia/nemotron-3.5-lightning-30b-a3b",
+            "Nemotron 3.5 Lightning 30B (NIM)",
             Limits {
                 context_window: 128_000,
                 cost_tier: CostTier::Low,
@@ -1106,18 +1129,50 @@ pub fn default_models() -> Vec<ModelDefinition> {
             },
         ),
         m(
-            "nvidia-nim/nemotron-flash",
+            "nvidia-nim/nemotron-3.5-bolt",
             "nvidia-nim",
-            "nvidia/nemotron-mini-4b-instruct",
-            "Nemotron Flash 4B (NIM)",
+            "nvidia/nemotron-3.5-bolt-e4b",
+            "Nemotron 3.5 Bolt 4B (NIM)",
             Limits {
-                context_window: 8_000,
+                context_window: 32_000,
                 cost_tier: CostTier::Free,
                 ttft_ms: 90,
             },
             FAST,
             Flags {
                 voice_capable: true,
+                local: false,
+            },
+        ),
+        m(
+            "nvidia-nim/nemotron-3.5-super-vl",
+            "nvidia-nim",
+            "nvidia/nemotron-3.5-super-vl-120b-a12b",
+            "Nemotron 3.5 Super VL 120B (NIM)",
+            Limits {
+                context_window: 128_000,
+                cost_tier: CostTier::Low,
+                ttft_ms: 260,
+            },
+            VISION,
+            Flags {
+                voice_capable: false,
+                local: false,
+            },
+        ),
+        m(
+            "nvidia-nim/nemotron-3-nano-omni",
+            "nvidia-nim",
+            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+            "Nemotron 3 Nano Omni 30B (NIM)",
+            Limits {
+                context_window: 128_000,
+                cost_tier: CostTier::Free,
+                ttft_ms: 220,
+            },
+            VISION,
+            Flags {
+                voice_capable: false,
                 local: false,
             },
         ),
@@ -1215,7 +1270,7 @@ pub fn default_models() -> Vec<ModelDefinition> {
                 cost_tier: CostTier::Medium,
                 ttft_ms: 250,
             },
-            ALL,
+            MULTIMODAL,
             Flags {
                 voice_capable: true,
                 local: false,
@@ -1231,7 +1286,7 @@ pub fn default_models() -> Vec<ModelDefinition> {
                 cost_tier: CostTier::Low,
                 ttft_ms: 150,
             },
-            FAST,
+            MULTIMODAL,
             Flags {
                 voice_capable: true,
                 local: false,
@@ -1281,7 +1336,7 @@ pub fn default_models() -> Vec<ModelDefinition> {
                 cost_tier: CostTier::Low,
                 ttft_ms: 110,
             },
-            ALL,
+            MULTIMODAL,
             Flags {
                 voice_capable: true,
                 local: false,
@@ -1298,7 +1353,7 @@ pub fn default_models() -> Vec<ModelDefinition> {
                 cost_tier: CostTier::Low,
                 ttft_ms: 200,
             },
-            ALL,
+            MULTIMODAL,
             Flags {
                 voice_capable: false,
                 local: false,
@@ -1383,7 +1438,7 @@ pub fn default_models() -> Vec<ModelDefinition> {
                 cost_tier: CostTier::High,
                 ttft_ms: 240,
             },
-            ALL,
+            MULTIMODAL,
             Flags {
                 voice_capable: false,
                 local: false,
@@ -1400,7 +1455,7 @@ pub fn default_models() -> Vec<ModelDefinition> {
                 cost_tier: CostTier::Medium,
                 ttft_ms: 230,
             },
-            ALL,
+            MULTIMODAL,
             Flags {
                 voice_capable: false,
                 local: false,

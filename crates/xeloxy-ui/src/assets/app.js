@@ -532,7 +532,19 @@ $$(".cap").forEach((btn) => {
 });
 
 $$(".pill-action").forEach((btn) => {
-  btn.addEventListener("click", () => toast(`${btn.dataset.pill} — coming online`));
+  btn.addEventListener("click", () => {
+    if (btn.dataset.pill === "Take Screenshot") {
+      openVision();
+      return;
+    }
+    toast(`${btn.dataset.pill} - coming online`);
+  });
+});
+
+$$(".cap").forEach((btn) => {
+  if (btn.dataset.cap === "Analyze") {
+    btn.addEventListener("click", () => openVision());
+  }
 });
 
 $("#add-connectors").addEventListener("click", () => openMigration());
@@ -1162,6 +1174,336 @@ function startWebSpeech() {
   };
   recognition.start();
 }
+
+/* ------------------------------------------------------------
+   Vision: models, capture sessions, image analysis
+   ------------------------------------------------------------ */
+
+const vision = {
+  models: [],
+  selected: null,
+  rejected: [],
+  session: null,
+  stream: null,
+  devices: [],
+  frames: [],          // base64 images waiting to be analysed
+  timer: null,
+  capturing: false,
+};
+
+function setCameraIndicator(active, label) {
+  const el = $("#camera-indicator");
+  if (!el) return;
+  el.hidden = !active;
+  if (active) {
+    const text = $("#camera-indicator-text");
+    if (text) text.textContent = label || "Camera active";
+  }
+}
+
+async function refreshVisionModels() {
+  try {
+    const data = await api("/api/vision/models");
+    vision.models = data.candidates || [];
+    vision.selected = data.selected || null;
+    vision.rejected = data.rejected || [];
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+async function refreshCaptureState() {
+  try {
+    const data = await api("/api/vision/capture");
+    vision.devices = data.devices || [];
+    vision.capturing = !!data.active;
+    setCameraIndicator(vision.capturing, "Capture active");
+  } catch (err) {
+    /* the capture endpoint is optional; stay quiet */
+  }
+}
+
+function bytesToBase64(bytes) {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+async function canvasToBase64(canvas) {
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+  if (!blob) return null;
+  const buffer = await blob.arrayBuffer();
+  return bytesToBase64(new Uint8Array(buffer));
+}
+
+function stopVisionStream() {
+  if (vision.timer) {
+    clearInterval(vision.timer);
+    vision.timer = null;
+  }
+  if (vision.stream) {
+    vision.stream.getTracks().forEach((track) => track.stop());
+    vision.stream = null;
+  }
+  vision.capturing = false;
+  setCameraIndicator(false);
+  if (vision.session) {
+    api("/api/vision/capture", {
+      method: "POST",
+      body: JSON.stringify({ action: "stop", session_id: vision.session.id }),
+    }).catch(() => {});
+    vision.session = null;
+  }
+}
+
+async function startCaptureSession(source, mode, deviceId) {
+  const body = {
+    action: "start",
+    source,
+    mode,
+    device_id: deviceId || null,
+    destination: "local-only",
+    retention: "ephemeral",
+    max_duration_s: 60,
+  };
+  const data = await api("/api/vision/capture", { method: "POST", body: JSON.stringify(body) });
+  vision.session = data.session;
+  return data.session;
+}
+
+async function captureCameraFrame() {
+  if (!vision.stream) return null;
+  const video = document.createElement("video");
+  video.srcObject = vision.stream;
+  video.muted = true;
+  await video.play().catch(() => {});
+  const canvas = document.createElement("canvas");
+  canvas.width = video.videoWidth || 640;
+  canvas.height = video.videoHeight || 480;
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+  video.pause();
+  return canvasToBase64(canvas);
+}
+
+async function captureScreenFrame() {
+  if (!vision.stream) return null;
+  const video = document.createElement("video");
+  video.srcObject = vision.stream;
+  video.muted = true;
+  await video.play().catch(() => {});
+  const canvas = document.createElement("canvas");
+  canvas.width = video.videoWidth || 1280;
+  canvas.height = video.videoHeight || 720;
+  const ctx = canvas.getContext("2d");
+  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+  video.pause();
+  return canvasToBase64(canvas);
+}
+
+async function startCamera(deviceId) {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    toast("This browser cannot open a camera", true);
+    return;
+  }
+  try {
+    const constraints = {
+      video: deviceId ? { deviceId: { exact: deviceId } } : true,
+      audio: false,
+    };
+    vision.stream = await navigator.mediaDevices.getUserMedia(constraints);
+  } catch (err) {
+    toast(`Camera permission was not granted (${err.name || err.message})`, true);
+    return;
+  }
+  await startCaptureSession("camera", "snapshot", deviceId);
+  const frame = await captureCameraFrame();
+  if (frame) {
+    vision.frames.push(frame);
+    toast("Camera frame captured");
+  }
+  stopVisionStream();
+}
+
+async function startScreen() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+    toast("This browser cannot capture the screen", true);
+    return;
+  }
+  try {
+    vision.stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+  } catch (err) {
+    toast(`Screen capture was not allowed (${err.name || err.message})`, true);
+    return;
+  }
+  await startCaptureSession("screen", "snapshot", null);
+  const frame = await captureScreenFrame();
+  if (frame) {
+    vision.frames.push(frame);
+    toast("Screen frame captured");
+  }
+  stopVisionStream();
+}
+
+async function listCameraDevices() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return [];
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  return devices
+    .filter((device) => device.kind === "videoinput")
+    .map((device, index) => ({
+      id: device.deviceId,
+      label: device.label || `Camera ${index + 1}`,
+      kind: "camera",
+    }));
+}
+
+async function analyzeImages(prompt) {
+  if (!vision.frames.length) {
+    toast("Capture or upload an image first", true);
+    return;
+  }
+  const body = {
+    prompt: prompt || "Describe what you see in this image.",
+    images: vision.frames,
+    model_id: vision.selected ? vision.selected.model_id : null,
+    source: "xeloxy-ui",
+  };
+  try {
+    const data = await api("/api/vision/analyze", { method: "POST", body: JSON.stringify(body) });
+    modal.open(
+      `Vision — ${data.model_id}`,
+      `<div class="vision-result">${escapeHtml(data.text)}</div>
+       <p class="section-note">${data.images_used} image(s), ${data.image_bytes} bytes,
+       ${data.transmitted ? "sent to the provider" : "kept on this machine"}.</p>`,
+    );
+  } catch (err) {
+    toast(err.message, true);
+  }
+}
+
+async function openVision() {
+  await refreshVisionModels();
+  await refreshCaptureState();
+  const devices = await listCameraDevices();
+
+  const modelRows = vision.models.length
+    ? vision.models
+        .map(
+          (m) => `<div class="voice-row">
+            <div class="v-meta"><strong>${escapeHtml(m.display_name)}</strong>
+              <span class="v-sub">${escapeHtml(m.model_id)} · score ${m.score.toFixed(2)} ·
+              ${m.local ? "local" : "cloud"}</span>
+            </div>
+            ${vision.selected && vision.selected.model_id === m.model_id ? '<span class="v-badge local">selected</span>' : ""}
+          </div>`,
+        )
+        .join("")
+    : '<p class="section-note">No usable vision model. Connect a provider that declares image input support.</p>';
+
+  const rejected = vision.rejected.length
+    ? `<p class="section-note">Not usable: ${vision.rejected
+        .slice(0, 6)
+        .map((r) => `${escapeHtml(r.model_id)} (${escapeHtml(r.reason)})`)
+        .join("; ")}</p>`
+    : "";
+
+  const deviceOptions = devices.length
+    ? devices
+        .map(
+          (d) =>
+            `<option value="${escapeHtml(d.id)}">${escapeHtml(d.label)}</option>`,
+        )
+        .join("")
+    : '<option value="">No camera detected</option>';
+
+  modal.open(
+    "Vision",
+    `<div class="vision-grid">
+      <section class="vision-block">
+        <h3>Vision models</h3>
+        ${modelRows}
+        ${rejected}
+      </section>
+      <section class="vision-block">
+        <h3>Capture</h3>
+        <p class="section-note">Capture is off until you start it. Frames stay on this machine unless you analyse them.</p>
+        <label class="vision-label" for="vision-device">Camera</label>
+        <select id="vision-device" class="vision-select">${deviceOptions}</select>
+        <div class="vision-actions">
+          <button class="connect-btn" id="vision-camera">Open camera</button>
+          <button class="connect-btn" id="vision-screen">Capture screen</button>
+          <button class="connect-btn" id="vision-upload">Upload image</button>
+          <button class="connect-btn danger" id="vision-stop">Stop capture</button>
+        </div>
+        <input type="file" id="vision-file" accept="image/*" hidden />
+        <p class="section-note" id="vision-frames">0 frame(s) ready</p>
+      </section>
+      <section class="vision-block">
+        <h3>Analyse</h3>
+        <input id="vision-prompt" class="vision-select" type="text" placeholder="What should XELOXY look for?" />
+        <div class="vision-actions">
+          <button class="connect-btn" id="vision-analyze">Analyse images</button>
+        </div>
+      </section>
+    </div>`,
+  );
+
+  const updateFrameCount = () => {
+    const el = $("#vision-frames");
+    if (el) el.textContent = `${vision.frames.length} frame(s) ready`;
+  };
+  updateFrameCount();
+
+  const device = $("#vision-device");
+  const cameraBtn = $("#vision-camera");
+  const screenBtn = $("#vision-screen");
+  const uploadBtn = $("#vision-upload");
+  const stopBtn = $("#vision-stop");
+  const fileInput = $("#vision-file");
+  const analyzeBtn = $("#vision-analyze");
+  const promptInput = $("#vision-prompt");
+
+  if (cameraBtn) {
+    cameraBtn.addEventListener("click", async () => {
+      await startCamera(device ? device.value : null);
+      updateFrameCount();
+    });
+  }
+  if (screenBtn) {
+    screenBtn.addEventListener("click", async () => {
+      await startScreen();
+      updateFrameCount();
+    });
+  }
+  if (uploadBtn && fileInput) {
+    uploadBtn.addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", async () => {
+      const file = fileInput.files && fileInput.files[0];
+      if (!file) return;
+      const buffer = await file.arrayBuffer();
+      vision.frames.push(bytesToBase64(new Uint8Array(buffer)));
+      updateFrameCount();
+      toast(`${file.name} attached`);
+    });
+  }
+  if (stopBtn) {
+    stopBtn.addEventListener("click", () => {
+      stopVisionStream();
+      updateFrameCount();
+      toast("Capture stopped");
+    });
+  }
+  if (analyzeBtn) {
+    analyzeBtn.addEventListener("click", async () => {
+      await analyzeImages(promptInput ? promptInput.value : "");
+    });
+  }
+}
+
+$("#vision-selector")?.addEventListener("click", () => openVision());
 
 /* ------------------------------------------------------------
    Main loop

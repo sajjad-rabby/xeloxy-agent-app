@@ -2159,7 +2159,21 @@ dependencies = [
  "xeloxy-migrate",
  "xeloxy-py",
  "xeloxy-router",
+ "xeloxy-vision",
  "xeloxy-voice",
+]
+
+[[package]]
+name = "xeloxy-vision"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "xeloxy-core",
+ "xeloxy-router",
 ]
 
 [[package]]

@@ -38,6 +38,11 @@
         <span class="chevron">▾</span>
       </button>
 
+      <button class="pill pill-select" id="vision-selector" title="Vision models, camera and screen capture">
+        <span id="vision-selector-label">Vision</span>
+        <span class="chevron">▾</span>
+      </button>
+
       <button class="icon-btn" id="mic-header" title="Voice mode">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8">
           <rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>
@@ -219,6 +224,12 @@
   <div class="corner-badge">
     <div class="cb-mark"><span class="diamond small"></span></div>
     <div class="cb-text"><strong>XELOXY</strong><span>Your AI-Powered Personal Assistant</span></div>
+  </div>
+
+  <!-- Unmistakable indicator while the camera or screen is being captured -->
+  <div class="camera-indicator" id="camera-indicator" hidden>
+    <span class="cam-dot"></span>
+    <span id="camera-indicator-text">Camera active</span>
   </div>
 
   <!-- ================= MODALS ================= -->

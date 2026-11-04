@@ -10,6 +10,7 @@ use xeloxy_mcp::{McpRegistry, McpSupervisor};
 use xeloxy_memory::MemoryStore;
 use xeloxy_migrate::MigrationEngine;
 use xeloxy_router::Router;
+use xeloxy_vision::CaptureRegistry;
 use xeloxy_voice::{SttEngine, TtsEngine, VoiceDiscovery};
 
 /// Everything the UI server needs.
@@ -25,6 +26,8 @@ pub struct AppState {
     pub mcp: Arc<McpSupervisor>,
     pub memory: MemoryStore,
     pub migration: MigrationEngine,
+    /// Camera and screen capture sessions. Off until the user starts one.
+    pub capture: RwLock<CaptureRegistry>,
     pub started_at: Instant,
 }
 
@@ -62,6 +65,7 @@ impl AppState {
             mcp,
             memory,
             migration,
+            capture: RwLock::new(CaptureRegistry::new()),
             started_at: Instant::now(),
         })
     }

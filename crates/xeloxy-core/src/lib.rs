@@ -17,8 +17,8 @@ pub use events::{AppEvent, EventBus};
 pub use paths::XeloxyPaths;
 pub use types::{
     ApiStyle, AudioChunk, ChatMessage, ConnectedProvider, CostTier, GpuBackend, HealthReport,
-    HealthState, ModelDefinition, ProviderDefinition, ProviderKind, RouteDecision, TaskClass,
-    Viseme, VisemeFrame, VoiceProfile, VoiceSelection,
+    HealthState, ImagePart, ModelDefinition, ProviderDefinition, ProviderKind, RouteDecision,
+    TaskClass, Viseme, VisemeFrame, VoiceProfile, VoiceSelection,
 };
 pub use util::{clamp01, env_var, format_ms, has_env, mask_key, now_ms, slugify, truncate};
 

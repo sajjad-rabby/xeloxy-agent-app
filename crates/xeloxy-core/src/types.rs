@@ -80,6 +80,53 @@ pub enum ApiStyle {
     Custom,
 }
 
+impl ApiStyle {
+    /// Human readable name used in error messages.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ApiStyle::OpenAiCompatible => "openai-compatible",
+            ApiStyle::Anthropic => "anthropic",
+            ApiStyle::Gemini => "gemini",
+            ApiStyle::Ollama => "ollama",
+            ApiStyle::NvidiaNim => "nvidia-nim",
+            ApiStyle::MiniMax => "minimax",
+            ApiStyle::Custom => "custom",
+        }
+    }
+
+    /// True when this API style can carry image input.
+    ///
+    /// The OpenAI-compatible family (including NVIDIA NIM, Ollama and
+    /// MiniMax) uses `image_url` parts, Anthropic uses `image` blocks and
+    /// Gemini uses `inline_data` parts.
+    pub fn supports_image_parts(&self) -> bool {
+        !matches!(self, ApiStyle::Custom)
+    }
+}
+
+/// One image handed to a vision model.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImagePart {
+    /// MIME type, for example `image/png`.
+    pub mime_type: String,
+    /// Base64 encoded image bytes, without a data URI prefix.
+    pub base64: String,
+}
+
+impl ImagePart {
+    pub fn new(mime_type: impl Into<String>, base64: impl Into<String>) -> Self {
+        Self {
+            mime_type: mime_type.into(),
+            base64: base64.into(),
+        }
+    }
+
+    /// The image as a `data:` URI, the form OpenAI-compatible APIs expect.
+    pub fn data_uri(&self) -> String {
+        format!("data:{};base64,{}", self.mime_type, self.base64)
+    }
+}
+
 /// Cost band of a model, used as a weight in the routing score.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum CostTier {

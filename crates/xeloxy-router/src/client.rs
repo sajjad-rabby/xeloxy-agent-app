@@ -1,7 +1,7 @@
 //! OpenAI-compatible provider client with Anthropic / Gemini / Ollama variants.
 
 use serde_json::{json, Value};
-use xeloxy_core::{ApiStyle, ChatMessage, ProviderDefinition, Result, XeloxyError};
+use xeloxy_core::{ApiStyle, ChatMessage, ImagePart, ProviderDefinition, Result, XeloxyError};
 
 /// A stateless HTTP client for one provider endpoint.
 pub struct ProviderClient {
@@ -89,10 +89,130 @@ impl ProviderClient {
         Ok(ids)
     }
 
+    /// One-shot chat completion that carries image input.
+    ///
+    /// Images are sent as OpenAI-style `image_url` parts holding a data URI.
+    /// Providers whose API style cannot express image parts are rejected
+    /// rather than silently dropping the images.
+    pub async fn chat_with_images(
+        &self,
+        model: &str,
+        prompt: &str,
+        images: &[ImagePart],
+        temperature: f32,
+        max_tokens: u32,
+    ) -> Result<String> {
+        if images.is_empty() {
+            return Err(XeloxyError::Engine(
+                "a vision request needs at least one image".into(),
+            ));
+        }
+        if !self.style.supports_image_parts() {
+            return Err(XeloxyError::Engine(format!(
+                "the {} API style cannot carry image input",
+                self.style.as_str()
+            )));
+        }
+        let body = self.vision_body(model, prompt, images, temperature, max_tokens);
+        let response = self.post(self.completions_path(), &body).await?;
+        let value: Value = response
+            .json()
+            .await
+            .map_err(|e| XeloxyError::Engine(format!("provider returned invalid JSON: {e}")))?;
+        extract_text(&value, self.style)
+            .ok_or_else(|| XeloxyError::Engine("provider response had no text".into()))
+    }
+
+    /// Build a multimodal request body without sending it.
+    ///
+    /// Used by tests and by the UI to show what would be transmitted.
+    pub fn preview_vision_body(&self, prompt: &str, images: &[ImagePart]) -> Value {
+        self.vision_body("", prompt, images, 0.2, 1024)
+    }
+
     fn completions_path(&self) -> &'static str {
         match self.style {
             ApiStyle::Anthropic => "/messages",
             _ => "/chat/completions",
+        }
+    }
+
+    /// Build a multimodal request body for the provider's API style.
+    fn vision_body(
+        &self,
+        model: &str,
+        prompt: &str,
+        images: &[ImagePart],
+        temperature: f32,
+        max_tokens: u32,
+    ) -> Value {
+        let parts: Vec<Value> = images
+            .iter()
+            .map(|image| {
+                json!({
+                    "type": "image_url",
+                    "image_url": {"url": image.data_uri()},
+                })
+            })
+            .collect();
+        match self.style {
+            ApiStyle::Anthropic => {
+                let mut content = vec![json!({"type": "text", "text": prompt})];
+                content.extend(parts.into_iter().map(|part| {
+                    let url = part
+                        .get("image_url")
+                        .and_then(|u| u.get("url"))
+                        .and_then(|u| u.as_str())
+                        .unwrap_or_default()
+                        .to_string();
+                    json!({
+                        "type": "image",
+                        "source": {
+                            "type": "base64",
+                            "media_type": url.split(";")
+                                .next()
+                                .and_then(|m| m.strip_prefix("data:"))
+                                .unwrap_or("image/png"),
+                            "data": url.split_once(",").map(|(_, d)| d).unwrap_or_default(),
+                        },
+                    })
+                }));
+                json!({
+                    "model": model,
+                    "messages": [{"role": "user", "content": content}],
+                    "max_tokens": max_tokens,
+                    "temperature": temperature,
+                })
+            }
+            ApiStyle::Gemini => {
+                let mut parts: Vec<Value> = vec![json!({"text": prompt})];
+                parts.extend(images.iter().map(|image| {
+                    json!({
+                        "inline_data": {
+                            "mime_type": image.mime_type,
+                            "data": image.base64,
+                        },
+                    })
+                }));
+                json!({
+                    "model": model,
+                    "contents": [{"role": "user", "parts": parts}],
+                    "generationConfig": {
+                        "temperature": temperature,
+                        "maxOutputTokens": max_tokens,
+                    },
+                })
+            }
+            _ => {
+                let mut content = vec![json!({"type": "text", "text": prompt})];
+                content.extend(parts);
+                json!({
+                    "model": model,
+                    "messages": [{"role": "user", "content": content}],
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                })
+            }
         }
     }
 
@@ -193,6 +313,10 @@ fn ensure_status(status: reqwest::StatusCode) -> Result<()> {
 }
 
 /// Pull the assistant text out of a provider response.
+///
+/// Reasoning models put their working in `reasoning_content` and may leave
+/// `content` empty when the token budget ran out during reasoning, so the
+/// reasoning text is used as a fallback rather than reporting no answer.
 fn extract_text(value: &Value, style: ApiStyle) -> Option<String> {
     match style {
         ApiStyle::Anthropic => value
@@ -212,7 +336,19 @@ fn extract_text(value: &Value, style: ApiStyle) -> Option<String> {
         _ => value
             .pointer("/choices/0/message/content")
             .and_then(|t| t.as_str())
-            .map(String::from),
+            .map(String::from)
+            .or_else(|| {
+                value
+                    .pointer("/choices/0/message/reasoning_content")
+                    .and_then(|t| t.as_str())
+                    .map(String::from)
+            })
+            .or_else(|| {
+                value
+                    .pointer("/choices/0/delta/content")
+                    .and_then(|t| t.as_str())
+                    .map(String::from)
+            }),
     }
 }
 

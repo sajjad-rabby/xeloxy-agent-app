@@ -5,6 +5,7 @@ members = [
     "crates/xeloxy-hal",
     "crates/xeloxy-router",
     "crates/xeloxy-voice",
+    "crates/xeloxy-vision",
     "crates/xeloxy-engine",
     "crates/xeloxy-mcp",
     "crates/xeloxy-memory",
@@ -30,6 +31,7 @@ xeloxy-core = { path = "crates/xeloxy-core" }
 xeloxy-hal = { path = "crates/xeloxy-hal" }
 xeloxy-router = { path = "crates/xeloxy-router" }
 xeloxy-voice = { path = "crates/xeloxy-voice" }
+xeloxy-vision = { path = "crates/xeloxy-vision" }
 xeloxy-engine = { path = "crates/xeloxy-engine" }
 xeloxy-mcp = { path = "crates/xeloxy-mcp" }
 xeloxy-memory = { path = "crates/xeloxy-memory" }
