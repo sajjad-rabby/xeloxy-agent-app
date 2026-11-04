@@ -35,6 +35,10 @@ pub enum Capability {
     Memory,
     /// Use a connector (Slack, GitHub, Drive, ...).
     Connector,
+    /// Inspect a Git repository (status, diff, log).
+    Git,
+    /// Perform consequential Git operations (commit, push, reset, branch deletion).
+    GitWrite,
     /// Change XELOXY settings.
     Settings,
 }
@@ -55,6 +59,8 @@ impl Capability {
             Capability::CloudModel => "cloud_model",
             Capability::Memory => "memory",
             Capability::Connector => "connector",
+            Capability::Git => "git",
+            Capability::GitWrite => "git_write",
             Capability::Settings => "settings",
         }
     }
@@ -74,6 +80,8 @@ impl Capability {
             "cloud_model" => Capability::CloudModel,
             "memory" => Capability::Memory,
             "connector" => Capability::Connector,
+            "git" => Capability::Git,
+            "git_write" => Capability::GitWrite,
             "settings" => Capability::Settings,
             _ => return None,
         })
@@ -139,7 +147,7 @@ impl PermissionSet {
     /// A minimal set: read-only inside the workspace.
     pub fn read_only() -> Self {
         Self {
-            allow: vec![Capability::FsRead, Capability::Memory],
+            allow: vec![Capability::FsRead, Capability::Memory, Capability::Git],
             ask: vec![],
             deny: vec![
                 Capability::FsWrite,
@@ -152,6 +160,7 @@ impl PermissionSet {
                 Capability::Capture,
                 Capability::CloudModel,
                 Capability::Connector,
+                Capability::GitWrite,
                 Capability::Settings,
             ],
         }
@@ -160,7 +169,12 @@ impl PermissionSet {
     /// The default agent set: workspace read/write, everything else asks.
     pub fn default_agent() -> Self {
         Self {
-            allow: vec![Capability::FsRead, Capability::FsWrite, Capability::Memory],
+            allow: vec![
+                Capability::FsRead,
+                Capability::FsWrite,
+                Capability::Memory,
+                Capability::Git,
+            ],
             ask: vec![
                 Capability::FsDelete,
                 Capability::FsReadExternal,
@@ -171,6 +185,7 @@ impl PermissionSet {
                 Capability::Capture,
                 Capability::CloudModel,
                 Capability::Connector,
+                Capability::GitWrite,
             ],
             deny: vec![Capability::Settings],
         }

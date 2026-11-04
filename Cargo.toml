@@ -12,6 +12,7 @@ members = [
     "crates/xeloxy-migrate",
     "crates/xeloxy-security",
     "crates/xeloxy-tasks",
+    "crates/xeloxy-workspace",
     "crates/xeloxy-ui",
     "crates/xeloxy",
 ]
@@ -36,6 +37,7 @@ xeloxy-py = { path = "crates/xeloxy-py" }
 xeloxy-migrate = { path = "crates/xeloxy-migrate" }
 xeloxy-security = { path = "crates/xeloxy-security" }
 xeloxy-tasks = { path = "crates/xeloxy-tasks" }
+xeloxy-workspace = { path = "crates/xeloxy-workspace" }
 xeloxy-ui = { path = "crates/xeloxy-ui" }
 
 # runtime

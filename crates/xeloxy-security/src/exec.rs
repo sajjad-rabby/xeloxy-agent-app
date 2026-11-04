@@ -114,6 +114,9 @@ pub struct CommandOutcome {
     pub stderr: String,
     pub truncated: bool,
     pub timed_out: bool,
+    /// True when the caller cancelled the command.
+    #[serde(default)]
+    pub cancelled: bool,
     pub duration_ms: u64,
 }
 
@@ -248,10 +251,34 @@ fn is_install_command(executable: &str, args: &[String]) -> bool {
     false
 }
 
+/// A chunk of output produced while a command runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StreamChunk {
+    /// `stdout` or `stderr`.
+    pub stream: String,
+    /// The text produced.
+    pub text: String,
+}
+
 /// Run an approved command with a timeout, output cap and process-tree cleanup.
 pub async fn run(
     command: ApprovedCommand,
     policy: &CommandPolicy,
+) -> std::io::Result<CommandOutcome> {
+    let (sink, _receiver) = tokio::sync::mpsc::unbounded_channel();
+    run_streaming(command, policy, sink, None).await
+}
+
+/// Run an approved command, streaming output as it arrives.
+///
+/// `sink` receives every chunk of stdout and stderr while the command runs.
+/// `cancel` lets the caller stop the command; the whole process tree is
+/// terminated, not just the direct child.
+pub async fn run_streaming(
+    command: ApprovedCommand,
+    policy: &CommandPolicy,
+    sink: tokio::sync::mpsc::UnboundedSender<StreamChunk>,
+    cancel: Option<tokio_util::sync::CancellationToken>,
 ) -> std::io::Result<CommandOutcome> {
     let started = std::time::Instant::now();
     let display = format!("{} {}", command.program, command.args.join(" "));
@@ -285,59 +312,46 @@ pub async fn run(
     let mut stderr_pipe = child.stderr.take();
 
     let limit = policy.output_limit_bytes;
-    let stdout_task = async move {
-        let mut buf = Vec::new();
-        if let Some(mut pipe) = stdout_pipe.take() {
-            let mut chunk = [0u8; 8192];
-            loop {
-                match pipe.read(&mut chunk).await {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => {
-                        if buf.len() < limit {
-                            let take = n.min(limit - buf.len());
-                            buf.extend_from_slice(&chunk[..take]);
-                        }
-                    }
-                }
-            }
-        }
-        buf
-    };
-    let stderr_task = async move {
-        let mut buf = Vec::new();
-        if let Some(mut pipe) = stderr_pipe.take() {
-            let mut chunk = [0u8; 8192];
-            loop {
-                match pipe.read(&mut chunk).await {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => {
-                        if buf.len() < limit {
-                            let take = n.min(limit - buf.len());
-                            buf.extend_from_slice(&chunk[..take]);
-                        }
-                    }
-                }
-            }
-        }
-        buf
-    };
-
-    let timeout = Duration::from_millis(policy.timeout_ms);
-    let mut timed_out = false;
+    let stdout_task = read_stream(stdout_pipe.take(), "stdout", limit, sink.clone());
+    let stderr_task = read_stream(stderr_pipe.take(), "stderr", limit, sink);
 
     // Read both pipes concurrently on their own tasks so a full pipe buffer
     // can never block the child.
     let stdout_handle = tokio::spawn(stdout_task);
     let stderr_handle = tokio::spawn(stderr_task);
 
-    let status = match tokio::time::timeout(timeout, child.wait()).await {
-        Ok(Ok(status)) => Some(status),
-        Ok(Err(_)) => None,
-        Err(_) => {
-            timed_out = true;
-            terminate_tree(&mut child).await;
-            child.wait().await.ok()
+    let timeout = Duration::from_millis(policy.timeout_ms);
+    let mut timed_out = false;
+    let mut cancelled = false;
+
+    let status = match cancel {
+        Some(token) => {
+            tokio::select! {
+                result = tokio::time::timeout(timeout, child.wait()) => match result {
+                    Ok(Ok(status)) => Some(status),
+                    Ok(Err(_)) => None,
+                    Err(_) => {
+                        timed_out = true;
+                        terminate_tree(&mut child).await;
+                        child.wait().await.ok()
+                    }
+                },
+                _ = token.cancelled() => {
+                    cancelled = true;
+                    terminate_tree(&mut child).await;
+                    child.wait().await.ok()
+                }
+            }
         }
+        None => match tokio::time::timeout(timeout, child.wait()).await {
+            Ok(Ok(status)) => Some(status),
+            Ok(Err(_)) => None,
+            Err(_) => {
+                timed_out = true;
+                terminate_tree(&mut child).await;
+                child.wait().await.ok()
+            }
+        },
     };
 
     // After the child is gone the pipes close, so the readers finish. Bound
@@ -362,8 +376,41 @@ pub async fn run(
         stderr: String::from_utf8_lossy(&stderr_buf).to_string(),
         truncated,
         timed_out,
+        cancelled,
         duration_ms: started.elapsed().as_millis() as u64,
     })
+}
+
+/// Read one pipe, forwarding chunks to the sink and keeping the full buffer.
+async fn read_stream<R>(
+    mut pipe: Option<R>,
+    stream: &'static str,
+    limit: usize,
+    sink: tokio::sync::mpsc::UnboundedSender<StreamChunk>,
+) -> Vec<u8>
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    let mut buf = Vec::new();
+    if let Some(mut pipe) = pipe.take() {
+        let mut chunk = [0u8; 8192];
+        loop {
+            match pipe.read(&mut chunk).await {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    if buf.len() < limit {
+                        let take = n.min(limit - buf.len());
+                        buf.extend_from_slice(&chunk[..take]);
+                        let _ = sink.send(StreamChunk {
+                            stream: stream.to_string(),
+                            text: String::from_utf8_lossy(&chunk[..take]).to_string(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    buf
 }
 
 /// Terminate a child and its descendants.

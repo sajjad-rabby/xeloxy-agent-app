@@ -2114,6 +2114,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tokio",
+ "tokio-util",
  "tracing",
  "uuid",
  "xeloxy-core",
@@ -2176,6 +2177,24 @@ dependencies = [
  "tracing",
  "xeloxy-core",
  "xeloxy-router",
+]
+
+[[package]]
+name = "xeloxy-workspace"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+ "xeloxy-core",
+ "xeloxy-security",
+ "xeloxy-tasks",
 ]
 
 [[package]]
