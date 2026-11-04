@@ -5,7 +5,43 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 use xeloxy_core::{Result, XeloxyError};
 
+use crate::permissions::McpPermission;
+use crate::skills::parse_skill_permissions;
 use crate::supervisor::McpSupervisor;
+
+/// Where a capability comes from.
+///
+/// The distinction is carried in the data model so the UI cannot present a
+/// generic MCP server as a native OAuth connector.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CapabilityOrigin {
+    /// Provided by a first-class connector that XELOXY authenticated itself.
+    NativeOAuth,
+    /// Provided by a third-party MCP server.
+    McpServer,
+    /// Provided by a local skill.
+    LocalSkill,
+}
+
+impl CapabilityOrigin {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            CapabilityOrigin::NativeOAuth => "native_oauth",
+            CapabilityOrigin::McpServer => "mcp_server",
+            CapabilityOrigin::LocalSkill => "local_skill",
+        }
+    }
+
+    /// Human readable label for the UI.
+    pub fn label(&self) -> &'static str {
+        match self {
+            CapabilityOrigin::NativeOAuth => "Native OAuth",
+            CapabilityOrigin::McpServer => "MCP server",
+            CapabilityOrigin::LocalSkill => "Local skill",
+        }
+    }
+}
 
 /// A capability discovered by [`CapabilityHub::search_capabilities`].
 #[derive(Debug, Clone, PartialEq)]
@@ -15,6 +51,10 @@ pub struct CapabilityMatch {
     /// `mcp` or `skill`.
     pub kind: String,
     pub server_id: String,
+    /// Which integration path provides this capability.
+    pub origin: CapabilityOrigin,
+    /// The permissions the provider holds.
+    pub permissions: Vec<McpPermission>,
 }
 
 /// A skill discovered in the local skills directory.
@@ -23,6 +63,10 @@ pub struct SkillDescriptor {
     pub name: String,
     pub description: String,
     pub source: String,
+    /// The permissions the skill declares in its manifest.
+    pub permissions: Vec<McpPermission>,
+    /// The network origins the skill declares.
+    pub network_origins: Vec<String>,
 }
 
 /// Native implementation of `search_capabilities`, `execute_capability`,
@@ -55,6 +99,12 @@ impl CapabilityHub {
                 .list_tools(&server_id)
                 .await
                 .unwrap_or_default();
+            let permissions = self
+                .supervisor
+                .registry()
+                .get(&server_id)
+                .map(|config| config.permissions.clone())
+                .unwrap_or_default();
             for tool in tools {
                 let haystack = format!("{} {}", tool.name, tool.description).to_lowercase();
                 if needle.is_empty() || haystack.contains(&needle) {
@@ -63,6 +113,8 @@ impl CapabilityHub {
                         summary: tool.description,
                         kind: "mcp".to_string(),
                         server_id: server_id.clone(),
+                        origin: CapabilityOrigin::McpServer,
+                        permissions: permissions.clone(),
                     });
                 }
             }
@@ -76,6 +128,8 @@ impl CapabilityHub {
                     summary: skill.description,
                     kind: "skill".to_string(),
                     server_id: "local".to_string(),
+                    origin: CapabilityOrigin::LocalSkill,
+                    permissions: skill.permissions,
                 });
             }
         }
@@ -127,10 +181,13 @@ impl CapabilityHub {
                     .unwrap_or_default()
             });
             let description = frontmatter_value(&text, "description").unwrap_or_default();
+            let manifest = parse_skill_permissions(&text);
             skills.push(SkillDescriptor {
                 name,
                 description,
                 source: skill_file.to_string_lossy().to_string(),
+                permissions: manifest.declared,
+                network_origins: manifest.network_origins,
             });
         }
         skills.sort_by(|a, b| a.name.cmp(&b.name));

@@ -480,7 +480,7 @@ $$(".nav-item").forEach((item) => {
     item.classList.add("active");
     const view = item.dataset.view;
     if (view === "settings") openProviderDirectory();
-    if (view === "mcp") openMigration();
+    if (view === "mcp") openConnectors();
     if (view === "skills") openSkills();
     if (view === "knowledge") openKnowledge();
   });
@@ -547,7 +547,6 @@ $$(".cap").forEach((btn) => {
   }
 });
 
-$("#add-connectors").addEventListener("click", () => openMigration());
 $("#see-all").addEventListener("click", () => openProviderDirectory());
 
 /* ------------------------------------------------------------
@@ -1504,6 +1503,265 @@ async function openVision() {
 }
 
 $("#vision-selector")?.addEventListener("click", () => openVision());
+
+/* ------------------------- connectors ------------------------- */
+
+const connectors = {
+  list: [],
+  slack: { scopes: [], minimum: [], write: [], app_configured: false },
+};
+
+async function refreshConnectors() {
+  try {
+    const data = await api("/api/connectors");
+    connectors.list = data.connectors || [];
+  } catch (err) {
+    connectors.list = [];
+  }
+}
+
+async function refreshSlackScopes() {
+  try {
+    const data = await api("/api/connectors/slack/scopes");
+    connectors.slack = {
+      scopes: data.scopes || [],
+      minimum: data.minimum || [],
+      write: data.write || [],
+      app_configured: !!data.app_configured,
+    };
+  } catch (err) {
+    connectors.slack = { scopes: [], minimum: [], write: [], app_configured: false };
+  }
+}
+
+function connectorKindLabel(kind) {
+  return kind === "native_oauth" ? "Native OAuth" : "MCP server";
+}
+
+async function openConnectors(focus) {
+  await refreshConnectors();
+  await refreshSlackScopes();
+
+  const rows = connectors.list.length
+    ? connectors.list
+        .map((c) => {
+          const scopeTags = (c.scopes || [])
+            .map((s) => `<span class="p-tag">${escapeHtml(s)}</span>`)
+            .join("");
+          const kindBadge =
+            c.kind === "native_oauth"
+              ? '<span class="v-badge local">Native OAuth</span>'
+              : '<span class="v-badge">MCP server</span>';
+          const healthBadge = c.health
+            ? `<span class="v-badge ${c.health === "healthy" ? "local" : ""}">${escapeHtml(c.health)}</span>`
+            : "";
+          const permission = c.permission_status
+            ? `<span class="v-sub">permission: ${escapeHtml(c.permission_status)}</span>`
+            : "";
+          return `<div class="voice-row connector-row">
+            <div class="v-meta">
+              <strong>${escapeHtml(c.name)}</strong>
+              <span class="v-sub">${escapeHtml(connectorKindLabel(c.kind))}${
+                c.workspace ? " · " + escapeHtml(c.workspace) : ""
+              }</span>
+              ${c.detail ? `<span class="v-sub">${escapeHtml(c.detail)}</span>` : ""}
+              ${permission}
+              ${scopeTags ? `<div class="p-tags">${scopeTags}</div>` : ""}
+            </div>
+            <div class="connector-badges">${kindBadge}${healthBadge}</div>
+          </div>`;
+        })
+        .join("")
+    : '<p class="section-note">No connectors are configured yet.</p>';
+
+  const slack = connectors.list.find((c) => c.id === "slack");
+  const slackConnected = !!(slack && slack.connected);
+
+  const scopeRows = (connectors.slack.scopes || [])
+    .map(
+      (s) => `<div class="voice-row">
+        <div class="v-meta"><strong>${escapeHtml(s.title)}</strong>
+        <span class="v-sub">${escapeHtml(s.description)}</span></div>
+        <span class="v-badge ${s.granted ? "local" : ""}">${escapeHtml(s.id)}</span>
+      </div>`,
+    )
+    .join("");
+
+  const slackBlock = slackConnected
+    ? `<section class="vision-block">
+        <h3>Slack — native OAuth</h3>
+        <p class="section-note">Connected to ${escapeHtml(slack.workspace || "a workspace")}. Sending a message always needs an explicit approval.</p>
+        <div class="vision-actions">
+          <button class="connect-btn" id="slack-channels">Load channels</button>
+          <button class="connect-btn danger" id="slack-disconnect">Disconnect</button>
+        </div>
+        <div id="slack-channels-list"></div>
+        <label class="vision-label" for="slack-channel">Channel</label>
+        <input id="slack-channel" class="vision-select" type="text" placeholder="C0123456789" />
+        <label class="vision-label" for="slack-message">Message</label>
+        <input id="slack-message" class="vision-select" type="text" placeholder="What should XELOXY post?" />
+        <div class="vision-actions">
+          <button class="connect-btn" id="slack-send">Approve & send</button>
+        </div>
+      </section>`
+    : `<section class="vision-block">
+        <h3>Slack — native OAuth</h3>
+        <p class="section-note">XELOXY runs Slack's OAuth 2.0 installation flow itself. The token is stored in the Windows credential vault, never on disk.</p>
+        <label class="vision-label" for="slack-client-id">Client ID</label>
+        <input id="slack-client-id" class="vision-select" type="text" placeholder="1234567890.1234567890" />
+        <label class="vision-label" for="slack-client-secret">Client secret</label>
+        <input id="slack-client-secret" class="vision-select" type="password" placeholder="stored in the OS vault" />
+        <label class="vision-label" for="slack-redirect">Redirect URI</label>
+        <input id="slack-redirect" class="vision-select" type="text" placeholder="http://127.0.0.1:8080/api/connectors/slack/callback" />
+        <div class="vision-actions">
+          <button class="connect-btn" id="slack-save-app">Save application</button>
+          <button class="connect-btn" id="slack-request">Request access</button>
+        </div>
+        <p class="section-note" id="slack-authorize-note"></p>
+      </section>`;
+
+  modal.open(
+    "Connectors",
+    `<p class="section-note">Native OAuth connectors are authenticated by XELOXY itself. MCP servers are third-party processes or endpoints — they are labelled separately and never presented as native connectors.</p>
+     <div class="vision-grid">
+       <section class="vision-block">
+         <h3>Installed connectors</h3>
+         ${rows}
+       </section>
+       ${slackBlock}
+       <section class="vision-block">
+         <h3>Slack scopes</h3>
+         <p class="section-note">These are the scopes XELOXY knows about. The minimum request is read-only; sending and uploading are optional and always approval-gated.</p>
+         ${scopeRows}
+       </section>
+     </div>`,
+  );
+
+  const saveAppBtn = $("#slack-save-app");
+  if (saveAppBtn) {
+    saveAppBtn.addEventListener("click", async () => {
+      try {
+        await api("/api/connectors/slack/configure", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            client_id: $("#slack-client-id").value.trim(),
+            client_secret: $("#slack-client-secret").value,
+            redirect_uri: $("#slack-redirect").value.trim(),
+          }),
+        });
+        toast("Slack application saved to the OS vault");
+        await refreshSlackScopes();
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+  }
+
+  const requestBtn = $("#slack-request");
+  if (requestBtn) {
+    requestBtn.addEventListener("click", async () => {
+      try {
+        const data = await api("/api/connectors/slack/authorize", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ extra_scopes: [] }),
+        });
+        const note = $("#slack-authorize-note");
+        if (note) {
+          note.textContent = "Open the authorisation page, then paste the code back here.";
+        }
+        window.open(data.authorize_url, "_blank", "noopener");
+        const code = window.prompt("Paste the authorisation code Slack gave you:");
+        if (!code) return;
+        const result = await api("/api/connectors/slack/callback", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code: code.trim() }),
+        });
+        toast(`Slack connected to ${result.workspace}`);
+        await openConnectors(focus);
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+  }
+
+  const channelsBtn = $("#slack-channels");
+  if (channelsBtn) {
+    channelsBtn.addEventListener("click", async () => {
+      try {
+        const data = await api("/api/connectors/slack/channels");
+        const list = $("#slack-channels-list");
+        if (list) {
+          list.innerHTML = (data.channels || [])
+            .map(
+              (c) =>
+                `<div class="voice-row"><div class="v-meta"><strong>${escapeHtml(c.name)}</strong><span class="v-sub">${escapeHtml(c.id)}${
+                  c.is_private ? " · private" : ""
+                }</span></div></div>`,
+            )
+            .join("");
+        }
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+  }
+
+  const sendBtn = $("#slack-send");
+  if (sendBtn) {
+    sendBtn.addEventListener("click", async () => {
+      try {
+        const result = await api("/api/connectors/slack/message", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            channel: $("#slack-channel").value.trim(),
+            text: $("#slack-message").value,
+            approved: true,
+          }),
+        });
+        toast("Message posted to Slack");
+        if (result && result.message) {
+          pushActivity("✣", "purple", `<b>Posted to Slack:</b> ${escapeHtml(result.message.text || "")}`);
+        }
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+  }
+
+  const disconnectBtn = $("#slack-disconnect");
+  if (disconnectBtn) {
+    disconnectBtn.addEventListener("click", async () => {
+      try {
+        await api("/api/connectors/slack/disconnect", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({}),
+        });
+        toast("Slack disconnected");
+        await openConnectors(focus);
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+  }
+}
+
+$$(".tool[data-tool]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    const name = btn.dataset.tool;
+    if (name === "Slack") {
+      openConnectors("slack");
+      return;
+    }
+    toast(`${name} is not implemented yet — see BUILD_STATUS.md`);
+  });
+});
+
+$("#add-connectors")?.addEventListener("click", () => openConnectors());
 
 /* ------------------------------------------------------------
    Main loop

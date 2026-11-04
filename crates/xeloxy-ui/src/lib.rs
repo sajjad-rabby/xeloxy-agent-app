@@ -4,6 +4,7 @@
 //! directory, the voice stack, the memory engine, the migration engine and
 //! live telemetry over Server-Sent Events.
 
+pub mod connectors_api;
 pub mod state;
 pub mod vision_api;
 pub mod voice_api;
@@ -45,6 +46,35 @@ pub fn router(state: SharedState) -> Router {
         .route("/api/vision/analyze", post(vision_api::analyze_images))
         .route("/api/vision/capture", get(vision_api::capture_status))
         .route("/api/vision/capture", post(vision_api::capture))
+        .route("/api/connectors", get(connectors_api::list))
+        .route(
+            "/api/connectors/slack/scopes",
+            get(connectors_api::slack_scopes),
+        )
+        .route(
+            "/api/connectors/slack/configure",
+            post(connectors_api::slack_configure),
+        )
+        .route(
+            "/api/connectors/slack/authorize",
+            post(connectors_api::slack_authorize),
+        )
+        .route(
+            "/api/connectors/slack/callback",
+            post(connectors_api::slack_callback),
+        )
+        .route(
+            "/api/connectors/slack/disconnect",
+            post(connectors_api::slack_disconnect),
+        )
+        .route(
+            "/api/connectors/slack/channels",
+            get(connectors_api::slack_channels),
+        )
+        .route(
+            "/api/connectors/slack/message",
+            post(connectors_api::slack_message),
+        )
         .route("/api/memory", get(memory_search))
         .route("/api/skills", get(skills))
         .route("/api/migration/sources", get(migration_sources))

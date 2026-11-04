@@ -8,6 +8,7 @@ members = [
     "crates/xeloxy-vision",
     "crates/xeloxy-engine",
     "crates/xeloxy-mcp",
+    "crates/xeloxy-connectors",
     "crates/xeloxy-memory",
     "crates/xeloxy-py",
     "crates/xeloxy-migrate",
@@ -34,6 +35,7 @@ xeloxy-voice = { path = "crates/xeloxy-voice" }
 xeloxy-vision = { path = "crates/xeloxy-vision" }
 xeloxy-engine = { path = "crates/xeloxy-engine" }
 xeloxy-mcp = { path = "crates/xeloxy-mcp" }
+xeloxy-connectors = { path = "crates/xeloxy-connectors" }
 xeloxy-memory = { path = "crates/xeloxy-memory" }
 xeloxy-py = { path = "crates/xeloxy-py" }
 xeloxy-migrate = { path = "crates/xeloxy-migrate" }
@@ -50,8 +52,8 @@ serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "fs", "io-util", "io-std", "time", "sync", "signal", "net"] }
 tokio-util = "0.7"
 futures-util = "0.3"
-reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "native-tls"] }
-axum = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "multipart", "native-tls"] }
+axum = { version = "0.8", features = ["multipart"] }
 tower = "0.5"
 tower-http = { version = "0.6", features = ["fs"] }
 clap = { version = "4", features = ["derive"] }
@@ -63,6 +65,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 dirs = "6"
 once_cell = "1"
+url = "2"
 
 [profile.dev]
 opt-level = 0

@@ -43,14 +43,16 @@ fn registry_round_trips_through_disk() {
     let file = dir.join("servers.json");
 
     let mut registry = McpRegistry::new();
-    registry.add(McpServerConfig {
-        id: "drive".into(),
-        name: "Google Drive".into(),
-        transport: TransportKind::Http {
+    let mut drive = McpServerConfig::restricted(
+        "drive",
+        "Google Drive",
+        TransportKind::Http {
             url: "https://example.test/mcp".into(),
         },
-        enabled: true,
-    });
+    );
+    drive.network = crate::permissions::NetworkPolicy::PublicOnly;
+    drive.reviewed = true;
+    registry.add(drive);
     registry.save(&file).expect("save");
 
     let loaded = McpRegistry::load(&file).expect("load");

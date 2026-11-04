@@ -72,7 +72,18 @@ impl McpSupervisor {
     }
 
     /// Start one server: spawn the transport, initialize, list tools.
+    ///
+    /// The configuration is validated first. A server that reaches the
+    /// network without an explicit policy, or that a skill asked for without
+    /// the user reviewing it, is refused before any process is spawned.
     pub async fn start_server(&self, config: &McpServerConfig) -> Result<()> {
+        if let Err(err) = config.validate() {
+            return Err(XeloxyError::Mcp(format!(
+                "MCP server `{}` was refused: {err}",
+                config.id
+            )));
+        }
+
         let transport = match &config.transport {
             TransportKind::Stdio { command, args, env } => McpTransport::Stdio(
                 StdioTransport::new(command.clone(), args.clone(), env.clone())?,

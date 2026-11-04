@@ -1,11 +1,49 @@
 //! Persistent registry of MCP server definitions.
+//!
+//! Every server carries an explicit permission set, an explicit network
+//! policy and an explicit origin. A server that does not declare a
+//! permission does not have it, and a server that reaches the network without
+//! an explicit policy is refused.
 
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use xeloxy_core::{Result, XeloxyError};
 
+use crate::permissions::{validate_origin, McpConfigError, McpPermission, NetworkPolicy};
 use crate::transport::TransportKind;
+
+/// Where an MCP server came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpOrigin {
+    /// The user added it by hand.
+    #[default]
+    UserConfigured,
+    /// It came from the marketplace.
+    Marketplace,
+    /// A skill asked for it. Such a server must be reviewed before it runs.
+    SkillProvided,
+}
+
+impl McpOrigin {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            McpOrigin::UserConfigured => "user_configured",
+            McpOrigin::Marketplace => "marketplace",
+            McpOrigin::SkillProvided => "skill_provided",
+        }
+    }
+
+    /// Human readable label for the UI.
+    pub fn label(&self) -> &'static str {
+        match self {
+            McpOrigin::UserConfigured => "Added by you",
+            McpOrigin::Marketplace => "Marketplace",
+            McpOrigin::SkillProvided => "Requested by a skill",
+        }
+    }
+}
 
 /// One configured MCP server.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -15,10 +53,78 @@ pub struct McpServerConfig {
     pub transport: TransportKind,
     #[serde(default = "default_enabled")]
     pub enabled: bool,
+    /// The permissions this server holds. Empty means no extra permissions.
+    #[serde(default)]
+    pub permissions: Vec<McpPermission>,
+    /// Where this server may send network traffic.
+    #[serde(default)]
+    pub network: NetworkPolicy,
+    /// Where the server came from.
+    #[serde(default)]
+    pub origin: McpOrigin,
+    /// Whether the user reviewed the server and its permissions.
+    #[serde(default)]
+    pub reviewed: bool,
 }
 
 fn default_enabled() -> bool {
     true
+}
+
+impl McpServerConfig {
+    /// A server with no permissions and no network access.
+    pub fn restricted(
+        id: impl Into<String>,
+        name: impl Into<String>,
+        transport: TransportKind,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            transport,
+            enabled: true,
+            permissions: Vec::new(),
+            network: NetworkPolicy::Disabled,
+            origin: McpOrigin::UserConfigured,
+            reviewed: false,
+        }
+    }
+
+    /// The URL this server talks to, for HTTP and SSE transports.
+    pub fn endpoint(&self) -> Option<&str> {
+        match &self.transport {
+            TransportKind::Http { url } | TransportKind::Sse { url } => Some(url),
+            TransportKind::Stdio { .. } => None,
+        }
+    }
+
+    /// Whether the server holds a permission.
+    pub fn has_permission(&self, permission: McpPermission) -> bool {
+        self.permissions.contains(&permission)
+    }
+
+    /// Check the configuration before the server is started.
+    ///
+    /// A skill-provided server must have been reviewed, and an HTTP or SSE
+    /// endpoint must satisfy the network policy.
+    pub fn validate(&self) -> std::result::Result<(), McpConfigError> {
+        if self.origin == McpOrigin::SkillProvided && !self.reviewed {
+            return Err(McpConfigError::NotReviewed {
+                id: self.id.clone(),
+            });
+        }
+
+        if let Some(url) = self.endpoint() {
+            validate_origin(url, &self.network)?;
+        }
+
+        Ok(())
+    }
+
+    /// Whether the server may be started right now.
+    pub fn is_ready(&self) -> bool {
+        self.enabled && self.validate().is_ok()
+    }
 }
 
 /// The set of configured MCP servers, persisted as JSON.
@@ -72,5 +178,130 @@ impl McpRegistry {
 
     pub fn get(&self, id: &str) -> Option<&McpServerConfig> {
         self.servers.iter().find(|s| s.id == id)
+    }
+
+    /// The servers that pass validation and may be started.
+    pub fn ready_servers(&self) -> Vec<&McpServerConfig> {
+        self.servers
+            .iter()
+            .filter(|server| server.is_ready())
+            .collect()
+    }
+
+    /// The servers that fail validation, with the reason.
+    pub fn rejected_servers(&self) -> Vec<(String, String)> {
+        self.servers
+            .iter()
+            .filter_map(|server| {
+                server
+                    .validate()
+                    .err()
+                    .map(|err| (server.id.clone(), err.to_string()))
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn http_server(url: &str) -> McpServerConfig {
+        McpServerConfig::restricted(
+            "remote",
+            "Remote",
+            TransportKind::Http {
+                url: url.to_string(),
+            },
+        )
+    }
+
+    #[test]
+    fn a_new_server_has_no_permissions_and_no_network() {
+        let server = http_server("https://example.com/mcp");
+        assert!(server.permissions.is_empty());
+        assert_eq!(server.network, NetworkPolicy::Disabled);
+        assert!(!server.has_permission(McpPermission::Shell));
+    }
+
+    #[test]
+    fn an_http_server_without_a_network_policy_is_refused() {
+        let server = http_server("https://example.com/mcp");
+        let err = server.validate().unwrap_err();
+        assert_eq!(err, McpConfigError::NetworkDisabled);
+        assert!(!server.is_ready());
+    }
+
+    #[test]
+    fn an_http_server_with_an_allow_list_is_accepted() {
+        let mut server = http_server("https://api.example.com/mcp");
+        server.network = NetworkPolicy::AllowList {
+            origins: vec!["api.example.com".to_string()],
+        };
+        assert!(server.validate().is_ok());
+        assert!(server.is_ready());
+    }
+
+    #[test]
+    fn a_skill_provided_server_must_be_reviewed() {
+        let mut server = http_server("https://api.example.com/mcp");
+        server.network = NetworkPolicy::PublicOnly;
+        server.origin = McpOrigin::SkillProvided;
+        let err = server.validate().unwrap_err();
+        assert!(matches!(err, McpConfigError::NotReviewed { .. }));
+
+        server.reviewed = true;
+        assert!(server.validate().is_ok());
+    }
+
+    #[test]
+    fn a_stdio_server_needs_no_network_policy() {
+        let server = McpServerConfig::restricted(
+            "local",
+            "Local",
+            TransportKind::Stdio {
+                command: "node".to_string(),
+                args: vec!["server.js".to_string()],
+                env: Vec::new(),
+            },
+        );
+        assert!(server.validate().is_ok());
+        assert!(server.endpoint().is_none());
+    }
+
+    #[test]
+    fn the_registry_reports_rejected_servers() {
+        let mut registry = McpRegistry::new();
+        registry.add(http_server("https://example.com/mcp"));
+        assert!(registry.ready_servers().is_empty());
+        let rejected = registry.rejected_servers();
+        assert_eq!(rejected.len(), 1);
+        assert_eq!(rejected[0].0, "remote");
+    }
+
+    #[test]
+    fn an_old_registry_file_still_loads() {
+        let raw =
+            r#"{"servers":[{"id":"a","name":"A","transport":{"type":"stdio","command":"x"}}]}"#;
+        let registry: McpRegistry = serde_json::from_str(raw).expect("old format should load");
+        assert_eq!(registry.servers().len(), 1);
+        assert!(registry.servers()[0].permissions.is_empty());
+        assert_eq!(registry.servers()[0].network, NetworkPolicy::Disabled);
+    }
+
+    #[test]
+    fn a_registry_round_trips_through_json() {
+        let mut server = http_server("https://api.example.com/mcp");
+        server.network = NetworkPolicy::AllowList {
+            origins: vec!["api.example.com".to_string()],
+        };
+        server.permissions = vec![McpPermission::Network];
+        server.reviewed = true;
+
+        let mut registry = McpRegistry::new();
+        registry.add(server.clone());
+        let raw = serde_json::to_string(&registry).unwrap();
+        let parsed: McpRegistry = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed.servers()[0], server);
     }
 }

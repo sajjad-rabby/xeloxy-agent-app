@@ -5,14 +5,21 @@
 //! OpenWork-style core capability tools natively.
 
 pub mod capabilities;
+pub mod permissions;
 pub mod protocol;
 pub mod registry;
+pub mod skills;
 pub mod supervisor;
 pub mod transport;
 
-pub use capabilities::{CapabilityHub, CapabilityMatch, SkillDescriptor};
+pub use capabilities::{CapabilityHub, CapabilityMatch, CapabilityOrigin, SkillDescriptor};
+pub use permissions::{
+    ensure_declared, host_matches, is_private_address, validate_origin, validate_origin_resolved,
+    McpConfigError, McpPermission, NetworkPolicy,
+};
 pub use protocol::{InitializeResult, JsonRpcError, JsonRpcRequest, JsonRpcResponse, McpTool};
-pub use registry::{McpRegistry, McpServerConfig};
+pub use registry::{McpOrigin, McpRegistry, McpServerConfig};
+pub use skills::{parse_skill_permissions, SkillPermissions};
 pub use supervisor::{heartbeat_interval_ms, restart_backoff, McpSupervisor};
 pub use transport::{HttpTransport, McpTransport, StdioTransport, TransportKind};
 

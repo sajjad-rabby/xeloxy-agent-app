@@ -823,6 +823,27 @@ button:focus-visible, input:focus-visible { outline: 1px solid var(--cyan); outl
   font-size: 13px;
   font-family: inherit;
 }
+
+/* ------------------------- CONNECTORS ------------------------- */
+
+.connector-row {
+  align-items: flex-start;
+  gap: 12px;
+}
+.connector-row .v-meta { flex: 1 1 auto; min-width: 0; }
+.connector-badges {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+.connector-row .p-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
 .vision-actions {
   display: flex;
   flex-wrap: wrap;
@@ -841,6 +862,22 @@ button:focus-visible, input:focus-visible { outline: 1px solid var(--cyan); outl
   border-radius: 12px;
   border: 1px solid rgba(53, 230, 255, 0.22);
   background: rgba(6, 12, 30, 0.7);
+}
+
+/* ------------------------- CONNECTORS ------------------------- */
+
+.connector-row {
+  align-items: flex-start;
+}
+.connector-badges {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.connector-row .p-tags {
+  margin-top: 6px;
 }
 
 /* Unmistakable camera-active indicator */

@@ -16,3 +16,4 @@ tracing.workspace = true
 thiserror.workspace = true
 anyhow.workspace = true
 futures-util.workspace = true
+url.workspace = true
