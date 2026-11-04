@@ -93,11 +93,11 @@ impl VoiceDiscovery {
                 continue;
             };
             let result = match vendor {
-                Vendor::Nvidia => self.discover_nvidia(&key).await,
-                Vendor::MiniMax => self.discover_minimax(&key).await,
-                Vendor::OpenAi => self.discover_openai(&key).await,
-                Vendor::Groq => self.discover_groq(&key).await,
-                Vendor::ElevenLabs => self.discover_elevenlabs(&key).await,
+                Vendor::Nvidia => self.discover_nvidia(&provider_id, &key).await,
+                Vendor::MiniMax => self.discover_minimax(&provider_id, &key).await,
+                Vendor::OpenAi => self.discover_openai(&provider_id, &key).await,
+                Vendor::Groq => self.discover_groq(&provider_id, &key).await,
+                Vendor::ElevenLabs => self.discover_elevenlabs(&provider_id, &key).await,
             };
             match result {
                 Ok(voices) => all.extend(voices),
@@ -111,7 +111,11 @@ impl VoiceDiscovery {
     }
 
     /// Discover NVIDIA Magpie voices plus the known NVIDIA engine families.
-    pub async fn discover_nvidia(&self, api_key: &str) -> xeloxy_core::Result<Vec<VoiceProfile>> {
+    pub async fn discover_nvidia(
+        &self,
+        provider_id: &str,
+        api_key: &str,
+    ) -> xeloxy_core::Result<Vec<VoiceProfile>> {
         let response = self
             .client
             .get(NVIDIA_LIST_VOICES_URL)
@@ -126,16 +130,20 @@ impl VoiceDiscovery {
         let mut voices = Vec::new();
         if let Some(items) = find_voice_array(&value, 0) {
             for item in &items {
-                voices.push(voice_from_json(item, "nvidia", "nvidia-magpie", 85, 250));
+                voices.push(voice_from_json(item, provider_id, "nvidia-magpie", 85, 250));
             }
         }
-        voices.extend(known_nvidia_engines());
+        voices.extend(known_nvidia_engines(provider_id));
         Ok(voices)
     }
 
     /// Discover MiniMax voices plus the `speech-02-hd` / `speech-02-turbo`
     /// engines. Tries `get_voice` first, then the `t2a_v2` voice list.
-    pub async fn discover_minimax(&self, api_key: &str) -> xeloxy_core::Result<Vec<VoiceProfile>> {
+    pub async fn discover_minimax(
+        &self,
+        provider_id: &str,
+        api_key: &str,
+    ) -> xeloxy_core::Result<Vec<VoiceProfile>> {
         let urls = [MINIMAX_GET_VOICE_URL, MINIMAX_VOICE_LIST_URL];
         let mut last_error = String::from("no attempt made");
         for url in urls {
@@ -169,9 +177,9 @@ impl VoiceDiscovery {
             }
             let mut voices: Vec<VoiceProfile> = items
                 .iter()
-                .map(|item| voice_from_json(item, "minimax", "minimax-t2a", 88, 300))
+                .map(|item| voice_from_json(item, provider_id, "minimax-t2a", 88, 300))
                 .collect();
-            voices.extend(known_minimax_engines());
+            voices.extend(known_minimax_engines(provider_id));
             return Ok(voices);
         }
         Err(XeloxyError::Voice(format!(
@@ -181,7 +189,11 @@ impl VoiceDiscovery {
 
     /// Discover OpenAI TTS voices plus the `gpt-4o-mini-tts` and
     /// `gpt-4o-realtime-preview` models and the Whisper STT model.
-    pub async fn discover_openai(&self, api_key: &str) -> xeloxy_core::Result<Vec<VoiceProfile>> {
+    pub async fn discover_openai(
+        &self,
+        provider_id: &str,
+        api_key: &str,
+    ) -> xeloxy_core::Result<Vec<VoiceProfile>> {
         let response = self
             .client
             .get(OPENAI_VOICES_URL)
@@ -196,15 +208,19 @@ impl VoiceDiscovery {
         let mut voices = Vec::new();
         if let Some(items) = find_voice_array(&value, 0) {
             for item in &items {
-                voices.push(voice_from_json(item, "openai", "openai-tts", 90, 350));
+                voices.push(voice_from_json(item, provider_id, "openai-tts", 90, 350));
             }
         }
-        voices.extend(known_openai_engines());
+        voices.extend(known_openai_engines(provider_id));
         Ok(voices)
     }
 
     /// Discover Groq PlayAI voices plus the `whisper-large-v3-turbo` STT model.
-    pub async fn discover_groq(&self, api_key: &str) -> xeloxy_core::Result<Vec<VoiceProfile>> {
+    pub async fn discover_groq(
+        &self,
+        provider_id: &str,
+        api_key: &str,
+    ) -> xeloxy_core::Result<Vec<VoiceProfile>> {
         let response = self
             .client
             .get(GROQ_VOICES_URL)
@@ -217,16 +233,17 @@ impl VoiceDiscovery {
         let mut voices = Vec::new();
         if let Some(items) = find_voice_array(&value, 0) {
             for item in &items {
-                voices.push(voice_from_json(item, "groq", "groq-playai", 80, 200));
+                voices.push(voice_from_json(item, provider_id, "groq-playai", 80, 200));
             }
         }
-        voices.extend(known_groq_engines());
+        voices.extend(known_groq_engines(provider_id));
         Ok(voices)
     }
 
     /// Discover ElevenLabs voices (authenticated with the `xi-api-key` header).
     pub async fn discover_elevenlabs(
         &self,
+        provider_id: &str,
         api_key: &str,
     ) -> xeloxy_core::Result<Vec<VoiceProfile>> {
         let response = self
@@ -243,25 +260,43 @@ impl VoiceDiscovery {
         let mut voices = Vec::new();
         if let Some(items) = find_voice_array(&value, 0) {
             for item in &items {
-                voices.push(voice_from_json(item, "elevenlabs", "elevenlabs", 92, 400));
+                voices.push(voice_from_json(item, provider_id, "elevenlabs", 92, 400));
             }
         }
         Ok(voices)
     }
 
     /// Discover local TTS / STT engines by scanning `PATH` for the Kokoro,
-    /// Piper and whisper.cpp binaries. `available` is true only when the
+    /// Piper and whisper binaries. `available` is true only when the
     /// binary actually exists.
+    ///
+    /// whisper.cpp and the Python `whisper` tool are reported separately
+    /// because they are different programs with different command lines.
     pub fn discover_local(&self) -> Vec<VoiceProfile> {
         let kokoro =
             find_on_path(&["kokoro", "kokoro.exe", "kokoro-tts", "kokoro-tts.exe"]).is_some();
         let piper = find_on_path(&["piper", "piper.exe"]).is_some();
-        let whisper =
-            find_on_path(&["whisper-cli", "whisper-cli.exe", "whisper", "whisper.exe"]).is_some();
+        let whisper_cpp = find_on_path(&["whisper-cli", "whisper-cli.exe"]).is_some();
+        let whisper_python = find_on_path(&["whisper", "whisper.exe"]).is_some();
+        let sapi = sapi_available();
         vec![
             local_profile("kokoro", "Kokoro TTS (local)", kokoro, 75, 150),
             local_profile("piper", "Piper TTS (local)", piper, 65, 100),
-            local_profile("whisper-cpp", "whisper.cpp STT (local)", whisper, 60, 300),
+            local_profile(
+                "whisper-cpp",
+                "whisper.cpp STT (local)",
+                whisper_cpp,
+                60,
+                300,
+            ),
+            local_profile(
+                "whisper-python",
+                "Whisper STT (local, Python)",
+                whisper_python,
+                55,
+                900,
+            ),
+            local_profile("sapi", "Windows SAPI TTS (local)", sapi, 45, 250),
         ]
     }
 }
@@ -340,6 +375,13 @@ fn find_voice_array(value: &Value, depth: u8) -> Option<Vec<Value>> {
                     }
                 }
             }
+            // Some services key the list by language, so the wrapper name is
+            // not known ahead of time. Scan the values for the first array.
+            for child in map.values() {
+                if let Some(found) = find_voice_array(child, depth + 1) {
+                    return Some(found);
+                }
+            }
             None
         }
         _ => None,
@@ -384,6 +426,22 @@ fn voice_from_json(
     quality: u8,
     latency_ms: u32,
 ) -> VoiceProfile {
+    // Some services list voices as plain names rather than objects.
+    if let Value::String(name) = item {
+        let name = name.trim();
+        return VoiceProfile {
+            id: format!("{provider_id}/{name}"),
+            provider_id: provider_id.to_string(),
+            engine: engine.to_string(),
+            display_name: name.to_string(),
+            language: language_from_voice_name(name),
+            gender: None,
+            quality,
+            latency_ms,
+            local: false,
+            available: true,
+        };
+    }
     let name = json_str(item, &["name", "display_name", "displayName", "label"]);
     let raw_id = json_str(item, &["id", "voice_id", "voiceId", "voice"])
         .or_else(|| name.clone())
@@ -402,6 +460,26 @@ fn voice_from_json(
         local: false,
         available: true,
     }
+}
+
+/// Guess the language from a dotted voice name such as
+/// `Magpie-Multilingual.EN-US.Mia`.
+fn language_from_voice_name(name: &str) -> String {
+    for part in name.split('.') {
+        let candidate = part.trim();
+        if candidate.len() >= 5 && candidate.contains('-') {
+            let bytes = candidate.as_bytes();
+            if bytes[2] == b'-' && bytes[..2].iter().all(|b| b.is_ascii_alphabetic()) {
+                return format!(
+                    "{}{}-{}",
+                    (bytes[0] as char).to_ascii_lowercase(),
+                    (bytes[1] as char).to_ascii_lowercase(),
+                    &candidate[3..]
+                );
+            }
+        }
+    }
+    "en-US".to_string()
 }
 
 /// A synthetic profile representing a known engine family of a provider.
@@ -427,10 +505,10 @@ fn engine_profile(
     }
 }
 
-fn known_nvidia_engines() -> Vec<VoiceProfile> {
+fn known_nvidia_engines(provider_id: &str) -> Vec<VoiceProfile> {
     vec![
         engine_profile(
-            "nvidia",
+            provider_id,
             "magpie-tts-multilingual",
             "magpie-tts-multilingual",
             "NVIDIA Magpie TTS Multilingual",
@@ -438,7 +516,7 @@ fn known_nvidia_engines() -> Vec<VoiceProfile> {
             250,
         ),
         engine_profile(
-            "nvidia",
+            provider_id,
             "magpie-tts-zeroshot",
             "magpie-tts-zeroshot",
             "NVIDIA Magpie TTS Zero Shot",
@@ -446,7 +524,7 @@ fn known_nvidia_engines() -> Vec<VoiceProfile> {
             250,
         ),
         engine_profile(
-            "nvidia",
+            provider_id,
             "fastpitch-hifigan",
             "fastpitch-hifigan",
             "NVIDIA FastPitch HiFiGAN",
@@ -454,7 +532,7 @@ fn known_nvidia_engines() -> Vec<VoiceProfile> {
             150,
         ),
         engine_profile(
-            "nvidia",
+            provider_id,
             "parakeet-stt",
             "parakeet-stt",
             "NVIDIA Parakeet STT",
@@ -464,10 +542,10 @@ fn known_nvidia_engines() -> Vec<VoiceProfile> {
     ]
 }
 
-fn known_minimax_engines() -> Vec<VoiceProfile> {
+fn known_minimax_engines(provider_id: &str) -> Vec<VoiceProfile> {
     vec![
         engine_profile(
-            "minimax",
+            provider_id,
             "speech-02-hd",
             "speech-02-hd",
             "MiniMax Speech-02 HD",
@@ -475,7 +553,7 @@ fn known_minimax_engines() -> Vec<VoiceProfile> {
             300,
         ),
         engine_profile(
-            "minimax",
+            provider_id,
             "speech-02-turbo",
             "speech-02-turbo",
             "MiniMax Speech-02 Turbo",
@@ -485,10 +563,10 @@ fn known_minimax_engines() -> Vec<VoiceProfile> {
     ]
 }
 
-fn known_openai_engines() -> Vec<VoiceProfile> {
+fn known_openai_engines(provider_id: &str) -> Vec<VoiceProfile> {
     vec![
         engine_profile(
-            "openai",
+            provider_id,
             "gpt-4o-mini-tts",
             "openai-tts",
             "OpenAI GPT-4o mini TTS",
@@ -496,7 +574,7 @@ fn known_openai_engines() -> Vec<VoiceProfile> {
             350,
         ),
         engine_profile(
-            "openai",
+            provider_id,
             "gpt-4o-realtime-preview",
             "openai-tts",
             "OpenAI GPT-4o Realtime Preview",
@@ -504,7 +582,7 @@ fn known_openai_engines() -> Vec<VoiceProfile> {
             250,
         ),
         engine_profile(
-            "openai",
+            provider_id,
             "whisper-1",
             "whisper-1",
             "OpenAI Whisper STT",
@@ -514,9 +592,9 @@ fn known_openai_engines() -> Vec<VoiceProfile> {
     ]
 }
 
-fn known_groq_engines() -> Vec<VoiceProfile> {
+fn known_groq_engines(provider_id: &str) -> Vec<VoiceProfile> {
     vec![engine_profile(
-        "groq",
+        provider_id,
         "whisper-large-v3-turbo",
         "whisper-large-v3-turbo",
         "Groq Whisper Large v3 Turbo STT",
@@ -561,6 +639,27 @@ pub(crate) fn find_on_path(names: &[&str]) -> Option<std::path::PathBuf> {
     None
 }
 
+/// Whether the Windows SAPI voice can run on this machine.
+///
+/// It needs a Python interpreter with `pyttsx3` installed. The check is
+/// cached because it starts a process.
+fn sapi_available() -> bool {
+    static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        let Some(python) = find_on_path(&["python", "python.exe", "python3", "python3.exe"]) else {
+            return false;
+        };
+        std::process::Command::new(python)
+            .arg("-c")
+            .arg("import pyttsx3")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -570,7 +669,7 @@ mod tests {
     fn local_discovery_reports_engines_with_availability_flags() {
         let discovery = VoiceDiscovery::new();
         let voices = discovery.discover_local();
-        assert_eq!(voices.len(), 3);
+        assert_eq!(voices.len(), 5);
         for voice in &voices {
             assert!(voice.local);
             assert_eq!(voice.provider_id, "local");
@@ -579,10 +678,15 @@ mod tests {
         assert!(engines.contains(&"kokoro"));
         assert!(engines.contains(&"piper"));
         assert!(engines.contains(&"whisper-cpp"));
-        // whisper.cpp is an STT engine by name.
+        assert!(engines.contains(&"whisper-python"));
+        assert!(engines.contains(&"sapi"));
+        // Both whisper dialects are STT engines by name.
         assert!(voices
             .iter()
             .any(|v| v.engine == "whisper-cpp" && is_stt_engine(&v.engine)));
+        assert!(voices
+            .iter()
+            .any(|v| v.engine == "whisper-python" && is_stt_engine(&v.engine)));
     }
 
     #[test]
@@ -648,5 +752,44 @@ mod tests {
         let merged = dedupe_by_id(vec![a, b]);
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].display_name, "Kokoro");
+    }
+
+    #[test]
+    fn voice_lists_keyed_by_language_are_found() {
+        // The NVIDIA service keys the list by a comma joined language list.
+        let payload = serde_json::json!({
+            "en-US,es-US": { "voices": ["Magpie-Multilingual.EN-US.Mia", "Magpie-Multilingual.EN-US.Jason"] }
+        });
+        let found = find_voice_array(&payload, 0).expect("voices must be found");
+        assert_eq!(found.len(), 2);
+    }
+
+    #[test]
+    fn plain_voice_names_become_profiles() {
+        let profile = voice_from_json(
+            &serde_json::json!("Magpie-Multilingual.EN-US.Mia"),
+            "nvidia-nim",
+            "magpie-tts-multilingual",
+            85,
+            250,
+        );
+        assert_eq!(profile.id, "nvidia-nim/Magpie-Multilingual.EN-US.Mia");
+        assert_eq!(profile.provider_id, "nvidia-nim");
+        assert_eq!(profile.display_name, "Magpie-Multilingual.EN-US.Mia");
+        assert_eq!(profile.language, "en-US");
+        assert!(profile.available);
+    }
+
+    #[test]
+    fn language_is_guessed_from_the_voice_name() {
+        assert_eq!(
+            language_from_voice_name("Magpie-Multilingual.EN-US.Mia"),
+            "en-US"
+        );
+        assert_eq!(
+            language_from_voice_name("Magpie-Multilingual.JA-JP.Mia"),
+            "ja-JP"
+        );
+        assert_eq!(language_from_voice_name("Something-Else"), "en-US");
     }
 }

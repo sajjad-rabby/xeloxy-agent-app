@@ -10,7 +10,7 @@ use xeloxy_mcp::{McpRegistry, McpSupervisor};
 use xeloxy_memory::MemoryStore;
 use xeloxy_migrate::MigrationEngine;
 use xeloxy_router::Router;
-use xeloxy_voice::VoiceDiscovery;
+use xeloxy_voice::{SttEngine, TtsEngine, VoiceDiscovery};
 
 /// Everything the UI server needs.
 pub struct AppState {
@@ -19,6 +19,8 @@ pub struct AppState {
     pub bus: EventBus,
     pub router: RwLock<Router>,
     pub voice: VoiceDiscovery,
+    pub tts: TtsEngine,
+    pub stt: SttEngine,
     pub engine: Arc<EngineSupervisor>,
     pub mcp: Arc<McpSupervisor>,
     pub memory: MemoryStore,
@@ -54,6 +56,8 @@ impl AppState {
             bus,
             router: RwLock::new(router),
             voice: VoiceDiscovery::new(),
+            tts: TtsEngine::new(),
+            stt: SttEngine::new(),
             engine,
             mcp,
             memory,

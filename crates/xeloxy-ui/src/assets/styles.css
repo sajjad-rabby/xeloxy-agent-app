@@ -364,6 +364,26 @@ button:focus-visible, input:focus-visible { outline: 1px solid var(--cyan); outl
 .bubble-text { font-size: 14px; line-height: 1.5; }
 .heart { filter: drop-shadow(0 0 6px rgba(217, 70, 239, .8)); }
 
+.bubble-speak {
+  margin-top: 8px;
+  padding: 4px 10px;
+  font: inherit;
+  font-size: 11px;
+  letter-spacing: .04em;
+  color: rgba(233, 250, 255, .85);
+  background: rgba(53, 230, 255, .10);
+  border: 1px solid rgba(53, 230, 255, .35);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background .18s ease, border-color .18s ease, color .18s ease;
+}
+.bubble-speak:hover {
+  background: rgba(53, 230, 255, .22);
+  border-color: rgba(53, 230, 255, .7);
+  color: #eafcff;
+}
+.bubble-speak:disabled { opacity: .45; cursor: default; }
+
 .stage-caption {
   position: absolute;
   left: 50%; bottom: 14px;

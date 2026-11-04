@@ -5,6 +5,7 @@
 //! live telemetry over Server-Sent Events.
 
 pub mod state;
+pub mod voice_api;
 
 use std::net::SocketAddr;
 
@@ -37,6 +38,8 @@ pub fn router(state: SharedState) -> Router {
         .route("/api/providers/connect", post(connect_provider))
         .route("/api/providers/disconnect", post(disconnect_provider))
         .route("/api/voices", get(voices))
+        .route("/api/voice/speak", post(voice_api::speak))
+        .route("/api/voice/transcribe", post(voice_api::transcribe))
         .route("/api/memory", get(memory_search))
         .route("/api/skills", get(skills))
         .route("/api/migration/sources", get(migration_sources))

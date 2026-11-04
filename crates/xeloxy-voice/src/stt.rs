@@ -12,6 +12,8 @@ use xeloxy_core::{Result, VoiceProfile, XeloxyError};
 use crate::discovery::{find_on_path, read_body};
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(60);
+/// A local whisper run gets more time: the Python tool loads a model first.
+const LOCAL_WHISPER_TIMEOUT: Duration = Duration::from_secs(180);
 
 const GROQ_TRANSCRIPTIONS_URL: &str = "https://api.groq.com/openai/v1/audio/transcriptions";
 const NVIDIA_TRANSCRIPTIONS_URL: &str = "https://integrate.api.nvidia.com/v1/audio/transcriptions";
@@ -83,7 +85,7 @@ impl SttEngine {
             &[("model", "whisper-large-v3-turbo")],
             "audio.wav",
             "audio/wav",
-            pcm_bytes,
+            &crate::codec::wav_bytes(pcm_bytes, 16_000),
         );
         let response = self
             .client
@@ -105,7 +107,13 @@ impl SttEngine {
     async fn transcribe_nvidia(&self, pcm_bytes: &[u8], api_key: Option<&str>) -> Result<String> {
         let key = require_key(api_key, "nvidia")?;
         let boundary = next_boundary();
-        let body = multipart_body(&boundary, &[], "audio.wav", "audio/wav", pcm_bytes);
+        let body = multipart_body(
+            &boundary,
+            &[],
+            "audio.wav",
+            "audio/wav",
+            &crate::codec::wav_bytes(pcm_bytes, 16_000),
+        );
         let response = self
             .client
             .post(NVIDIA_TRANSCRIPTIONS_URL)
@@ -131,7 +139,7 @@ impl SttEngine {
             &[("model", "whisper-1")],
             "audio.wav",
             "audio/wav",
-            pcm_bytes,
+            &crate::codec::wav_bytes(pcm_bytes, 16_000),
         );
         let response = self
             .client
@@ -149,31 +157,61 @@ impl SttEngine {
         Ok(transcript_from_json(&bytes, "openai"))
     }
 
-    /// Local whisper.cpp: write the PCM to a temporary WAV file and run the
-    /// binary over it, then parse the transcript lines from stdout.
+    /// Local speech to text: write the PCM to a temporary WAV file and run a
+    /// local whisper binary over it.
+    ///
+    /// Two dialects exist and they are not interchangeable: whisper.cpp ships
+    /// as `whisper-cli` and prints the transcript on stdout, while the Python
+    /// `whisper` command line tool takes different arguments and writes a
+    /// text file. Each gets its own runner.
     async fn transcribe_local(&self, pcm_bytes: &[u8]) -> Result<String> {
-        let binary = find_on_path(&["whisper-cli", "whisper-cli.exe", "whisper", "whisper.exe"])
-            .ok_or_else(|| XeloxyError::Voice("whisper.cpp not found on PATH".to_string()))?;
         let wav_path = std::env::temp_dir().join(format!("xeloxy-voice-{}.wav", next_boundary()));
         write_wav(&wav_path, pcm_bytes, 16_000)
             .map_err(|error| XeloxyError::Voice(format!("failed to write temp wav: {error}")))?;
 
-        let output = tokio::process::Command::new(&binary)
-            .arg("-f")
-            .arg(&wav_path)
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .output()
-            .await;
+        let result = if let Some(binary) = find_on_path(&["whisper-cli", "whisper-cli.exe"]) {
+            self.run_whisper_cpp(&binary, &wav_path).await
+        } else if let Some(binary) = find_on_path(&["whisper", "whisper.exe"]) {
+            self.run_whisper_python(&binary, &wav_path).await
+        } else {
+            Err(XeloxyError::Voice(
+                "no local whisper binary found on PATH (looked for whisper-cli and whisper)"
+                    .to_string(),
+            ))
+        };
+
         // Remove the temp file no matter how the run went.
         let _ = std::fs::remove_file(&wav_path);
+        result
+    }
 
-        let output = output
-            .map_err(|error| XeloxyError::Voice(format!("failed to run whisper.cpp: {error}")))?;
+    /// whisper.cpp: `whisper-cli -f audio.wav -otxt` prints the transcript.
+    async fn run_whisper_cpp(
+        &self,
+        binary: &std::path::Path,
+        wav: &std::path::Path,
+    ) -> Result<String> {
+        let output = tokio::time::timeout(
+            LOCAL_WHISPER_TIMEOUT,
+            tokio::process::Command::new(binary)
+                .arg("-f")
+                .arg(wav)
+                .arg("-otxt")
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .output(),
+        )
+        .await
+        .map_err(|_| XeloxyError::Voice("whisper-cli timed out while transcribing".to_string()))
+        .and_then(|result| {
+            result
+                .map_err(|error| XeloxyError::Voice(format!("failed to run whisper-cli: {error}")))
+        })?;
+
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
             return Err(XeloxyError::Voice(format!(
-                "whisper.cpp exited with {}: {}",
+                "whisper-cli exited with {}: {}",
                 output.status,
                 stderr.chars().take(200).collect::<String>()
             )));
@@ -182,6 +220,96 @@ impl SttEngine {
             &output.stdout,
         )))
     }
+
+    /// Python whisper: `whisper audio.wav --model small --output_dir dir
+    /// --output_format txt` writes `<stem>.txt` next to the audio.
+    async fn run_whisper_python(
+        &self,
+        binary: &std::path::Path,
+        wav: &std::path::Path,
+    ) -> Result<String> {
+        let out_dir = std::env::temp_dir().join(format!("xeloxy-whisper-{}", next_boundary()));
+        std::fs::create_dir_all(&out_dir).map_err(|error| {
+            XeloxyError::Voice(format!("failed to create whisper output dir: {error}"))
+        })?;
+
+        let model = cached_whisper_model().unwrap_or_else(|| "base".to_string());
+        let mut command = tokio::process::Command::new(binary);
+        command
+            .arg(wav)
+            .arg("--model")
+            .arg(&model)
+            .arg("--output_dir")
+            .arg(&out_dir)
+            .arg("--output_format")
+            .arg("txt");
+        if let Some(cache) = whisper_cache_dir() {
+            command.arg("--model_dir").arg(cache);
+        }
+
+        let output = tokio::time::timeout(
+            LOCAL_WHISPER_TIMEOUT,
+            command
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .output(),
+        )
+        .await
+        .map_err(|_| XeloxyError::Voice("whisper timed out while transcribing".to_string()))
+        .and_then(|result| {
+            result.map_err(|error| XeloxyError::Voice(format!("failed to run whisper: {error}")))
+        })?;
+
+        let stem = wav
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let transcript_path = out_dir.join(format!("{stem}.txt"));
+        let transcript = std::fs::read_to_string(&transcript_path).unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&out_dir);
+
+        if !output.status.success() && transcript.trim().is_empty() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(XeloxyError::Voice(format!(
+                "whisper exited with {}: {}",
+                output.status,
+                stderr.chars().take(200).collect::<String>()
+            )));
+        }
+        Ok(transcript.trim().to_string())
+    }
+}
+
+/// The directory the Python whisper command line tool caches models in.
+fn whisper_cache_dir() -> Option<std::path::PathBuf> {
+    if let Ok(dir) = std::env::var("XELOXY_WHISPER_MODEL_DIR") {
+        if !dir.trim().is_empty() {
+            return Some(std::path::PathBuf::from(dir));
+        }
+    }
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    let dir = std::path::PathBuf::from(home)
+        .join(".cache")
+        .join("whisper");
+    dir.is_dir().then_some(dir)
+}
+
+/// The best Python whisper model that is already downloaded.
+///
+/// The command line tool downloads a model on demand, which is a large and
+/// slow operation, so an already cached model is preferred.
+fn cached_whisper_model() -> Option<String> {
+    cached_whisper_model_in(&whisper_cache_dir()?)
+}
+
+/// The best already downloaded model inside a whisper cache directory.
+fn cached_whisper_model_in(dir: &std::path::Path) -> Option<String> {
+    for name in ["small", "base", "tiny", "medium", "large-v3", "large"] {
+        if dir.join(format!("{name}.pt")).is_file() {
+            return Some(name.to_string());
+        }
+    }
+    None
 }
 
 /// Build a `multipart/form-data` body by hand.
@@ -266,24 +394,7 @@ fn parse_whisper_stdout(stdout: &str) -> String {
 
 /// Write mono 16 bit PCM bytes as a canonical 44 byte header WAV file.
 fn write_wav(path: &std::path::Path, pcm: &[u8], sample_rate: u32) -> std::io::Result<()> {
-    use std::io::Write;
-    let data_len = pcm.len() as u32;
-    let mut file = std::fs::File::create(path)?;
-    file.write_all(b"RIFF")?;
-    file.write_all(&(36u32 + data_len).to_le_bytes())?;
-    file.write_all(b"WAVE")?;
-    file.write_all(b"fmt ")?;
-    file.write_all(&16u32.to_le_bytes())?; // fmt chunk size
-    file.write_all(&1u16.to_le_bytes())?; // PCM format
-    file.write_all(&1u16.to_le_bytes())?; // mono
-    file.write_all(&sample_rate.to_le_bytes())?;
-    file.write_all(&(sample_rate * 2).to_le_bytes())?; // byte rate
-    file.write_all(&2u16.to_le_bytes())?; // block align
-    file.write_all(&16u16.to_le_bytes())?; // bits per sample
-    file.write_all(b"data")?;
-    file.write_all(&data_len.to_le_bytes())?;
-    file.write_all(pcm)?;
-    Ok(())
+    std::fs::write(path, crate::codec::wav_bytes(pcm, sample_rate))
 }
 
 /// Map a missing key to a descriptive error.
@@ -414,5 +525,20 @@ mod tests {
             u32::from_le_bytes([bytes[40], bytes[41], bytes[42], bytes[43]]),
             4
         );
+    }
+
+    #[test]
+    fn cached_model_prefers_the_best_downloaded_one() {
+        let dir = std::env::temp_dir().join(format!("xeloxy-whisper-cache-{}", next_boundary()));
+        std::fs::create_dir_all(&dir).expect("cache dir");
+        assert_eq!(cached_whisper_model_in(&dir), None);
+
+        std::fs::write(dir.join("base.pt"), b"stub").expect("base model");
+        assert_eq!(cached_whisper_model_in(&dir).as_deref(), Some("base"));
+
+        std::fs::write(dir.join("small.pt"), b"stub").expect("small model");
+        assert_eq!(cached_whisper_model_in(&dir).as_deref(), Some("small"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

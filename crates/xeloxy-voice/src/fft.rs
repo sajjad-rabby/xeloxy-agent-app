@@ -17,6 +17,12 @@ const SILENCE_ENERGY: f32 = 0.02;
 const QUIET_ENERGY: f32 = 0.15;
 /// Energy at or above this level counts as loud speech.
 const LOUD_ENERGY: f32 = 0.5;
+/// How much of the running loudness peak survives one frame. At the default
+/// frame rate this is a release of a few seconds, so a loud syllable sets the
+/// scale the quieter speech is measured against.
+const PEAK_DECAY: f32 = 0.995;
+/// The loudness peak starts here so quiet speech is not amplified into noise.
+const PEAK_FLOOR: f32 = 0.1;
 /// Normalised spectral centroid at or above this level counts as a bright
 /// (sibilant / fricative) sound.
 const BRIGHT_CENTROID: f32 = 0.5;
@@ -61,6 +67,9 @@ pub struct FftAnalyzer {
     fft_size: usize,
     window: Vec<f32>,
     plan: Arc<dyn Fft<f32>>,
+    /// Running loudness peak. The mouth is driven relative to this, so a
+    /// quiet speaker gets the same range of motion as a loud one.
+    peak: f32,
 }
 
 impl FftAnalyzer {
@@ -82,6 +91,7 @@ impl FftAnalyzer {
             fft_size,
             window,
             plan,
+            peak: PEAK_FLOOR,
         }
     }
 
@@ -122,6 +132,20 @@ impl FftAnalyzer {
             / tail.len() as f32;
         let energy = mean_square.sqrt().clamp(0.0, 1.0);
 
+        // Adaptive normalisation: attack instantly, release slowly. Speech
+        // recorded at any level then spans the full viseme range instead of
+        // clustering near the bottom of it.
+        if energy > self.peak {
+            self.peak = energy;
+        } else {
+            self.peak = self.peak * PEAK_DECAY + energy * (1.0 - PEAK_DECAY);
+        }
+        let loudness = if self.peak > 1e-6 {
+            (energy / self.peak).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+
         // Windowed forward FFT.
         let mut buffer: Vec<Complex<f32>> = Vec::with_capacity(n);
         for (i, &sample) in tail.iter().enumerate() {
@@ -152,8 +176,8 @@ impl FftAnalyzer {
         let centroid = (centroid_hz / CENTROID_REFERENCE_HZ).clamp(0.0, 1.0);
 
         VisemeFrame {
-            viseme: viseme_for_energy(energy, centroid),
-            openness: energy,
+            viseme: viseme_for_energy(loudness, centroid),
+            openness: loudness,
             energy,
             spectrum: downsample(&magnitudes, SPECTRUM_BINS),
         }
@@ -223,6 +247,24 @@ mod tests {
         let frame = analyzer.analyze(&[12000, -12000, 12000]);
         assert_eq!(frame.spectrum.len(), 32);
         assert!(frame.energy >= 0.0 && frame.energy <= 1.0);
+    }
+
+    #[test]
+    fn quiet_speech_still_spans_the_viseme_range() {
+        let mut analyzer = FftAnalyzer::new(24000, 1024);
+        // A quiet tone: RMS ~0.09, far below the loud threshold. Adaptive
+        // normalisation must still open the mouth for it.
+        let sine: Vec<i16> = (0..4096)
+            .map(|i| {
+                let t = i as f32 / 24000.0;
+                (4000.0 * (2.0 * std::f32::consts::PI * 440.0 * t).sin()) as i16
+            })
+            .collect();
+        let frame = analyzer.analyze(&sine);
+        assert_eq!(frame.viseme, Viseme::Open);
+        assert!(frame.openness > 0.5, "openness was {}", frame.openness);
+        // The absolute energy stays small; only the mouth is normalised.
+        assert!(frame.energy < 0.2, "energy was {}", frame.energy);
     }
 
     #[test]

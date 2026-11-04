@@ -367,7 +367,7 @@ async function openMigration() {
               body: JSON.stringify({ source }),
             });
             toast(`Imported ${report.report.imported} items (${report.report.skipped} skipped)`);
-            pushActivity("⇄", "purple", `<b>Migrated from</b> ${source}`);
+            pushActivity("⇄", "purple", `<b>Migrated from</b> ${escapeHtml(source)}`);
             modal.close();
           } catch (err) {
             toast(err.message, true);
@@ -401,18 +401,23 @@ async function sendPrompt(text) {
     });
     setBubbleReply(data.reply);
     $("#task-chip").textContent = data.task?.replace(/([a-z])([A-Z])/g, "$1 $2") || "Done";
-    pushActivity("✓", "green", `<b>Replied via</b> ${data.model?.display_name || "model"}`);
+    pushActivity("✓", "green", `<b>Replied via</b> ${escapeHtml(data.model?.display_name || "model")}`);
     setAgentSteps([
       `Task: ${data.task}`,
       `Model: ${data.model?.display_name}`,
       `Score: ${Number(data.score).toFixed(2)}`,
       "Ready to help!",
     ]);
+    // Speak the reply when a text to speech voice is connected.
+    if (state.selection && state.selection.tts) {
+      speakText(data.reply);
+    }
   } catch (err) {
     toast(err.message, true);
     setAgentSteps(["Routing failed", err.message.slice(0, 40), "Connect a provider", "Ready to help!"]);
   } finally {
-    state.speaking = false;
+    // Do not clear the flag while the reply is still being spoken.
+    if (!voice.playing) state.speaking = false;
   }
 }
 
@@ -423,10 +428,18 @@ $("#prompt").addEventListener("keydown", (e) => {
 
 /* ------------------------- agent steps ------------------------- */
 
+/* Escape untrusted text for the few places that still build markup.
+   The browser does the escaping, so no entity literals are needed. */
+function escapeHtml(value) {
+  const holder = document.createElement("div");
+  holder.textContent = String(value ?? "");
+  return holder.innerHTML;
+}
+
 function setAgentSteps(steps) {
   const list = $("#agent-steps");
   list.innerHTML = steps
-    .map((s) => `<li><span class="tick">✓</span>${s}</li>`)
+    .map((s) => `<li><span class="tick">✓</span>${escapeHtml(s)}</li>`)
     .join("");
 }
 
@@ -437,32 +450,23 @@ let recognition = null;
 
 function toggleListening() {
   if (state.listening) {
-    state.listening = false;
-    $("#mic-btn").classList.remove("listening");
-    if (recognition) recognition.stop();
+    if (voice.recorder) {
+      stopRecording();
+    } else {
+      state.listening = false;
+      $("#mic-btn").classList.remove("listening");
+      if (recognition) recognition.stop();
+    }
     return;
   }
 
-  state.listening = true;
-  $("#mic-btn").classList.add("listening");
-
-  if (!SpeechRecognition) {
-    toast("Voice input needs a browser with the Web Speech API — type instead", true);
-    setTimeout(() => toggleListening(), 1200);
+  // Prefer the server STT engine: it works in every browser and uses the
+  // same voice stack as the rest of the app.
+  if (state.selection && state.selection.stt) {
+    startRecording();
     return;
   }
-
-  recognition = new SpeechRecognition();
-  recognition.lang = "en-US";
-  recognition.interimResults = false;
-  recognition.onresult = (event) => {
-    const text = event.results[0][0].transcript;
-    $("#prompt").value = text;
-    toggleListening();
-    sendPrompt(text);
-  };
-  recognition.onerror = () => toggleListening();
-  recognition.start();
+  startWebSpeech();
 }
 
 $("#mic-btn").addEventListener("click", toggleListening);
@@ -549,8 +553,8 @@ function connectEvents() {
         toast(`Engine: ${data.state}`);
       }
       if (data.type === "provider_health") refreshProviders();
-      if (data.type === "skill_created") pushActivity("✦", "blue", `<b>Skill created:</b> ${data.name}`);
-      if (data.type === "memory_write") pushActivity("◉", "purple", `<b>Remembered:</b> ${data.title}`);
+      if (data.type === "skill_created") pushActivity("✦", "blue", `<b>Skill created:</b> ${escapeHtml(data.name)}`);
+      if (data.type === "memory_write") pushActivity("◉", "purple", `<b>Remembered:</b> ${escapeHtml(data.title)}`);
     } catch {
       /* ignore malformed frames */
     }
@@ -569,6 +573,8 @@ const avatar = {
   canvas: $("#avatar-canvas"),
   particles: [],
   t: 0,
+  mouth: 0,
+  viseme: "rest",
 };
 
 function initAvatar() {
@@ -678,6 +684,30 @@ function drawAvatar() {
     ctx.ellipse(cx + side * 22 * scale, eyeY, 9 * scale, 4.5 * scale * blink, 0, 0, Math.PI * 2);
     ctx.fill();
   }
+  ctx.shadowBlur = 0;
+
+  /* face hint: mouth, driven by the viseme frames while speaking */
+  const mouthY = cy - 92 * scale + bob;
+  const openness = avatar.mouth || 0;
+  const viseme = avatar.viseme || "rest";
+  let mouthW = 15 * scale;
+  let mouthH = 1.6 * scale + openness * 13 * scale;
+  if (viseme === "wide") mouthW = 23 * scale;
+  if (viseme === "round") {
+    mouthW = 9 * scale;
+    mouthH = 3 * scale + openness * 11 * scale;
+  }
+  if (viseme === "narrow") {
+    mouthW = 19 * scale;
+    mouthH = 1.4 * scale + openness * 4 * scale;
+  }
+  if (viseme === "closed" || viseme === "rest") mouthH = 1.6 * scale;
+  ctx.fillStyle = "rgba(233, 250, 255, 0.92)";
+  ctx.shadowColor = "rgba(217, 70, 239, 0.85)";
+  ctx.shadowBlur = 10 * scale;
+  ctx.beginPath();
+  ctx.ellipse(cx, mouthY, mouthW, Math.max(mouthH, 1.2 * scale), 0, 0, Math.PI * 2);
+  ctx.fill();
   ctx.shadowBlur = 0;
 
   /* scan lines */
@@ -876,10 +906,261 @@ function drawMeter() {
 
 function setBubbleReply(text) {
   const bubble = $("#bubble");
-  const short = String(text).slice(0, 220);
-  const safe = short.replace(/&/g, "&").replace(/</g, "<").replace(/>/g, ">");
-  bubble.querySelector(".bubble-text").innerHTML =
-    `${safe}<br /><span style="opacity:.6; font-size:11px">— XELOXY</span>`;
+  const holder = bubble.querySelector(".bubble-text");
+  // Built from text nodes, never innerHTML: a model reply is untrusted input.
+  holder.textContent = "";
+  const body = document.createElement("span");
+  body.textContent = String(text).slice(0, 220);
+  const tag = document.createElement("span");
+  tag.style.opacity = ".6";
+  tag.style.fontSize = "11px";
+  tag.textContent = "— XELOXY";
+  holder.appendChild(body);
+  holder.appendChild(document.createElement("br"));
+  holder.appendChild(tag);
+
+  let replay = bubble.querySelector(".bubble-speak");
+  if (!replay) {
+    replay = document.createElement("button");
+    replay.className = "bubble-speak";
+    replay.type = "button";
+    replay.title = "Speak this reply";
+    replay.textContent = "Speak";
+    replay.addEventListener("click", () => speakText(replay.dataset.text || ""));
+    bubble.appendChild(replay);
+  }
+  replay.dataset.text = String(text);
+}
+
+/* ------------------------------------------------------------
+   Voice engine: playback with lip sync, and recording for STT
+   ------------------------------------------------------------ */
+
+const voice = {
+  ctx: null,
+  playing: false,
+  frames: [],
+  frameTimer: null,
+  recorder: null,
+  recorded: [],
+  stream: null,
+};
+
+function voiceContext() {
+  if (!voice.ctx) {
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if (!Ctor) throw new Error("this browser has no Web Audio support");
+    voice.ctx = new Ctor();
+  }
+  return voice.ctx;
+}
+
+function base64ToBytes(encoded) {
+  const binary = atob(encoded);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+function pcmToFloat(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const samples = new Float32Array(Math.floor(bytes.length / 2));
+  for (let i = 0; i < samples.length; i += 1) {
+    samples[i] = view.getInt16(i * 2, true) / 32768;
+  }
+  return samples;
+}
+
+function int16ToBase64(samples) {
+  const bytes = new Uint8Array(samples.length * 2);
+  const view = new DataView(bytes.buffer);
+  for (let i = 0; i < samples.length; i += 1) view.setInt16(i * 2, samples[i], true);
+  let binary = "";
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+  }
+  return btoa(binary);
+}
+
+/* Speak a reply. Voice is a bonus: a failure never blocks the chat. */
+async function speakText(text) {
+  const clean = String(text || "").trim();
+  if (!clean || voice.playing) return;
+  try {
+    const data = await api("/api/voice/speak", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: clean }),
+    });
+    await playAudio(data);
+  } catch (err) {
+    console.warn("speak failed:", err.message);
+  }
+}
+
+function playAudio(data) {
+  return new Promise((resolve) => {
+    const ctx = voiceContext();
+    const samples = pcmToFloat(base64ToBytes(data.audio.pcm_base64));
+    const buffer = ctx.createBuffer(1, samples.length, data.audio.sample_rate);
+    buffer.copyToChannel(samples, 0);
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(ctx.destination);
+
+    state.speaking = true;
+    voice.playing = true;
+    voice.frames = data.frames || [];
+    let index = 0;
+    const startedAt = ctx.currentTime;
+
+    const step = () => {
+      if (!voice.playing) return;
+      const elapsed = (ctx.currentTime - startedAt) * 1000;
+      while (index < voice.frames.length && voice.frames[index].time_ms <= elapsed) {
+        const frame = voice.frames[index];
+        avatar.mouth = frame.openness;
+        avatar.viseme = frame.viseme;
+        index += 1;
+      }
+      if (elapsed < data.audio.duration_ms + 150) {
+        voice.frameTimer = requestAnimationFrame(step);
+      } else {
+        stopMouth();
+        resolve();
+      }
+    };
+
+    source.onended = () => {
+      if (voice.playing) {
+        stopMouth();
+        resolve();
+      }
+    };
+    source.start();
+    step();
+  });
+}
+
+function stopMouth() {
+  voice.playing = false;
+  state.speaking = false;
+  avatar.mouth = 0;
+  avatar.viseme = "rest";
+  if (voice.frameTimer) cancelAnimationFrame(voice.frameTimer);
+  voice.frameTimer = null;
+}
+
+/* Record from the microphone and hand the audio to the server STT engine. */
+async function startRecording() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const ctx = voiceContext();
+    if (ctx.state === "suspended") await ctx.resume();
+    const source = ctx.createMediaStreamSource(stream);
+    const processor = ctx.createScriptProcessor(4096, 1, 1);
+    const sink = ctx.createGain();
+    sink.gain.value = 0;
+
+    voice.recorded = [];
+    processor.onaudioprocess = (event) => {
+      const input = event.inputBuffer.getChannelData(0);
+      const pcm = new Int16Array(input.length);
+      for (let i = 0; i < input.length; i += 1) {
+        const sample = Math.max(-1, Math.min(1, input[i]));
+        pcm[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
+      }
+      voice.recorded.push(pcm);
+    };
+
+    source.connect(processor);
+    processor.connect(sink);
+    sink.connect(ctx.destination);
+    voice.recorder = { processor, source, sink };
+    voice.stream = stream;
+    state.listening = true;
+    $("#mic-btn").classList.add("listening");
+    pushActivity("mic", "blue", "<b>Listening</b> - speak, then click the mic again");
+  } catch (err) {
+    toast("Microphone unavailable: " + err.message, true);
+    startWebSpeech();
+  }
+}
+
+function stopRecording() {
+  const recorder = voice.recorder;
+  state.listening = false;
+  $("#mic-btn").classList.remove("listening");
+  if (!recorder) return;
+
+  try {
+    recorder.processor.disconnect();
+    recorder.source.disconnect();
+    recorder.sink.disconnect();
+  } catch (err) {
+    console.warn("recorder teardown", err);
+  }
+  if (voice.stream) voice.stream.getTracks().forEach((track) => track.stop());
+  voice.stream = null;
+  voice.recorder = null;
+
+  const chunks = voice.recorded;
+  voice.recorded = [];
+  const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+  const rate = voice.ctx ? voice.ctx.sampleRate : 16_000;
+  if (total < rate / 2) {
+    toast("That was too short - hold the mic a little longer", true);
+    return;
+  }
+  const pcm = new Int16Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    pcm.set(chunk, offset);
+    offset += chunk.length;
+  }
+  transcribeAndSend(pcm, rate);
+}
+
+async function transcribeAndSend(pcm, sampleRate) {
+  setAgentSteps(["Transcribing", "Sending to the STT engine", "Waiting for text"]);
+  try {
+    const data = await api("/api/voice/transcribe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pcm_base64: int16ToBase64(pcm), sample_rate: sampleRate }),
+    });
+    pushActivity("mic", "green", `<b>Heard:</b> ${escapeHtml(String(data.text).slice(0, 60))}`);
+    sendPrompt(data.text);
+  } catch (err) {
+    toast(err.message, true);
+    setAgentSteps(["Transcription failed", err.message.slice(0, 40), "Type instead", "Ready to help!"]);
+  }
+}
+
+/* Browser speech recognition, used when no server STT voice is connected. */
+function startWebSpeech() {
+  if (!SpeechRecognition) {
+    toast("Voice input needs a connected STT voice or the Web Speech API", true);
+    return;
+  }
+  state.listening = true;
+  $("#mic-btn").classList.add("listening");
+  recognition = new SpeechRecognition();
+  recognition.lang = "en-US";
+  recognition.interimResults = false;
+  recognition.onresult = (event) => {
+    const text = event.results[0][0].transcript;
+    $("#prompt").value = text;
+    state.listening = false;
+    $("#mic-btn").classList.remove("listening");
+    sendPrompt(text);
+  };
+  recognition.onerror = () => {
+    state.listening = false;
+    $("#mic-btn").classList.remove("listening");
+  };
+  recognition.start();
 }
 
 /* ------------------------------------------------------------

@@ -8,10 +8,34 @@ use std::time::Duration;
 
 use xeloxy_core::{AudioChunk, Result, VoiceProfile, XeloxyError};
 
-use crate::codec::{base64_encode, hex_decode};
+use crate::codec::{base64_encode, hex_decode, multipart_boundary, multipart_fields, wav_read};
 use crate::discovery::find_on_path;
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(60);
+/// The sample rate every engine result is normalised to.
+const OUTPUT_RATE: u32 = 24_000;
+/// The NVIDIA speech endpoint. It takes multipart form data and answers with
+/// a WAV file.
+const NVIDIA_SYNTHESIZE_URL: &str = "https://877104f7-e885-42b9-8de8-f6e4c6303969.invocation.api.nvcf.nvidia.com/v1/audio/synthesize";
+/// The rate the NVIDIA endpoint is asked for. The service rejects some rates
+/// that its own schema allows, so the documented default is used.
+const NVIDIA_SAMPLE_RATE: &str = "22050";
+
+/// A Python helper that drives the Windows SAPI voices through `pyttsx3`.
+///
+/// The text arrives on stdin and the rendered audio is written to the WAV
+/// file named by the first argument.
+const SAPI_SCRIPT: &str = r#"
+import sys
+import pyttsx3
+
+out_path = sys.argv[1]
+text = sys.stdin.read()
+engine = pyttsx3.init()
+engine.setProperty("rate", 175)
+engine.save_to_file(text, out_path)
+engine.runAndWait()
+"#;
 
 /// Text to speech engine.
 pub struct TtsEngine {
@@ -54,6 +78,8 @@ impl TtsEngine {
             self.synthesize_elevenlabs(voice, text, api_key).await
         } else if engine.contains("piper") || engine.contains("kokoro") {
             self.synthesize_local(voice, text).await
+        } else if engine.contains("sapi") {
+            self.synthesize_sapi(voice, text).await
         } else {
             Err(XeloxyError::Voice(format!(
                 "unsupported tts engine `{}`",
@@ -62,7 +88,10 @@ impl TtsEngine {
         }
     }
 
-    /// NVIDIA Magpie TTS: the response body is the raw audio bytes.
+    /// NVIDIA Magpie TTS.
+    ///
+    /// The endpoint takes `multipart/form-data` and answers with a WAV file,
+    /// which is decoded and resampled to the standard output rate.
     async fn synthesize_nvidia(
         &self,
         voice: &VoiceProfile,
@@ -70,21 +99,51 @@ impl TtsEngine {
         api_key: Option<&str>,
     ) -> Result<AudioChunk> {
         let key = require_key(api_key, "nvidia")?;
-        let payload = serde_json::json!({
-            "model": "nvidia/magpie-tts-multilingual",
-            "text": text,
-            "voice": bare_voice_id(voice),
-        });
+        let boundary = multipart_boundary();
+        let language = if voice.language.trim().is_empty() {
+            "en-US"
+        } else {
+            voice.language.trim()
+        };
+        let voice_name = nvidia_voice_name(voice);
+        let mut fields: Vec<(&str, &str)> = vec![
+            ("text", text),
+            ("language", language),
+            ("sample_rate_hz", NVIDIA_SAMPLE_RATE),
+        ];
+        if let Some(name) = voice_name.as_deref() {
+            fields.push(("voice", name));
+        }
+        let body = multipart_fields(&boundary, &fields);
+
         let response = self
             .client
-            .post("https://integrate.api.nvidia.com/v1/audio/synthesize")
+            .post(NVIDIA_SYNTHESIZE_URL)
             .bearer_auth(key)
-            .json(&payload)
+            .header(
+                reqwest::header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .body(body)
             .send()
             .await
             .map_err(|error| XeloxyError::Voice(format!("nvidia tts request failed: {error}")))?;
+
         let bytes = audio_body(response, "nvidia").await?;
-        Ok(chunk(base64_encode(&bytes)))
+        let wav = wav_read(&bytes).ok_or_else(|| {
+            XeloxyError::Voice("nvidia tts returned an unreadable wav file".to_string())
+        })?;
+        if wav.samples.is_empty() {
+            return Err(XeloxyError::Voice(
+                "nvidia tts returned an empty wav file".to_string(),
+            ));
+        }
+        let samples = resample_mono(&wav.samples, wav.sample_rate, OUTPUT_RATE);
+        let mut pcm = Vec::with_capacity(samples.len() * 2);
+        for sample in &samples {
+            pcm.extend_from_slice(&sample.to_le_bytes());
+        }
+        Ok(chunk(base64_encode(&pcm)))
     }
 
     /// MiniMax T2A v2: the response carries the audio as a hex string in
@@ -242,11 +301,123 @@ impl TtsEngine {
         }
         Ok(chunk(base64_encode(&output.stdout)))
     }
+
+    /// Windows SAPI through `pyttsx3`: an offline voice that needs no key.
+    ///
+    /// The helper writes a WAV file, which is read back, downmixed and
+    /// resampled to the standard output rate.
+    async fn synthesize_sapi(&self, voice: &VoiceProfile, text: &str) -> Result<AudioChunk> {
+        let python =
+            find_on_path(&["python", "python.exe", "python3", "python3.exe"]).ok_or_else(|| {
+                XeloxyError::Voice(
+                    "python is not on PATH, so the SAPI voice cannot run".to_string(),
+                )
+            })?;
+        let wav_path = std::env::temp_dir().join(format!("xeloxy-sapi-{}.wav", unique_suffix()));
+
+        let mut child = tokio::process::Command::new(&python)
+            .arg("-c")
+            .arg(SAPI_SCRIPT)
+            .arg(&wav_path)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|error| {
+                XeloxyError::Voice(format!("failed to start the SAPI helper: {error}"))
+            })?;
+
+        if let Some(mut stdin) = child.stdin.take() {
+            use tokio::io::AsyncWriteExt;
+            stdin.write_all(text.as_bytes()).await.map_err(|error| {
+                XeloxyError::Voice(format!("failed to write tts stdin: {error}"))
+            })?;
+            stdin.shutdown().await.map_err(|error| {
+                XeloxyError::Voice(format!("failed to close tts stdin: {error}"))
+            })?;
+        }
+
+        let output = child
+            .wait_with_output()
+            .await
+            .map_err(|error| XeloxyError::Voice(format!("the SAPI helper failed: {error}")))?;
+
+        let rendered = std::fs::read(&wav_path).ok();
+        let _ = std::fs::remove_file(&wav_path);
+
+        let Some(rendered) = rendered else {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(XeloxyError::Voice(format!(
+                "the SAPI helper produced no audio (exit {}): {}",
+                output.status,
+                stderr.chars().take(200).collect::<String>()
+            )));
+        };
+        let wav = wav_read(&rendered).ok_or_else(|| {
+            XeloxyError::Voice("the SAPI helper produced an unreadable wav file".to_string())
+        })?;
+        if wav.samples.is_empty() {
+            return Err(XeloxyError::Voice(
+                "the SAPI helper produced an empty wav file".to_string(),
+            ));
+        }
+
+        let samples = resample_mono(&wav.samples, wav.sample_rate, OUTPUT_RATE);
+        let mut pcm = Vec::with_capacity(samples.len() * 2);
+        for sample in &samples {
+            pcm.extend_from_slice(&sample.to_le_bytes());
+        }
+        let _ = voice;
+        Ok(chunk(base64_encode(&pcm)))
+    }
+}
+
+/// Linear resampling for mono 16 bit audio.
+fn resample_mono(samples: &[i16], from: u32, to: u32) -> Vec<i16> {
+    if from == to || samples.is_empty() || from == 0 || to == 0 {
+        return samples.to_vec();
+    }
+    let ratio = to as f64 / from as f64;
+    let out_len = ((samples.len() as f64) * ratio).round() as usize;
+    let mut out = Vec::with_capacity(out_len);
+    for index in 0..out_len {
+        let position = index as f64 / ratio;
+        let base = position.floor() as usize;
+        let fraction = position - base as f64;
+        let low = samples[base.min(samples.len() - 1)] as f64;
+        let high = samples[(base + 1).min(samples.len() - 1)] as f64;
+        out.push((low + (high - low) * fraction).round() as i16);
+    }
+    out
+}
+
+/// A short unique suffix for temporary file names.
+fn unique_suffix() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let count = COUNTER.fetch_add(1, Ordering::Relaxed);
+    format!("{}-{}", std::process::id(), count)
 }
 
 /// The voice id without the `<provider>/` prefix, as the APIs expect it.
 fn bare_voice_id(voice: &VoiceProfile) -> &str {
     voice.id.rsplit('/').next().unwrap_or(&voice.id)
+}
+
+/// The NVIDIA voice to request, when the profile names a real voice.
+///
+/// The known engine profiles (`magpie-tts-multilingual` and friends) are
+/// model names rather than voice names, so the service picks its own default
+/// for those.
+fn nvidia_voice_name(voice: &VoiceProfile) -> Option<String> {
+    let bare = bare_voice_id(voice);
+    if bare.starts_with("magpie-tts-")
+        || bare.starts_with("fastpitch-")
+        || bare.starts_with("parakeet-")
+    {
+        return None;
+    }
+    Some(bare.to_string())
 }
 
 /// Map a missing key to a descriptive error.
