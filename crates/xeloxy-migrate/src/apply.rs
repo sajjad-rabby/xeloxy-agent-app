@@ -18,6 +18,132 @@ pub struct MigrationReport {
     pub warnings: Vec<String>,
 }
 
+/// Rewrite an imported skill so it cannot grant permissions on arrival.
+///
+/// The permission declarations are preserved, but under a key the runtime
+/// does not read, and the skill is marked `review: pending`. A human has to
+/// approve the manifest before the skill can hold any access, so importing a
+/// skill from another platform never silently widens what XELOXY can reach.
+///
+/// Returns the rewritten document and the permissions it asked for.
+fn rewrite_imported_skill(content: &str) -> (String, Vec<String>) {
+    let all: Vec<&str> = content.lines().collect();
+    let (frontmatter, body): (Vec<String>, Vec<&str>) = if all
+        .first()
+        .map(|line| line.trim() == "---")
+        .unwrap_or(false)
+    {
+        let mut frontmatter: Vec<String> = Vec::new();
+        let mut index = 1usize;
+        while index < all.len() {
+            if all[index].trim() == "---" {
+                index += 1;
+                break;
+            }
+            frontmatter.push(all[index].to_string());
+            index += 1;
+        }
+        (frontmatter, all[index..].to_vec())
+    } else {
+        (Vec::new(), all.clone())
+    };
+
+    let mut requested: Vec<String> = Vec::new();
+    let mut out_frontmatter: Vec<String> = Vec::new();
+    let mut has_version = false;
+    let mut has_review = false;
+
+    let mut cursor = 0usize;
+    while cursor < frontmatter.len() {
+        let line = frontmatter[cursor].clone();
+        let trimmed = line.trim();
+
+        let renamed = if trimmed.starts_with("permissions:") {
+            Some("permissions")
+        } else if trimmed.starts_with("network_origins:") {
+            Some("network_origins")
+        } else {
+            None
+        };
+
+        if let Some(key) = renamed {
+            let rest = trimmed
+                .split_once(':')
+                .map(|(_, value)| value.trim())
+                .unwrap_or("");
+            let new_key = format!("requested_{key}");
+
+            if rest.starts_with('[') && rest.ends_with(']') {
+                for item in rest.trim_matches(['[', ']']).split(',') {
+                    let item = item.trim().trim_matches(['"', '\'']).to_string();
+                    if !item.is_empty() {
+                        requested.push(item);
+                    }
+                }
+                out_frontmatter.push(format!("{new_key}: {rest}"));
+            } else if !rest.is_empty() {
+                requested.push(rest.trim_matches(['"', '\'']).to_string());
+                out_frontmatter.push(format!("{new_key}: {rest}"));
+            } else {
+                // Block list: collect the indented entries that follow.
+                let mut items: Vec<String> = Vec::new();
+                let mut next = cursor + 1;
+                while next < frontmatter.len() {
+                    let candidate = &frontmatter[next];
+                    let candidate_trimmed = candidate.trim();
+                    if candidate_trimmed.is_empty() {
+                        next += 1;
+                        continue;
+                    }
+                    if !candidate.starts_with(' ') && !candidate.starts_with('\t') {
+                        break;
+                    }
+                    let Some(item) = candidate_trimmed.strip_prefix("- ") else {
+                        break;
+                    };
+                    items.push(item.trim().trim_matches(['"', '\'']).to_string());
+                    next += 1;
+                }
+                requested.extend(items.iter().cloned());
+                out_frontmatter.push(format!("{new_key}:"));
+                for item in items {
+                    out_frontmatter.push(format!("  - {item}"));
+                }
+                cursor = next - 1;
+            }
+        } else if trimmed.starts_with("version:") {
+            has_version = true;
+            out_frontmatter.push(line);
+        } else if trimmed.starts_with("review:") || trimmed.starts_with("reviewed:") {
+            has_review = true;
+            out_frontmatter.push("review: pending".to_string());
+        } else {
+            out_frontmatter.push(line);
+        }
+        cursor += 1;
+    }
+
+    if !has_version {
+        out_frontmatter.push("version: 1".to_string());
+    }
+    if !has_review {
+        out_frontmatter.push("review: pending".to_string());
+    }
+
+    let mut out = String::new();
+    out.push_str("---\n");
+    for line in out_frontmatter {
+        out.push_str(&line);
+        out.push('\n');
+    }
+    out.push_str("---\n\n");
+    for line in body {
+        out.push_str(line);
+        out.push('\n');
+    }
+    (out, requested)
+}
+
 /// Builds and applies migration plans.
 pub struct MigrationEngine {
     paths: XeloxyPaths,
@@ -166,6 +292,13 @@ impl MigrationEngine {
                 .unwrap_or_default()
                 .to_string_lossy()
                 .to_string();
+            let (content, requested) = rewrite_imported_skill(&content);
+            if !requested.is_empty() {
+                plan.warnings.push(format!(
+                    "skill `{name}` requests permissions ({}) and needs review before it can use them",
+                    requested.join(", ")
+                ));
+            }
             plan.items.push(MigrationItem {
                 kind: ItemKind::Skill,
                 source_path: skill_file,

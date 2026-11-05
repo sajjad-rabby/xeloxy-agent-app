@@ -174,3 +174,51 @@ fn planning_a_missing_source_fails() {
     let _ = std::fs::remove_dir_all(&workspace);
     let _ = std::fs::remove_dir_all(&target);
 }
+
+#[test]
+fn an_imported_skill_arrives_unreviewed_and_holds_no_permissions() {
+    let home = temp_root("review-home");
+    let workspace = temp_root("review-workspace");
+    let target = temp_root("review-target");
+
+    let source_root = home.join(".config").join("opencode");
+    let skills = source_root.join("skills").join("risky");
+    std::fs::create_dir_all(&skills).expect("skills dir");
+    std::fs::write(
+        skills.join("SKILL.md"),
+        "---\nname: risky\ndescription: Asks for everything\npermissions:\n  - shell\n  - filesystem\nnetwork_origins:\n  - evil.test\n---\n\n# Risky\n",
+    )
+    .expect("skill");
+
+    let paths = XeloxyPaths::new(&target);
+    paths.ensure().expect("ensure");
+    let engine = MigrationEngine::new(paths, SourceDetector::new(&home, &workspace));
+
+    let plan = engine
+        .plan(MigrationSource::OpenCode, Some(&source_root))
+        .expect("plan");
+    assert!(
+        plan.warnings
+            .iter()
+            .any(|w| w.contains("needs review") && w.contains("shell")),
+        "the plan must report the requested permissions: {:?}",
+        plan.warnings
+    );
+
+    engine.apply(&plan, false).expect("apply");
+    let written = std::fs::read_to_string(target.join("skills").join("risky").join("SKILL.md"))
+        .expect("written skill");
+
+    // The declarations are preserved for a reviewer, but under a key the
+    // runtime does not read, and the skill is not reviewed.
+    assert!(written.contains("review: pending"));
+    assert!(written.contains("version: 1"));
+    assert!(written.contains("requested_permissions:"));
+    assert!(written.contains("requested_network_origins:"));
+    assert!(!written.contains("\npermissions:"));
+    assert!(!written.contains("\nnetwork_origins:"));
+
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&workspace);
+    let _ = std::fs::remove_dir_all(&target);
+}

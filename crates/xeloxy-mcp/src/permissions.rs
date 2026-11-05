@@ -151,6 +151,9 @@ pub enum McpConfigError {
 
     #[error("MCP server `{id}` has not been reviewed by the user")]
     NotReviewed { id: String },
+
+    #[error("skill `{name}` has not been reviewed by the user")]
+    SkillNotReviewed { name: String },
 }
 
 /// Whether an address belongs to a private, loopback or otherwise

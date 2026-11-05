@@ -19,7 +19,10 @@ pub use permissions::{
 };
 pub use protocol::{InitializeResult, JsonRpcError, JsonRpcRequest, JsonRpcResponse, McpTool};
 pub use registry::{McpOrigin, McpRegistry, McpServerConfig};
-pub use skills::{parse_skill_permissions, SkillPermissions};
+pub use skills::{
+    ensure_skill_reviewed, ensure_within_skill, frontmatter_scalar, parse_skill_permissions,
+    SkillPermissions,
+};
 pub use supervisor::{heartbeat_interval_ms, restart_backoff, McpSupervisor};
 pub use transport::{HttpTransport, McpTransport, StdioTransport, TransportKind};
 

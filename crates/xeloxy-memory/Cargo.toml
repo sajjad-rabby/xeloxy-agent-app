@@ -17,3 +17,9 @@ anyhow.workspace = true
 chrono.workspace = true
 uuid.workspace = true
 once_cell.workspace = true
+
+[dev-dependencies]
+# The MCP crate owns the skill permission parser. The generator is tested
+# against the real parser so a generated skill cannot smuggle a permission
+# declaration past it.
+xeloxy-mcp.workspace = true

@@ -41,29 +41,67 @@ impl WorkflowSummary {
     }
 }
 
+/// Collapse free text into a single safe line.
+///
+/// A generated skill must never be able to write a frontmatter key of its
+/// own. A note containing a newline could otherwise add a `permissions:`
+/// block, and a note containing `---` could reopen the frontmatter parser
+/// from the body. Every piece of free text therefore passes through here
+/// before it reaches the document.
+fn sanitize_inline(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut pending_space = false;
+    for ch in text.chars() {
+        if ch.is_control() {
+            pending_space = true;
+            continue;
+        }
+        if pending_space {
+            if !out.is_empty() && !out.ends_with(' ') {
+                out.push(' ');
+            }
+            pending_space = false;
+        }
+        out.push(ch);
+    }
+    let trimmed = out.trim();
+    // A bare `---` would still read as a frontmatter delimiter.
+    if trimmed == "---" {
+        return "- - -".to_string();
+    }
+    trimmed.to_string()
+}
+
 /// Turns workflow summaries into `SKILL.md` documents.
 pub struct SkillSynthesizer;
 
 impl SkillSynthesizer {
     /// Build the markdown body of a `SKILL.md`.
+    ///
+    /// The generated skill declares no permissions and is marked
+    /// `review: pending`. It holds nothing until a human reviews it, so a
+    /// synthesised skill can never silently gain shell, filesystem, network
+    /// or connector access.
     pub fn synthesize(workflow: &WorkflowSummary) -> String {
         let name = xeloxy_core::slugify(&workflow.title);
         let description = if workflow.notes.is_empty() {
-            format!("Reusable workflow: {}", workflow.title)
+            format!("Reusable workflow: {}", sanitize_inline(&workflow.title))
         } else {
-            workflow.notes.join(" ")
+            sanitize_inline(&workflow.notes.join(" "))
         };
+        let title = sanitize_inline(&workflow.title);
 
         let mut out = String::new();
         out.push_str("---\n");
         out.push_str(&format!("name: {name}\n"));
         out.push_str(&format!("description: {description}\n"));
+        out.push_str("version: 1\n");
+        out.push_str("review: pending\n");
         out.push_str("---\n\n");
-        out.push_str(&format!("# {}\n\n", workflow.title));
+        out.push_str(&format!("# {title}\n\n"));
         out.push_str("## When to use\n\n");
         out.push_str(&format!(
-            "Use this skill when the task matches: {}.\n\n",
-            workflow.title
+            "Use this skill when the task matches: {title}.\n\n"
         ));
 
         out.push_str("## Steps\n\n");
@@ -71,21 +109,21 @@ impl SkillSynthesizer {
             out.push_str("1. Review the request and confirm the goal.\n");
         } else {
             for (index, step) in workflow.steps.iter().enumerate() {
-                out.push_str(&format!("{}. {}\n", index + 1, step));
+                out.push_str(&format!("{}. {}\n", index + 1, sanitize_inline(step)));
             }
         }
 
         if !workflow.tools.is_empty() {
             out.push_str("\n## Tools\n\n");
             for tool in &workflow.tools {
-                out.push_str(&format!("- {tool}\n"));
+                out.push_str(&format!("- {}\n", sanitize_inline(tool)));
             }
         }
 
         if !workflow.notes.is_empty() {
             out.push_str("\n## Notes\n\n");
             for note in &workflow.notes {
-                out.push_str(&format!("- {note}\n"));
+                out.push_str(&format!("- {}\n", sanitize_inline(note)));
             }
         }
 

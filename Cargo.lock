@@ -2145,6 +2145,7 @@ dependencies = [
  "tracing",
  "uuid",
  "xeloxy-core",
+ "xeloxy-mcp",
 ]
 
 [[package]]

@@ -22,25 +22,50 @@ use serde::{Deserialize, Serialize};
 use crate::permissions::{ensure_declared, McpConfigError, McpPermission};
 
 /// The permissions a skill declares.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillPermissions {
     /// The permissions the skill may use.
     pub declared: Vec<McpPermission>,
     /// The network origins the skill may reach.
     pub network_origins: Vec<String>,
+    /// The manifest version of the skill.
+    pub version: String,
+    /// Whether a human reviewed the manifest.
+    ///
+    /// A skill that was generated or imported carries `review: pending` and
+    /// therefore holds no usable permissions until somebody approves it.
+    pub reviewed: bool,
+    /// The skill name, for error messages.
+    pub name: String,
+}
+
+impl Default for SkillPermissions {
+    fn default() -> Self {
+        Self {
+            declared: Vec::new(),
+            network_origins: Vec::new(),
+            version: "0".to_string(),
+            // A hand-written skill is reviewed by the fact that the user
+            // wrote it. Generated and imported skills say so explicitly.
+            reviewed: true,
+            name: String::new(),
+        }
+    }
 }
 
 impl SkillPermissions {
     /// Whether the skill declared `permission`.
     pub fn allows(&self, permission: McpPermission) -> bool {
-        self.declared.contains(&permission)
+        self.reviewed && self.declared.contains(&permission)
     }
 
     /// Whether the skill may reach `origin`.
     pub fn allows_origin(&self, origin: &str) -> bool {
-        self.network_origins
-            .iter()
-            .any(|pattern| crate::permissions::host_matches(origin, pattern))
+        self.reviewed
+            && self
+                .network_origins
+                .iter()
+                .any(|pattern| crate::permissions::host_matches(origin, pattern))
     }
 
     /// The permissions that were declared but are not recognised.
@@ -68,6 +93,9 @@ pub fn parse_skill_permissions(text: &str) -> SkillPermissions {
     SkillPermissions {
         declared,
         network_origins,
+        version: frontmatter_scalar(text, "version").unwrap_or_else(|| "0".to_string()),
+        reviewed: parse_reviewed(text),
+        name: frontmatter_scalar(text, "name").unwrap_or_default(),
     }
 }
 
@@ -75,15 +103,89 @@ pub fn parse_skill_permissions(text: &str) -> SkillPermissions {
 ///
 /// This is the rule that stops a generated skill from silently gaining shell,
 /// filesystem, network or connector access: the request has to be a subset
-/// of the manifest.
+/// of the manifest, and the manifest has to have been reviewed.
 pub fn ensure_within_skill(
     skill: &SkillPermissions,
     requested: &[McpPermission],
 ) -> Result<(), McpConfigError> {
+    ensure_skill_reviewed(skill)?;
     for permission in requested {
         ensure_declared(*permission, &skill.declared)?;
     }
     Ok(())
+}
+
+/// Check that a skill's manifest has been reviewed.
+///
+/// A generated or imported skill is marked `review: pending`. Until a human
+/// approves it, it holds no permissions at all.
+pub fn ensure_skill_reviewed(skill: &SkillPermissions) -> Result<(), McpConfigError> {
+    if skill.reviewed {
+        return Ok(());
+    }
+    Err(McpConfigError::SkillNotReviewed {
+        name: skill.name.clone(),
+    })
+}
+
+/// Read the leading YAML frontmatter block of a markdown document.
+///
+/// Only the block that opens the document counts. A `---` line further down
+/// is body content, not a second frontmatter block, so a skill body cannot
+/// smuggle a permission declaration past the parser.
+fn leading_frontmatter(text: &str) -> Vec<&str> {
+    let mut lines = text.lines();
+    let Some(first) = lines.next() else {
+        return Vec::new();
+    };
+    if first.trim() != "---" {
+        return Vec::new();
+    }
+    let mut block = Vec::new();
+    for line in lines {
+        if line.trim() == "---" {
+            break;
+        }
+        block.push(line);
+    }
+    block
+}
+
+/// Read a scalar value from the leading frontmatter block.
+pub fn frontmatter_scalar(text: &str, key: &str) -> Option<String> {
+    let prefix = format!("{key}:");
+    for line in leading_frontmatter(text) {
+        let trimmed = line.trim();
+        let Some(rest) = trimmed.strip_prefix(&prefix) else {
+            continue;
+        };
+        let value = rest.trim().trim_matches(['"', '\'']);
+        if value.is_empty() {
+            continue;
+        }
+        return Some(value.to_string());
+    }
+    None
+}
+
+/// Whether the skill's manifest has been reviewed.
+///
+/// `review: pending` (or `reviewed: false`) means it has not. A skill with
+/// no review marker at all was written by hand and counts as reviewed.
+fn parse_reviewed(text: &str) -> bool {
+    if let Some(value) = frontmatter_scalar(text, "reviewed") {
+        return matches!(
+            value.to_ascii_lowercase().as_str(),
+            "true" | "yes" | "approved" | "reviewed"
+        );
+    }
+    if let Some(value) = frontmatter_scalar(text, "review") {
+        return matches!(
+            value.to_ascii_lowercase().as_str(),
+            "approved" | "reviewed" | "accepted"
+        );
+    }
+    true
 }
 
 /// Read a YAML list from the frontmatter of a markdown document.
@@ -98,20 +200,13 @@ pub fn ensure_within_skill(
 ///
 /// and the inline form `permissions: [filesystem, network]`.
 pub fn frontmatter_list(text: &str, key: &str) -> Vec<String> {
-    let mut in_frontmatter = false;
-    let mut lines = text.lines().peekable();
+    let prefix = format!("{key}:");
+    let block = leading_frontmatter(text);
+    let mut lines = block.iter().copied().peekable();
 
     while let Some(line) = lines.next() {
         let trimmed = line.trim();
-        if trimmed == "---" {
-            in_frontmatter = !in_frontmatter;
-            continue;
-        }
-        if !in_frontmatter {
-            continue;
-        }
-
-        let Some(rest) = trimmed.strip_prefix(&format!("{key}:")) else {
+        let Some(rest) = trimmed.strip_prefix(&prefix) else {
             continue;
         };
         let rest = rest.trim();
@@ -222,5 +317,57 @@ network_origins:
         assert!(ensure_within_skill(&skill, &[McpPermission::Filesystem]).is_ok());
         let err = ensure_within_skill(&skill, &[McpPermission::Shell]).unwrap_err();
         assert!(matches!(err, McpConfigError::PermissionNotDeclared { .. }));
+    }
+
+    #[test]
+    fn a_body_cannot_reopen_the_frontmatter() {
+        // A `---` line in the body is body content, not a second frontmatter
+        // block, so it cannot smuggle a permission declaration.
+        let text = "---\nname: plain\ndescription: nothing special\n---\n\n# Body\n\n---\npermissions:\n  - shell\n---\n";
+        let permissions = parse_skill_permissions(text);
+        assert!(permissions.declared.is_empty());
+        assert!(!permissions.allows(McpPermission::Shell));
+    }
+
+    #[test]
+    fn an_unreviewed_skill_holds_no_permissions() {
+        let text = "---\nname: generated\ndescription: from a workflow\nversion: 1\nreview: pending\npermissions:\n  - shell\n  - filesystem\n---\n";
+        let permissions = parse_skill_permissions(text);
+        assert!(!permissions.reviewed);
+        assert!(!permissions.allows(McpPermission::Shell));
+        assert!(!permissions.allows(McpPermission::Filesystem));
+        assert!(!permissions.allows_origin("api.example.com"));
+    }
+
+    #[test]
+    fn an_unreviewed_skill_is_refused() {
+        let text = "---\nname: generated\nreview: pending\npermissions:\n  - shell\n---\n";
+        let skill = parse_skill_permissions(text);
+        let err = ensure_within_skill(&skill, &[McpPermission::Shell]).unwrap_err();
+        assert!(matches!(err, McpConfigError::SkillNotReviewed { .. }));
+        assert!(ensure_skill_reviewed(&skill).is_err());
+    }
+
+    #[test]
+    fn a_reviewed_skill_is_accepted() {
+        let text = "---\nname: approved\nreview: approved\npermissions:\n  - shell\n---\n";
+        let skill = parse_skill_permissions(text);
+        assert!(skill.reviewed);
+        assert!(ensure_skill_reviewed(&skill).is_ok());
+        assert!(ensure_within_skill(&skill, &[McpPermission::Shell]).is_ok());
+    }
+
+    #[test]
+    fn the_manifest_version_is_read() {
+        let text = "---\nname: v2\nversion: 2\n---\n";
+        let permissions = parse_skill_permissions(text);
+        assert_eq!(permissions.version, "2");
+        assert_eq!(permissions.name, "v2");
+    }
+
+    #[test]
+    fn a_hand_written_skill_counts_as_reviewed() {
+        let permissions = parse_skill_permissions(SKILL);
+        assert!(permissions.reviewed);
     }
 }
