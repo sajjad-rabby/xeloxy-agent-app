@@ -339,6 +339,20 @@ async fn doctor(paths: &XeloxyPaths) -> anyhow::Result<()> {
         println!("{key}={value}");
     }
 
+    println!("\n-- Desktop --");
+    match xeloxy_hal::detect_webview2() {
+        Some(runtime) => println!(
+            "WebView2:      {} ({} registry)",
+            runtime.version, runtime.source
+        ),
+        None => println!(
+            "WebView2:      not installed - the desktop shell needs it, install from {}",
+            xeloxy_hal::WEBVIEW2_INSTALL_URL
+        ),
+    }
+    println!("UI binding:    loopback only (127.0.0.1), never exposed to the LAN");
+    println!("Launchers:     run_xeloxy.ps1 / run_xeloxy.bat / run_xeloxy.sh");
+
     for note in &profile.notes {
         println!("note:          {note}");
     }

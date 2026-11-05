@@ -29,6 +29,7 @@
 
 mod backend;
 mod cpu;
+mod desktop;
 mod governor;
 mod gpu;
 mod memory;
@@ -40,6 +41,9 @@ pub use backend::{
     GraphicsApi, InferenceBackend,
 };
 pub use cpu::{detect_cpu, CpuInfo};
+pub use desktop::{
+    detect_webview2, parse_reg_query, WebView2Runtime, WEBVIEW2_EVERGREEN_KEY, WEBVIEW2_INSTALL_URL,
+};
 pub use governor::{Governor, VramAllocation};
 pub use gpu::{backend_for, detect_gpus, vendor_from_name, vulkan_available, GpuInfo, GpuVendor};
 pub use memory::{detect_memory, MemoryInfo};
