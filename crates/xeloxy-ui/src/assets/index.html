@@ -135,13 +135,12 @@
     <!-- ---------- CENTER STAGE ---------- -->
     <main class="stage">
       <canvas id="avatar-canvas" class="avatar-canvas"></canvas>
+      <canvas id="avatar-webgl" class="avatar-canvas" hidden></canvas>
 
-      <div class="globe" aria-hidden="true">
-        <canvas id="globe-canvas" width="120" height="120"></canvas>
-      </div>
-
-      <div class="bubble" id="bubble">
-        <p class="bubble-text">Hello Sajjad! <span class="heart">💜</span> I'm XELOXY.<br />How can I assist you today?</p>
+      <!-- Reply bubble: hidden until the agent actually says something,
+           so the avatar face stays unobstructed. -->
+      <div class="bubble" id="bubble" hidden>
+        <p class="bubble-text" id="bubble-text"></p>
         <canvas class="bubble-wave" id="bubble-wave" width="260" height="26"></canvas>
       </div>
 
@@ -247,6 +246,9 @@
   <div class="toast-stack" id="toasts"></div>
 </div>
 
-<script src="/assets/app.js"></script>
+<script type="importmap">
+{"imports":{"three":"/assets/vendor/three.module.js"}}
+</script>
+<script type="module" src="/assets/app.js"></script>
 </body>
 </html>

@@ -71,24 +71,35 @@ pub async fn analyze_images(
         source: body.source,
     };
     let router = state.router.read().await;
+    state.bus.publish(xeloxy_core::AppEvent::AvatarState {
+        state: xeloxy_core::AvatarState::Executing,
+    });
     let result = analyze::analyze(router.registry(), &request).await;
     drop(router);
     match result {
-        Ok(result) => (
-            StatusCode::OK,
-            Json(json!({
-                "ok": true,
-                "text": result.text,
-                "model_id": result.model_id,
-                "provider_id": result.provider_id,
-                "images_used": result.images_used,
-                "image_bytes": result.image_bytes,
-                "transmitted": result.transmitted,
-                "source": result.source,
-            })),
-        )
-            .into_response(),
+        Ok(result) => {
+            state.bus.publish(xeloxy_core::AppEvent::AvatarState {
+                state: xeloxy_core::AvatarState::Success,
+            });
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "text": result.text,
+                    "model_id": result.model_id,
+                    "provider_id": result.provider_id,
+                    "images_used": result.images_used,
+                    "image_bytes": result.image_bytes,
+                    "transmitted": result.transmitted,
+                    "source": result.source,
+                })),
+            )
+                .into_response()
+        }
         Err(error) => {
+            state.bus.publish(xeloxy_core::AppEvent::AvatarState {
+                state: xeloxy_core::AvatarState::Error,
+            });
             let status = match error {
                 analyze::AnalyzeError::BadImage { .. } => StatusCode::BAD_REQUEST,
                 analyze::AnalyzeError::NoUsableModel { .. }

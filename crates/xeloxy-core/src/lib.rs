@@ -13,7 +13,7 @@ pub mod util;
 
 pub use config::{AppConfig, RoutingMode, VoiceMode};
 pub use error::{Result, XeloxyError};
-pub use events::{AppEvent, EventBus};
+pub use events::{AppEvent, AvatarState, EventBus};
 pub use paths::XeloxyPaths;
 pub use types::{
     ApiStyle, AudioChunk, ChatMessage, ConnectedProvider, CostTier, GpuBackend, HealthReport,

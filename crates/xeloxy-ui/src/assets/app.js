@@ -1,11 +1,13 @@
 /* ============================================================
    XELOXY interface engine
-   - holographic avatar (canvas particles + rings)
+   - nano-cube 3D avatar (WebGL) with a 2D canvas fallback
    - FFT-style waveforms (agent card + speech bubble)
    - rotating globe, CPU/RAM meter
    - provider directory, voice picker, migration wizard
    - live telemetry over SSE
    ============================================================ */
+
+import { createNanoCubeAvatar } from "/assets/avatar/nanocube.js";
 
 "use strict";
 
@@ -555,6 +557,10 @@ $("#see-all").addEventListener("click", () => openProviderDirectory());
 
 function connectEvents() {
   const source = new EventSource("/api/events");
+  source.onopen = () => {
+    /* The backend is reachable again. */
+    if (avatar.state === "error") setAvatarState("idle");
+  };
   source.onmessage = (event) => {
     try {
       const data = JSON.parse(event.data);
@@ -562,22 +568,26 @@ function connectEvents() {
       if (data.type === "engine_state") {
         refreshStatus();
         toast(`Engine: ${data.state}`);
+        if (data.state === "error" || data.state === "offline") setAvatarState("error");
       }
       if (data.type === "provider_health") refreshProviders();
       if (data.type === "skill_created") pushActivity("✦", "blue", `<b>Skill created:</b> ${escapeHtml(data.name)}`);
       if (data.type === "memory_write") pushActivity("◉", "purple", `<b>Remembered:</b> ${escapeHtml(data.title)}`);
+      /* The backend decides the avatar state. Nothing cycles at random. */
+      if (data.type === "avatar_state") setAvatarState(data.state);
     } catch {
       /* ignore malformed frames */
     }
   };
   source.onerror = () => {
     source.close();
+    setAvatarState("error");
     setTimeout(connectEvents, 4000);
   };
 }
 
 /* ------------------------------------------------------------
-   Canvas: holographic avatar
+   Avatar: 3D nano-cube face, with a 2D canvas fallback
    ------------------------------------------------------------ */
 
 const avatar = {
@@ -586,6 +596,10 @@ const avatar = {
   t: 0,
   mouth: 0,
   viseme: "rest",
+  /* The live 3D avatar. Null when WebGL is unavailable, in which case
+     the 2D canvas hologram below stays on screen. */
+  three: null,
+  state: "idle",
 };
 
 function initAvatar() {
@@ -609,9 +623,40 @@ function initAvatar() {
       hue: Math.random() > 0.5 ? 187 : 265,
     });
   }
+
+  /* Try the real 3D face. It returns null when WebGL is missing, so the
+     2D hologram stays as the low-power fallback. */
+  const glCanvas = $("#avatar-webgl");
+  if (glCanvas) {
+    avatar.three = createNanoCubeAvatar({
+      canvas: glCanvas,
+      container: glCanvas.parentElement,
+      onLost: () => {
+        /* The GPU context went away: fall back to the 2D canvas. */
+        avatar.three = null;
+        glCanvas.hidden = true;
+        canvas.hidden = false;
+      },
+    });
+    if (avatar.three) {
+      glCanvas.hidden = false;
+      canvas.hidden = true;
+    }
+  }
+}
+
+/* Route an animation state to whichever avatar is live. */
+function setAvatarState(name) {
+  avatar.state = name;
+  if (avatar.three) avatar.three.setState(name);
+  const chip = $("#task-chip");
+  if (chip && name !== "idle") {
+    chip.textContent = name.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+  }
 }
 
 function drawAvatar() {
+  if (avatar.three) return; // the 3D avatar renders itself
   const canvas = avatar.canvas;
   const ctx = canvas.getContext("2d");
   const w = canvas.width;
@@ -760,73 +805,6 @@ function drawAvatar() {
 }
 
 /* ------------------------------------------------------------
-   Canvas: globe
-   ------------------------------------------------------------ */
-
-const globe = { canvas: $("#globe-canvas"), t: 0 };
-
-function drawGlobe() {
-  const canvas = globe.canvas;
-  const ctx = canvas.getContext("2d");
-  const w = canvas.width;
-  const h = canvas.height;
-  globe.t += 0.012;
-  ctx.clearRect(0, 0, w, h);
-
-  const cx = w / 2;
-  const cy = h / 2;
-  const r = w * 0.36;
-
-  const grad = ctx.createRadialGradient(cx - r * 0.3, cy - r * 0.3, r * 0.2, cx, cy, r);
-  grad.addColorStop(0, "rgba(53, 230, 255, 0.55)");
-  grad.addColorStop(0.7, "rgba(20, 60, 160, 0.5)");
-  grad.addColorStop(1, "rgba(10, 16, 40, 0.9)");
-  ctx.fillStyle = grad;
-  ctx.beginPath();
-  ctx.arc(cx, cy, r, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.strokeStyle = "rgba(53, 230, 255, 0.5)";
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.arc(cx, cy, r, 0, Math.PI * 2);
-  ctx.stroke();
-
-  /* latitude lines */
-  for (let i = -2; i <= 2; i += 1) {
-    const y = cy + (i / 2.6) * r;
-    const width = Math.sqrt(Math.max(0, r * r - (y - cy) * (y - cy)));
-    ctx.strokeStyle = "rgba(53, 230, 255, 0.28)";
-    ctx.beginPath();
-    ctx.ellipse(cx, y, width, width * 0.16, 0, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-
-  /* rotating longitude lines */
-  for (let i = 0; i < 4; i += 1) {
-    const phase = globe.t + (i * Math.PI) / 4;
-    const rx = Math.abs(Math.cos(phase)) * r;
-    ctx.strokeStyle = "rgba(139, 92, 246, 0.4)";
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, Math.max(rx, 1), r, 0, 0, Math.PI * 2);
-    ctx.stroke();
-  }
-
-  /* landmass dots */
-  for (let i = 0; i < 26; i += 1) {
-    const a = globe.t * 0.6 + i * 2.399;
-    const lat = Math.sin(i * 1.7) * r * 0.72;
-    const lon = Math.cos(a) * Math.sqrt(Math.max(0, r * r - lat * lat));
-    if (Math.cos(a) > -0.15) {
-      ctx.fillStyle = "rgba(120, 255, 214, 0.75)";
-      ctx.beginPath();
-      ctx.arc(cx + lon, cy + lat, 1.6, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-}
-
-/* ------------------------------------------------------------
    Canvas: waveforms (agent card + bubble)
    ------------------------------------------------------------ */
 
@@ -941,6 +919,8 @@ function setBubbleReply(text) {
     bubble.appendChild(replay);
   }
   replay.dataset.text = String(text);
+  // The bubble stays out of the way until there is something to say.
+  bubble.hidden = false;
 }
 
 /* ------------------------------------------------------------
@@ -1033,6 +1013,7 @@ function playAudio(data) {
         const frame = voice.frames[index];
         avatar.mouth = frame.openness;
         avatar.viseme = frame.viseme;
+        if (avatar.three) avatar.three.setMouth(frame.openness, frame.viseme);
         index += 1;
       }
       if (elapsed < data.audio.duration_ms + 150) {
@@ -1059,6 +1040,11 @@ function stopMouth() {
   state.speaking = false;
   avatar.mouth = 0;
   avatar.viseme = "rest";
+  if (avatar.three) {
+    avatar.three.setMouth(0, "rest");
+    /* The audio finished, so the speaking state is over. */
+    if (avatar.state === "speaking") setAvatarState("idle");
+  }
   if (voice.frameTimer) cancelAnimationFrame(voice.frameTimer);
   voice.frameTimer = null;
 }
@@ -1091,6 +1077,7 @@ async function startRecording() {
     voice.recorder = { processor, source, sink };
     voice.stream = stream;
     state.listening = true;
+    setAvatarState("listening");
     $("#mic-btn").classList.add("listening");
     pushActivity("mic", "blue", "<b>Listening</b> - speak, then click the mic again");
   } catch (err) {
@@ -1102,6 +1089,7 @@ async function startRecording() {
 function stopRecording() {
   const recorder = voice.recorder;
   state.listening = false;
+  if (avatar.state === "listening") setAvatarState("idle");
   $("#mic-btn").classList.remove("listening");
   if (!recorder) return;
 
@@ -1769,7 +1757,6 @@ $("#add-connectors")?.addEventListener("click", () => openConnectors());
 
 function frame() {
   drawAvatar();
-  drawGlobe();
   drawAgentWave();
   drawBubbleWave();
   drawMeter();

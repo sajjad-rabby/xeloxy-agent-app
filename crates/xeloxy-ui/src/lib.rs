@@ -27,6 +27,58 @@ use crate::state::SharedState;
 const INDEX_HTML: &str = include_str!("assets/index.html");
 const APP_CSS: &str = include_str!("assets/styles.css");
 const APP_JS: &str = include_str!("assets/app.js");
+/// Three.js, vendored so the avatar never depends on a CDN.
+const THREE_JS: &str = include_str!("assets/vendor/three.module.js");
+/// The nano-cube avatar module.
+const NANOCUBE_JS: &str = include_str!("assets/avatar/nanocube.js");
+/// The portrait that drives the avatar's likeness.
+const PORTRAIT_JPG: &[u8] = include_bytes!("assets/avatar/portrait.jpg");
+
+/// Vendored Three.js addons (postprocessing), keyed by their path under
+/// `assets/vendor/three/addons`. The avatar needs bloom; nothing here is
+/// fetched from a CDN.
+const THREE_ADDONS: &[(&str, &str)] = &[
+    (
+        "postprocessing/EffectComposer.js",
+        include_str!("assets/vendor/three/addons/postprocessing/EffectComposer.js"),
+    ),
+    (
+        "postprocessing/RenderPass.js",
+        include_str!("assets/vendor/three/addons/postprocessing/RenderPass.js"),
+    ),
+    (
+        "postprocessing/UnrealBloomPass.js",
+        include_str!("assets/vendor/three/addons/postprocessing/UnrealBloomPass.js"),
+    ),
+    (
+        "postprocessing/OutputPass.js",
+        include_str!("assets/vendor/three/addons/postprocessing/OutputPass.js"),
+    ),
+    (
+        "postprocessing/Pass.js",
+        include_str!("assets/vendor/three/addons/postprocessing/Pass.js"),
+    ),
+    (
+        "postprocessing/ShaderPass.js",
+        include_str!("assets/vendor/three/addons/postprocessing/ShaderPass.js"),
+    ),
+    (
+        "postprocessing/MaskPass.js",
+        include_str!("assets/vendor/three/addons/postprocessing/MaskPass.js"),
+    ),
+    (
+        "shaders/CopyShader.js",
+        include_str!("assets/vendor/three/addons/shaders/CopyShader.js"),
+    ),
+    (
+        "shaders/LuminosityHighPassShader.js",
+        include_str!("assets/vendor/three/addons/shaders/LuminosityHighPassShader.js"),
+    ),
+    (
+        "shaders/OutputShader.js",
+        include_str!("assets/vendor/three/addons/shaders/OutputShader.js"),
+    ),
+];
 
 /// Build the axum router.
 pub fn router(state: SharedState) -> Router {
@@ -34,6 +86,10 @@ pub fn router(state: SharedState) -> Router {
         .route("/", get(index))
         .route("/assets/styles.css", get(styles))
         .route("/assets/app.js", get(script))
+        .route("/assets/vendor/three.module.js", get(three_js))
+        .route("/assets/avatar/nanocube.js", get(nanocube_js))
+        .route("/assets/avatar/portrait.jpg", get(portrait_jpg))
+        .route("/assets/vendor/three/addons/{*path}", get(three_addon))
         .route("/api/status", get(status))
         .route("/api/hal", get(hal))
         .route("/api/providers", get(providers))
@@ -119,6 +175,50 @@ async fn script() -> Response {
         APP_JS,
     )
         .into_response()
+}
+
+/// The vendored Three.js build used by the nano-cube avatar.
+async fn three_js() -> Response {
+    (
+        [(
+            header::CONTENT_TYPE,
+            "application/javascript; charset=utf-8",
+        )],
+        THREE_JS,
+    )
+        .into_response()
+}
+
+/// The nano-cube avatar module.
+async fn nanocube_js() -> Response {
+    (
+        [(
+            header::CONTENT_TYPE,
+            "application/javascript; charset=utf-8",
+        )],
+        NANOCUBE_JS,
+    )
+        .into_response()
+}
+
+/// The portrait that drives the avatar's likeness.
+async fn portrait_jpg() -> Response {
+    ([(header::CONTENT_TYPE, "image/jpeg")], PORTRAIT_JPG).into_response()
+}
+
+/// One of the vendored Three.js addons, served from the compiled binary.
+async fn three_addon(axum::extract::Path(path): axum::extract::Path<String>) -> Response {
+    match THREE_ADDONS.iter().find(|(name, _)| *name == path) {
+        Some((_, content)) => (
+            [(
+                header::CONTENT_TYPE,
+                "application/javascript; charset=utf-8",
+            )],
+            *content,
+        )
+            .into_response(),
+        None => (StatusCode::NOT_FOUND, "unknown addon").into_response(),
+    }
 }
 
 async fn status(State(state): State<SharedState>) -> Json<Value> {
@@ -367,11 +467,14 @@ async fn chat(State(state): State<SharedState>, Json(request): Json<ChatRequest>
     let decision = match router.route(&prompt) {
         Ok(decision) => decision,
         Err(err) => {
+            state.bus.publish(AppEvent::AvatarState {
+                state: xeloxy_core::AvatarState::Error,
+            });
             return (
                 StatusCode::SERVICE_UNAVAILABLE,
                 Json(json!({ "ok": false, "error": err.to_string() })),
             )
-                .into_response()
+                .into_response();
         }
     };
 
@@ -388,6 +491,9 @@ async fn chat(State(state): State<SharedState>, Json(request): Json<ChatRequest>
         xeloxy_core::ChatMessage::user(prompt.clone()),
     ];
 
+    state.bus.publish(AppEvent::AvatarState {
+        state: xeloxy_core::AvatarState::Thinking,
+    });
     let reply = match client {
         Some(client) => client.chat(&model, &messages, 0.4, 2048).await,
         None => Err(xeloxy_core::XeloxyError::ProviderNotConnected(
@@ -399,6 +505,9 @@ async fn chat(State(state): State<SharedState>, Json(request): Json<ChatRequest>
         Ok(text) => {
             state.bus.publish(AppEvent::Status {
                 message: format!("Routed to {}", decision.model.display_name),
+            });
+            state.bus.publish(AppEvent::AvatarState {
+                state: xeloxy_core::AvatarState::Success,
             });
             (
                 StatusCode::OK,
@@ -413,16 +522,21 @@ async fn chat(State(state): State<SharedState>, Json(request): Json<ChatRequest>
             )
                 .into_response()
         }
-        Err(err) => (
-            StatusCode::BAD_GATEWAY,
-            Json(json!({
-                "ok": false,
-                "error": err.to_string(),
-                "task": decision.task,
-                "model": decision.model,
-            })),
-        )
-            .into_response(),
+        Err(err) => {
+            state.bus.publish(AppEvent::AvatarState {
+                state: xeloxy_core::AvatarState::Error,
+            });
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({
+                    "ok": false,
+                    "error": err.to_string(),
+                    "task": decision.task,
+                    "model": decision.model,
+                })),
+            )
+                .into_response()
+        }
     }
 }
 

@@ -337,6 +337,11 @@ button:focus-visible, input:focus-visible { outline: 1px solid var(--cyan); outl
 
 .avatar-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 
+/* The 2D canvas is the fallback; the WebGL canvas takes over when the
+   nano-cube avatar starts. The class sets `position`, so the hidden
+   attribute needs an explicit rule to win. */
+.avatar-canvas[hidden] { display: none !important; }
+
 .globe {
   position: absolute;
   left: 18px; bottom: 16px;
@@ -346,7 +351,7 @@ button:focus-visible, input:focus-visible { outline: 1px solid var(--cyan); outl
 
 .bubble {
   position: absolute;
-  top: 14%; right: 6%;
+  bottom: 12%; left: 50%; transform: translateX(-50%);
   max-width: 300px;
   padding: 14px 16px 10px;
   border-radius: 16px 16px 16px 4px;

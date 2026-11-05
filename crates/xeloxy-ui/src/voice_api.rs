@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use xeloxy_core::Viseme;
+use xeloxy_core::{AvatarState, Viseme};
 use xeloxy_voice::{base64_decode, is_stt_engine, select_voice_stack, FftAnalyzer};
 
 use crate::state::SharedState;
@@ -80,11 +80,22 @@ pub async fn speak(
         return unavailable("that voice is not available");
     }
 
+    state.bus.publish(xeloxy_core::AppEvent::AvatarState {
+        state: AvatarState::Speaking,
+    });
     let chunk = match state.tts.synthesize(&voice, &text, key.as_deref()).await {
         Ok(chunk) => chunk,
-        Err(error) => return upstream(&error.to_string()),
+        Err(error) => {
+            state.bus.publish(xeloxy_core::AppEvent::AvatarState {
+                state: AvatarState::Error,
+            });
+            return upstream(&error.to_string());
+        }
     };
     let Some(pcm) = base64_decode(&chunk.pcm_base64) else {
+        state.bus.publish(xeloxy_core::AppEvent::AvatarState {
+            state: AvatarState::Error,
+        });
         return upstream("the voice engine returned undecodable audio");
     };
     let samples = pcm16(&pcm);
@@ -166,22 +177,35 @@ pub async fn transcribe(
         bytes.extend_from_slice(&sample.to_le_bytes());
     }
 
+    state.bus.publish(xeloxy_core::AppEvent::AvatarState {
+        state: AvatarState::Listening,
+    });
     match state.stt.transcribe(&voice, &bytes, key.as_deref()).await {
-        Ok(text) => (
-            StatusCode::OK,
-            Json(json!({
-                "ok": true,
-                "text": text,
-                "voice": {
-                    "id": voice.id,
-                    "provider_id": voice.provider_id,
-                    "name": voice.display_name,
-                    "engine": voice.engine,
-                },
-            })),
-        )
-            .into_response(),
-        Err(error) => upstream(&error.to_string()),
+        Ok(text) => {
+            state.bus.publish(xeloxy_core::AppEvent::AvatarState {
+                state: AvatarState::Idle,
+            });
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "text": text,
+                    "voice": {
+                        "id": voice.id,
+                        "provider_id": voice.provider_id,
+                        "name": voice.display_name,
+                        "engine": voice.engine,
+                    },
+                })),
+            )
+                .into_response()
+        }
+        Err(error) => {
+            state.bus.publish(xeloxy_core::AppEvent::AvatarState {
+                state: AvatarState::Error,
+            });
+            upstream(&error.to_string())
+        }
     }
 }
 

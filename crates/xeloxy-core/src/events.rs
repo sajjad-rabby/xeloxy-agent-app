@@ -3,6 +3,48 @@
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
 
+/// The animation state of the holographic avatar.
+///
+/// The state is never chosen at random. It is published by the backend when a
+/// real operation starts, finishes or needs a decision, so the face always
+/// reflects what the agent is actually doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AvatarState {
+    /// Nothing is happening.
+    Idle,
+    /// Speech is being captured or transcribed.
+    Listening,
+    /// A request is being routed and reasoned about.
+    Thinking,
+    /// The agent is producing audio.
+    Speaking,
+    /// A tool, task or connector call is running.
+    Executing,
+    /// A write operation is waiting for the user's approval.
+    AwaitingApproval,
+    /// The last operation finished successfully.
+    Success,
+    /// The last operation failed, or the backend went away.
+    Error,
+}
+
+impl AvatarState {
+    /// Stable wire name.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            AvatarState::Idle => "idle",
+            AvatarState::Listening => "listening",
+            AvatarState::Thinking => "thinking",
+            AvatarState::Speaking => "speaking",
+            AvatarState::Executing => "executing",
+            AvatarState::AwaitingApproval => "awaiting_approval",
+            AvatarState::Success => "success",
+            AvatarState::Error => "error",
+        }
+    }
+}
+
 /// Everything the UI can observe in real time.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -40,6 +82,8 @@ pub enum AppEvent {
     },
     /// Log line forwarded to the UI.
     Log { level: String, message: String },
+    /// The avatar changed animation state.
+    AvatarState { state: AvatarState },
 }
 
 /// Fan-out bus. Cloning is cheap and every subscriber gets its own buffer.

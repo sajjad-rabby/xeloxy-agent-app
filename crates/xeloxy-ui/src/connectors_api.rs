@@ -425,6 +425,9 @@ pub async fn slack_message(
         connector.policy_mut().approve(SlackOperation::PostMessage);
     }
 
+    state.bus.publish(xeloxy_core::AppEvent::AvatarState {
+        state: xeloxy_core::AvatarState::Executing,
+    });
     match connector
         .post_message(
             &request.channel,
@@ -437,26 +440,39 @@ pub async fn slack_message(
             state.bus.publish(xeloxy_core::AppEvent::Status {
                 message: format!("Slack message posted to {}", request.channel),
             });
+            state.bus.publish(xeloxy_core::AppEvent::AvatarState {
+                state: xeloxy_core::AvatarState::Success,
+            });
             (
                 StatusCode::OK,
                 Json(json!({ "ok": true, "message": message })),
             )
                 .into_response()
         }
-        Err(SlackError::ApprovalRequired { summary, .. }) => (
-            StatusCode::FORBIDDEN,
-            Json(json!({
-                "ok": false,
-                "error": "this send needs an explicit approval",
-                "needs_approval": true,
-                "summary": summary,
-            })),
-        )
-            .into_response(),
-        Err(err) => (
-            StatusCode::BAD_GATEWAY,
-            Json(json!({ "ok": false, "error": err.to_string() })),
-        )
-            .into_response(),
+        Err(SlackError::ApprovalRequired { summary, .. }) => {
+            state.bus.publish(xeloxy_core::AppEvent::AvatarState {
+                state: xeloxy_core::AvatarState::AwaitingApproval,
+            });
+            (
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "ok": false,
+                    "error": "this send needs an explicit approval",
+                    "needs_approval": true,
+                    "summary": summary,
+                })),
+            )
+                .into_response()
+        }
+        Err(err) => {
+            state.bus.publish(xeloxy_core::AppEvent::AvatarState {
+                state: xeloxy_core::AvatarState::Error,
+            });
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({ "ok": false, "error": err.to_string() })),
+            )
+                .into_response()
+        }
     }
 }
