@@ -47,6 +47,11 @@ enum Command {
         #[arg(long, default_value_t = 10)]
         limit: usize,
     },
+    /// Manage the memory store: status, forget, prune, backup, restore, export.
+    MemoryAdmin {
+        #[command(subcommand)]
+        action: MemoryAction,
+    },
     /// List synthesised skills.
     Skills,
     /// Import a setup from another agent platform.
@@ -76,6 +81,41 @@ enum EngineAction {
     Status,
 }
 
+#[derive(Debug, Subcommand)]
+enum MemoryAction {
+    /// Show the workspace, the page count and the index state.
+    Status,
+    /// Remove one page from the wiki and from the index.
+    Forget {
+        /// The page title.
+        title: String,
+    },
+    /// Remove pages that match a retention policy.
+    Prune {
+        /// Drop pages not touched for this many days.
+        #[arg(long)]
+        max_age_days: Option<u32>,
+        /// Drop pages whose confidence fell below this value.
+        #[arg(long)]
+        min_confidence: Option<f32>,
+        /// Drop pages carrying this tag.
+        #[arg(long)]
+        drop_tag: Option<String>,
+    },
+    /// Take a backup of the wiki, the index and the graph.
+    Backup,
+    /// Restore the store from a backup.
+    Restore {
+        /// The backup directory. Defaults to the most recent backup.
+        #[arg(long)]
+        path: Option<String>,
+    },
+    /// Export the workspace as a portable JSON bundle.
+    Export,
+    /// Rebuild the derived index from the wiki.
+    Reindex,
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -95,6 +135,7 @@ async fn main() -> anyhow::Result<()> {
         Command::Providers { connected } => providers(&paths, connected),
         Command::Voices => voices(&paths).await,
         Command::Memory { query, limit } => memory(&paths, &query, limit).await,
+        Command::MemoryAdmin { action } => memory_admin(&paths, action).await,
         Command::Skills => skills(&paths),
         Command::Migrate { from, path, apply } => migrate(&paths, &from, path, apply),
         Command::Engine { action } => engine_action(action).await,
@@ -305,6 +346,110 @@ async fn memory(paths: &XeloxyPaths, query: &str, limit: usize) -> anyhow::Resul
             "{:.2}  {}  (confidence {:.2})\n     {}",
             hit.score, hit.title, hit.confidence, hit.snippet
         );
+    }
+    Ok(())
+}
+
+async fn memory_admin(paths: &XeloxyPaths, action: MemoryAction) -> anyhow::Result<()> {
+    let store = MemoryStore::new(paths);
+    match action {
+        MemoryAction::Status => {
+            let status = store.index_status();
+            let entries = store.list_wiki().await?;
+            println!("Workspace: {}", store.workspace_id());
+            println!("Schema version: {}", xeloxy_memory::MEMORY_SCHEMA_VERSION);
+            println!("Pages: {}", entries.len());
+            println!("Indexed: {}", status.indexed);
+            if let Some(reason) = status.reason {
+                println!("Index needs a rebuild: {reason}");
+            }
+            for entry in entries {
+                println!(
+                    "  {:<40} confidence {:.2}  source {}",
+                    entry.title, entry.confidence, entry.source
+                );
+            }
+        }
+        MemoryAction::Forget { title } => {
+            if store.forget(&title).await? {
+                println!("Forgot `{title}`.");
+            } else {
+                println!("No page named `{title}`.");
+            }
+        }
+        MemoryAction::Prune {
+            max_age_days,
+            min_confidence,
+            drop_tag,
+        } => {
+            let policy = xeloxy_memory::RetentionPolicy {
+                max_age_days,
+                min_confidence,
+                drop_tag,
+            };
+            let removed = store.prune(&policy).await?;
+            if removed.is_empty() {
+                println!("Nothing matched the retention policy.");
+            } else {
+                for title in &removed {
+                    println!("Removed `{title}`.");
+                }
+            }
+        }
+        MemoryAction::Backup => {
+            let manifest = store.backup(paths.root())?;
+            println!(
+                "Backed up {} file(s) to {}",
+                manifest.files.len(),
+                paths
+                    .root()
+                    .join("memory")
+                    .join("backups")
+                    .join(format!("backup-{}", manifest.created_at_ms))
+                    .display()
+            );
+        }
+        MemoryAction::Restore { path } => {
+            let dir = match path {
+                Some(path) => std::path::PathBuf::from(path),
+                None => {
+                    let backups = paths.root().join("memory").join("backups");
+                    let mut candidates: Vec<std::path::PathBuf> = std::fs::read_dir(&backups)
+                        .ok()
+                        .map(|entries| {
+                            entries
+                                .flatten()
+                                .map(|entry| entry.path())
+                                .filter(|path| path.is_dir())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    candidates.sort();
+                    match candidates.pop() {
+                        Some(dir) => dir,
+                        None => {
+                            println!("There is no backup to restore.");
+                            return Ok(());
+                        }
+                    }
+                }
+            };
+            let restored = store.restore(&dir)?;
+            println!("Restored {restored} file(s) from {}", dir.display());
+        }
+        MemoryAction::Export => {
+            let path = paths.root().join("memory").join("export.json");
+            let bundle = store.export(&path)?;
+            println!(
+                "Exported {} document(s) to {}",
+                bundle.documents.len(),
+                path.display()
+            );
+        }
+        MemoryAction::Reindex => {
+            let index = store.reindex()?;
+            println!("Rebuilt the index with {} document(s).", index.len());
+        }
     }
     Ok(())
 }

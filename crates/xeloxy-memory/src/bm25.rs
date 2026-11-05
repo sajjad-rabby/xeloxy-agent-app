@@ -20,8 +20,15 @@ pub struct ScoredDoc {
 }
 
 /// BM25 index with the standard Okapi parameters.
+///
+/// The index is a derived artifact. The wiki files are authoritative and
+/// the index can always be rebuilt from them, so a version mismatch means
+/// "rebuild", never "the data is lost".
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Bm25Index {
+    /// The memory schema version this index was built with.
+    #[serde(default)]
+    version: u32,
     docs: Vec<IndexedDoc>,
     /// term -> (doc index -> term frequency)
     postings: HashMap<String, HashMap<usize, u32>>,
@@ -40,6 +47,7 @@ impl Default for Bm25Index {
 impl Bm25Index {
     pub fn new() -> Self {
         Self {
+            version: crate::governance::MEMORY_SCHEMA_VERSION,
             docs: Vec::new(),
             postings: HashMap::new(),
             doc_len: Vec::new(),
@@ -47,6 +55,16 @@ impl Bm25Index {
             k1: 1.2,
             b: 0.75,
         }
+    }
+
+    /// The schema version the index was built with.
+    pub fn version(&self) -> u32 {
+        self.version
+    }
+
+    /// Whether the index was built with the current schema version.
+    pub fn is_current(&self) -> bool {
+        self.version == crate::governance::MEMORY_SCHEMA_VERSION
     }
 
     pub fn len(&self) -> usize {

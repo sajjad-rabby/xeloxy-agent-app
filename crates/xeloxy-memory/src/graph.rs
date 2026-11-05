@@ -143,6 +143,6 @@ impl KnowledgeGraph {
             std::fs::create_dir_all(parent).map_err(|e| XeloxyError::io(parent, e))?;
         }
         let raw = serde_json::to_string_pretty(self)?;
-        std::fs::write(path, raw).map_err(|e| XeloxyError::io(path, e))
+        crate::governance::write_atomic(path, &raw)
     }
 }

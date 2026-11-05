@@ -132,6 +132,13 @@ pub fn router(state: SharedState) -> Router {
             post(connectors_api::slack_message),
         )
         .route("/api/memory", get(memory_search))
+        .route("/api/memory/status", get(memory_status))
+        .route("/api/memory/forget", post(memory_forget))
+        .route("/api/memory/prune", post(memory_prune))
+        .route("/api/memory/backup", post(memory_backup))
+        .route("/api/memory/restore", post(memory_restore))
+        .route("/api/memory/export", post(memory_export))
+        .route("/api/memory/reindex", post(memory_reindex))
         .route("/api/skills", get(skills))
         .route("/api/migration/sources", get(migration_sources))
         .route("/api/migration/plan", post(migration_plan))
@@ -354,6 +361,189 @@ async fn memory_search(
     match state.memory.search(&query.q, limit).await {
         Ok(hits) => Json(json!({ "hits": hits })),
         Err(err) => Json(json!({ "hits": [], "error": err.to_string() })),
+    }
+}
+
+/// The state of the memory store: the workspace, the page count and whether
+/// the derived index is current.
+async fn memory_status(State(state): State<SharedState>) -> Json<Value> {
+    let status = state.memory.index_status();
+    let entries = state.memory.list_wiki().await.unwrap_or_default();
+    Json(json!({
+        "workspace_id": state.memory.workspace_id(),
+        "schema_version": xeloxy_memory::MEMORY_SCHEMA_VERSION,
+        "index": status,
+        "pages": entries.len(),
+        "entries": entries,
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+struct MemoryForgetRequest {
+    title: String,
+}
+
+/// Forget one page: remove it from the wiki and from the index.
+async fn memory_forget(
+    State(state): State<SharedState>,
+    Json(request): Json<MemoryForgetRequest>,
+) -> Response {
+    match state.memory.forget(&request.title).await {
+        Ok(true) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "forgotten": request.title })),
+        )
+            .into_response(),
+        Ok(false) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "no such page" })),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct MemoryPruneRequest {
+    #[serde(default)]
+    max_age_days: Option<u32>,
+    #[serde(default)]
+    min_confidence: Option<f32>,
+    #[serde(default)]
+    drop_tag: Option<String>,
+}
+
+/// Apply a retention policy.
+async fn memory_prune(
+    State(state): State<SharedState>,
+    Json(request): Json<MemoryPruneRequest>,
+) -> Response {
+    let policy = xeloxy_memory::RetentionPolicy {
+        max_age_days: request.max_age_days,
+        min_confidence: request.min_confidence,
+        drop_tag: request.drop_tag,
+    };
+    match state.memory.prune(&policy).await {
+        Ok(removed) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "removed": removed, "count": removed.len() })),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+/// Take a backup of the memory store.
+async fn memory_backup(State(state): State<SharedState>) -> Response {
+    let root = state.paths.root().to_path_buf();
+    match state.memory.backup(&root) {
+        Ok(manifest) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "backup": manifest,
+                "path": root.join("memory").join("backups").join(format!("backup-{}", manifest.created_at_ms)),
+            })),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct MemoryRestoreRequest {
+    /// The backup directory. Defaults to the most recent backup.
+    #[serde(default)]
+    path: Option<String>,
+}
+
+/// Restore the memory store from a backup.
+async fn memory_restore(
+    State(state): State<SharedState>,
+    Json(request): Json<MemoryRestoreRequest>,
+) -> Response {
+    let dir = match request.path {
+        Some(path) => std::path::PathBuf::from(path),
+        None => match latest_backup(state.paths.root()) {
+            Some(dir) => dir,
+            None => {
+                return (
+                    StatusCode::NOT_FOUND,
+                    Json(json!({ "ok": false, "error": "there is no backup to restore" })),
+                )
+                    .into_response()
+            }
+        },
+    };
+    match state.memory.restore(&dir) {
+        Ok(restored) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "restored": restored, "path": dir })),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+/// The most recent backup directory, if there is one.
+fn latest_backup(root: &std::path::Path) -> Option<std::path::PathBuf> {
+    let backups = root.join("memory").join("backups");
+    let mut candidates: Vec<std::path::PathBuf> = std::fs::read_dir(&backups)
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    candidates.sort();
+    candidates.pop()
+}
+
+/// Export the memory store as a portable bundle.
+async fn memory_export(State(state): State<SharedState>) -> Response {
+    let path = state.paths.root().join("memory").join("export.json");
+    match state.memory.export(&path) {
+        Ok(bundle) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "export": bundle, "path": path })),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+/// Rebuild the derived index from the wiki.
+async fn memory_reindex(State(state): State<SharedState>) -> Response {
+    match state.memory.reindex() {
+        Ok(index) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "indexed": index.len() })),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err.to_string() })),
+        )
+            .into_response(),
     }
 }
 

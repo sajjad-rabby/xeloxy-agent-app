@@ -7,6 +7,7 @@ use xeloxy_core::XeloxyPaths;
 
 use crate::bm25::{Bm25Index, IndexedDoc};
 use crate::decay::decay_confidence;
+use crate::governance::RetentionPolicy;
 use crate::graph::KnowledgeGraph;
 use crate::hooks::{HookEvent, HookRunner, ALL_HOOKS};
 use crate::skills::{SkillSynthesizer, WorkflowSummary};
@@ -108,6 +109,236 @@ async fn store_writes_searches_and_lists() {
 
     let entries = store.list_wiki().await.expect("list");
     assert_eq!(entries.len(), 2);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn a_fact_records_where_it_came_from() {
+    let root = temp_root("attribution");
+    let paths = XeloxyPaths::new(&root);
+    paths.ensure().expect("ensure");
+    let store = MemoryStore::new(&paths);
+
+    store
+        .write_wiki_with_source("Rust Tokio", "tokio channels", 0.9, "user")
+        .await
+        .expect("write");
+
+    let entries = store.list_wiki().await.expect("list");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].source, "user");
+
+    let hits = store.search("tokio", 5).await.expect("search");
+    assert_eq!(hits[0].source, "user");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn memory_does_not_cross_a_workspace_boundary() {
+    let root = temp_root("workspace");
+    let paths = XeloxyPaths::new(&root);
+    paths.ensure().expect("ensure");
+
+    let alpha = MemoryStore::for_workspace(&paths, "alpha");
+    let beta = MemoryStore::for_workspace(&paths, "beta");
+
+    alpha
+        .write_wiki("Alpha fact", "shared token alpha", 0.9)
+        .await
+        .expect("write alpha");
+    beta.write_wiki("Beta fact", "shared token beta", 0.9)
+        .await
+        .expect("write beta");
+
+    // Each workspace only sees its own pages.
+    let alpha_entries = alpha.list_wiki().await.expect("list alpha");
+    assert_eq!(alpha_entries.len(), 1);
+    assert_eq!(alpha_entries[0].title, "Alpha fact");
+    assert_eq!(alpha_entries[0].workspace_id, "alpha");
+
+    let beta_entries = beta.list_wiki().await.expect("list beta");
+    assert_eq!(beta_entries.len(), 1);
+    assert_eq!(beta_entries[0].title, "Beta fact");
+
+    // A search in one workspace never returns the other workspace's fact.
+    let alpha_hits = alpha.search("shared", 10).await.expect("search alpha");
+    assert!(alpha_hits.iter().all(|hit| hit.title == "Alpha fact"));
+
+    let beta_hits = beta.search("shared", 10).await.expect("search beta");
+    assert!(beta_hits.iter().all(|hit| hit.title == "Beta fact"));
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn a_page_can_be_forgotten() {
+    let root = temp_root("forget");
+    let paths = XeloxyPaths::new(&root);
+    paths.ensure().expect("ensure");
+    let store = MemoryStore::new(&paths);
+
+    store
+        .write_wiki("Secret", "sensitive token", 0.9)
+        .await
+        .expect("write");
+    assert_eq!(store.list_wiki().await.expect("list").len(), 1);
+
+    assert!(store.forget("Secret").await.expect("forget"));
+    assert!(!store.forget("Secret").await.expect("forget again"));
+
+    // The page is gone from the wiki and from the index.
+    assert_eq!(store.list_wiki().await.expect("list").len(), 0);
+    let hits = store.search("sensitive", 5).await.expect("search");
+    assert!(hits.is_empty());
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn a_retention_policy_removes_stale_pages() {
+    let root = temp_root("retention");
+    let paths = XeloxyPaths::new(&root);
+    paths.ensure().expect("ensure");
+    let store = MemoryStore::new(&paths);
+
+    store
+        .write_wiki("Fresh", "recent fact", 0.9)
+        .await
+        .expect("write");
+    store
+        .write_wiki("Weak", "uncertain fact", 0.1)
+        .await
+        .expect("write");
+
+    // Nothing is old enough yet, but the weak page falls below the floor.
+    let removed = store
+        .prune(&RetentionPolicy {
+            max_age_days: Some(3650),
+            min_confidence: Some(0.5),
+            drop_tag: None,
+        })
+        .await
+        .expect("prune");
+    assert_eq!(removed, vec!["Weak".to_string()]);
+
+    let entries = store.list_wiki().await.expect("list");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].title, "Fresh");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn a_backup_can_be_restored() {
+    let root = temp_root("backup");
+    let paths = XeloxyPaths::new(&root);
+    paths.ensure().expect("ensure");
+    let store = MemoryStore::new(&paths);
+
+    store
+        .write_wiki("Kept", "a fact worth keeping", 0.9)
+        .await
+        .expect("write");
+
+    let manifest = store.backup(&root).expect("backup");
+    assert!(!manifest.files.is_empty());
+    assert!(manifest
+        .verify(
+            &root
+                .join("memory")
+                .join("backups")
+                .join(format!("backup-{}", manifest.created_at_ms))
+        )
+        .is_empty());
+
+    // Change the store, then put it back.
+    store
+        .write_wiki("Added later", "a fact added after the backup", 0.9)
+        .await
+        .expect("write");
+    assert_eq!(store.list_wiki().await.expect("list").len(), 2);
+
+    let dir = root
+        .join("memory")
+        .join("backups")
+        .join(format!("backup-{}", manifest.created_at_ms));
+    store.restore(&dir).expect("restore");
+
+    let entries = store.list_wiki().await.expect("list");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].title, "Kept");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn a_damaged_backup_is_refused() {
+    let root = temp_root("damaged");
+    let paths = XeloxyPaths::new(&root);
+    paths.ensure().expect("ensure");
+    let store = MemoryStore::new(&paths);
+
+    store
+        .write_wiki("Kept", "a fact worth keeping", 0.9)
+        .await
+        .expect("write");
+    let manifest = store.backup(&root).expect("backup");
+    let dir = root
+        .join("memory")
+        .join("backups")
+        .join(format!("backup-{}", manifest.created_at_ms));
+
+    // Corrupt one of the backed up pages.
+    let page = dir.join("kept.md");
+    std::fs::write(&page, "tampered").expect("tamper");
+
+    let err = store.restore(&dir).expect_err("must refuse");
+    assert!(err.to_string().contains("damaged"));
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn a_workspace_can_be_exported() {
+    let root = temp_root("export");
+    let paths = XeloxyPaths::new(&root);
+    paths.ensure().expect("ensure");
+    let store = MemoryStore::new(&paths);
+
+    store
+        .write_wiki_with_source("Exported", "portable fact", 0.9, "user")
+        .await
+        .expect("write");
+
+    let path = root.join("export.json");
+    let bundle = store.export(&path).expect("export");
+    assert_eq!(bundle.documents.len(), 1);
+    assert_eq!(bundle.documents[0].title, "Exported");
+    assert_eq!(bundle.documents[0].source, "user");
+    assert!(path.is_file());
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn the_index_reports_whether_it_is_current() {
+    let root = temp_root("index-status");
+    let paths = XeloxyPaths::new(&root);
+    paths.ensure().expect("ensure");
+    let store = MemoryStore::new(&paths);
+
+    store
+        .write_wiki("One", "first fact", 0.9)
+        .await
+        .expect("write");
+
+    let status = store.index_status();
+    assert!(status.schema_current);
+    assert!(!status.stale);
+    assert_eq!(status.indexed, 1);
+    assert_eq!(status.pages, 1);
 
     let _ = std::fs::remove_dir_all(&root);
 }

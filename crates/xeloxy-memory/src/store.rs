@@ -1,4 +1,10 @@
 //! The memory store: wiki files, BM25 index and knowledge graph.
+//!
+//! The wiki files are the authoritative record. The BM25 index and the
+//! knowledge graph are derived artifacts that can always be rebuilt from
+//! them. Every write is atomic, every fact carries its origin and its
+//! workspace, and the store can be backed up, restored, exported, pruned
+//! and forgotten.
 
 use std::path::{Path, PathBuf};
 
@@ -7,6 +13,10 @@ use xeloxy_core::{Result, XeloxyError, XeloxyPaths};
 
 use crate::bm25::{Bm25Index, IndexedDoc};
 use crate::decay::decay_default;
+use crate::governance::{
+    backup_dir, checksum, write_atomic, BackupFile, BackupManifest, ExportBundle, ExportedDocument,
+    IndexStatus, RetentionPolicy, DEFAULT_WORKSPACE, MEMORY_SCHEMA_VERSION,
+};
 use crate::graph::KnowledgeGraph;
 use crate::wiki::WikiDocument;
 
@@ -17,6 +27,10 @@ pub struct WikiEntry {
     pub path: String,
     pub confidence: f32,
     pub updated_at_ms: u64,
+    /// Where the fact came from.
+    pub source: String,
+    /// The workspace the fact belongs to.
+    pub workspace_id: String,
 }
 
 /// A search result.
@@ -26,7 +40,10 @@ pub struct SearchHit {
     pub path: String,
     pub score: f64,
     pub snippet: String,
+    /// The confidence after decay was applied.
     pub confidence: f32,
+    /// Where the fact came from.
+    pub source: String,
 }
 
 /// File backed memory store.
@@ -35,22 +52,42 @@ pub struct MemoryStore {
     wiki_dir: PathBuf,
     index_path: PathBuf,
     graph_path: PathBuf,
+    /// The workspace this store reads and writes.
+    workspace_id: String,
 }
 
 impl MemoryStore {
     pub fn new(paths: &XeloxyPaths) -> Self {
+        Self::for_workspace(paths, DEFAULT_WORKSPACE)
+    }
+
+    /// A store bound to one workspace.
+    ///
+    /// Memory never crosses a workspace boundary. The default workspace
+    /// keeps the flat layout it has always used; every other workspace gets
+    /// its own directory and its own index.
+    pub fn for_workspace(paths: &XeloxyPaths, workspace_id: &str) -> Self {
+        let workspace_id = normalize_workspace(workspace_id);
         Self {
             wiki_dir: paths.wiki_dir(),
-            index_path: paths.memory_index_file(),
+            index_path: index_path_for(paths, &workspace_id),
             graph_path: paths.memory_dir().join("graph.json"),
+            workspace_id,
         }
     }
 
     pub fn from_root(root: &Path) -> Self {
+        Self::for_workspace_root(root, DEFAULT_WORKSPACE)
+    }
+
+    /// A store bound to one workspace, rooted at `root`.
+    pub fn for_workspace_root(root: &Path, workspace_id: &str) -> Self {
+        let workspace_id = normalize_workspace(workspace_id);
         Self {
             wiki_dir: root.join("memory").join("wiki"),
-            index_path: root.join("memory").join("index.json"),
+            index_path: index_path_for_root(root, &workspace_id),
             graph_path: root.join("memory").join("graph.json"),
+            workspace_id,
         }
     }
 
@@ -58,14 +95,48 @@ impl MemoryStore {
         &self.wiki_dir
     }
 
+    /// The workspace this store is bound to.
+    pub fn workspace_id(&self) -> &str {
+        &self.workspace_id
+    }
+
+    /// The directory that holds this workspace's pages.
+    fn workspace_dir(&self) -> PathBuf {
+        if self.workspace_id == DEFAULT_WORKSPACE {
+            self.wiki_dir.clone()
+        } else {
+            self.wiki_dir.join(&self.workspace_id)
+        }
+    }
+
+    /// The path of one page.
+    fn page_path(&self, slug: &str) -> PathBuf {
+        self.workspace_dir().join(format!("{slug}.md"))
+    }
+
     /// Write (or replace) a wiki page and return its path.
     pub async fn write_wiki(&self, title: &str, body: &str, confidence: f32) -> Result<PathBuf> {
-        std::fs::create_dir_all(&self.wiki_dir).map_err(|e| XeloxyError::io(&self.wiki_dir, e))?;
+        self.write_wiki_with_source(title, body, confidence, "agent")
+            .await
+    }
+
+    /// Write a wiki page and record where the fact came from.
+    pub async fn write_wiki_with_source(
+        &self,
+        title: &str,
+        body: &str,
+        confidence: f32,
+        source: &str,
+    ) -> Result<PathBuf> {
+        let dir = self.workspace_dir();
+        std::fs::create_dir_all(&dir).map_err(|e| XeloxyError::io(&dir, e))?;
 
         let slug = xeloxy_core::slugify(title);
-        let path = self.wiki_dir.join(format!("{slug}.md"));
+        let path = self.page_path(&slug);
 
         let mut document = WikiDocument::new(title, body, confidence);
+        document.source = source.to_string();
+        document.workspace_id = self.workspace_id.clone();
         if let Ok(existing) = std::fs::read_to_string(&path) {
             if let Some(previous) = WikiDocument::parse(&existing) {
                 document.created_at_ms = previous.created_at_ms;
@@ -73,23 +144,21 @@ impl MemoryStore {
             }
         }
 
-        std::fs::write(&path, document.to_markdown()).map_err(|e| XeloxyError::io(&path, e))?;
+        write_atomic(&path, &document.to_markdown())?;
         self.reindex()?;
         Ok(path)
     }
 
     /// Read one wiki page by title.
     pub async fn read_wiki(&self, title: &str) -> Result<String> {
-        let path = self
-            .wiki_dir
-            .join(format!("{}.md", xeloxy_core::slugify(title)));
+        let path = self.page_path(&xeloxy_core::slugify(title));
         std::fs::read_to_string(&path).map_err(|e| XeloxyError::io(&path, e))
     }
 
-    /// List every wiki page.
+    /// List every wiki page in this workspace.
     pub async fn list_wiki(&self) -> Result<Vec<WikiEntry>> {
         let mut entries = Vec::new();
-        let Ok(dir) = std::fs::read_dir(&self.wiki_dir) else {
+        let Ok(dir) = std::fs::read_dir(self.workspace_dir()) else {
             return Ok(entries);
         };
         for item in dir.flatten() {
@@ -114,6 +183,14 @@ impl MemoryStore {
                 path: path.to_string_lossy().to_string(),
                 confidence: document.as_ref().map(|d| d.confidence).unwrap_or(0.5),
                 updated_at_ms: document.as_ref().map(|d| d.updated_at_ms).unwrap_or(0),
+                source: document
+                    .as_ref()
+                    .map(|d| d.source.clone())
+                    .unwrap_or_else(|| "unknown".to_string()),
+                workspace_id: document
+                    .as_ref()
+                    .map(|d| d.workspace_id.clone())
+                    .unwrap_or_else(|| DEFAULT_WORKSPACE.to_string()),
             });
         }
         entries.sort_by(|a, b| a.title.cmp(&b.title));
@@ -123,7 +200,7 @@ impl MemoryStore {
     /// Rebuild the BM25 index from the wiki directory.
     pub fn reindex(&self) -> Result<Bm25Index> {
         let mut index = Bm25Index::new();
-        if let Ok(dir) = std::fs::read_dir(&self.wiki_dir) {
+        if let Ok(dir) = std::fs::read_dir(self.workspace_dir()) {
             for item in dir.flatten() {
                 let path = item.path();
                 if path.extension().and_then(|e| e.to_str()) != Some("md") {
@@ -154,13 +231,17 @@ impl MemoryStore {
         Ok(index)
     }
 
-    /// Load the persisted index, rebuilding it when missing.
+    /// Load the persisted index, rebuilding it when missing or out of date.
     pub fn load_index(&self) -> Result<Bm25Index> {
         if self.index_path.exists() {
             let raw = std::fs::read_to_string(&self.index_path)
                 .map_err(|e| XeloxyError::io(&self.index_path, e))?;
             if let Ok(index) = serde_json::from_str::<Bm25Index>(&raw) {
-                return Ok(index);
+                // An index written by another schema version is rebuilt
+                // rather than trusted.
+                if index.is_current() {
+                    return Ok(index);
+                }
             }
         }
         self.reindex()
@@ -171,10 +252,13 @@ impl MemoryStore {
             std::fs::create_dir_all(parent).map_err(|e| XeloxyError::io(parent, e))?;
         }
         let raw = serde_json::to_string(index)?;
-        std::fs::write(&self.index_path, raw).map_err(|e| XeloxyError::io(&self.index_path, e))
+        write_atomic(&self.index_path, &raw)
     }
 
     /// Search the wiki with BM25.
+    ///
+    /// The confidence of a hit is decayed by the age of the page, so a
+    /// stale fact ranks below a fresh one.
     pub async fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>> {
         let index = self.load_index()?;
         let mut hits = Vec::new();
@@ -183,6 +267,12 @@ impl MemoryStore {
                 continue;
             };
             let document = WikiDocument::parse(&text);
+            // A page that belongs to another workspace never surfaces here.
+            if let Some(doc) = document.as_ref() {
+                if doc.workspace_id != self.workspace_id {
+                    continue;
+                }
+            }
             let title = document
                 .as_ref()
                 .map(|d| d.title.clone())
@@ -192,12 +282,17 @@ impl MemoryStore {
                 .map(|d| d.body.clone())
                 .unwrap_or_else(|| text.clone());
             let confidence = document.as_ref().map(|d| d.confidence).unwrap_or(0.5);
+            let age_days = document.as_ref().map(|d| d.age_days()).unwrap_or(0.0);
             hits.push(SearchHit {
                 title,
                 path: scored.id.clone(),
                 score: scored.score,
                 snippet: xeloxy_core::truncate(&body, 220),
-                confidence: decay_default(confidence, 0.0),
+                confidence: decay_default(confidence, age_days),
+                source: document
+                    .as_ref()
+                    .map(|d| d.source.clone())
+                    .unwrap_or_else(|| "unknown".to_string()),
             });
         }
         Ok(hits)
@@ -219,5 +314,295 @@ impl MemoryStore {
         let removed = graph.consolidate();
         self.save_graph(&graph)?;
         Ok(removed)
+    }
+
+    /// Forget one page: remove the file and drop it from the index.
+    ///
+    /// Returns whether anything was removed.
+    pub async fn forget(&self, title: &str) -> Result<bool> {
+        let path = self.page_path(&xeloxy_core::slugify(title));
+        if !path.is_file() {
+            return Ok(false);
+        }
+        std::fs::remove_file(&path).map_err(|e| XeloxyError::io(&path, e))?;
+        self.reindex()?;
+        Ok(true)
+    }
+
+    /// Apply a retention policy and remove the pages it matches.
+    ///
+    /// Returns the titles that were removed.
+    pub async fn prune(&self, policy: &RetentionPolicy) -> Result<Vec<String>> {
+        if !policy.is_active() {
+            return Ok(Vec::new());
+        }
+        let entries = self.list_wiki().await?;
+        let mut removed = Vec::new();
+        for entry in entries {
+            let Ok(text) = std::fs::read_to_string(&entry.path) else {
+                continue;
+            };
+            let Some(document) = WikiDocument::parse(&text) else {
+                continue;
+            };
+            let too_old = policy
+                .max_age_days
+                .map(|days| document.age_days() > days as f32)
+                .unwrap_or(false);
+            let too_weak = policy
+                .min_confidence
+                .map(|floor| document.confidence < floor)
+                .unwrap_or(false);
+            let tagged = policy
+                .drop_tag
+                .as_ref()
+                .map(|tag| document.tags.iter().any(|t| t == tag))
+                .unwrap_or(false);
+            if !(too_old || too_weak || tagged) {
+                continue;
+            }
+            std::fs::remove_file(&entry.path).map_err(|e| XeloxyError::io(&entry.path, e))?;
+            removed.push(document.title);
+        }
+        if !removed.is_empty() {
+            self.reindex()?;
+        }
+        Ok(removed)
+    }
+
+    /// The state of the derived index.
+    pub fn index_status(&self) -> IndexStatus {
+        let pages = self.page_count();
+        let indexed = self.load_index().map(|index| index.len()).unwrap_or(0);
+        let version = self
+            .load_index()
+            .map(|index| index.version())
+            .unwrap_or(MEMORY_SCHEMA_VERSION);
+        let schema_current = version == MEMORY_SCHEMA_VERSION;
+        let stale = indexed != pages;
+        let reason = if !schema_current {
+            Some(format!(
+                "the index was built with schema version {version}, the current version is {MEMORY_SCHEMA_VERSION}"
+            ))
+        } else if stale {
+            Some(format!(
+                "the index holds {indexed} documents but the wiki holds {pages} pages"
+            ))
+        } else {
+            None
+        };
+        IndexStatus {
+            schema_version: version,
+            schema_current,
+            indexed,
+            pages,
+            stale,
+            reason,
+        }
+    }
+
+    /// How many pages this workspace holds.
+    pub fn page_count(&self) -> usize {
+        let Ok(dir) = std::fs::read_dir(self.workspace_dir()) else {
+            return 0;
+        };
+        dir.flatten()
+            .filter(|item| {
+                item.path()
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|ext| ext == "md")
+            })
+            .count()
+    }
+
+    /// Take a backup of the wiki, the index and the graph.
+    ///
+    /// The backup carries a manifest with a checksum for every file, so a
+    /// restore can refuse to write back a damaged backup.
+    pub fn backup(&self, root: &Path) -> Result<BackupManifest> {
+        let created_at_ms = xeloxy_core::now_ms();
+        let dir = backup_dir(root, created_at_ms);
+        std::fs::create_dir_all(&dir).map_err(|e| XeloxyError::io(&dir, e))?;
+
+        let mut files = Vec::new();
+        let mut copy_into = |name: String, bytes: Vec<u8>| -> Result<()> {
+            let path = dir.join(&name);
+            std::fs::write(&path, &bytes).map_err(|e| XeloxyError::io(&path, e))?;
+            files.push(BackupFile {
+                name,
+                bytes: bytes.len() as u64,
+                checksum: checksum(&bytes),
+            });
+            Ok(())
+        };
+
+        if let Ok(dir_entries) = std::fs::read_dir(self.workspace_dir()) {
+            for item in dir_entries.flatten() {
+                let path = item.path();
+                if path.extension().and_then(|e| e.to_str()) != Some("md") {
+                    continue;
+                }
+                let Some(name) = path.file_name().map(|n| n.to_string_lossy().to_string()) else {
+                    continue;
+                };
+                let bytes = std::fs::read(&path).map_err(|e| XeloxyError::io(&path, e))?;
+                copy_into(name, bytes)?;
+            }
+        }
+        if self.index_path.is_file() {
+            let bytes = std::fs::read(&self.index_path)
+                .map_err(|e| XeloxyError::io(&self.index_path, e))?;
+            copy_into("index.json".to_string(), bytes)?;
+        }
+        if self.graph_path.is_file() {
+            let bytes = std::fs::read(&self.graph_path)
+                .map_err(|e| XeloxyError::io(&self.graph_path, e))?;
+            copy_into("graph.json".to_string(), bytes)?;
+        }
+
+        let manifest = BackupManifest {
+            schema_version: MEMORY_SCHEMA_VERSION,
+            created_at_ms,
+            workspace_id: self.workspace_id.clone(),
+            files,
+        };
+        let raw = serde_json::to_string_pretty(&manifest)?;
+        write_atomic(&dir.join("manifest.json"), &raw)?;
+        Ok(manifest)
+    }
+
+    /// Restore a backup taken by [`MemoryStore::backup`].
+    ///
+    /// The backup is verified first. A damaged backup is refused rather
+    /// than half-restored.
+    pub fn restore(&self, dir: &Path) -> Result<usize> {
+        let manifest_path = dir.join("manifest.json");
+        let raw = std::fs::read_to_string(&manifest_path)
+            .map_err(|e| XeloxyError::io(&manifest_path, e))?;
+        let manifest: BackupManifest = serde_json::from_str(&raw)?;
+
+        let problems = manifest.verify(dir);
+        if !problems.is_empty() {
+            return Err(XeloxyError::Memory(format!(
+                "the backup is damaged and was not restored: {}",
+                problems.join("; ")
+            )));
+        }
+
+        let target = self.workspace_dir();
+        std::fs::create_dir_all(&target).map_err(|e| XeloxyError::io(&target, e))?;
+        let mut restored = 0usize;
+        for file in &manifest.files {
+            let bytes = std::fs::read(dir.join(&file.name))
+                .map_err(|e| XeloxyError::io(dir.join(&file.name), e))?;
+            let destination = match file.name.as_str() {
+                "index.json" => self.index_path.clone(),
+                "graph.json" => self.graph_path.clone(),
+                name => target.join(name),
+            };
+            write_atomic(&destination, &String::from_utf8_lossy(&bytes))?;
+            restored += 1;
+        }
+
+        // A restore reproduces the backup, so pages written after the
+        // backup was taken are removed rather than left behind.
+        let backed_up: Vec<String> = manifest
+            .files
+            .iter()
+            .filter(|file| file.name.ends_with(".md"))
+            .map(|file| file.name.clone())
+            .collect();
+        if let Ok(dir_entries) = std::fs::read_dir(&target) {
+            for item in dir_entries.flatten() {
+                let path = item.path();
+                if path.extension().and_then(|e| e.to_str()) != Some("md") {
+                    continue;
+                }
+                let Some(name) = path.file_name().map(|n| n.to_string_lossy().to_string()) else {
+                    continue;
+                };
+                if !backed_up.contains(&name) {
+                    let _ = std::fs::remove_file(&path);
+                }
+            }
+        }
+
+        self.reindex()?;
+        Ok(restored)
+    }
+
+    /// Export the workspace as a portable JSON bundle.
+    pub fn export(&self, path: &Path) -> Result<ExportBundle> {
+        let mut documents = Vec::new();
+        if let Ok(dir) = std::fs::read_dir(self.workspace_dir()) {
+            for item in dir.flatten() {
+                let page = item.path();
+                if page.extension().and_then(|e| e.to_str()) != Some("md") {
+                    continue;
+                }
+                let Ok(text) = std::fs::read_to_string(&page) else {
+                    continue;
+                };
+                let Some(document) = WikiDocument::parse(&text) else {
+                    continue;
+                };
+                documents.push(ExportedDocument {
+                    title: document.title,
+                    body: document.body,
+                    confidence: document.confidence,
+                    created_at_ms: document.created_at_ms,
+                    updated_at_ms: document.updated_at_ms,
+                    tags: document.tags,
+                    source: document.source,
+                    workspace_id: document.workspace_id,
+                });
+            }
+        }
+        documents.sort_by(|a, b| a.title.cmp(&b.title));
+
+        let bundle = ExportBundle {
+            schema_version: MEMORY_SCHEMA_VERSION,
+            exported_at_ms: xeloxy_core::now_ms(),
+            workspace_id: self.workspace_id.clone(),
+            documents,
+        };
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| XeloxyError::io(parent, e))?;
+        }
+        let raw = serde_json::to_string_pretty(&bundle)?;
+        write_atomic(path, &raw)?;
+        Ok(bundle)
+    }
+}
+
+/// Normalise a workspace identifier.
+fn normalize_workspace(workspace_id: &str) -> String {
+    let trimmed = workspace_id.trim();
+    if trimmed.is_empty() {
+        DEFAULT_WORKSPACE.to_string()
+    } else {
+        xeloxy_core::slugify(trimmed)
+    }
+}
+
+/// The index path for a workspace.
+fn index_path_for(paths: &XeloxyPaths, workspace_id: &str) -> PathBuf {
+    if workspace_id == DEFAULT_WORKSPACE {
+        paths.memory_index_file()
+    } else {
+        paths
+            .memory_dir()
+            .join(format!("index-{workspace_id}.json"))
+    }
+}
+
+/// The index path for a workspace, rooted at `root`.
+fn index_path_for_root(root: &Path, workspace_id: &str) -> PathBuf {
+    if workspace_id == DEFAULT_WORKSPACE {
+        root.join("memory").join("index.json")
+    } else {
+        root.join("memory")
+            .join(format!("index-{workspace_id}.json"))
     }
 }
