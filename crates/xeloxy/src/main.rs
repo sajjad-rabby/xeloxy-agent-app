@@ -80,6 +80,30 @@ enum Command {
         #[arg(long)]
         reset: bool,
     },
+    /// Measure the parts of the runtime that are usually only claimed.
+    Bench {
+        #[command(subcommand)]
+        action: BenchAction,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum BenchAction {
+    /// Measure the task classifier on prompts of a given size.
+    Classify {
+        /// Size of the benchmark prompt, in bytes.
+        #[arg(long, default_value_t = 10 * 1024)]
+        bytes: usize,
+        /// How many times the prompt is classified.
+        #[arg(long, default_value_t = 200)]
+        iterations: u32,
+    },
+    /// Ask the local runtime which models it really has.
+    Local {
+        /// Base URL of the local runtime.
+        #[arg(long, default_value = "http://localhost:11434/v1")]
+        base_url: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -149,6 +173,7 @@ async fn main() -> anyhow::Result<()> {
         Command::Migrate { from, path, apply } => migrate(&paths, &from, path, apply),
         Command::Engine { action } => engine_action(action).await,
         Command::Usage { provider, reset } => usage(&paths, provider, reset),
+        Command::Bench { action } => bench(action).await,
     }
 }
 
@@ -236,14 +261,84 @@ async fn doctor(paths: &XeloxyPaths) -> anyhow::Result<()> {
             gpu.driver_version.as_deref().unwrap_or("?")
         );
     }
+
+    println!("\n-- Backends --");
+    let report = &profile.backend_report;
     println!(
-        "Backend:       {} | VRAM budget {} MB (avatar {} MB, local models {} MB) | workers {}",
-        profile.backend.as_str(),
-        profile.vram_budget_mb,
-        profile.avatar_vram_budget_mb,
-        profile.local_model_vram_budget_mb,
-        profile.worker_threads
+        "Adapter:       {}",
+        report
+            .adapter
+            .as_ref()
+            .map(|adapter| format!(
+                "{} ({} VRAM, {})",
+                adapter.name,
+                adapter.vram_bytes / (1024 * 1024),
+                if adapter.discrete {
+                    "discrete"
+                } else {
+                    "integrated"
+                }
+            ))
+            .unwrap_or_else(|| "none detected".to_string())
     );
+    println!(
+        "Graphics API:  {}",
+        if report.graphics_apis.is_empty() {
+            "none detected".to_string()
+        } else {
+            report
+                .graphics_apis
+                .iter()
+                .map(|api| api.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+    );
+    println!(
+        "Inference:     {} (selected)",
+        report.inference_backend.as_str()
+    );
+    match &report.exercised_backend {
+        Some(exercised) => println!(
+            "Exercised:     {} (observed)\n               {}",
+            exercised.backend.as_str(),
+            exercised.evidence
+        ),
+        None => println!("Exercised:     none observed (no runtime was seen doing the work)"),
+    }
+
+    println!("\n-- Budgets --");
+    println!(
+        "VRAM:          {} MB total, {} MB available, {} MB reserved",
+        profile.vram_budget_mb,
+        profile
+            .available_vram_mb
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "unknown".to_string()),
+        profile.reserved_vram_mb
+    );
+    println!(
+        "               avatar {} MB, local models {} MB",
+        profile.avatar_vram_budget_mb, profile.local_model_vram_budget_mb
+    );
+    println!(
+        "Tier:          {} (avatar cube budget {})",
+        profile.tier.as_str(),
+        profile.avatar_cube_budget
+    );
+    println!(
+        "Thread pools:  {} interactive, {} inference, {} background",
+        profile.thread_pools.interactive,
+        profile.thread_pools.inference,
+        profile.thread_pools.background
+    );
+
+    let governor = xeloxy_hal::Governor::new(profile.clone());
+    println!("\n-- Runtime environment --");
+    for (key, value) in governor.environment_plan() {
+        println!("{key}={value}");
+    }
+
     for note in &profile.notes {
         println!("note:          {note}");
     }
@@ -690,4 +785,54 @@ fn which(name: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// Measure the parts of the runtime that are usually only claimed.
+async fn bench(action: BenchAction) -> anyhow::Result<()> {
+    match action {
+        BenchAction::Classify { bytes, iterations } => {
+            let prompt = xeloxy_router::benchmark_prompt(bytes);
+            let result = xeloxy_router::benchmark_classifier(&prompt, iterations);
+
+            println!("=== Task classifier ===");
+            println!(
+                "prompt:   {} bytes, {} iterations",
+                result.prompt_bytes, result.iterations
+            );
+            println!("mean:     {:.1} us", result.mean_us);
+            println!("p50:      {:.1} us", result.p50_us);
+            println!("p95:      {:.1} us", result.p95_us);
+            println!("max:      {:.1} us", result.max_us);
+            println!("\nThese figures were measured on this machine, in this build profile.");
+        }
+        BenchAction::Local { base_url } => {
+            println!("=== Local runtime models ===");
+            println!("runtime:  {base_url}");
+            match xeloxy_router::discover_ollama_models(&base_url).await {
+                Ok(models) => {
+                    if models.is_empty() {
+                        println!("models:   none reported");
+                    }
+                    for model in &models {
+                        let kind = if model.embedding { "embedding" } else { "chat" };
+                        println!(
+                            "  {:<40} {:>6} MB  {:<12} {}",
+                            model.name,
+                            model.size_mb(),
+                            kind,
+                            model.label()
+                        );
+                    }
+                    println!(
+                        "\n{} model(s) reported. Nothing was downloaded or installed.",
+                        models.len()
+                    );
+                }
+                Err(err) => {
+                    println!("models:   could not be read ({err})");
+                }
+            }
+        }
+    }
+    Ok(())
 }

@@ -95,6 +95,7 @@ pub fn router(state: SharedState) -> Router {
         .route("/api/providers", get(providers))
         .route("/api/providers/connect", post(connect_provider))
         .route("/api/providers/disconnect", post(disconnect_provider))
+        .route("/api/providers/discover", post(discover_local))
         .route("/api/voices", get(voices))
         .route("/api/voice/speak", post(voice_api::speak))
         .route("/api/voice/transcribe", post(voice_api::transcribe))
@@ -280,7 +281,21 @@ async fn status(State(state): State<SharedState>) -> Json<Value> {
 
 async fn hal(State(_state): State<SharedState>) -> Json<Value> {
     let profile = xeloxy_hal::detect();
-    Json(serde_json::to_value(profile).unwrap_or_else(|_| json!({})))
+    let governor = xeloxy_hal::Governor::new(profile.clone());
+    let allocation = governor.vram_allocation();
+    let environment = governor
+        .environment_plan()
+        .into_iter()
+        .map(|(key, value)| json!({ "key": key, "value": value }))
+        .collect::<Vec<_>>();
+
+    Json(json!({
+        "profile": profile,
+        "allocation": allocation,
+        "environment": environment,
+        "exercised_backend": profile.backend_report.exercised_backend,
+        "gpu_was_exercised": profile.gpu_was_exercised(),
+    }))
 }
 
 async fn providers(State(state): State<SharedState>) -> Json<Value> {
@@ -313,14 +328,102 @@ async fn connect_provider(
             state.bus.publish(AppEvent::Status {
                 message: format!("Provider `{}` connected", provider.definition.name),
             });
+
+            // A local runtime knows which models it really has, so the
+            // catalogue is refreshed from the runtime instead of offering
+            // model names that were never installed.
+            let discovered = if provider.definition.is_local() {
+                discover_local_models(&mut router, &provider.definition).await
+            } else {
+                Vec::new()
+            };
+
             (
                 StatusCode::OK,
-                Json(json!({ "ok": true, "provider": provider })),
+                Json(json!({
+                    "ok": true,
+                    "provider": provider,
+                    "discovered_models": discovered,
+                })),
             )
                 .into_response()
         }
         Err(err) => (
             StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+/// Ask a local runtime for its models and register them.
+///
+/// A runtime that cannot be reached is not an error: the provider stays
+/// connected and the catalogue keeps whatever it had.
+async fn discover_local_models(
+    router: &mut xeloxy_router::Router,
+    definition: &xeloxy_core::ProviderDefinition,
+) -> Vec<xeloxy_router::LocalModel> {
+    let models = match xeloxy_router::discover_ollama_models(&definition.base_url).await {
+        Ok(models) => models,
+        Err(err) => {
+            tracing::info!(
+                target: "xeloxy",
+                "local discovery for `{}` did not work: {err}",
+                definition.id
+            );
+            return Vec::new();
+        }
+    };
+
+    xeloxy_router::replace_discovered_models(router.registry_mut(), &definition.id, &models);
+    models
+}
+
+#[derive(Debug, Deserialize)]
+struct LocalDiscoveryRequest {
+    /// Provider to ask. Defaults to `ollama`.
+    #[serde(default = "default_local_provider")]
+    id: String,
+}
+
+fn default_local_provider() -> String {
+    "ollama".to_string()
+}
+
+async fn discover_local(
+    State(state): State<SharedState>,
+    Json(request): Json<LocalDiscoveryRequest>,
+) -> Response {
+    let mut router = state.router.write().await;
+    let Some(definition) = router.registry().provider(&request.id).cloned() else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": format!("unknown provider `{}`", request.id) })),
+        )
+            .into_response();
+    };
+
+    match xeloxy_router::discover_ollama_models(&definition.base_url).await {
+        Ok(models) => {
+            let registered = xeloxy_router::replace_discovered_models(
+                router.registry_mut(),
+                &definition.id,
+                &models,
+            );
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "provider": definition.id,
+                    "registered": registered,
+                    "models": models,
+                })),
+            )
+                .into_response()
+        }
+        Err(err) => (
+            StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({ "ok": false, "error": err.to_string() })),
         )
             .into_response(),

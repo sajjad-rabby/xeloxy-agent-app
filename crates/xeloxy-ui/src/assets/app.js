@@ -153,11 +153,21 @@ function renderStatus() {
 function renderHal() {
   const h = state.hal;
   if (!h) return;
-  const gpu = h.primary_gpu;
-  const backend = (h.backend || "cpu").toUpperCase();
-  $("#gpu-badge").textContent = gpu
-    ? `${gpu.name} [${backend}]`
-    : `CPU only [${backend}]`;
+  const profile = h.profile || h;
+  const gpu = profile.primary_gpu;
+  const backend = (profile.backend || "cpu").toUpperCase();
+  const badge = $("#gpu-badge");
+  if (!badge) return;
+
+  /* The badge names the adapter and the backend that was actually observed
+     running, not the one that was merely selected. */
+  const exercised = h.exercised_backend || profile.backend_report?.exercised_backend;
+  const exercisedName = exercised?.backend;
+  const suffix = exercisedName ? ` · ${exercisedName}` : "";
+  badge.textContent = gpu
+    ? `${gpu.name} [${backend}]${suffix}`
+    : `CPU only [${backend}]${suffix}`;
+  badge.title = exercised?.evidence || "No backend was observed running a model.";
 }
 
 function renderModelChip() {
@@ -859,7 +869,7 @@ const avatar = {
   state: "idle",
 };
 
-function initAvatar() {
+function initAvatar(cubeBudget) {
   const canvas = avatar.canvas;
   const resize = () => {
     canvas.width = canvas.clientWidth * devicePixelRatio;
@@ -888,6 +898,10 @@ function initAvatar() {
     avatar.three = createNanoCubeAvatar({
       canvas: glCanvas,
       container: glCanvas.parentElement,
+      /* The hardware layer decides how many cubes the machine may carry.
+         A budget of zero means the CPU-only tier, where the 3D face is
+         skipped and the 2D hologram stays on screen. */
+      cubeBudget,
       onLost: () => {
         /* The GPU context went away: fall back to the 2D canvas. */
         avatar.three = null;
@@ -1107,9 +1121,10 @@ const meter = { canvas: $("#meter"), cpu: [], ram: [] };
 async function sampleMeter() {
   try {
     const data = await api("/api/hal");
-    if (data.memory) {
-      const total = data.memory.total_bytes || 1;
-      const available = data.memory.available_bytes ?? total * 0.5;
+    const memory = data.profile?.memory || data.memory;
+    if (memory) {
+      const total = memory.total_bytes || 1;
+      const available = memory.available_bytes ?? total * 0.5;
       meter.ram.push(1 - available / total);
       if (meter.ram.length > 40) meter.ram.shift();
     }
@@ -2024,17 +2039,21 @@ function frame() {
    Boot
    ------------------------------------------------------------ */
 
-function boot() {
-  initAvatar();
+async function boot() {
   frame();
   refreshStatus();
-  refreshHal();
   refreshProviders();
   refreshVoices();
   connectEvents();
   setInterval(refreshStatus, 8000);
   setInterval(refreshHal, 15000);
   pushActivity("⚡", "blue", "<b>XELOXY online</b> — all systems nominal");
+
+  /* The hardware layer decides how many cubes the avatar may draw, so the
+     profile is read before the 3D face is built. */
+  await refreshHal();
+  const profile = state.hal?.profile || state.hal;
+  initAvatar(profile?.avatar_cube_budget);
 }
 
 boot();

@@ -114,6 +114,17 @@ impl ProviderRegistry {
         self.models.push(model);
     }
 
+    /// Drop every model of a provider and report how many were removed.
+    ///
+    /// A local runtime is the authority for its own models, so a discovery
+    /// run replaces the catalogue entries of that provider instead of
+    /// adding to them.
+    pub fn clear_models_for_provider(&mut self, provider_id: &str) -> usize {
+        let before = self.models.len();
+        self.models.retain(|m| m.provider_id != provider_id);
+        before - self.models.len()
+    }
+
     pub fn set_connected(&mut self, provider_id: &str, connected: bool) {
         self.state
             .entry(provider_id.to_string())

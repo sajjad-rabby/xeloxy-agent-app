@@ -85,6 +85,35 @@ const BUILTIN_PRICES: &[(&str, ModelPrice)] = &[
     ("laya-lai/laya-local", price(0.0, 0.0)),
 ];
 
+/// Providers that run on this machine.
+///
+/// Their models cost no API money whatever their name, so a model that was
+/// discovered at runtime is priced at zero instead of being reported as
+/// unpriced. The hardware cost is not counted here.
+const LOCAL_PROVIDERS: &[&str] = &[
+    "ollama",
+    "laya-lai",
+    "lm-studio",
+    "localai",
+    "llamacpp",
+    "jan",
+    "gpt4all",
+    "koboldcpp",
+    "text-generation-webui",
+    "llamafile",
+    "oobabooga",
+    "kokoro",
+    "piper",
+    "whisper-cpp",
+    "f5-tts",
+    "xtts",
+    "chatterbox",
+    "fish-speech",
+    "cosyvoice",
+    "gpt-sovits",
+    "openvoice",
+];
+
 const fn price(input_per_million: f64, output_per_million: f64) -> ModelPrice {
     ModelPrice {
         input_per_million,
@@ -102,10 +131,17 @@ pub fn builtin_price(provider_id: &str, model: &str) -> Option<ModelPrice> {
     if let Some((_, price)) = BUILTIN_PRICES.iter().find(|(id, _)| *id == full) {
         return Some(*price);
     }
-    BUILTIN_PRICES
+    if let Some((_, price)) = BUILTIN_PRICES
         .iter()
         .find(|(id, _)| id.rsplit_once('/').map(|(_, name)| name) == Some(model))
-        .map(|(_, price)| *price)
+    {
+        return Some(*price);
+    }
+    // A local runtime costs no API money, whatever the model is called.
+    if LOCAL_PROVIDERS.contains(&provider_id) {
+        return Some(price(0.0, 0.0));
+    }
+    None
 }
 
 /// How a provider call ended.
@@ -817,5 +853,29 @@ mod tests {
         assert_eq!(summary.priced_calls, 1);
         assert_eq!(summary.estimated_spend_usd, Some(0.0));
         assert_eq!(summary.total_tokens, 2_000);
+    }
+
+    #[test]
+    fn a_discovered_local_model_is_priced_at_zero() {
+        // The model name is not in the table, because it was found on the
+        // machine at runtime. A local model still costs no API money.
+        let mut ledger = UsageLedger::new();
+        ledger.record(record("ollama", "gemma4:e2b-it-qat", 1_000, None));
+        let summary = ledger.summary();
+
+        assert_eq!(summary.priced_calls, 1);
+        assert_eq!(summary.unpriced_calls, 0);
+        assert_eq!(summary.estimated_spend_usd, Some(0.0));
+    }
+
+    #[test]
+    fn a_cloud_model_that_is_not_in_the_table_stays_unpriced() {
+        let mut ledger = UsageLedger::new();
+        ledger.record(record("openai", "some-model-nobody-priced", 1_000, None));
+        let summary = ledger.summary();
+
+        assert_eq!(summary.priced_calls, 0);
+        assert_eq!(summary.unpriced_calls, 1);
+        assert_eq!(summary.estimated_spend_usd, None);
     }
 }

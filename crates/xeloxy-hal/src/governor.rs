@@ -4,14 +4,22 @@
 //! the environment variables the inference engines need, and the way the VRAM
 //! of the primary adapter is split between the avatar renderer, the local
 //! models and the safety reserve.
+//!
+//! The environment variables are the ones the current runtimes read. Ollama
+//! selects its Vulkan device with `GGML_VK_VISIBLE_DEVICES` and turns Vulkan
+//! off with `OLLAMA_VULKAN=0`; it enables Vulkan by itself when the loader is
+//! installed. Variables that no runtime reads are not set, because a stale
+//! name is worse than no name at all.
 
 use std::sync::{Mutex, MutexGuard};
 
 use serde::{Deserialize, Serialize};
 use xeloxy_core::GpuBackend;
 
+use crate::backend::InferenceBackend;
 use crate::gpu::GpuVendor;
-use crate::profile::{HardwareProfile, MIN_RESERVED_MB};
+use crate::ollama::vulkan_device_index;
+use crate::profile::{HardwareProfile, PerformanceTier};
 
 /// Serialises the environment mutations, `std::env::set_var` is not reentrant.
 static ENV_LOCK: Mutex<()> = Mutex::new(());
@@ -65,58 +73,120 @@ impl Governor {
         &self.profile
     }
 
+    /// The environment variables the runtime should run with.
+    ///
+    /// The plan is computed without touching the process, so the interface
+    /// can show what would happen before anything is applied.
+    pub fn environment_plan(&self) -> Vec<(String, String)> {
+        let mut planned = Vec::new();
+
+        match self.profile.backend {
+            GpuBackend::Cuda => {
+                planned.push(("CUDA_VISIBLE_DEVICES".to_string(), "0".to_string()));
+                planned.push(("NVIDIA_VISIBLE_DEVICES".to_string(), "all".to_string()));
+            }
+            GpuBackend::Vulkan => {
+                if self.vulkan_is_usable() {
+                    // Ollama enables Vulkan by itself when the loader is
+                    // installed, so the variable is only set to turn it off.
+                    if let Some(index) = self.vulkan_device_index() {
+                        planned.push(("GGML_VK_VISIBLE_DEVICES".to_string(), index.to_string()));
+                    }
+                } else {
+                    planned.push(("OLLAMA_VULKAN".to_string(), "0".to_string()));
+                }
+            }
+            GpuBackend::DirectX12 | GpuBackend::Cpu => {
+                if self.profile.tier == PerformanceTier::CpuOnly {
+                    planned.push(("OLLAMA_VULKAN".to_string(), "0".to_string()));
+                }
+            }
+        }
+
+        if self.profile.backend == GpuBackend::Cpu
+            && self.profile.primary_gpu.is_none()
+            && self.profile.tier == PerformanceTier::CpuOnly
+        {
+            planned.push(("OLLAMA_VULKAN".to_string(), "0".to_string()));
+        }
+
+        let pools = self.profile.thread_pools;
+        let inference = pools.inference.max(1).to_string();
+        planned.push(("RAYON_NUM_THREADS".to_string(), inference.clone()));
+        planned.push(("OMP_NUM_THREADS".to_string(), inference.clone()));
+        planned.push(("MKL_NUM_THREADS".to_string(), inference));
+        planned.push((
+            "XELOXY_INTERACTIVE_THREADS".to_string(),
+            pools.interactive.max(1).to_string(),
+        ));
+        planned.push((
+            "XELOXY_BACKGROUND_THREADS".to_string(),
+            pools.background.max(1).to_string(),
+        ));
+
+        planned
+    }
+
     /// Set the environment variables the local inference engines read.
     ///
     /// The variables are applied to the current process and returned so that
     /// the caller can log them, forward them to a child process, or show them
     /// in the UI.
     pub fn apply_environment(&self) -> Vec<(String, String)> {
-        let mut applied = Vec::new();
+        let planned = self.environment_plan();
+        let mut applied = Vec::with_capacity(planned.len());
 
-        match self.profile.backend {
-            GpuBackend::Cuda => {
-                set_env("CUDA_VISIBLE_DEVICES", "0", &mut applied);
-                set_env("NVIDIA_VISIBLE_DEVICES", "all", &mut applied);
-            }
-            GpuBackend::Vulkan => {
-                let vendor = self
-                    .profile
-                    .primary_gpu
-                    .as_ref()
-                    .map(|gpu| gpu.vendor)
-                    .unwrap_or(GpuVendor::Other);
-                if matches!(vendor, GpuVendor::Intel | GpuVendor::Amd) {
-                    set_env("OLLAMA_VULKAN", "1", &mut applied);
-                    set_env("GGML_VULKAN_DEVICE", "0", &mut applied);
-                    set_env("VULKAN_DEVICE_INDEX", "0", &mut applied);
-                }
-            }
-            GpuBackend::DirectX12 | GpuBackend::Cpu => {}
+        for (key, value) in planned {
+            set_env(&key, &value, &mut applied);
         }
-
-        let threads = self.profile.worker_threads.max(1).to_string();
-        set_env("RAYON_NUM_THREADS", &threads, &mut applied);
-        set_env("OMP_NUM_THREADS", &threads, &mut applied);
-        set_env("MKL_NUM_THREADS", &threads, &mut applied);
 
         applied
     }
 
     /// Split the VRAM budget of the primary adapter between its consumers.
     pub fn vram_allocation(&self) -> VramAllocation {
-        let total_mb = self.profile.vram_budget_mb;
-        let reserved_mb = if total_mb == 0 {
-            0
-        } else {
-            (total_mb / 10).max(MIN_RESERVED_MB)
-        };
-
         VramAllocation {
             avatar_mb: self.profile.avatar_vram_budget_mb,
             local_models_mb: self.profile.local_model_vram_budget_mb,
-            reserved_mb,
-            total_mb,
+            reserved_mb: self.profile.reserved_vram_mb,
+            total_mb: self.profile.vram_budget_mb,
         }
+    }
+
+    /// True when the Vulkan path may be used.
+    ///
+    /// The loader has to be installed and the runtime has to be able to
+    /// reach a discrete adapter through it.
+    fn vulkan_is_usable(&self) -> bool {
+        if self.profile.tier == PerformanceTier::CpuOnly {
+            return false;
+        }
+        if !self
+            .profile
+            .backend_report
+            .graphics_apis
+            .contains(&crate::backend::GraphicsApi::Vulkan)
+        {
+            return false;
+        }
+        match self.profile.primary_gpu.as_ref().map(|gpu| gpu.vendor) {
+            Some(GpuVendor::Intel) | Some(GpuVendor::Amd) => true,
+            Some(GpuVendor::Nvidia) => false,
+            _ => false,
+        }
+    }
+
+    /// The Vulkan device index that belongs to the adapter, when it is known.
+    ///
+    /// The index is read from the device the runtime named when it was
+    /// observed. It is never guessed, because the wrong index silently
+    /// moves the work to another adapter.
+    fn vulkan_device_index(&self) -> Option<u32> {
+        let exercised = self.profile.backend_report.exercised_backend.as_ref()?;
+        if exercised.backend != InferenceBackend::LlamaCppVulkan {
+            return None;
+        }
+        vulkan_device_index(exercised)
     }
 }
 
@@ -130,6 +200,7 @@ fn set_env(key: &str, value: &str, applied: &mut Vec<(String, String)>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::backend::ExercisedBackend;
     use crate::cpu::CpuInfo;
     use crate::gpu::{GpuInfo, GpuVendor};
     use crate::memory::MemoryInfo;
@@ -170,8 +241,47 @@ mod tests {
         }
     }
 
+    fn value_of(applied: &[(String, String)], key: &str) -> Option<String> {
+        applied
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.clone())
+    }
+
     #[test]
-    fn intel_profile_enables_the_vulkan_path() {
+    fn the_vulkan_device_is_selected_with_the_variable_ollama_reads() {
+        let mut report = crate::backend::detect_backend_report(&[arc_a380()]);
+        report.exercised_backend = Some(ExercisedBackend {
+            backend: InferenceBackend::LlamaCppVulkan,
+            evidence: "test".to_string(),
+            reported_total_vram_mb: Some(6_042),
+            reported_available_vram_mb: Some(5_325),
+            device_name: Some("Vulkan0".to_string()),
+        });
+
+        let governor = Governor::new(HardwareProfile::from_parts_with_report(
+            cpu(12, 6),
+            memory(),
+            vec![arc_a380()],
+            report,
+            Vec::new(),
+        ));
+        let applied = governor.apply_environment();
+
+        assert_eq!(
+            value_of(&applied, "GGML_VK_VISIBLE_DEVICES").as_deref(),
+            Some("0")
+        );
+        // Ollama enables Vulkan by itself, so the variable is not forced on.
+        assert_eq!(value_of(&applied, "OLLAMA_VULKAN"), None);
+        // Variables that no runtime reads are not set.
+        assert_eq!(value_of(&applied, "GGML_VULKAN_DEVICE"), None);
+        assert_eq!(value_of(&applied, "VULKAN_DEVICE_INDEX"), None);
+        assert_eq!(value_of(&applied, "CUDA_VISIBLE_DEVICES"), None);
+    }
+
+    #[test]
+    fn an_unknown_vulkan_index_is_not_guessed() {
         let governor = Governor::new(HardwareProfile::from_parts(
             cpu(12, 6),
             memory(),
@@ -179,16 +289,19 @@ mod tests {
         ));
         let applied = governor.apply_environment();
 
-        assert!(applied
-            .iter()
-            .any(|(key, value)| key == "OLLAMA_VULKAN" && value == "1"));
-        assert!(applied
-            .iter()
-            .any(|(key, value)| key == "GGML_VULKAN_DEVICE" && value == "0"));
-        assert!(applied
-            .iter()
-            .any(|(key, value)| key == "VULKAN_DEVICE_INDEX" && value == "0"));
-        assert!(!applied.iter().any(|(key, _)| key == "CUDA_VISIBLE_DEVICES"));
+        assert_eq!(value_of(&applied, "GGML_VK_VISIBLE_DEVICES"), None);
+    }
+
+    #[test]
+    fn the_cpu_fallback_turns_vulkan_off() {
+        let governor = Governor::new(HardwareProfile::from_parts(
+            cpu(12, 6),
+            memory(),
+            Vec::new(),
+        ));
+        let applied = governor.apply_environment();
+
+        assert_eq!(value_of(&applied, "OLLAMA_VULKAN").as_deref(), Some("0"));
     }
 
     #[test]
@@ -200,17 +313,19 @@ mod tests {
         ));
         let applied = governor.apply_environment();
 
-        assert!(applied
-            .iter()
-            .any(|(key, value)| key == "CUDA_VISIBLE_DEVICES" && value == "0"));
-        assert!(applied
-            .iter()
-            .any(|(key, value)| key == "NVIDIA_VISIBLE_DEVICES" && value == "all"));
-        assert!(!applied.iter().any(|(key, _)| key == "OLLAMA_VULKAN"));
+        assert_eq!(
+            value_of(&applied, "CUDA_VISIBLE_DEVICES").as_deref(),
+            Some("0")
+        );
+        assert_eq!(
+            value_of(&applied, "NVIDIA_VISIBLE_DEVICES").as_deref(),
+            Some("all")
+        );
+        assert_eq!(value_of(&applied, "OLLAMA_VULKAN"), None);
     }
 
     #[test]
-    fn thread_count_is_exported_to_every_engine() {
+    fn the_thread_pools_are_exported_separately() {
         let governor = Governor::new(HardwareProfile::from_parts(
             cpu(12, 6),
             memory(),
@@ -218,37 +333,52 @@ mod tests {
         ));
         let applied = governor.apply_environment();
 
-        for key in ["RAYON_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS"] {
-            let value = applied
-                .iter()
-                .find(|(name, _)| name == key)
-                .map(|(_, value)| value.clone());
-            assert_eq!(
-                value.as_deref(),
-                Some("4"),
-                "{key} must carry the worker thread count"
-            );
-        }
+        assert_eq!(
+            value_of(&applied, "RAYON_NUM_THREADS").as_deref(),
+            Some("6")
+        );
+        assert_eq!(value_of(&applied, "OMP_NUM_THREADS").as_deref(), Some("6"));
+        assert_eq!(value_of(&applied, "MKL_NUM_THREADS").as_deref(), Some("6"));
+        assert_eq!(
+            value_of(&applied, "XELOXY_INTERACTIVE_THREADS").as_deref(),
+            Some("2")
+        );
+        assert_eq!(
+            value_of(&applied, "XELOXY_BACKGROUND_THREADS").as_deref(),
+            Some("2")
+        );
     }
 
     #[test]
-    fn arc_a380_allocation_fits_into_the_budget() {
-        let governor = Governor::new(HardwareProfile::from_parts(
+    fn the_allocation_uses_the_measured_headroom() {
+        let mut report = crate::backend::detect_backend_report(&[arc_a380()]);
+        report.exercised_backend = Some(ExercisedBackend {
+            backend: InferenceBackend::LlamaCppVulkan,
+            evidence: "test".to_string(),
+            reported_total_vram_mb: Some(6_042),
+            reported_available_vram_mb: Some(5_325),
+            device_name: Some("Vulkan0".to_string()),
+        });
+
+        let governor = Governor::new(HardwareProfile::from_parts_with_report(
             cpu(12, 6),
             memory(),
             vec![arc_a380()],
+            report,
+            Vec::new(),
         ));
         let allocation = governor.vram_allocation();
 
-        assert_eq!(allocation.total_mb, 6_144);
+        assert_eq!(allocation.total_mb, 6_042);
         assert_eq!(allocation.avatar_mb, 950);
-        assert_eq!(allocation.local_models_mb, 4_400);
-        assert_eq!(allocation.reserved_mb, 614);
+        assert_eq!(allocation.local_models_mb, 3_771);
+        assert_eq!(allocation.reserved_mb, 604);
         assert!(allocation.fits());
+        assert!(allocation.used_mb() <= 5_325);
     }
 
     #[test]
-    fn allocation_that_exceeds_the_budget_does_not_fit() {
+    fn an_allocation_that_exceeds_the_budget_does_not_fit() {
         let allocation = VramAllocation {
             avatar_mb: 950,
             local_models_mb: 4_400,
@@ -261,7 +391,7 @@ mod tests {
     }
 
     #[test]
-    fn allocation_that_matches_the_budget_fits() {
+    fn an_allocation_that_matches_the_budget_fits() {
         let allocation = VramAllocation {
             avatar_mb: 950,
             local_models_mb: 4_400,
@@ -284,5 +414,19 @@ mod tests {
         assert_eq!(allocation.total_mb, 0);
         assert_eq!(allocation.reserved_mb, 0);
         assert!(allocation.fits());
+    }
+
+    #[test]
+    fn the_plan_does_not_change_the_process() {
+        let governor = Governor::new(HardwareProfile::from_parts(
+            cpu(12, 6),
+            memory(),
+            vec![arc_a380()],
+        ));
+        let before = std::env::var("XELOXY_BACKGROUND_THREADS").ok();
+        let _plan = governor.environment_plan();
+        let after = std::env::var("XELOXY_BACKGROUND_THREADS").ok();
+
+        assert_eq!(before, after);
     }
 }

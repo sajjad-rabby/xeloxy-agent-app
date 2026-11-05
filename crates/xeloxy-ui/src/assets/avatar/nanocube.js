@@ -50,8 +50,18 @@ const R = Math.random;
 
 /* Cube budget: adaptive, lowered live if the frame rate drops. */
 const isMobile = /Android|iPhone|iPad|Mobi/i.test(navigator.userAgent) || innerWidth < 700;
-const N0 = isMobile ? 45000 : (navigator.hardwareConcurrency || 4) >= 8 ? 110000 : 80000;
+const DEFAULT_CUBES = isMobile ? 45000 : (navigator.hardwareConcurrency || 4) >= 8 ? 110000 : 80000;
 const N_MIN = 25000;
+
+/* The hardware layer decides how many cubes the machine may carry. A budget
+   of zero means the CPU-only tier, where the 3D face is not built at all and
+   the caller keeps its 2D fallback. */
+function resolveCubeBudget(budget) {
+  if (budget === undefined || budget === null) return DEFAULT_CUBES;
+  const requested = Math.floor(Number(budget));
+  if (!Number.isFinite(requested) || requested <= 0) return 0;
+  return Math.min(requested, DEFAULT_CUBES);
+}
 
 /* Exposure knobs. */
 const GAIN = { cubes: 0.45, portrait: 0.9, bloom: 0.22 };
@@ -81,6 +91,10 @@ export function createNanoCubeAvatar(options = {}) {
   const canvas = options.canvas;
   const container = options.container || canvas?.parentElement;
   if (!canvas || !container) return null;
+
+  /* The hardware layer owns the cube budget. */
+  const N0 = resolveCubeBudget(options.cubeBudget);
+  if (N0 <= 0) return null;
 
   let renderer;
   try {
