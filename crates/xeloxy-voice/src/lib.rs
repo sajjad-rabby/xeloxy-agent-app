@@ -10,6 +10,7 @@ pub mod codec;
 pub mod discovery;
 pub mod fft;
 pub mod rank;
+pub mod session;
 pub mod stt;
 pub mod tts;
 
@@ -21,5 +22,10 @@ pub use codec::{base64_decode, base64_encode, hex_decode, wav_bytes, wav_read, W
 pub use discovery::VoiceDiscovery;
 pub use fft::{viseme_for_energy, FftAnalyzer};
 pub use rank::{is_stt_engine, rank_voices, select_voice_stack};
+pub use session::{
+    AudioDevice, AudioDeviceInfo, AudioDeviceKind, AudioFrame, AudioRingBuffer, CancelToken,
+    DeviceError, Utterance, VadEvent, VoiceActivityDetector, VoiceError, VoiceEvent, VoiceProvider,
+    VoiceRuntime, VoiceSession, VoiceSessionState, VoiceStats,
+};
 pub use stt::SttEngine;
 pub use tts::TtsEngine;
