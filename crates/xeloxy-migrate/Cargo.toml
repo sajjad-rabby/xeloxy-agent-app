@@ -8,6 +8,13 @@ description = "On demand migration engine that imports setups from other agent p
 
 [dependencies]
 xeloxy-core.workspace = true
+# The memory store owns the wiki pages and the search index, so imported
+# memories and rules are written through it and the index is rebuilt after
+# an import.
+xeloxy-memory.workspace = true
+# The credential vault owns provider key values, so an imported key never
+# lands in a file on disk.
+xeloxy-security.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
@@ -15,3 +22,8 @@ tracing.workspace = true
 thiserror.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
+
+[dev-dependencies]
+# The MCP crate owns the registry type the supervisor loads. The importer is
+# tested against it so an imported server is guaranteed to parse.
+xeloxy-mcp.workspace = true

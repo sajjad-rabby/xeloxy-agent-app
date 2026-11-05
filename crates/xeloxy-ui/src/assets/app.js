@@ -321,12 +321,25 @@ async function openMigration() {
   }
   const all = sources.all || [];
   const detected = new Set(sources.detected || []);
+  const support = new Map((sources.support || []).map((entry) => [entry.source, entry]));
   const rows = all
     .map((s) => {
       const found = detected.has(s);
+      const entry = support.get(s.id);
+      const omissions = entry?.omissions || [];
+      const coverage = entry
+        ? ["skills", "memories", "rules", "provider_keys", "mcp_servers"]
+            .map((key) => `${key.replace("_", " ")}: ${entry[key]}`)
+            .join(" · ")
+        : "";
+      const notes = omissions.length
+        ? `<span class="v-sub">Not imported: ${omissions.map(escapeHtml).join(" ")}</span>`
+        : "";
       return `<div class="voice-row">
         <div class="v-meta"><strong>${s.label}</strong>
           <span class="v-sub">${found ? "Setup detected on this machine" : "Not detected (can still scan a folder)"}</span>
+          <span class="v-sub">${coverage}</span>
+          ${notes}
         </div>
         <button class="connect-btn" data-source="${s.id}" data-found="${found}">${found ? "Scan & Import" : "Scan Folder"}</button>
       </div>`;
@@ -348,6 +361,7 @@ async function openMigration() {
           body: JSON.stringify({ source }),
         });
         const plan = planData.plan;
+        const fingerprint = planData.fingerprint;
         const counts = (plan.counts || [])
           .map(([kind, count]) => `${count} ${kind}`)
           .join(", ");
@@ -366,9 +380,18 @@ async function openMigration() {
             const report = await api("/api/migration/apply", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ source }),
+              // The fingerprint ties the apply to the plan that was reviewed.
+              body: JSON.stringify({ source, fingerprint }),
             });
-            toast(`Imported ${report.report.imported} items (${report.report.skipped} skipped)`);
+            const summary = report.report;
+            const extras = [];
+            if (summary.keys_imported) extras.push(`${summary.keys_imported} key(s) stored in the OS vault`);
+            if (summary.reindexed) extras.push("memory index rebuilt");
+            toast(
+              `Imported ${summary.imported} items (${summary.skipped} skipped)${
+                extras.length ? ` — ${extras.join(", ")}` : ""
+              }`,
+            );
             pushActivity("⇄", "purple", `<b>Migrated from</b> ${escapeHtml(source)}`);
             modal.close();
           } catch (err) {

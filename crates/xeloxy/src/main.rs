@@ -484,12 +484,25 @@ fn migrate(
     let plan_path = path.map(std::path::PathBuf::from);
     let plan = engine.plan(source, plan_path.as_deref())?;
 
+    let support = xeloxy_migrate::support_for(source);
     println!("Plan for {} — {} items", source.label(), plan.items.len());
     for (kind, count) in plan.counts() {
         println!("  {:<14} {count}", kind.as_str());
     }
     for warning in &plan.warnings {
         println!("  ! {warning}");
+    }
+    println!("\nCoverage:");
+    println!(
+        "  skills {} · memories {} · rules {} · provider keys {} · mcp servers {}",
+        support.skills.as_str(),
+        support.memories.as_str(),
+        support.rules.as_str(),
+        support.provider_keys.as_str(),
+        support.mcp_servers.as_str()
+    );
+    for omission in &support.omissions {
+        println!("  - {omission}");
     }
 
     let report = engine.apply(&plan, !apply)?;
@@ -504,6 +517,15 @@ fn migrate(
             " (use --apply to write files)"
         }
     );
+    if report.keys_imported > 0 {
+        println!(
+            "  {} provider key value(s) stored in the OS credential vault",
+            report.keys_imported
+        );
+    }
+    if report.reindexed {
+        println!("  memory index rebuilt");
+    }
     for written in report.written.iter().take(20) {
         println!("  + {written}");
     }

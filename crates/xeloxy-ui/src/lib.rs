@@ -560,6 +560,7 @@ async fn migration_sources(State(state): State<SharedState>) -> Json<Value> {
     Json(json!({
         "detected": detected,
         "all": xeloxy_migrate::MigrationSource::all(),
+        "support": xeloxy_migrate::support_matrix(),
     }))
 }
 
@@ -570,6 +571,13 @@ struct MigrationRequest {
     path: Option<String>,
     #[serde(default)]
     dry_run: Option<bool>,
+    /// The fingerprint of the plan the user reviewed.
+    ///
+    /// When it is present the plan is rebuilt and compared. If the source
+    /// changed since the preview, the apply is refused rather than importing
+    /// something the user never saw.
+    #[serde(default)]
+    fingerprint: Option<String>,
 }
 
 async fn migration_plan(
@@ -585,7 +593,15 @@ async fn migration_plan(
     };
     let path = request.path.map(std::path::PathBuf::from);
     match state.migration.plan(source, path.as_deref()) {
-        Ok(plan) => (StatusCode::OK, Json(json!({ "ok": true, "plan": plan }))).into_response(),
+        Ok(plan) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "plan": plan,
+                "fingerprint": plan.fingerprint(),
+            })),
+        )
+            .into_response(),
         Err(err) => (
             StatusCode::BAD_REQUEST,
             Json(json!({ "ok": false, "error": err.to_string() })),
@@ -616,6 +632,23 @@ async fn migration_apply(
                 .into_response()
         }
     };
+
+    // The preview the user approved has to be the plan that is applied.
+    if let Some(expected) = request.fingerprint.as_deref() {
+        let actual = plan.fingerprint();
+        if actual != expected {
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({
+                    "ok": false,
+                    "error": "the source changed since the preview was shown; review the new plan before importing",
+                    "fingerprint": actual,
+                })),
+            )
+                .into_response();
+        }
+    }
+
     let dry_run = request.dry_run.unwrap_or(false);
     match state.migration.apply(&plan, dry_run) {
         Ok(report) => {

@@ -1,12 +1,17 @@
 //! Migration engine tests.
+//!
+//! Every source XELOXY claims to import from has a fixture here, so the
+//! support matrix is backed by a test rather than by a promise.
 
 use std::path::{Path, PathBuf};
 
 use xeloxy_core::XeloxyPaths;
+use xeloxy_memory::MemoryStore;
 
 use crate::apply::MigrationEngine;
-use crate::plan::ItemKind;
+use crate::plan::{ItemKind, MigrationItem, MigrationPayload, MigrationPlan};
 use crate::sources::{MigrationSource, SourceDetector};
+use crate::support::{support_matrix, SupportLevel};
 
 fn temp_root(tag: &str) -> PathBuf {
     let unique = format!(
@@ -20,6 +25,13 @@ fn temp_root(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(unique);
     std::fs::create_dir_all(&dir).expect("temp dir");
     dir
+}
+
+fn write(path: &Path, content: &str) {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).expect("parent dir");
+    }
+    std::fs::write(path, content).expect("write fixture");
 }
 
 fn fake_opencode_setup(root: &Path) {
@@ -45,6 +57,148 @@ fn fake_opencode_setup(root: &Path) {
         }"#,
     )
     .expect("config");
+}
+
+/// Build a fixture for one source and return its root.
+fn fake_setup(source: MigrationSource, root: &Path) {
+    match source {
+        MigrationSource::OpenCode => {
+            fake_opencode_setup(root);
+        }
+        MigrationSource::ClaudeCode => {
+            write(
+                &root.join("skills").join("notes").join("SKILL.md"),
+                "---\nname: notes\ndescription: Take notes\n---\n\n# Notes\n",
+            );
+            write(&root.join("memory").join("facts.md"), "The build is green.");
+            write(&root.join("CLAUDE.md"), "Prefer small commits.");
+            write(
+                &root.join("claude_desktop_config.json"),
+                r#"{"mcpServers":{"files":{"command":"npx","args":["@modelcontextprotocol/server-filesystem"]}}}"#,
+            );
+        }
+        MigrationSource::OpenClaw => {
+            write(
+                &root.join("skills").join("scan").join("SKILL.md"),
+                "---\nname: scan\ndescription: Scan a repo\n---\n\n# Scan\n",
+            );
+            write(
+                &root.join("memory").join("scan.md"),
+                "Scans are slow on big repos.",
+            );
+            write(&root.join("AGENTS.md"), "Scan before editing.");
+            write(
+                &root.join("openclaw.json"),
+                r#"{"mcpServers":{"git":{"command":"uvx","args":["mcp-server-git"]}}}"#,
+            );
+        }
+        MigrationSource::Hermes => {
+            write(
+                &root.join("skills").join("summarise").join("SKILL.md"),
+                "---\nname: summarise\ndescription: Summarise a document\n---\n\n# Summarise\n",
+            );
+            write(
+                &root.join("memory").join("notes.md"),
+                "Hermes keeps notes here.",
+            );
+            write(&root.join("AGENTS.md"), "Summarise before replying.");
+            write(
+                &root.join("config.yaml"),
+                "provider:\n  openai:\n    env:\n      - OPENAI_API_KEY\nmcpServers:\n  web:\n    command: npx\n    args:\n      - web-mcp\n",
+            );
+        }
+        MigrationSource::Cursor => {
+            write(
+                &root.join("skills").join("refactor").join("SKILL.md"),
+                "---\nname: refactor\ndescription: Refactor a module\n---\n\n# Refactor\n",
+            );
+            write(
+                &root.join("memory").join("style.md"),
+                "Cursor prefers small files.",
+            );
+            write(&root.join(".cursorrules"), "Use tabs.");
+            write(
+                &root.join(".cursor").join("rules").join("style.mdc"),
+                "---\ndescription: house style\n---\n\nUse two spaces.\n",
+            );
+            write(
+                &root.join("mcp.json"),
+                r#"{"mcpServers":{"context7":{"url":"https://mcp.context7.com/mcp"}}}"#,
+            );
+        }
+        MigrationSource::Windsurf => {
+            write(
+                &root.join("skills").join("plan").join("SKILL.md"),
+                "---\nname: plan\ndescription: Plan a change\n---\n\n# Plan\n",
+            );
+            write(
+                &root.join("memory").join("plan.md"),
+                "Plans live in memory.",
+            );
+            write(&root.join(".windsurfrules"), "Plan before coding.");
+            write(
+                &root.join("mcp.json"),
+                r#"{"mcpServers":{"fetch":{"command":"uvx","args":["mcp-server-fetch"]}}}"#,
+            );
+        }
+        MigrationSource::Cline => {
+            write(
+                &root.join("skills").join("review").join("SKILL.md"),
+                "---\nname: review\ndescription: Review a diff\n---\n\n# Review\n",
+            );
+            write(
+                &root.join("memory").join("review.md"),
+                "Reviews need context.",
+            );
+            write(&root.join(".clinerules"), "Read the whole file first.");
+            write(
+                &root.join(".mcp.json"),
+                r#"{"mcpServers":{"github":{"command":"npx","args":["@modelcontextprotocol/server-github"]}}}"#,
+            );
+        }
+        MigrationSource::Dot => {
+            write(
+                &root.join("skills").join("lint").join("SKILL.md"),
+                "---\nname: lint\ndescription: Run the linter\n---\n\n# Lint\n",
+            );
+            write(&root.join("memory").join("lint.md"), "Lint runs on save.");
+            write(&root.join("AGENTS.md"), "Lint before commit.");
+            write(
+                &root.join(".mcp.json"),
+                r#"{"mcpServers":{"time":{"command":"uvx","args":["mcp-server-time"]}}}"#,
+            );
+        }
+        MigrationSource::OpenWork => {
+            write(
+                &root.join("skills").join("brief").join("SKILL.md"),
+                "---\nname: brief\ndescription: Write a brief\n---\n\n# Brief\n",
+            );
+            write(
+                &root.join("memory").join("brief.md"),
+                "Briefs are one page.",
+            );
+            write(&root.join("AGENTS.md"), "One page per brief.");
+            write(
+                &root.join("config.json"),
+                r#"{"mcpServers":{"notion":{"command":"npx","args":["notion-mcp"]}}}"#,
+            );
+        }
+        MigrationSource::Laya => {
+            write(
+                &root.join("skills").join("research").join("SKILL.md"),
+                "---\nname: research\ndescription: Research a topic\n---\n\n# Research\n",
+            );
+            write(
+                &root.join("memory").join("research.md"),
+                "Research notes are kept.",
+            );
+            write(&root.join("AGENTS.md"), "Cite every source.");
+            write(
+                &root.join("config.json"),
+                r#"{"mcpServers":{"linear":{"command":"npx","args":["linear-mcp"]}}}"#,
+            );
+        }
+    }
 }
 
 #[test]
@@ -90,7 +244,7 @@ fn plan_collects_skills_memories_rules_and_servers() {
 
     let paths = XeloxyPaths::new(&target);
     paths.ensure().expect("ensure");
-    let engine = MigrationEngine::new(paths, SourceDetector::new(&home, &workspace));
+    let engine = MigrationEngine::new(paths.clone(), SourceDetector::new(&home, &workspace));
 
     let plan = engine
         .plan(MigrationSource::OpenCode, Some(&source_root))
@@ -110,6 +264,45 @@ fn plan_collects_skills_memories_rules_and_servers() {
 }
 
 #[test]
+fn every_source_has_a_fixture_that_plans() {
+    for source in MigrationSource::all() {
+        let home = temp_root("fixture-home");
+        let workspace = temp_root("fixture-workspace");
+        let target = temp_root("fixture-target");
+        let source_root = home.join(source.as_str());
+        fake_setup(source, &source_root);
+
+        let paths = XeloxyPaths::new(&target);
+        paths.ensure().expect("ensure");
+        let engine = MigrationEngine::new(paths.clone(), SourceDetector::new(&home, &workspace));
+
+        let plan = engine.plan(source, Some(&source_root)).expect("plan");
+        let kinds: Vec<ItemKind> = plan.items.iter().map(|i| i.kind).collect();
+
+        assert!(
+            kinds.contains(&ItemKind::Skill),
+            "{source:?} fixture must yield a skill"
+        );
+        assert!(
+            kinds.contains(&ItemKind::Memory),
+            "{source:?} fixture must yield a memory"
+        );
+        assert!(
+            kinds.contains(&ItemKind::Rule),
+            "{source:?} fixture must yield a rule"
+        );
+        assert!(
+            kinds.contains(&ItemKind::McpServer),
+            "{source:?} fixture must yield MCP servers"
+        );
+
+        let _ = std::fs::remove_dir_all(&home);
+        let _ = std::fs::remove_dir_all(&workspace);
+        let _ = std::fs::remove_dir_all(&target);
+    }
+}
+
+#[test]
 fn apply_writes_files_and_skips_existing() {
     let home = temp_root("apply-home");
     let workspace = temp_root("apply-workspace");
@@ -120,7 +313,7 @@ fn apply_writes_files_and_skips_existing() {
 
     let paths = XeloxyPaths::new(&target);
     paths.ensure().expect("ensure");
-    let engine = MigrationEngine::new(paths, SourceDetector::new(&home, &workspace));
+    let engine = MigrationEngine::new(paths.clone(), SourceDetector::new(&home, &workspace));
 
     let plan = engine
         .plan(MigrationSource::OpenCode, Some(&source_root))
@@ -144,11 +337,13 @@ fn apply_writes_files_and_skips_existing() {
     assert!(target
         .join("memory")
         .join("wiki")
-        .join("prefs.md")
+        .join("opencode-prefs.md")
         .is_file());
 
     let second = engine.apply(&plan, false).expect("second apply");
-    assert_eq!(second.skipped, plan.items.len());
+    let merging = plan.items.iter().filter(|item| item.merges()).count();
+    assert_eq!(second.skipped, plan.items.len() - merging);
+    assert_eq!(second.imported, merging);
 
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&workspace);
@@ -163,7 +358,7 @@ fn planning_a_missing_source_fails() {
 
     let paths = XeloxyPaths::new(&target);
     paths.ensure().expect("ensure");
-    let engine = MigrationEngine::new(paths, SourceDetector::new(&home, &workspace));
+    let engine = MigrationEngine::new(paths.clone(), SourceDetector::new(&home, &workspace));
 
     let err = engine
         .plan(MigrationSource::Hermes, Some(&home.join("nope")))
@@ -192,7 +387,7 @@ fn an_imported_skill_arrives_unreviewed_and_holds_no_permissions() {
 
     let paths = XeloxyPaths::new(&target);
     paths.ensure().expect("ensure");
-    let engine = MigrationEngine::new(paths, SourceDetector::new(&home, &workspace));
+    let engine = MigrationEngine::new(paths.clone(), SourceDetector::new(&home, &workspace));
 
     let plan = engine
         .plan(MigrationSource::OpenCode, Some(&source_root))
@@ -221,4 +416,423 @@ fn an_imported_skill_arrives_unreviewed_and_holds_no_permissions() {
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&workspace);
     let _ = std::fs::remove_dir_all(&target);
+}
+
+#[test]
+fn an_imported_memory_becomes_an_attributed_wiki_page() {
+    let home = temp_root("wiki-home");
+    let workspace = temp_root("wiki-workspace");
+    let target = temp_root("wiki-target");
+
+    let source_root = home.join(".config").join("opencode");
+    fake_opencode_setup(&source_root);
+
+    let paths = XeloxyPaths::new(&target);
+    paths.ensure().expect("ensure");
+    let engine = MigrationEngine::new(paths.clone(), SourceDetector::new(&home, &workspace));
+
+    let plan = engine
+        .plan(MigrationSource::OpenCode, Some(&source_root))
+        .expect("plan");
+    let report = engine.apply(&plan, false).expect("apply");
+    assert!(
+        report.reindexed,
+        "the index must be rebuilt after an import"
+    );
+
+    let page =
+        std::fs::read_to_string(target.join("memory").join("wiki").join("opencode-prefs.md"))
+            .expect("wiki page");
+    assert!(page.starts_with("---"));
+    assert!(page.contains("source: migration:opencode"));
+    assert!(page.contains("title: prefs"));
+    assert!(page.contains("Prefers Rust."));
+
+    // The page has to be findable, not just present on disk.
+    let store = MemoryStore::new(&paths);
+    let hits = futures_block_on(store.search("Rust", 10)).expect("search");
+    assert!(
+        hits.iter().any(|hit| hit.title.contains("prefs")),
+        "the imported memory must be searchable: {hits:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&workspace);
+    let _ = std::fs::remove_dir_all(&target);
+}
+
+#[test]
+fn an_imported_rule_becomes_a_wiki_page_rather_than_a_dead_file() {
+    let home = temp_root("rule-home");
+    let workspace = temp_root("rule-workspace");
+    let target = temp_root("rule-target");
+
+    let source_root = home.join(".config").join("opencode");
+    fake_opencode_setup(&source_root);
+
+    let paths = XeloxyPaths::new(&target);
+    paths.ensure().expect("ensure");
+    let engine = MigrationEngine::new(paths.clone(), SourceDetector::new(&home, &workspace));
+
+    let plan = engine
+        .plan(MigrationSource::OpenCode, Some(&source_root))
+        .expect("plan");
+    engine.apply(&plan, false).expect("apply");
+
+    let page = target
+        .join("memory")
+        .join("wiki")
+        .join("opencode-rule-agents-md.md");
+    assert!(page.is_file(), "the rule must land in the wiki");
+    let text = std::fs::read_to_string(&page).expect("rule page");
+    assert!(text.contains("Always run tests."));
+    assert!(text.contains("source: migration:opencode"));
+
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&workspace);
+    let _ = std::fs::remove_dir_all(&target);
+}
+
+#[test]
+fn imported_mcp_servers_land_in_the_registry_the_runtime_reads() {
+    let home = temp_root("mcp-home");
+    let workspace = temp_root("mcp-workspace");
+    let target = temp_root("mcp-target");
+
+    let source_root = home.join(".config").join("opencode");
+    fake_opencode_setup(&source_root);
+
+    let paths = XeloxyPaths::new(&target);
+    paths.ensure().expect("ensure");
+    let engine = MigrationEngine::new(paths.clone(), SourceDetector::new(&home, &workspace));
+
+    let plan = engine
+        .plan(MigrationSource::OpenCode, Some(&source_root))
+        .expect("plan");
+    engine.apply(&plan, false).expect("apply");
+
+    let registry_path = paths.mcp_servers_file();
+    assert!(registry_path.is_file(), "the registry must exist");
+
+    // The registry has to load with the real type the supervisor uses.
+    let registry = xeloxy_mcp::McpRegistry::load(&registry_path).expect("registry loads");
+    assert_eq!(registry.servers().len(), 1);
+    let server = &registry.servers()[0];
+    assert_eq!(server.id, "drive");
+    assert!(!server.reviewed, "an imported server must await review");
+    assert!(server.permissions.is_empty());
+
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&workspace);
+    let _ = std::fs::remove_dir_all(&target);
+}
+
+#[test]
+fn an_imported_mcp_server_does_not_overwrite_one_that_is_already_there() {
+    let home = temp_root("mcp2-home");
+    let workspace = temp_root("mcp2-workspace");
+    let target = temp_root("mcp2-target");
+
+    let source_root = home.join(".config").join("opencode");
+    fake_opencode_setup(&source_root);
+
+    let paths = XeloxyPaths::new(&target);
+    paths.ensure().expect("ensure");
+
+    let existing = serde_json::json!({
+        "servers": [{
+            "id": "drive",
+            "name": "drive",
+            "transport": { "type": "stdio", "command": "existing", "args": [], "env": [] },
+            "enabled": true,
+            "permissions": [],
+            "network": { "type": "disabled" },
+            "origin": "user_configured",
+            "reviewed": true
+        }]
+    });
+    std::fs::write(
+        paths.mcp_servers_file(),
+        serde_json::to_string_pretty(&existing).expect("json"),
+    )
+    .expect("seed registry");
+
+    let engine = MigrationEngine::new(paths.clone(), SourceDetector::new(&home, &workspace));
+    let plan = engine
+        .plan(MigrationSource::OpenCode, Some(&source_root))
+        .expect("plan");
+    engine.apply(&plan, false).expect("apply");
+
+    let registry =
+        xeloxy_mcp::McpRegistry::load(&paths.mcp_servers_file()).expect("registry loads");
+    assert_eq!(registry.servers().len(), 1);
+    assert!(
+        registry.servers()[0].reviewed,
+        "the server that was already there must keep its review state"
+    );
+
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&workspace);
+    let _ = std::fs::remove_dir_all(&target);
+}
+
+#[test]
+fn an_imported_provider_key_never_lands_on_disk() {
+    let home = temp_root("key-home");
+    let workspace = temp_root("key-workspace");
+    let target = temp_root("key-target");
+
+    let source_root = home.join(".config").join("opencode");
+    write(
+        &source_root.join("opencode.json"),
+        r#"{
+            "mcpServers": {},
+            "provider": { "openai": { "env": ["XELOXY_TEST_MIGRATION_KEY"], "apiKey": "sk-secret-value" } }
+        }"#,
+    );
+
+    let paths = XeloxyPaths::new(&target);
+    paths.ensure().expect("ensure");
+    let engine = MigrationEngine::new(paths.clone(), SourceDetector::new(&home, &workspace));
+
+    let plan = engine
+        .plan(MigrationSource::OpenCode, Some(&source_root))
+        .expect("plan");
+    let report = engine.apply(&plan, false).expect("apply");
+    assert_eq!(report.keys_imported, 1);
+
+    let manifest = std::fs::read_to_string(target.join("config").join("provider-keys.json"))
+        .expect("manifest");
+    assert!(manifest.contains("XELOXY_TEST_MIGRATION_KEY"));
+    assert!(
+        !manifest.contains("sk-secret-value"),
+        "the key value must never be written to a file: {manifest}"
+    );
+
+    // The value went to the OS vault instead.
+    let vault = xeloxy_security::CredentialVault::new();
+    let stored = vault
+        .load("provider/XELOXY_TEST_MIGRATION_KEY")
+        .expect("the key must be in the vault");
+    assert_eq!(stored.expose(), "sk-secret-value");
+    let _ = vault.delete("provider/XELOXY_TEST_MIGRATION_KEY");
+
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&workspace);
+    let _ = std::fs::remove_dir_all(&target);
+}
+
+#[test]
+fn a_failed_import_leaves_nothing_behind() {
+    let home = temp_root("rollback-home");
+    let workspace = temp_root("rollback-workspace");
+    let target = temp_root("rollback-target");
+
+    let paths = XeloxyPaths::new(&target);
+    paths.ensure().expect("ensure");
+    let engine = MigrationEngine::new(paths.clone(), SourceDetector::new(&home, &workspace));
+
+    let good = target.join("skills").join("good").join("SKILL.md");
+    // A file where a directory is expected: writing below it cannot work.
+    let blocked = target.join("skills").join("blocked");
+    std::fs::create_dir_all(blocked.parent().expect("parent")).expect("parent dir");
+    std::fs::write(&blocked, "not a directory").expect("blocked file");
+
+    let mut plan = MigrationPlan::new(MigrationSource::OpenCode);
+    plan.items.push(MigrationItem {
+        kind: ItemKind::Skill,
+        source_path: home.join("a"),
+        target_path: good.clone(),
+        payload: MigrationPayload::Text {
+            content: "first".to_string(),
+        },
+        label: "first".to_string(),
+    });
+    plan.items.push(MigrationItem {
+        kind: ItemKind::Skill,
+        source_path: home.join("b"),
+        target_path: blocked.join("SKILL.md"),
+        payload: MigrationPayload::Text {
+            content: "second".to_string(),
+        },
+        label: "second".to_string(),
+    });
+
+    let err = engine.apply(&plan, false).expect_err("the apply must fail");
+    assert!(err.to_string().contains("removed"));
+
+    assert!(
+        !good.exists(),
+        "the file written before the failure must be removed again"
+    );
+
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&workspace);
+    let _ = std::fs::remove_dir_all(&target);
+}
+
+#[test]
+fn the_plan_fingerprint_changes_when_the_source_changes() {
+    let home = temp_root("finger-home");
+    let workspace = temp_root("finger-workspace");
+    let target = temp_root("finger-target");
+
+    let source_root = home.join(".config").join("opencode");
+    fake_opencode_setup(&source_root);
+
+    let paths = XeloxyPaths::new(&target);
+    paths.ensure().expect("ensure");
+    let engine = MigrationEngine::new(paths.clone(), SourceDetector::new(&home, &workspace));
+
+    let first = engine
+        .plan(MigrationSource::OpenCode, Some(&source_root))
+        .expect("plan")
+        .fingerprint();
+
+    std::fs::write(source_root.join("AGENTS.md"), "Always run tests, twice.").expect("rules");
+    let second = engine
+        .plan(MigrationSource::OpenCode, Some(&source_root))
+        .expect("plan")
+        .fingerprint();
+
+    assert_ne!(
+        first, second,
+        "a changed source must change the fingerprint"
+    );
+
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&workspace);
+    let _ = std::fs::remove_dir_all(&target);
+}
+
+#[test]
+fn a_jsonc_config_is_read() {
+    let home = temp_root("jsonc-home");
+    let workspace = temp_root("jsonc-workspace");
+    let target = temp_root("jsonc-target");
+
+    let source_root = home.join(".config").join("opencode");
+    write(
+        &source_root.join("opencode.jsonc"),
+        r#"{
+            // the drive server
+            "mcpServers": {
+                "drive": { "command": "npx", "args": ["drive-mcp"] },
+            },
+        }"#,
+    );
+
+    let paths = XeloxyPaths::new(&target);
+    paths.ensure().expect("ensure");
+    let engine = MigrationEngine::new(paths.clone(), SourceDetector::new(&home, &workspace));
+
+    let plan = engine
+        .plan(MigrationSource::OpenCode, Some(&source_root))
+        .expect("plan");
+    assert!(
+        plan.items
+            .iter()
+            .any(|item| item.kind == ItemKind::McpServer),
+        "a JSONC config must be read: {:?}",
+        plan.warnings
+    );
+
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&workspace);
+    let _ = std::fs::remove_dir_all(&target);
+}
+
+#[test]
+fn a_yaml_config_is_read() {
+    let home = temp_root("yaml-home");
+    let workspace = temp_root("yaml-workspace");
+    let target = temp_root("yaml-target");
+
+    let source_root = home.join(".hermes");
+    write(
+        &source_root.join("config.yaml"),
+        "provider:\n  openai:\n    env:\n      - OPENAI_API_KEY\nmcpServers:\n  web:\n    command: npx\n    args:\n      - web-mcp\n",
+    );
+
+    let paths = XeloxyPaths::new(&target);
+    paths.ensure().expect("ensure");
+    let engine = MigrationEngine::new(paths.clone(), SourceDetector::new(&home, &workspace));
+
+    let plan = engine
+        .plan(MigrationSource::Hermes, Some(&source_root))
+        .expect("plan");
+    let kinds: Vec<ItemKind> = plan.items.iter().map(|i| i.kind).collect();
+    assert!(kinds.contains(&ItemKind::McpServer), "{:?}", plan.warnings);
+    assert!(
+        kinds.contains(&ItemKind::ProviderKey),
+        "{:?}",
+        plan.warnings
+    );
+
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&workspace);
+    let _ = std::fs::remove_dir_all(&target);
+}
+
+#[test]
+fn cursor_rules_in_a_directory_are_collected() {
+    let home = temp_root("mdc-home");
+    let workspace = temp_root("mdc-workspace");
+    let target = temp_root("mdc-target");
+
+    let source_root = home.join(".cursor");
+    write(&source_root.join(".cursorrules"), "Use tabs.");
+    write(
+        &source_root.join("rules").join("style.mdc"),
+        "---\ndescription: house style\n---\n\nUse two spaces.\n",
+    );
+    write(&source_root.join("rules").join("notes.txt"), "not a rule");
+
+    let paths = XeloxyPaths::new(&target);
+    paths.ensure().expect("ensure");
+    let engine = MigrationEngine::new(paths.clone(), SourceDetector::new(&home, &workspace));
+
+    let plan = engine
+        .plan(MigrationSource::Cursor, Some(&source_root))
+        .expect("plan");
+    let rules: Vec<&MigrationItem> = plan
+        .items
+        .iter()
+        .filter(|item| item.kind == ItemKind::Rule)
+        .collect();
+    assert_eq!(rules.len(), 2, "both rule files must be collected");
+    assert!(rules
+        .iter()
+        .all(|item| item.source_path.extension().and_then(|e| e.to_str()) != Some("txt")));
+
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&workspace);
+    let _ = std::fs::remove_dir_all(&target);
+}
+
+#[test]
+fn the_support_matrix_covers_every_source() {
+    let matrix = support_matrix();
+    assert_eq!(matrix.len(), MigrationSource::all().len());
+    for entry in &matrix {
+        assert!(
+            !entry.omissions.is_empty(),
+            "{:?} must say what it does not import",
+            entry.source
+        );
+    }
+    let cursor = matrix
+        .iter()
+        .find(|entry| entry.source == MigrationSource::Cursor)
+        .expect("cursor");
+    assert_eq!(cursor.provider_keys, SupportLevel::Unsupported);
+}
+
+/// Run a future to completion without pulling in an async test runtime.
+fn futures_block_on<F: std::future::Future>(future: F) -> F::Output {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime")
+        .block_on(future)
 }

@@ -1,12 +1,23 @@
 //! Building and applying migration plans.
+//!
+//! An import has to land somewhere the runtime actually reads. Skills go to
+//! the skills directory, memories and rules become wiki pages that the search
+//! index picks up, MCP servers are merged into the registry the supervisor
+//! loads, and provider keys are recorded in a manifest while their values go
+//! to the OS credential vault. Nothing is written to a place the application
+//! ignores.
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use xeloxy_core::{Result, XeloxyError, XeloxyPaths};
+use xeloxy_memory::MemoryStore;
+use xeloxy_security::{CredentialKind, CredentialVault};
 
-use crate::plan::{ItemKind, MigrationItem, MigrationPayload, MigrationPlan};
+use crate::plan::{ItemKind, MigrationItem, MigrationPayload, MigrationPlan, ProviderKeyImport};
+use crate::profiles::{expand_rule_pattern, profile, ConfigFormat};
 use crate::sources::{MigrationSource, SourceDetector};
+use crate::yaml::{parse_yaml, strip_jsonc};
 
 /// The outcome of applying a plan.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -16,6 +27,62 @@ pub struct MigrationReport {
     pub skipped: usize,
     pub written: Vec<String>,
     pub warnings: Vec<String>,
+    /// Provider keys whose value was stored in the OS credential vault.
+    pub keys_imported: usize,
+    /// Whether the memory index was rebuilt after the import.
+    pub reindexed: bool,
+}
+
+impl MigrationReport {
+    fn new(source: MigrationSource, warnings: Vec<String>) -> Self {
+        Self {
+            source,
+            imported: 0,
+            skipped: 0,
+            written: Vec::new(),
+            warnings,
+            keys_imported: 0,
+            reindexed: false,
+        }
+    }
+}
+
+/// Files written during an apply, so a failure can undo them.
+#[derive(Debug, Default)]
+struct Rollback {
+    /// Files that did not exist before and can simply be removed.
+    created: Vec<PathBuf>,
+    /// Files that existed before, with the content they held.
+    replaced: Vec<(PathBuf, Option<Vec<u8>>)>,
+}
+
+impl Rollback {
+    /// Remember a file before it is written.
+    fn record(&mut self, path: &Path) {
+        if path.exists() {
+            let previous = std::fs::read(path).ok();
+            self.replaced.push((path.to_path_buf(), previous));
+        } else {
+            self.created.push(path.to_path_buf());
+        }
+    }
+
+    /// Undo every write.
+    fn undo(self) {
+        for path in self.created {
+            let _ = std::fs::remove_file(&path);
+        }
+        for (path, previous) in self.replaced {
+            match previous {
+                Some(bytes) => {
+                    let _ = std::fs::write(&path, bytes);
+                }
+                None => {
+                    let _ = std::fs::remove_file(&path);
+                }
+            }
+        }
+    }
 }
 
 /// Rewrite an imported skill so it cannot grant permissions on arrival.
@@ -144,6 +211,46 @@ fn rewrite_imported_skill(content: &str) -> (String, Vec<String>) {
     (out, requested)
 }
 
+/// Wrap imported text as a wiki page so it is searchable and attributed.
+fn as_wiki_page(title: &str, body: &str, source: MigrationSource, kind: &str) -> String {
+    let now = xeloxy_core::now_ms();
+    let mut out = String::new();
+    out.push_str("---\n");
+    out.push_str(&format!("title: {title}\n"));
+    out.push_str("confidence: 0.700\n");
+    out.push_str(&format!("created_at_ms: {now}\n"));
+    out.push_str(&format!("updated_at_ms: {now}\n"));
+    out.push_str(&format!("source: migration:{}\n", source.as_str()));
+    out.push_str("workspace_id: default\n");
+    out.push_str("schema_version: 1\n");
+    out.push_str(&format!("tags: migration, {kind}\n"));
+    out.push_str("---\n\n");
+    out.push_str(body.trim());
+    out.push('\n');
+    out
+}
+
+/// A slug that is safe to use as a file name.
+fn slugify(value: &str) -> String {
+    let mut slug = String::new();
+    let mut last_dash = true;
+    for ch in value.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            last_dash = false;
+        } else if !last_dash {
+            slug.push('-');
+            last_dash = true;
+        }
+    }
+    let slug = slug.trim_matches('-').to_string();
+    if slug.is_empty() {
+        "imported".to_string()
+    } else {
+        slug
+    }
+}
+
 /// Builds and applies migration plans.
 pub struct MigrationEngine {
     paths: XeloxyPaths,
@@ -212,17 +319,15 @@ impl MigrationEngine {
     }
 
     /// Apply a plan. With `dry_run` nothing is written.
+    ///
+    /// A failure part way through undoes the writes this run made, so the
+    /// workspace is never left with half an import.
     pub fn apply(&self, plan: &MigrationPlan, dry_run: bool) -> Result<MigrationReport> {
-        let mut report = MigrationReport {
-            source: plan.source,
-            imported: 0,
-            skipped: 0,
-            written: Vec::new(),
-            warnings: plan.warnings.clone(),
-        };
+        let mut report = MigrationReport::new(plan.source, plan.warnings.clone());
+        let mut rollback = Rollback::default();
 
         for item in &plan.items {
-            if item.target_path.exists() {
+            if !item.merges() && item.target_path.exists() {
                 report.skipped += 1;
                 report
                     .warnings
@@ -236,7 +341,7 @@ impl MigrationEngine {
                     .push(item.target_path.to_string_lossy().to_string());
                 continue;
             }
-            match self.write_item(item) {
+            match self.write_item(item, &mut rollback, &mut report) {
                 Ok(()) => {
                     report.imported += 1;
                     report
@@ -244,74 +349,245 @@ impl MigrationEngine {
                         .push(item.target_path.to_string_lossy().to_string());
                 }
                 Err(err) => {
-                    report.skipped += 1;
-                    report.warnings.push(format!("{}: {err}", item.label));
+                    rollback.undo();
+                    return Err(XeloxyError::Migration(format!(
+                        "import failed at {}: {err}; every file this run wrote was removed",
+                        item.label
+                    )));
                 }
+            }
+        }
+
+        if !dry_run {
+            // Imported pages only become searchable once the index is rebuilt.
+            let store = MemoryStore::new(&self.paths);
+            match store.reindex() {
+                Ok(_) => report.reindexed = true,
+                Err(err) => report
+                    .warnings
+                    .push(format!("memory index was not rebuilt: {err}")),
             }
         }
 
         Ok(report)
     }
 
-    fn write_item(&self, item: &MigrationItem) -> Result<()> {
-        if let Some(parent) = item.target_path.parent() {
+    fn write_item(
+        &self,
+        item: &MigrationItem,
+        rollback: &mut Rollback,
+        report: &mut MigrationReport,
+    ) -> Result<()> {
+        match &item.payload {
+            MigrationPayload::McpServers { servers } => {
+                self.merge_mcp_servers(item, servers, rollback)
+            }
+            MigrationPayload::ProviderKeys { keys } => {
+                self.merge_provider_keys(item, keys, rollback, report)
+            }
+            _ => {
+                if let Some(parent) = item.target_path.parent() {
+                    std::fs::create_dir_all(parent).map_err(|e| XeloxyError::io(parent, e))?;
+                }
+                let content = match &item.payload {
+                    MigrationPayload::Text { content } => content.clone(),
+                    MigrationPayload::Json { value } => {
+                        serde_json::to_string_pretty(value).unwrap_or_else(|_| "{}".to_string())
+                    }
+                    MigrationPayload::KeyValue { key, value } => format!("{key}={value}\n"),
+                    MigrationPayload::McpServers { .. } | MigrationPayload::ProviderKeys { .. } => {
+                        unreachable!("handled above")
+                    }
+                };
+                rollback.record(&item.target_path);
+                std::fs::write(&item.target_path, content)
+                    .map_err(|e| XeloxyError::io(&item.target_path, e))
+            }
+        }
+    }
+
+    /// Merge imported MCP servers into the registry the supervisor loads.
+    fn merge_mcp_servers(
+        &self,
+        item: &MigrationItem,
+        servers: &[serde_json::Value],
+        rollback: &mut Rollback,
+    ) -> Result<()> {
+        let path = &item.target_path;
+        let mut registry: serde_json::Value = if path.exists() {
+            let raw = std::fs::read_to_string(path).map_err(|e| XeloxyError::io(path, e))?;
+            if raw.trim().is_empty() {
+                serde_json::json!({ "servers": [] })
+            } else {
+                serde_json::from_str(&raw).map_err(|e| {
+                    XeloxyError::Migration(format!(
+                        "existing MCP registry at {} is not valid JSON: {e}",
+                        path.display()
+                    ))
+                })?
+            }
+        } else {
+            serde_json::json!({ "servers": [] })
+        };
+
+        let mut existing: Vec<serde_json::Value> = registry
+            .get("servers")
+            .and_then(|s| s.as_array())
+            .cloned()
+            .unwrap_or_default();
+
+        for server in servers {
+            let id = server
+                .get("id")
+                .and_then(|id| id.as_str())
+                .unwrap_or_default()
+                .to_string();
+            if id.is_empty() {
+                continue;
+            }
+            if existing
+                .iter()
+                .any(|entry| entry.get("id").and_then(|id| id.as_str()) == Some(id.as_str()))
+            {
+                continue;
+            }
+            existing.push(server.clone());
+        }
+
+        registry["servers"] = serde_json::Value::Array(existing);
+        let content = serde_json::to_string_pretty(&registry)
+            .map_err(|e| XeloxyError::Migration(format!("could not encode MCP registry: {e}")))?;
+
+        if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| XeloxyError::io(parent, e))?;
         }
-        let content = match &item.payload {
-            MigrationPayload::Text { content } => content.clone(),
-            MigrationPayload::Json { value } => {
-                serde_json::to_string_pretty(value).unwrap_or_else(|_| "{}".to_string())
+        rollback.record(path);
+        std::fs::write(path, content).map_err(|e| XeloxyError::io(path, e))
+    }
+
+    /// Record imported provider keys and store their values in the vault.
+    fn merge_provider_keys(
+        &self,
+        item: &MigrationItem,
+        keys: &[ProviderKeyImport],
+        rollback: &mut Rollback,
+        report: &mut MigrationReport,
+    ) -> Result<()> {
+        let path = &item.target_path;
+        let mut manifest: serde_json::Value = if path.exists() {
+            let raw = std::fs::read_to_string(path).map_err(|e| XeloxyError::io(path, e))?;
+            if raw.trim().is_empty() {
+                serde_json::json!({ "providers": [] })
+            } else {
+                serde_json::from_str(&raw).map_err(|e| {
+                    XeloxyError::Migration(format!(
+                        "existing provider key manifest at {} is not valid JSON: {e}",
+                        path.display()
+                    ))
+                })?
             }
-            MigrationPayload::KeyValue { key, value } => {
-                format!("{key}={value}\n")
-            }
+        } else {
+            serde_json::json!({ "providers": [] })
         };
-        std::fs::write(&item.target_path, content)
-            .map_err(|e| XeloxyError::io(&item.target_path, e))
+
+        let mut existing: Vec<serde_json::Value> = manifest
+            .get("providers")
+            .and_then(|p| p.as_array())
+            .cloned()
+            .unwrap_or_default();
+
+        let vault = CredentialVault::new();
+        for key in keys {
+            let already = existing.iter().any(|entry| {
+                entry.get("env_key").and_then(|value| value.as_str()) == Some(key.env_key.as_str())
+            });
+            if already {
+                continue;
+            }
+
+            let mut value_imported = false;
+            if let Some(value) = key.value.as_deref() {
+                if !value.trim().is_empty() {
+                    let vault_name = format!("provider/{}", key.env_key);
+                    match vault.store(&vault_name, value, CredentialKind::ProviderApiKey) {
+                        Ok(_) => {
+                            vault.remember_name(&vault_name);
+                            value_imported = true;
+                            report.keys_imported += 1;
+                        }
+                        Err(err) => report.warnings.push(format!(
+                            "provider key `{}` was found but could not be stored in the OS vault: {err}",
+                            key.env_key
+                        )),
+                    }
+                }
+            }
+
+            existing.push(serde_json::json!({
+                "provider": key.provider,
+                "env_key": key.env_key,
+                "value_imported": value_imported,
+                "vault_name": format!("provider/{}", key.env_key),
+            }));
+        }
+
+        manifest["providers"] = serde_json::Value::Array(existing);
+        let content = serde_json::to_string_pretty(&manifest)
+            .map_err(|e| XeloxyError::Migration(format!("could not encode key manifest: {e}")))?;
+
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| XeloxyError::io(parent, e))?;
+        }
+        rollback.record(path);
+        std::fs::write(path, content).map_err(|e| XeloxyError::io(path, e))
     }
 
     fn collect_skills(&self, source: MigrationSource, root: &Path, plan: &mut MigrationPlan) {
-        let skills_dir = root.join("skills");
-        let Ok(entries) = std::fs::read_dir(&skills_dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if !path.is_dir() {
-                continue;
-            }
-            let skill_file = path.join("SKILL.md");
-            if !skill_file.is_file() {
-                continue;
-            }
-            let Ok(content) = std::fs::read_to_string(&skill_file) else {
+        let profile = profile(source);
+        for relative in profile.skill_dirs {
+            let skills_dir = root.join(relative);
+            let Ok(entries) = std::fs::read_dir(&skills_dir) else {
                 continue;
             };
-            let name = path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_string();
-            let (content, requested) = rewrite_imported_skill(&content);
-            if !requested.is_empty() {
-                plan.warnings.push(format!(
-                    "skill `{name}` requests permissions ({}) and needs review before it can use them",
-                    requested.join(", ")
-                ));
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_dir() {
+                    continue;
+                }
+                let skill_file = path.join("SKILL.md");
+                if !skill_file.is_file() {
+                    continue;
+                }
+                let Ok(content) = std::fs::read_to_string(&skill_file) else {
+                    continue;
+                };
+                let name = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string();
+                let (content, requested) = rewrite_imported_skill(&content);
+                if !requested.is_empty() {
+                    plan.warnings.push(format!(
+                        "skill `{name}` requests permissions ({}) and needs review before it can use them",
+                        requested.join(", ")
+                    ));
+                }
+                plan.items.push(MigrationItem {
+                    kind: ItemKind::Skill,
+                    source_path: skill_file,
+                    target_path: self.paths.skills_dir().join(&name).join("SKILL.md"),
+                    payload: MigrationPayload::Text { content },
+                    label: format!("{} skill `{name}`", source.label()),
+                });
             }
-            plan.items.push(MigrationItem {
-                kind: ItemKind::Skill,
-                source_path: skill_file,
-                target_path: self.paths.skills_dir().join(&name).join("SKILL.md"),
-                payload: MigrationPayload::Text { content },
-                label: format!("{} skill `{name}`", source.label()),
-            });
         }
     }
 
     fn collect_memories(&self, source: MigrationSource, root: &Path, plan: &mut MigrationPlan) {
-        for candidate in ["memory", "memories", "wiki"] {
-            let dir = root.join(candidate);
+        let profile = profile(source);
+        for relative in profile.memory_dirs {
+            let dir = root.join(relative);
             let Ok(entries) = std::fs::read_dir(&dir) else {
                 continue;
             };
@@ -328,11 +604,17 @@ impl MigrationEngine {
                     .unwrap_or_default()
                     .to_string_lossy()
                     .to_string();
+                let title = name.replace(['-', '_'], " ");
+                let page = as_wiki_page(&title, &content, source, "memory");
                 plan.items.push(MigrationItem {
                     kind: ItemKind::Memory,
                     source_path: path,
-                    target_path: self.paths.wiki_dir().join(format!("{name}.md")),
-                    payload: MigrationPayload::Text { content },
+                    target_path: self.paths.wiki_dir().join(format!(
+                        "{}-{}.md",
+                        source.as_str(),
+                        slugify(&name)
+                    )),
+                    payload: MigrationPayload::Text { content: page },
                     label: format!("{} memory `{name}`", source.label()),
                 });
             }
@@ -340,97 +622,215 @@ impl MigrationEngine {
     }
 
     fn collect_rules(&self, source: MigrationSource, root: &Path, plan: &mut MigrationPlan) {
-        let rule_files = [
-            "AGENTS.md",
-            "CLAUDE.md",
-            "RULES.md",
-            ".cursorrules",
-            ".windsurfrules",
-        ];
-        for name in rule_files {
-            let path = root.join(name);
-            if !path.is_file() {
-                continue;
+        let profile = profile(source);
+        for pattern in profile.rule_files {
+            for path in expand_rule_pattern(root, pattern) {
+                let Ok(content) = std::fs::read_to_string(&path) else {
+                    continue;
+                };
+                let name = path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string();
+                let title = format!("{} rule {name}", source.label());
+                let page = as_wiki_page(&title, &content, source, "rule");
+                plan.items.push(MigrationItem {
+                    kind: ItemKind::Rule,
+                    source_path: path,
+                    target_path: self.paths.wiki_dir().join(format!(
+                        "{}-rule-{}.md",
+                        source.as_str(),
+                        slugify(&name)
+                    )),
+                    payload: MigrationPayload::Text { content: page },
+                    label: format!("{} rule `{name}`", source.label()),
+                });
             }
-            let Ok(content) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            plan.items.push(MigrationItem {
-                kind: ItemKind::Rule,
-                source_path: path,
-                target_path: self.paths.memory_dir().join("rules").join(name),
-                payload: MigrationPayload::Text { content },
-                label: format!("{} rule `{name}`", source.label()),
-            });
         }
     }
 
     fn collect_config(&self, source: MigrationSource, root: &Path, plan: &mut MigrationPlan) {
-        let config_names = [
-            "opencode.json",
-            "opencode.jsonc",
-            "claude_desktop_config.json",
-            "openclaw.json",
-            "config.json",
-            ".mcp.json",
-        ];
-        for name in config_names {
-            let path = root.join(name);
+        let profile = profile(source);
+        let mut servers: Vec<serde_json::Value> = Vec::new();
+        let mut keys: Vec<ProviderKeyImport> = Vec::new();
+        let mut server_sources: Vec<PathBuf> = Vec::new();
+
+        for spec in profile.config_files {
+            let path = root.join(spec.name);
             if !path.is_file() {
                 continue;
             }
             let Ok(raw) = std::fs::read_to_string(&path) else {
                 continue;
             };
-            let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw) else {
-                continue;
-            };
-
-            // MCP server definitions.
-            if let Some(servers) = value.get("mcpServers").and_then(|s| s.as_object()) {
-                for (server_name, server) in servers {
-                    plan.items.push(MigrationItem {
-                        kind: ItemKind::McpServer,
-                        source_path: path.clone(),
-                        target_path: self.paths.mcp_dir().join(format!("{server_name}.json")),
-                        payload: MigrationPayload::Json {
-                            value: serde_json::json!({ "name": server_name, "server": server }),
-                        },
-                        label: format!("{} MCP server `{server_name}`", source.label()),
-                    });
-                }
-            }
-
-            // Provider keys.
-            if let Some(provider) = value.get("provider").and_then(|p| p.as_object()) {
-                for (provider_name, settings) in provider {
-                    let Some(env_key) = settings.get("env").and_then(|e| e.as_array()) else {
+            let value = match spec.format {
+                ConfigFormat::Json => match serde_json::from_str::<serde_json::Value>(&raw) {
+                    Ok(value) => value,
+                    Err(err) => {
+                        plan.warnings.push(format!(
+                            "{} config `{}` is not valid JSON and was skipped: {err}",
+                            source.label(),
+                            spec.name
+                        ));
                         continue;
-                    };
-                    for key in env_key {
-                        let Some(key) = key.as_str() else { continue };
-                        plan.items.push(MigrationItem {
-                            kind: ItemKind::ProviderKey,
-                            source_path: path.clone(),
-                            target_path: self
-                                .paths
-                                .config_dir()
-                                .join("provider-keys")
-                                .join(format!("{provider_name}.env")),
-                            payload: MigrationPayload::KeyValue {
-                                key: key.to_string(),
-                                value: String::new(),
-                            },
-                            label: format!("{} provider key `{key}`", source.label()),
-                        });
+                    }
+                },
+                ConfigFormat::Jsonc => {
+                    match serde_json::from_str::<serde_json::Value>(&strip_jsonc(&raw)) {
+                        Ok(value) => value,
+                        Err(err) => {
+                            plan.warnings.push(format!(
+                                "{} config `{}` is not valid JSONC and was skipped: {err}",
+                                source.label(),
+                                spec.name
+                            ));
+                            continue;
+                        }
                     }
                 }
+                ConfigFormat::Yaml => match parse_yaml(&raw) {
+                    Some(value) => value,
+                    None => {
+                        plan.warnings.push(format!(
+                            "{} config `{}` could not be read as YAML and was skipped",
+                            source.label(),
+                            spec.name
+                        ));
+                        continue;
+                    }
+                },
+            };
+
+            if let Some(map) = value.get("mcpServers").and_then(|s| s.as_object()) {
+                for (server_name, server) in map {
+                    servers.push(mcp_server_entry(server_name, server));
+                }
+                server_sources.push(path.clone());
             }
+
+            collect_provider_keys(&value, &mut keys);
+        }
+
+        if !servers.is_empty() {
+            plan.items.push(MigrationItem {
+                kind: ItemKind::McpServer,
+                source_path: server_sources
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| root.to_path_buf()),
+                target_path: self.paths.mcp_servers_file(),
+                payload: MigrationPayload::McpServers { servers },
+                label: format!("{} MCP servers", source.label()),
+            });
+        }
+
+        if !keys.is_empty() {
+            plan.items.push(MigrationItem {
+                kind: ItemKind::ProviderKey,
+                source_path: root.to_path_buf(),
+                target_path: self.paths.config_dir().join("provider-keys.json"),
+                payload: MigrationPayload::ProviderKeys { keys },
+                label: format!("{} provider keys", source.label()),
+            });
         }
     }
 
     /// Target directory for imported skills.
     pub fn skills_target(&self) -> PathBuf {
         self.paths.skills_dir()
+    }
+}
+
+/// Build an MCP registry entry from a source definition.
+///
+/// The entry is marked as unreviewed and without permissions, so an imported
+/// server cannot reach the network or the filesystem until a human approves
+/// it.
+fn mcp_server_entry(name: &str, server: &serde_json::Value) -> serde_json::Value {
+    let transport = if let Some(url) = server.get("url").and_then(|u| u.as_str()) {
+        if url.contains("/sse") {
+            serde_json::json!({ "type": "sse", "url": url })
+        } else {
+            serde_json::json!({ "type": "http", "url": url })
+        }
+    } else {
+        let command = server
+            .get("command")
+            .and_then(|c| c.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let args: Vec<String> = server
+            .get("args")
+            .and_then(|a| a.as_array())
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let env: Vec<(String, String)> = server
+            .get("env")
+            .and_then(|e| e.as_object())
+            .map(|map| {
+                map.iter()
+                    .filter_map(|(key, value)| {
+                        value.as_str().map(|value| (key.clone(), value.to_string()))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        serde_json::json!({ "type": "stdio", "command": command, "args": args, "env": env })
+    };
+
+    serde_json::json!({
+        "id": name,
+        "name": name,
+        "transport": transport,
+        "enabled": true,
+        "permissions": [],
+        "network": { "type": "disabled" },
+        "origin": "user_configured",
+        "reviewed": false,
+    })
+}
+
+/// Read provider keys out of a source config.
+///
+/// Both the OpenCode shape (`provider.<name>.env` listing variable names)
+/// and configs that carry the value inline are understood.
+fn collect_provider_keys(value: &serde_json::Value, keys: &mut Vec<ProviderKeyImport>) {
+    let Some(provider) = value.get("provider").and_then(|p| p.as_object()) else {
+        return;
+    };
+    for (provider_name, settings) in provider {
+        let Some(settings) = settings.as_object() else {
+            continue;
+        };
+        let env_names: Vec<String> = settings
+            .get("env")
+            .and_then(|e| e.as_array())
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        for env_name in env_names {
+            let inline = settings
+                .get("apiKey")
+                .or_else(|| settings.get("api_key"))
+                .or_else(|| settings.get("key"))
+                .and_then(|value| value.as_str())
+                .map(str::to_string);
+            keys.push(ProviderKeyImport {
+                provider: provider_name.clone(),
+                env_key: env_name,
+                value: inline,
+            });
+        }
     }
 }

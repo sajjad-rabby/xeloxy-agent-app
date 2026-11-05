@@ -2160,6 +2160,9 @@ dependencies = [
  "tokio",
  "tracing",
  "xeloxy-core",
+ "xeloxy-mcp",
+ "xeloxy-memory",
+ "xeloxy-security",
 ]
 
 [[package]]
