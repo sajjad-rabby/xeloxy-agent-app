@@ -71,6 +71,15 @@ enum Command {
         #[command(subcommand)]
         action: EngineAction,
     },
+    /// Show what the providers were used for: calls, tokens, spend and latency.
+    Usage {
+        /// Only show one provider.
+        #[arg(long)]
+        provider: Option<String>,
+        /// Clear the recorded usage.
+        #[arg(long)]
+        reset: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -139,6 +148,7 @@ async fn main() -> anyhow::Result<()> {
         Command::Skills => skills(&paths),
         Command::Migrate { from, path, apply } => migrate(&paths, &from, path, apply),
         Command::Engine { action } => engine_action(action).await,
+        Command::Usage { provider, reset } => usage(&paths, provider, reset),
     }
 }
 
@@ -451,6 +461,112 @@ async fn memory_admin(paths: &XeloxyPaths, action: MemoryAction) -> anyhow::Resu
             println!("Rebuilt the index with {} document(s).", index.len());
         }
     }
+    Ok(())
+}
+
+/// Format an estimated spend, or say that it is not known.
+fn money(value: Option<f64>) -> String {
+    match value {
+        Some(amount) => format!("${amount:.4}"),
+        None => "not known".to_string(),
+    }
+}
+
+/// Show what the providers were used for.
+fn usage(paths: &XeloxyPaths, provider: Option<String>, reset: bool) -> anyhow::Result<()> {
+    let path = paths.config_dir().join("usage.json");
+    let mut ledger = xeloxy_router::UsageLedger::load(&path).unwrap_or_default();
+
+    if reset {
+        ledger.clear();
+        ledger.save(&path)?;
+        println!("Cleared the recorded usage.");
+        return Ok(());
+    }
+
+    let summary = match provider.as_deref() {
+        Some(provider_id) => ledger.summary_for_provider(provider_id),
+        None => ledger.summary(),
+    };
+
+    println!(
+        "Calls {}  ·  ok {}  ·  failed {}  ·  tokens {}  ·  spend {}",
+        summary.calls,
+        summary.successes,
+        summary.failures,
+        summary.total_tokens,
+        money(summary.estimated_spend_usd)
+    );
+    println!(
+        "Mean latency {} ms  ·  p95 {} ms  ·  mean TTFT {}",
+        summary.mean_latency_ms,
+        summary.p95_latency_ms,
+        summary
+            .mean_ttft_ms
+            .map(|ms| format!("{ms} ms"))
+            .unwrap_or_else(|| "not measured".to_string())
+    );
+    if summary.unpriced_calls > 0 {
+        println!(
+            "{} call(s) had no price in the built-in table, so the spend is a lower bound.",
+            summary.unpriced_calls
+        );
+    }
+
+    if !summary.by_provider.is_empty() {
+        println!("\nBy provider");
+        for group in &summary.by_provider {
+            println!(
+                "  {:<24} calls {:>4}  failed {:>3}  tokens {:>9}  spend {}",
+                group.id,
+                group.calls,
+                group.failures,
+                group.total_tokens,
+                money(group.estimated_spend_usd)
+            );
+        }
+    }
+
+    if !summary.by_model.is_empty() {
+        println!("\nBy model");
+        for group in &summary.by_model {
+            println!(
+                "  {:<40} calls {:>4}  tokens {:>9}  spend {}",
+                group.id,
+                group.calls,
+                group.total_tokens,
+                money(group.estimated_spend_usd)
+            );
+        }
+    }
+
+    if !summary.failures_by_class.is_empty() {
+        println!("\nFailures by class");
+        for (class, count) in &summary.failures_by_class {
+            println!("  {:<16} {count}", class);
+        }
+    }
+
+    let alerts = ledger.alerts(xeloxy_core::now_ms());
+    if !alerts.is_empty() {
+        println!("\nBudgets");
+        for alert in &alerts {
+            println!(
+                "  [{}] {} — {:.0}/{:.0} {}",
+                alert.level.as_str(),
+                alert.budget_id,
+                alert.used,
+                alert.limit,
+                alert.message
+            );
+        }
+    }
+
+    println!(
+        "\nPrices captured on {}. Ledger: {}",
+        xeloxy_router::usage::PRICES_CAPTURED_ON,
+        path.display()
+    );
     Ok(())
 }
 

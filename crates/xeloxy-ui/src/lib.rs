@@ -144,6 +144,12 @@ pub fn router(state: SharedState) -> Router {
         .route("/api/migration/plan", post(migration_plan))
         .route("/api/migration/apply", post(migration_apply))
         .route("/api/chat", post(chat))
+        .route("/api/usage", get(usage_summary))
+        .route("/api/usage/budgets", post(usage_set_budget))
+        .route("/api/usage/budgets/delete", post(usage_delete_budget))
+        .route("/api/usage/reset", post(usage_reset))
+        .route("/api/breakers", get(breaker_list))
+        .route("/api/breakers/reset", post(breaker_reset))
         .route("/api/events", get(events))
         .fallback_service(ServeDir::new("assets"))
         .with_state(state)
@@ -301,6 +307,9 @@ async fn connect_provider(
     let mut router = state.router.write().await;
     match router.registry_mut().connect(&request.id, request.key) {
         Ok(provider) => {
+            // A fresh credential deserves a fresh start: an open circuit from
+            // the old credential must not keep blocking the provider.
+            router.breakers_mut().reset(&request.id);
             state.bus.publish(AppEvent::Status {
                 message: format!("Provider `{}` connected", provider.definition.name),
             });
@@ -329,6 +338,7 @@ async fn disconnect_provider(
 ) -> Response {
     let mut router = state.router.write().await;
     router.registry_mut().disconnect(&request.id);
+    router.breakers_mut().reset(&request.id);
     state.bus.publish(AppEvent::Status {
         message: format!("Provider `{}` disconnected", request.id),
     });
@@ -686,7 +696,7 @@ async fn chat(State(state): State<SharedState>, Json(request): Json<ChatRequest>
             .into_response();
     }
 
-    let router = state.router.read().await;
+    let mut router = state.router.write().await;
     let decision = match router.route(&prompt) {
         Ok(decision) => decision,
         Err(err) => {
@@ -702,30 +712,49 @@ async fn chat(State(state): State<SharedState>, Json(request): Json<ChatRequest>
     };
 
     let provider = decision.model.provider_id.clone();
-    let model = decision.model.model.clone();
     let key = router.registry().api_key(&provider);
     let definition = router.registry().provider(&provider).cloned();
-
-    let client = definition.map(|def| xeloxy_router::ProviderClient::new(&def, key));
-    let messages = vec![
-        xeloxy_core::ChatMessage::system(
-            "You are XELOXY, a precise and friendly personal assistant.",
-        ),
-        xeloxy_core::ChatMessage::user(prompt.clone()),
-    ];
 
     state.bus.publish(AppEvent::AvatarState {
         state: xeloxy_core::AvatarState::Thinking,
     });
-    let reply = match client {
-        Some(client) => client.chat(&model, &messages, 0.4, 2048).await,
-        None => Err(xeloxy_core::XeloxyError::ProviderNotConnected(
-            provider.clone(),
-        )),
+
+    // The routed call records the usage, honours the budgets and keeps the
+    // circuit breakers up to date.
+    let call = |request: xeloxy_router::execute::CallRequest| {
+        let definition = definition.clone();
+        let key = key.clone();
+        async move {
+            let Some(definition) = definition else {
+                return Err(xeloxy_router::ProviderError::transport(
+                    "the provider is not connected".to_string(),
+                ));
+            };
+            let mut messages = vec![xeloxy_core::ChatMessage::system(
+                "You are XELOXY, a precise and friendly personal assistant.",
+            )];
+            messages.extend_from_slice(&request.messages);
+            let client = xeloxy_router::ProviderClient::new(&definition, key);
+            client
+                .chat_observed(
+                    &request.model_id,
+                    &messages,
+                    request.temperature,
+                    request.max_tokens,
+                )
+                .await
+        }
     };
 
-    match reply {
-        Ok(text) => {
+    let outcome = xeloxy_router::execute::execute(&mut router, &prompt, 0.4, 2048, call).await;
+
+    // Persist the ledger so the numbers survive a restart.
+    if let Err(err) = router.usage().save(&state.usage_path) {
+        tracing::warn!(target: "xeloxy::ui", "saving the usage ledger failed: {err}");
+    }
+
+    match outcome {
+        Ok(call) => {
             state.bus.publish(AppEvent::Status {
                 message: format!("Routed to {}", decision.model.display_name),
             });
@@ -736,11 +765,20 @@ async fn chat(State(state): State<SharedState>, Json(request): Json<ChatRequest>
                 StatusCode::OK,
                 Json(json!({
                     "ok": true,
-                    "reply": text,
+                    "reply": call.text,
                     "task": decision.task,
                     "model": decision.model,
                     "score": decision.score,
                     "rationale": decision.rationale,
+                    "provider": call.provider_id,
+                    "attempts": call.attempts,
+                    "usage": {
+                        "prompt_tokens": call.observation.prompt_tokens,
+                        "completion_tokens": call.observation.completion_tokens,
+                        "total_tokens": call.observation.total_tokens,
+                        "latency_ms": call.observation.latency_ms,
+                        "ttft_ms": call.observation.ttft_ms,
+                    },
                 })),
             )
                 .into_response()
@@ -792,4 +830,201 @@ async fn events(State(state): State<SharedState>) -> Response {
 pub struct ModeView {
     pub routing: RoutingMode,
     pub voice: VoiceMode,
+}
+
+// ------------------------------------------------------------ usage & breakers
+
+/// What the UI sends when it creates or changes a budget.
+#[derive(Debug, Deserialize)]
+pub struct BudgetRequest {
+    pub id: Option<String>,
+    pub scope: Option<String>,
+    pub metric: Option<String>,
+    pub limit: Option<f64>,
+    pub period: Option<String>,
+    #[serde(default)]
+    pub enforce: bool,
+}
+
+/// What the UI sends when it resets a circuit breaker.
+#[derive(Debug, Deserialize)]
+pub struct BreakerRequest {
+    pub provider_id: Option<String>,
+}
+
+/// The usage totals, the budgets and the alerts in one payload.
+async fn usage_summary(State(state): State<SharedState>) -> Response {
+    let router = state.router.read().await;
+    let now = xeloxy_core::now_ms();
+    let ledger = router.usage();
+    let summary = ledger.summary();
+    let alerts = ledger.alerts(now);
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "summary": summary,
+            "budgets": ledger.budgets,
+            "alerts": alerts,
+            "prices_captured_on": xeloxy_router::usage::PRICES_CAPTURED_ON,
+        })),
+    )
+        .into_response()
+}
+
+/// Create or replace a budget.
+async fn usage_set_budget(
+    State(state): State<SharedState>,
+    Json(request): Json<BudgetRequest>,
+) -> Response {
+    let metric = match request.metric.as_deref().unwrap_or("spend") {
+        "spend" => xeloxy_router::usage::BudgetMetric::Spend,
+        "tokens" => xeloxy_router::usage::BudgetMetric::Tokens,
+        other => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": format!("unknown metric `{other}`") })),
+            )
+                .into_response()
+        }
+    };
+    let period = match request.period.as_deref().unwrap_or("month") {
+        "day" => xeloxy_router::usage::BudgetPeriod::Day,
+        "week" => xeloxy_router::usage::BudgetPeriod::Week,
+        "month" => xeloxy_router::usage::BudgetPeriod::Month,
+        other => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": format!("unknown period `{other}`") })),
+            )
+                .into_response()
+        }
+    };
+    let Some(limit) = request.limit else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "a limit is required" })),
+        )
+            .into_response();
+    };
+    if !limit.is_finite() || limit < 0.0 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "the limit must be a positive number" })),
+        )
+            .into_response();
+    }
+    let scope = request.scope.unwrap_or_else(|| "global".to_string());
+    let id = request
+        .id
+        .unwrap_or_else(|| format!("{scope}:{}:{}", metric.as_str(), period.as_str()));
+
+    let mut router = state.router.write().await;
+    router.usage_mut().set_budget(xeloxy_router::usage::Budget {
+        id,
+        scope,
+        metric,
+        limit,
+        period,
+        enforce: request.enforce,
+    });
+    if let Err(err) = router.usage().save(&state.usage_path) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err.to_string() })),
+        )
+            .into_response();
+    }
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "budgets": router.usage().budgets })),
+    )
+        .into_response()
+}
+
+/// Remove a budget.
+async fn usage_delete_budget(
+    State(state): State<SharedState>,
+    Json(request): Json<BudgetRequest>,
+) -> Response {
+    let Some(id) = request.id else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "a budget id is required" })),
+        )
+            .into_response();
+    };
+    let mut router = state.router.write().await;
+    let removed = router.usage_mut().remove_budget(&id);
+    if let Err(err) = router.usage().save(&state.usage_path) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err.to_string() })),
+        )
+            .into_response();
+    }
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "removed": removed })),
+    )
+        .into_response()
+}
+
+/// Clear the recorded usage.
+async fn usage_reset(State(state): State<SharedState>) -> Response {
+    let mut router = state.router.write().await;
+    router.usage_mut().clear();
+    if let Err(err) = router.usage().save(&state.usage_path) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err.to_string() })),
+        )
+            .into_response();
+    }
+    (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+}
+
+/// The state of every circuit breaker.
+async fn breaker_list(State(state): State<SharedState>) -> Response {
+    let router = state.router.read().await;
+    let now = xeloxy_core::now_ms();
+    let breakers = router.breakers();
+    let mut views: Vec<Value> = Vec::new();
+    for provider_id in breakers.open_providers() {
+        if let Some(breaker) = breakers.breaker(&provider_id) {
+            views.push(breaker_view(breaker, now));
+        }
+    }
+    (StatusCode::OK, Json(json!({ "ok": true, "open": views }))).into_response()
+}
+
+/// Close a circuit breaker, or all of them.
+async fn breaker_reset(
+    State(state): State<SharedState>,
+    Json(request): Json<BreakerRequest>,
+) -> Response {
+    let mut router = state.router.write().await;
+    match request.provider_id.as_deref() {
+        Some(provider_id) => router.breakers_mut().reset(provider_id),
+        None => router.breakers_mut().reset_all(),
+    }
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "open": router.breakers().open_providers() })),
+    )
+        .into_response()
+}
+
+/// A JSON view of one breaker.
+fn breaker_view(breaker: &xeloxy_router::breaker::CircuitBreaker, now_ms: u64) -> Value {
+    json!({
+        "provider_id": breaker.provider_id,
+        "state": breaker.state.as_str(),
+        "consecutive_failures": breaker.consecutive_failures,
+        "consecutive_successes": breaker.consecutive_successes,
+        "available": breaker.is_available(now_ms),
+        "last_failure": breaker.last_failure,
+        "last_error": breaker.last_error,
+        "reason": breaker.reason(),
+    })
 }

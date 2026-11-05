@@ -78,6 +78,28 @@ pub async fn analyze_images(
     drop(router);
     match result {
         Ok(result) => {
+            // The vision call is accounted for in the same ledger as the
+            // chat calls.
+            {
+                let mut router = state.router.write().await;
+                router.record_usage(xeloxy_router::usage::UsageRecord {
+                    provider_id: result.provider_id.clone(),
+                    model_id: result.model_id.clone(),
+                    task: "vision_analysis".to_string(),
+                    outcome: xeloxy_router::usage::CallOutcome::Success,
+                    prompt_tokens: result.observation.prompt_tokens,
+                    completion_tokens: result.observation.completion_tokens,
+                    total_tokens: result.observation.total_tokens,
+                    latency_ms: result.observation.latency_ms,
+                    ttft_ms: result.observation.ttft_ms,
+                    cost_usd: None,
+                    at_ms: xeloxy_core::now_ms(),
+                    failure: None,
+                });
+                if let Err(err) = router.usage().save(&state.usage_path) {
+                    tracing::warn!(target: "xeloxy::ui", "saving the usage ledger failed: {err}");
+                }
+            }
             state.bus.publish(xeloxy_core::AppEvent::AvatarState {
                 state: xeloxy_core::AvatarState::Success,
             });
@@ -92,6 +114,12 @@ pub async fn analyze_images(
                     "image_bytes": result.image_bytes,
                     "transmitted": result.transmitted,
                     "source": result.source,
+                    "usage": {
+                        "prompt_tokens": result.observation.prompt_tokens,
+                        "completion_tokens": result.observation.completion_tokens,
+                        "total_tokens": result.observation.total_tokens,
+                        "latency_ms": result.observation.latency_ms,
+                    },
                 })),
             )
                 .into_response()

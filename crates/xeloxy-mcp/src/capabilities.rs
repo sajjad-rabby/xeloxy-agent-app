@@ -6,6 +6,7 @@ use serde_json::Value;
 use xeloxy_core::{Result, XeloxyError};
 
 use crate::permissions::McpPermission;
+use crate::replay::ReplayGuard;
 use crate::skills::parse_skill_permissions;
 use crate::supervisor::McpSupervisor;
 
@@ -74,6 +75,8 @@ pub struct SkillDescriptor {
 pub struct CapabilityHub {
     supervisor: McpSupervisor,
     skills_dir: PathBuf,
+    /// Refuses a repeated side-effecting call within one turn.
+    replay: ReplayGuard,
 }
 
 impl CapabilityHub {
@@ -81,11 +84,17 @@ impl CapabilityHub {
         Self {
             supervisor,
             skills_dir,
+            replay: ReplayGuard::new(),
         }
     }
 
     pub fn supervisor(&self) -> &McpSupervisor {
         &self.supervisor
+    }
+
+    /// The guard that refuses a repeated side-effecting call.
+    pub fn replay(&self) -> &ReplayGuard {
+        &self.replay
     }
 
     /// Search MCP tools and local skills for a query.
@@ -138,9 +147,22 @@ impl CapabilityHub {
     }
 
     /// Execute a capability by name. Accepts `server::tool` or a bare tool name.
+    ///
+    /// A side-effecting tool is only run once per turn. The second identical
+    /// call is refused instead of being executed again.
     pub async fn execute_capability(&self, name: &str, args: Value) -> Result<Value> {
+        self.execute_capability_in_turn("default", name, args).await
+    }
+
+    /// Execute a capability inside a named turn.
+    pub async fn execute_capability_in_turn(
+        &self,
+        turn_id: &str,
+        name: &str,
+        args: Value,
+    ) -> Result<Value> {
         if let Some((server_id, tool)) = name.split_once("::") {
-            return self.supervisor.call_tool(server_id, tool, args).await;
+            return self.call_tool_in_turn(turn_id, server_id, tool, args).await;
         }
 
         for server_id in self.supervisor.running_servers() {
@@ -150,11 +172,55 @@ impl CapabilityHub {
                 .await
                 .unwrap_or_default();
             if tools.iter().any(|t| t.name == name) {
-                return self.supervisor.call_tool(&server_id, name, args).await;
+                return self
+                    .call_tool_in_turn(turn_id, &server_id, name, args)
+                    .await;
             }
         }
 
         Err(XeloxyError::NotFound(format!("capability `{name}`")))
+    }
+
+    /// Call one tool, refusing a repeated side-effecting call in this turn.
+    async fn call_tool_in_turn(
+        &self,
+        turn_id: &str,
+        server_id: &str,
+        tool: &str,
+        args: Value,
+    ) -> Result<Value> {
+        let side_effecting = self.is_side_effecting(server_id, tool).await;
+        self.replay.claim(
+            turn_id,
+            &format!("{server_id}::{tool}"),
+            &args,
+            side_effecting,
+            xeloxy_core::now_ms(),
+        )?;
+        self.supervisor.call_tool(server_id, tool, args).await
+    }
+
+    /// Whether a tool changes something.
+    ///
+    /// A tool is read-only when the server says so, or when the operator
+    /// listed it in the server's `read_only_tools`. Everything else is
+    /// treated as side-effecting, because the safe assumption is the one that
+    /// does not send a message twice.
+    async fn is_side_effecting(&self, server_id: &str, tool: &str) -> bool {
+        if let Some(config) = self.supervisor.registry().get(server_id) {
+            if config.is_read_only_tool(tool) {
+                return false;
+            }
+        }
+        let tools = self
+            .supervisor
+            .list_tools(server_id)
+            .await
+            .unwrap_or_default();
+        match tools.iter().find(|t| t.name == tool) {
+            Some(descriptor) => !descriptor.annotations.is_read_only(),
+            None => true,
+        }
     }
 
     /// List the skills stored under the skills directory.

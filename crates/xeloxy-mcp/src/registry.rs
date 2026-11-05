@@ -65,6 +65,12 @@ pub struct McpServerConfig {
     /// Whether the user reviewed the server and its permissions.
     #[serde(default)]
     pub reviewed: bool,
+    /// Tools the operator declares as read-only.
+    ///
+    /// A tool listed here may run more than once in a turn. Every other tool
+    /// is treated as side-effecting and is only run once per turn.
+    #[serde(default)]
+    pub read_only_tools: Vec<String>,
 }
 
 fn default_enabled() -> bool {
@@ -87,7 +93,13 @@ impl McpServerConfig {
             network: NetworkPolicy::Disabled,
             origin: McpOrigin::UserConfigured,
             reviewed: false,
+            read_only_tools: Vec::new(),
         }
+    }
+
+    /// Whether one tool of this server is declared read-only.
+    pub fn is_read_only_tool(&self, tool: &str) -> bool {
+        self.read_only_tools.iter().any(|name| name == tool)
     }
 
     /// The URL this server talks to, for HTTP and SSE transports.

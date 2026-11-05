@@ -8,6 +8,7 @@ pub mod capabilities;
 pub mod permissions;
 pub mod protocol;
 pub mod registry;
+pub mod replay;
 pub mod skills;
 pub mod supervisor;
 pub mod transport;

@@ -62,6 +62,25 @@ impl JsonRpcResponse {
     }
 }
 
+/// What a server says about a tool's behaviour.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct ToolAnnotations {
+    /// The server states that the tool only reads. A tool without this hint
+    /// is treated as side-effecting.
+    #[serde(default, rename = "readOnlyHint", alias = "read_only_hint")]
+    pub read_only_hint: Option<bool>,
+    /// The server states that the tool may destroy data.
+    #[serde(default, rename = "destructiveHint", alias = "destructive_hint")]
+    pub destructive_hint: Option<bool>,
+}
+
+impl ToolAnnotations {
+    /// Whether the tool only reads.
+    pub fn is_read_only(&self) -> bool {
+        self.read_only_hint == Some(true)
+    }
+}
+
 /// A tool advertised by an MCP server.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct McpTool {
@@ -70,6 +89,9 @@ pub struct McpTool {
     pub description: String,
     #[serde(default, alias = "inputSchema")]
     pub input_schema: Value,
+    /// What the server says about the tool's behaviour.
+    #[serde(default)]
+    pub annotations: ToolAnnotations,
 }
 
 /// The result of the MCP `initialize` handshake.

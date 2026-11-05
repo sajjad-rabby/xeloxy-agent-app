@@ -29,6 +29,8 @@ pub struct AppState {
     /// Camera and screen capture sessions. Off until the user starts one.
     pub capture: RwLock<CaptureRegistry>,
     pub started_at: Instant,
+    /// Where the usage ledger is persisted.
+    pub usage_path: std::path::PathBuf,
 }
 
 impl AppState {
@@ -38,7 +40,12 @@ impl AppState {
         let config = AppConfig::load(&paths)?;
         let bus = EventBus::default();
 
-        let router = Router::new(xeloxy_router::ProviderRegistry::new());
+        let mut router = Router::new(xeloxy_router::ProviderRegistry::new());
+        // The usage ledger is persisted so the numbers survive a restart.
+        let usage_path = paths.config_dir().join("usage.json");
+        if let Ok(ledger) = xeloxy_router::UsageLedger::load(&usage_path) {
+            *router.usage_mut() = ledger;
+        }
         let engine = Arc::new(EngineSupervisor::new(
             EngineConfig {
                 port: config.engine_port,
@@ -67,6 +74,7 @@ impl AppState {
             migration,
             capture: RwLock::new(CaptureRegistry::new()),
             started_at: Instant::now(),
+            usage_path,
         })
     }
 

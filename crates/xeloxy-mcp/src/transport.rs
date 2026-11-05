@@ -272,10 +272,16 @@ pub fn parse_tools(result: &Value) -> Vec<crate::protocol::McpTool> {
                         .or_else(|| item.get("input_schema"))
                         .cloned()
                         .unwrap_or(Value::Null);
+                    let annotations = item
+                        .get("annotations")
+                        .cloned()
+                        .and_then(|value| serde_json::from_value(value).ok())
+                        .unwrap_or_default();
                     Some(crate::protocol::McpTool {
                         name,
                         description,
                         input_schema,
+                        annotations,
                     })
                 })
                 .collect()

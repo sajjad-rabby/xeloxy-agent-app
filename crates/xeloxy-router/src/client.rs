@@ -1,7 +1,73 @@
 //! OpenAI-compatible provider client with Anthropic / Gemini / Ollama variants.
 
+use std::time::Instant;
+
 use serde_json::{json, Value};
 use xeloxy_core::{ApiStyle, ChatMessage, ImagePart, ProviderDefinition, Result, XeloxyError};
+
+use crate::breaker::FailureClass;
+
+/// What a provider call reported back.
+///
+/// The numbers are what the provider said, not what XELOXY guessed. A
+/// provider that does not report token counts leaves them at zero, and the
+/// usage ledger records that honestly rather than estimating.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub struct ProviderObservation {
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    pub total_tokens: u64,
+    /// Wall-clock time of the whole call.
+    pub latency_ms: u64,
+    /// Time to the first token, when the call streamed.
+    pub ttft_ms: Option<u64>,
+}
+
+/// A provider call that failed, with the reason classified.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProviderError {
+    pub class: FailureClass,
+    /// The HTTP status, when the provider answered.
+    pub status: Option<u16>,
+    pub message: String,
+}
+
+impl ProviderError {
+    /// A transport failure that never reached the provider.
+    pub fn transport(message: impl Into<String>) -> Self {
+        let message = message.into();
+        let class = FailureClass::from_transport_error(&message);
+        Self {
+            class,
+            status: None,
+            message,
+        }
+    }
+
+    /// A failure the provider reported with an HTTP status.
+    pub fn from_status(status: u16, message: impl Into<String>) -> Self {
+        let class = FailureClass::from_status(status).unwrap_or(FailureClass::Other);
+        Self {
+            class,
+            status: Some(status),
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for ProviderError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.message)
+    }
+}
+
+impl std::error::Error for ProviderError {}
+
+impl From<ProviderError> for XeloxyError {
+    fn from(error: ProviderError) -> Self {
+        XeloxyError::Engine(error.message)
+    }
+}
 
 /// A stateless HTTP client for one provider endpoint.
 pub struct ProviderClient {
@@ -33,14 +99,37 @@ impl ProviderClient {
         temperature: f32,
         max_tokens: u32,
     ) -> Result<String> {
+        self.chat_observed(model, messages, temperature, max_tokens)
+            .await
+            .map(|(text, _)| text)
+            .map_err(XeloxyError::from)
+    }
+
+    /// One-shot chat completion that also reports what the call cost.
+    pub async fn chat_observed(
+        &self,
+        model: &str,
+        messages: &[ChatMessage],
+        temperature: f32,
+        max_tokens: u32,
+    ) -> std::result::Result<(String, ProviderObservation), ProviderError> {
+        let started = Instant::now();
         let body = self.chat_body(model, messages, temperature, max_tokens, false);
         let response = self.post(self.completions_path(), &body).await?;
-        let value: Value = response
-            .json()
-            .await
-            .map_err(|e| XeloxyError::Engine(format!("provider returned invalid JSON: {e}")))?;
-        extract_text(&value, self.style)
-            .ok_or_else(|| XeloxyError::Engine("provider response had no text".into()))
+        let value: Value = response.json().await.map_err(|e| {
+            ProviderError::transport(format!("provider returned invalid JSON: {e}"))
+        })?;
+        let text = extract_text(&value, self.style)
+            .ok_or_else(|| ProviderError::transport("provider response had no text".to_string()))?;
+        let mut observation = ProviderObservation {
+            latency_ms: started.elapsed().as_millis() as u64,
+            ..Default::default()
+        };
+        let (prompt, completion, total) = extract_usage(&value, self.style);
+        observation.prompt_tokens = prompt;
+        observation.completion_tokens = completion;
+        observation.total_tokens = total;
+        Ok((text, observation))
     }
 
     /// Streaming chat completion; SSE deltas are concatenated into one string.
@@ -51,13 +140,47 @@ impl ProviderClient {
         temperature: f32,
         max_tokens: u32,
     ) -> Result<String> {
+        self.chat_stream_observed(model, messages, temperature, max_tokens)
+            .await
+            .map(|(text, _)| text)
+            .map_err(XeloxyError::from)
+    }
+
+    /// Streaming chat completion that also reports the time to first token.
+    ///
+    /// The time to the first token is measured from the moment the request
+    /// was sent to the moment the first byte of the stream arrived. It is
+    /// not a guess from the catalog.
+    pub async fn chat_stream_observed(
+        &self,
+        model: &str,
+        messages: &[ChatMessage],
+        temperature: f32,
+        max_tokens: u32,
+    ) -> std::result::Result<(String, ProviderObservation), ProviderError> {
+        let started = Instant::now();
         let body = self.chat_body(model, messages, temperature, max_tokens, true);
         let response = self.post(self.completions_path(), &body).await?;
-        let text = response
-            .text()
-            .await
-            .map_err(|e| XeloxyError::Engine(format!("stream read failed: {e}")))?;
-        Ok(parse_sse_deltas(&text))
+
+        let mut ttft_ms: Option<u64> = None;
+        let mut buffer = String::new();
+        let mut stream = response.bytes_stream();
+        use futures_util::StreamExt;
+        while let Some(chunk) = stream.next().await {
+            let chunk =
+                chunk.map_err(|e| ProviderError::transport(format!("stream read failed: {e}")))?;
+            if ttft_ms.is_none() {
+                ttft_ms = Some(started.elapsed().as_millis() as u64);
+            }
+            buffer.push_str(&String::from_utf8_lossy(&chunk));
+        }
+
+        let observation = ProviderObservation {
+            latency_ms: started.elapsed().as_millis() as u64,
+            ttft_ms,
+            ..Default::default()
+        };
+        Ok((parse_sse_deltas(&buffer), observation))
     }
 
     /// `GET {base}/models` returning the model id list.
@@ -71,7 +194,7 @@ impl ProviderClient {
             .send()
             .await
             .map_err(|e| XeloxyError::Engine(format!("list_models request failed: {e}")))?;
-        ensure_status(response.status())?;
+        ensure_status(response.status()).map_err(XeloxyError::from)?;
         let value: Value = response
             .json()
             .await
@@ -102,27 +225,50 @@ impl ProviderClient {
         temperature: f32,
         max_tokens: u32,
     ) -> Result<String> {
+        self.chat_with_images_observed(model, prompt, images, temperature, max_tokens)
+            .await
+            .map(|(text, _)| text)
+            .map_err(XeloxyError::from)
+    }
+
+    /// A multimodal call that also reports what it cost.
+    pub async fn chat_with_images_observed(
+        &self,
+        model: &str,
+        prompt: &str,
+        images: &[ImagePart],
+        temperature: f32,
+        max_tokens: u32,
+    ) -> std::result::Result<(String, ProviderObservation), ProviderError> {
         if images.is_empty() {
-            return Err(XeloxyError::Engine(
-                "a vision request needs at least one image".into(),
+            return Err(ProviderError::transport(
+                "a vision request needs at least one image",
             ));
         }
         if !self.style.supports_image_parts() {
-            return Err(XeloxyError::Engine(format!(
+            return Err(ProviderError::transport(format!(
                 "the {} API style cannot carry image input",
                 self.style.as_str()
             )));
         }
+        let started = Instant::now();
         let body = self.vision_body(model, prompt, images, temperature, max_tokens);
         let response = self.post(self.completions_path(), &body).await?;
-        let value: Value = response
-            .json()
-            .await
-            .map_err(|e| XeloxyError::Engine(format!("provider returned invalid JSON: {e}")))?;
-        extract_text(&value, self.style)
-            .ok_or_else(|| XeloxyError::Engine("provider response had no text".into()))
+        let value: Value = response.json().await.map_err(|e| {
+            ProviderError::transport(format!("provider returned invalid JSON: {e}"))
+        })?;
+        let text = extract_text(&value, self.style)
+            .ok_or_else(|| ProviderError::transport("provider response had no text"))?;
+        let mut observation = ProviderObservation {
+            latency_ms: started.elapsed().as_millis() as u64,
+            ..Default::default()
+        };
+        let (prompt_tokens, completion_tokens, total_tokens) = extract_usage(&value, self.style);
+        observation.prompt_tokens = prompt_tokens;
+        observation.completion_tokens = completion_tokens;
+        observation.total_tokens = total_tokens;
+        Ok((text, observation))
     }
-
     /// Build a multimodal request body without sending it.
     ///
     /// Used by tests and by the UI to show what would be transmitted.
@@ -261,7 +407,11 @@ impl ProviderClient {
         }
     }
 
-    async fn post(&self, path: &str, body: &Value) -> Result<reqwest::Response> {
+    async fn post(
+        &self,
+        path: &str,
+        body: &Value,
+    ) -> std::result::Result<reqwest::Response, ProviderError> {
         let url = if self.style == ApiStyle::Gemini {
             format!(
                 "{}/models/{}:generateContent",
@@ -296,20 +446,50 @@ impl ProviderClient {
         let response = request
             .send()
             .await
-            .map_err(|e| XeloxyError::Engine(format!("provider request failed: {e}")))?;
+            .map_err(|e| ProviderError::transport(format!("provider request failed: {e}")))?;
         ensure_status(response.status())?;
         Ok(response)
     }
 }
 
-fn ensure_status(status: reqwest::StatusCode) -> Result<()> {
+/// Turn a non-success status into a classified error.
+fn ensure_status(status: reqwest::StatusCode) -> std::result::Result<(), ProviderError> {
     if status.is_success() {
         return Ok(());
     }
-    Err(XeloxyError::Engine(format!(
-        "provider returned HTTP {}",
-        status.as_u16()
-    )))
+    Err(ProviderError::from_status(
+        status.as_u16(),
+        format!("provider returned HTTP {}", status.as_u16()),
+    ))
+}
+
+/// Read the token counts out of a provider response.
+///
+/// The three API styles report them under different names. A provider that
+/// reports nothing yields zeros, which the usage ledger records as "the
+/// provider did not say" rather than as "the call was free".
+fn extract_usage(value: &Value, style: ApiStyle) -> (u64, u64, u64) {
+    let read = |path: &str| -> u64 { value.pointer(path).and_then(|v| v.as_u64()).unwrap_or(0) };
+    match style {
+        ApiStyle::Anthropic => {
+            let input = read("/usage/input_tokens");
+            let output = read("/usage/output_tokens");
+            let total = read("/usage/cache_read_input_tokens") + input + output;
+            (input, output, total)
+        }
+        ApiStyle::Gemini => {
+            let input = read("/usageMetadata/promptTokenCount");
+            let output = read("/usageMetadata/candidatesTokenCount");
+            let total = read("/usageMetadata/totalTokenCount");
+            (input, output, total)
+        }
+        _ => {
+            let input = read("/usage/prompt_tokens");
+            let output = read("/usage/completion_tokens");
+            let total = read("/usage/total_tokens");
+            (input, output, total)
+        }
+    }
 }
 
 /// Pull the assistant text out of a provider response.
@@ -318,6 +498,13 @@ fn ensure_status(status: reqwest::StatusCode) -> Result<()> {
 /// `content` empty when the token budget ran out during reasoning, so the
 /// reasoning text is used as a fallback rather than reporting no answer.
 fn extract_text(value: &Value, style: ApiStyle) -> Option<String> {
+    // An empty string is not an answer. A provider that returned nothing
+    // usable must not look like a provider that answered with nothing.
+    let non_empty = |text: Option<&str>| -> Option<String> {
+        text.map(str::trim)
+            .filter(|trimmed| !trimmed.is_empty())
+            .map(String::from)
+    };
     match style {
         ApiStyle::Anthropic => value
             .get("content")
@@ -326,29 +513,32 @@ fn extract_text(value: &Value, style: ApiStyle) -> Option<String> {
                 items
                     .iter()
                     .filter_map(|item| item.get("text").and_then(|t| t.as_str()))
-                    .next()
-                    .map(String::from)
+                    .find_map(|text| non_empty(Some(text)))
             }),
-        ApiStyle::Gemini => value
-            .pointer("/candidates/0/content/parts/0/text")
-            .and_then(|t| t.as_str())
-            .map(String::from),
-        _ => value
-            .pointer("/choices/0/message/content")
-            .and_then(|t| t.as_str())
-            .map(String::from)
-            .or_else(|| {
+        ApiStyle::Gemini => non_empty(
+            value
+                .pointer("/candidates/0/content/parts/0/text")
+                .and_then(|t| t.as_str()),
+        ),
+        _ => non_empty(
+            value
+                .pointer("/choices/0/message/content")
+                .and_then(|t| t.as_str()),
+        )
+        .or_else(|| {
+            non_empty(
                 value
                     .pointer("/choices/0/message/reasoning_content")
-                    .and_then(|t| t.as_str())
-                    .map(String::from)
-            })
-            .or_else(|| {
+                    .and_then(|t| t.as_str()),
+            )
+        })
+        .or_else(|| {
+            non_empty(
                 value
                     .pointer("/choices/0/delta/content")
-                    .and_then(|t| t.as_str())
-                    .map(String::from)
-            }),
+                    .and_then(|t| t.as_str()),
+            )
+        }),
     }
 }
 
@@ -373,4 +563,82 @@ pub fn parse_sse_deltas(body: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_openai_token_counts_are_read() {
+        let value = json!({
+            "choices": [{"message": {"content": "hi"}}],
+            "usage": {"prompt_tokens": 42, "completion_tokens": 11, "total_tokens": 53},
+        });
+        assert_eq!(
+            extract_usage(&value, ApiStyle::OpenAiCompatible),
+            (42, 11, 53)
+        );
+    }
+
+    #[test]
+    fn the_anthropic_token_counts_are_read() {
+        let value = json!({
+            "content": [{"type": "text", "text": "hi"}],
+            "usage": {"input_tokens": 30, "output_tokens": 7, "cache_read_input_tokens": 5},
+        });
+        assert_eq!(extract_usage(&value, ApiStyle::Anthropic), (30, 7, 42));
+    }
+
+    #[test]
+    fn the_gemini_token_counts_are_read() {
+        let value = json!({
+            "candidates": [{"content": {"parts": [{"text": "hi"}]}}],
+            "usageMetadata": {
+                "promptTokenCount": 21,
+                "candidatesTokenCount": 9,
+                "totalTokenCount": 30,
+            },
+        });
+        assert_eq!(extract_usage(&value, ApiStyle::Gemini), (21, 9, 30));
+    }
+
+    #[test]
+    fn a_provider_that_reports_no_tokens_yields_zeros() {
+        let value = json!({"choices": [{"message": {"content": "hi"}}]});
+        assert_eq!(extract_usage(&value, ApiStyle::OpenAiCompatible), (0, 0, 0));
+    }
+
+    #[test]
+    fn the_assistant_text_is_read_from_every_style() {
+        let openai = json!({"choices": [{"message": {"content": "hello"}}]});
+        assert_eq!(
+            extract_text(&openai, ApiStyle::OpenAiCompatible).as_deref(),
+            Some("hello")
+        );
+
+        let anthropic = json!({"content": [{"type": "text", "text": "hello"}]});
+        assert_eq!(
+            extract_text(&anthropic, ApiStyle::Anthropic).as_deref(),
+            Some("hello")
+        );
+
+        let gemini = json!({"candidates": [{"content": {"parts": [{"text": "hello"}]}}]});
+        assert_eq!(
+            extract_text(&gemini, ApiStyle::Gemini).as_deref(),
+            Some("hello")
+        );
+    }
+
+    #[test]
+    fn a_reasoning_reply_is_not_lost() {
+        let value = json!({
+            "choices": [{"message": {"content": "", "reasoning_content": "thinking"}}],
+        });
+        assert_eq!(
+            extract_text(&value, ApiStyle::OpenAiCompatible).as_deref(),
+            Some("thinking")
+        );
+    }
 }

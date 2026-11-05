@@ -38,6 +38,8 @@ const state = {
   listening: false,
   speaking: false,
   activity: [],
+  usage: null,
+  breakers: [],
 };
 
 /* ------------------------------------------------------------
@@ -107,6 +109,18 @@ async function refreshVoices() {
   }
 }
 
+async function refreshUsage() {
+  try {
+    const data = await api("/api/usage");
+    state.usage = data;
+    const breakers = await api("/api/breakers");
+    state.breakers = breakers.open || [];
+    renderUsageLabel();
+  } catch (err) {
+    console.warn("usage failed", err);
+  }
+}
+
 /* ------------------------------------------------------------
    Rendering
    ------------------------------------------------------------ */
@@ -169,6 +183,18 @@ function renderVoiceLabel() {
   } else {
     label.textContent = "Auto-Best Voice LLM + TTS";
   }
+}
+
+function renderUsageLabel() {
+  const label = $("#usage-selector-label");
+  const summary = state.usage?.summary;
+  if (!summary) {
+    label.textContent = "Usage";
+    return;
+  }
+  const spend = summary.estimated_spend_usd;
+  const spendText = spend === null || spend === undefined ? "—" : `$${spend.toFixed(2)}`;
+  label.textContent = `${summary.calls} calls · ${spendText}`;
 }
 
 function pushActivity(icon, cls, html) {
@@ -451,6 +477,213 @@ $("#prompt").addEventListener("keydown", (e) => {
   if (e.key === "Enter") sendPrompt();
 });
 
+/* ------------------------- usage panel ------------------------- */
+
+function money(value) {
+  if (value === null || value === undefined) return "not known";
+  return `$${Number(value).toFixed(4)}`;
+}
+
+async function openUsage() {
+  await refreshUsage();
+  const summary = state.usage?.summary || {};
+  const budgets = state.usage?.budgets || [];
+  const alerts = state.usage?.alerts || [];
+  const breakers = state.breakers || [];
+
+  const providerRows = (summary.by_provider || [])
+    .map(
+      (g) => `<tr>
+        <td>${escapeHtml(g.id)}</td>
+        <td class="num">${g.calls}</td>
+        <td class="num">${g.failures}</td>
+        <td class="num">${g.total_tokens}</td>
+        <td class="num">${money(g.estimated_spend_usd)}</td>
+      </tr>`
+    )
+    .join("");
+
+  const modelRows = (summary.by_model || [])
+    .map(
+      (g) => `<tr>
+        <td>${escapeHtml(g.id)}</td>
+        <td class="num">${g.calls}</td>
+        <td class="num">${g.total_tokens}</td>
+        <td class="num">${money(g.estimated_spend_usd)}</td>
+      </tr>`
+    )
+    .join("");
+
+  const failureRows = Object.entries(summary.failures_by_class || {})
+    .map(([cls, count]) => `<tr><td>${escapeHtml(cls)}</td><td class="num">${count}</td></tr>`)
+    .join("");
+
+  const budgetRows = budgets.length
+    ? budgets
+        .map((b) => {
+          const alert = alerts.find((a) => a.budget_id === b.id);
+          const level = alert ? alert.level : "ok";
+          return `<tr>
+            <td>${escapeHtml(b.id)}</td>
+            <td>${escapeHtml(b.scope)}</td>
+            <td>${escapeHtml(b.metric)}</td>
+            <td class="num">${b.limit}</td>
+            <td>${escapeHtml(b.period)}</td>
+            <td>${b.enforce ? "enforced" : "warn only"}</td>
+            <td><span class="badge-ico ${level === "exceeded" ? "red" : level === "warning" ? "amber" : "cyan"}">${escapeHtml(level)}</span></td>
+            <td><button class="connect-btn danger" data-remove-budget="${escapeHtml(b.id)}">Remove</button></td>
+          </tr>`;
+        })
+        .join("")
+    : `<tr><td colspan="8" class="section-note">No budget is set.</td></tr>`;
+
+  const breakerRows = breakers.length
+    ? breakers
+        .map(
+          (b) => `<tr>
+            <td>${escapeHtml(b.provider_id)}</td>
+            <td>${escapeHtml(b.state)}</td>
+            <td class="num">${b.consecutive_failures}</td>
+            <td>${escapeHtml(b.reason || b.last_error || "—")}</td>
+            <td><button class="connect-btn" data-reset-breaker="${escapeHtml(b.provider_id)}">Close circuit</button></td>
+          </tr>`
+        )
+        .join("")
+    : `<tr><td colspan="5" class="section-note">No circuit is open.</td></tr>`;
+
+  const ttft = summary.mean_ttft_ms === null || summary.mean_ttft_ms === undefined ? "not measured" : `${summary.mean_ttft_ms} ms`;
+
+  modal.open(
+    "Provider Usage",
+    `<div class="usage-panel">
+      <div class="usage-tiles">
+        <div class="usage-tile"><span class="usage-value">${summary.calls || 0}</span><span class="usage-key">calls</span></div>
+        <div class="usage-tile"><span class="usage-value">${summary.failures || 0}</span><span class="usage-key">failed</span></div>
+        <div class="usage-tile"><span class="usage-value">${summary.total_tokens || 0}</span><span class="usage-key">tokens</span></div>
+        <div class="usage-tile"><span class="usage-value">${money(summary.estimated_spend_usd)}</span><span class="usage-key">estimated spend</span></div>
+        <div class="usage-tile"><span class="usage-value">${summary.mean_latency_ms || 0} ms</span><span class="usage-key">mean latency</span></div>
+        <div class="usage-tile"><span class="usage-value">${summary.p95_latency_ms || 0} ms</span><span class="usage-key">p95 latency</span></div>
+        <div class="usage-tile"><span class="usage-value">${ttft}</span><span class="usage-key">mean time to first token</span></div>
+      </div>
+      ${
+        summary.unpriced_calls
+          ? `<p class="section-note">${summary.unpriced_calls} call(s) had no price in the built-in table, so the spend is a lower bound. Prices captured on ${escapeHtml(state.usage?.prices_captured_on || "unknown")}.</p>`
+          : `<p class="section-note">Prices captured on ${escapeHtml(state.usage?.prices_captured_on || "unknown")}.</p>`
+      }
+
+      <h3 class="usage-heading">Budgets</h3>
+      <table class="usage-table">
+        <thead><tr><th>id</th><th>scope</th><th>metric</th><th>limit</th><th>period</th><th>mode</th><th>state</th><th></th></tr></thead>
+        <tbody>${budgetRows}</tbody>
+      </table>
+      <div class="usage-budget-form">
+        <input id="budget-metric" class="vision-select" type="text" placeholder="spend or tokens" value="spend" />
+        <input id="budget-limit" class="vision-select" type="text" placeholder="limit" />
+        <select id="budget-period" class="vision-select">
+          <option value="day">day</option>
+          <option value="week">week</option>
+          <option value="month" selected>month</option>
+        </select>
+        <label class="usage-check"><input id="budget-enforce" type="checkbox" /> enforce</label>
+        <button class="connect-btn" id="budget-add">Add budget</button>
+      </div>
+
+      <h3 class="usage-heading">Circuit breakers</h3>
+      <table class="usage-table">
+        <thead><tr><th>provider</th><th>state</th><th>failures</th><th>reason</th><th></th></tr></thead>
+        <tbody>${breakerRows}</tbody>
+      </table>
+
+      <h3 class="usage-heading">By provider</h3>
+      <table class="usage-table">
+        <thead><tr><th>provider</th><th>calls</th><th>failed</th><th>tokens</th><th>spend</th></tr></thead>
+        <tbody>${providerRows || `<tr><td colspan="5" class="section-note">Nothing recorded yet.</td></tr>`}</tbody>
+      </table>
+
+      <h3 class="usage-heading">By model</h3>
+      <table class="usage-table">
+        <thead><tr><th>model</th><th>calls</th><th>tokens</th><th>spend</th></tr></thead>
+        <tbody>${modelRows || `<tr><td colspan="4" class="section-note">Nothing recorded yet.</td></tr>`}</tbody>
+      </table>
+
+      ${
+        failureRows
+          ? `<h3 class="usage-heading">Failures by class</h3>
+             <table class="usage-table"><thead><tr><th>class</th><th>count</th></tr></thead><tbody>${failureRows}</tbody></table>`
+          : ""
+      }
+
+      <div class="usage-actions">
+        <button class="connect-btn danger" id="usage-reset">Clear recorded usage</button>
+      </div>
+    </div>`
+  );
+
+  $("#budget-add")?.addEventListener("click", async () => {
+    const metric = $("#budget-metric").value.trim().toLowerCase();
+    const limit = Number($("#budget-limit").value);
+    const period = $("#budget-period").value;
+    const enforce = $("#budget-enforce").checked;
+    if (!Number.isFinite(limit) || limit < 0) {
+      toast("The limit must be a number");
+      return;
+    }
+    try {
+      await api("/api/usage/budgets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ metric, limit, period, enforce }),
+      });
+      toast("Budget saved");
+      openUsage();
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+
+  $$("[data-remove-budget]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        await api("/api/usage/budgets/delete", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: btn.dataset.removeBudget }),
+        });
+        toast("Budget removed");
+        openUsage();
+      } catch (err) {
+        toast(err.message);
+      }
+    });
+  });
+
+  $$("[data-reset-breaker]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        await api("/api/breakers/reset", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ provider_id: btn.dataset.resetBreaker }),
+        });
+        toast("Circuit closed");
+        openUsage();
+      } catch (err) {
+        toast(err.message);
+      }
+    });
+  });
+
+  $("#usage-reset")?.addEventListener("click", async () => {
+    try {
+      await api("/api/usage/reset", { method: "POST" });
+      toast("Usage cleared");
+      openUsage();
+    } catch (err) {
+      toast(err.message);
+    }
+  });
+}
+
 /* ------------------------- agent steps ------------------------- */
 
 /* Escape untrusted text for the few places that still build markup.
@@ -573,6 +806,7 @@ $$(".cap").forEach((btn) => {
 });
 
 $("#see-all").addEventListener("click", () => openProviderDirectory());
+$("#usage-selector").addEventListener("click", () => openUsage());
 
 /* ------------------------------------------------------------
    SSE telemetry

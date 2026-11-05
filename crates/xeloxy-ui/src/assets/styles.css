@@ -917,6 +917,56 @@ button:focus-visible, input:focus-visible { outline: 1px solid var(--cyan); outl
   50% { opacity: 0.35; transform: scale(0.75); }
 }
 
+
+/* ------------------------- USAGE PANEL ------------------------- */
+
+.usage-panel { display: flex; flex-direction: column; gap: 18px; }
+
+.usage-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px;
+}
+.usage-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--panel-border);
+  background: rgba(10, 14, 32, 0.55);
+}
+.usage-value { font-size: 19px; font-weight: 700; color: #e8ecff; }
+.usage-key { font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #8b93b8; }
+
+.usage-heading {
+  margin: 4px 0 0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #9aa3cc;
+}
+
+.usage-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.usage-table th {
+  text-align: left;
+  padding: 7px 9px;
+  border-bottom: 1px solid var(--panel-border);
+  color: #8b93b8;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  font-size: 10.5px;
+}
+.usage-table td { padding: 7px 9px; border-bottom: 1px solid rgba(124, 92, 255, 0.12); color: #dfe3f7; }
+.usage-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+.usage-budget-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.usage-budget-form .vision-select { min-width: 120px; }
+.usage-check { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #b9c0e0; }
+
+.usage-actions { display: flex; gap: 10px; }
 /* ------------------------- RESPONSIVE ------------------------- */
 
 @media (max-width: 1280px) {

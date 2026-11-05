@@ -236,7 +236,15 @@ fn router_errors_when_nothing_is_connected() {
 
 #[test]
 fn retryable_statuses_are_recognised() {
-    for status in [401, 402, 408, 425, 429, 500, 502, 503] {
+    // A rejected credential and an exhausted balance are not transient:
+    // trying the same provider again cannot fix either one.
+    for status in [401, 402] {
+        assert!(
+            !is_retryable_status(status),
+            "{status} must not be retried against the same provider"
+        );
+    }
+    for status in [408, 425, 429, 500, 502, 503] {
         assert!(is_retryable_status(status), "{status} should be retryable");
     }
     for status in [200, 201, 204, 400, 404, 422] {

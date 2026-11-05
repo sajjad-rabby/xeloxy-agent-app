@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use xeloxy_core::{ImagePart, XeloxyError};
-use xeloxy_router::{ProviderClient, ProviderRegistry};
+use xeloxy_router::{ProviderClient, ProviderObservation, ProviderRegistry};
 
 use crate::image::{self, ValidatedImage};
 use crate::routing::{self, VisionRoute};
@@ -37,6 +37,8 @@ pub struct AnalyzeResult {
     /// True when the frames were sent to a provider outside this machine.
     pub transmitted: bool,
     pub source: Option<String>,
+    /// What the call cost, in tokens and milliseconds.
+    pub observation: ProviderObservation,
 }
 
 /// Why a vision request could not run.
@@ -138,11 +140,11 @@ pub async fn analyze(
 
     let parts: Vec<ImagePart> = images.iter().map(ValidatedImage::to_part).collect();
     let client = ProviderClient::new(provider, key);
-    let text = client
-        .chat_with_images(&model.model, prompt, &parts, 0.2, VISION_MAX_TOKENS)
+    let (text, observation) = client
+        .chat_with_images_observed(&model.model, prompt, &parts, 0.2, VISION_MAX_TOKENS)
         .await
         .map_err(|error| AnalyzeError::Provider {
-            detail: error.to_string(),
+            detail: error.message,
         })?;
 
     Ok(AnalyzeResult {
@@ -153,6 +155,7 @@ pub async fn analyze(
         image_bytes: images.iter().map(|image| image.byte_len).sum(),
         transmitted: !provider.is_local(),
         source: request.source.clone(),
+        observation,
     })
 }
 

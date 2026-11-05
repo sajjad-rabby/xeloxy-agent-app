@@ -2,18 +2,26 @@
 
 use xeloxy_core::{Result, RouteDecision, TaskClass, XeloxyError};
 
+use crate::breaker::BreakerRegistry;
 use crate::classify::classify;
 use crate::registry::ProviderRegistry;
 use crate::score::score_model;
+use crate::usage::{UsageLedger, UsageRecord};
 
 /// Picks the best connected model for a prompt or task class.
 pub struct Router {
     registry: ProviderRegistry,
+    usage: UsageLedger,
+    breakers: BreakerRegistry,
 }
 
 impl Router {
     pub fn new(registry: ProviderRegistry) -> Self {
-        Self { registry }
+        Self {
+            registry,
+            usage: UsageLedger::new(),
+            breakers: BreakerRegistry::new(),
+        }
     }
 
     pub fn registry(&self) -> &ProviderRegistry {
@@ -22,6 +30,26 @@ impl Router {
 
     pub fn registry_mut(&mut self) -> &mut ProviderRegistry {
         &mut self.registry
+    }
+
+    /// The usage ledger.
+    pub fn usage(&self) -> &UsageLedger {
+        &self.usage
+    }
+
+    /// The usage ledger, mutably.
+    pub fn usage_mut(&mut self) -> &mut UsageLedger {
+        &mut self.usage
+    }
+
+    /// The circuit breakers.
+    pub fn breakers(&self) -> &BreakerRegistry {
+        &self.breakers
+    }
+
+    /// The circuit breakers, mutably.
+    pub fn breakers_mut(&mut self) -> &mut BreakerRegistry {
+        &mut self.breakers
     }
 
     /// Classify the prompt, then route to the best connected model.
@@ -76,5 +104,25 @@ impl Router {
 
         scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
         scored
+    }
+
+    /// The candidates for a task, skipping providers whose circuit is open.
+    ///
+    /// A provider that is genuinely down is not offered to the caller, so
+    /// the first attempt goes somewhere that can answer.
+    pub fn available_candidates(
+        &self,
+        task: TaskClass,
+        now_ms: u64,
+    ) -> Vec<(xeloxy_core::ModelDefinition, f64)> {
+        self.candidates(task)
+            .into_iter()
+            .filter(|(model, _)| self.breakers.is_available(&model.provider_id, now_ms))
+            .collect()
+    }
+
+    /// Record a provider call in the usage ledger.
+    pub fn record_usage(&mut self, record: UsageRecord) {
+        self.usage.record(record);
     }
 }
