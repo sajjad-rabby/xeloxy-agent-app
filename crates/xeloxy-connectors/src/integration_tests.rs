@@ -328,6 +328,10 @@ async fn a_token_survives_a_vault_round_trip() {
     let response = config.exchange_code("code-abc").await.expect("exchange");
     let token = token_from(&response);
 
+    // The vault is machine-global: vault-touching tests run one at a time.
+    // The guard is taken after the last await so it is never held across
+    // one.
+    let _vault = crate::test_support::vault_guard();
     let store = SlackTokenStore::with_vault(CredentialVault::with_prefix("XELOXY-TEST-SLACK-RT/"));
     store.save(&token).expect("save");
     let loaded = store.load("T-MOCK").expect("load");

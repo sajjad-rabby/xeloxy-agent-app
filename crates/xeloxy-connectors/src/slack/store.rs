@@ -250,6 +250,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn save_load_delete_round_trip() {
+        let _vault = crate::test_support::vault_guard();
         let vault = CredentialVault::with_prefix("XELOXY-TEST-SLACK/");
         let store = SlackTokenStore::with_vault(vault);
         let token = sample_token();

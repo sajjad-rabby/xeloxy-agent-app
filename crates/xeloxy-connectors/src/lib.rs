@@ -28,6 +28,29 @@ use serde::{Deserialize, Serialize};
 #[cfg(test)]
 mod integration_tests;
 
+#[cfg(test)]
+pub(crate) mod test_support {
+    //! Shared helpers for the connector tests.
+    //!
+    //! The Windows Credential Manager is a machine-global store. Two tests
+    //! writing and deleting credentials in parallel watched a delete succeed
+    //! and a following read still find the credential — a race the OS store
+    //! may have under concurrent access. Tests that touch the real vault
+    //! therefore run one at a time, without weakening what they assert.
+    use std::sync::{Mutex, MutexGuard, OnceLock};
+
+    static VAULT_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+    /// Hold this guard for the duration of any test that touches the
+    /// real credential vault.
+    pub fn vault_guard() -> MutexGuard<'static, ()> {
+        VAULT_LOCK
+            .get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
 /// How a connector reaches its service.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
