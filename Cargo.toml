@@ -17,6 +17,7 @@ members = [
     "crates/xeloxy-workspace",
     "crates/xeloxy-ui",
     "crates/xeloxy",
+    "crates/xeloxy-desktop",
 ]
 
 [workspace.package]
@@ -43,6 +44,7 @@ xeloxy-security = { path = "crates/xeloxy-security" }
 xeloxy-tasks = { path = "crates/xeloxy-tasks" }
 xeloxy-workspace = { path = "crates/xeloxy-workspace" }
 xeloxy-ui = { path = "crates/xeloxy-ui" }
+xeloxy-desktop = { path = "crates/xeloxy-desktop" }
 
 # runtime
 anyhow = "1"

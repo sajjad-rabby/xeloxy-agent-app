@@ -158,9 +158,19 @@ pub fn router(state: SharedState) -> Router {
 
 /// Start the UI server on the configured port.
 pub async fn serve(state: SharedState, port: u16) -> anyhow::Result<()> {
-    let app = router(state);
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     let listener = tokio::net::TcpListener::bind(addr).await?;
+    serve_on(state, listener).await
+}
+
+/// Start the UI server on a listener the caller already bound.
+///
+/// The desktop shell uses this: it binds port zero, learns the port the
+/// operating system handed out, and points the window at that address.
+/// Nothing has to guess a port number or race another instance.
+pub async fn serve_on(state: SharedState, listener: tokio::net::TcpListener) -> anyhow::Result<()> {
+    let app = router(state);
+    let addr = listener.local_addr()?;
     tracing::info!(target: "xeloxy::ui", "XELOXY UI listening on http://{addr}");
     axum::serve(listener, app).await?;
     Ok(())

@@ -1,4 +1,8 @@
 [toolchain]
-channel = "stable"
+# The desktop shell is a Tauri application. On Windows, Tauri needs an
+# MSVC host: the resource compiler and the linker both come from the
+# Visual Studio Build Tools, and a GNU host cannot produce the Windows
+# resources the installer carries.
+channel = "stable-x86_64-pc-windows-msvc"
 targets = ["wasm32-unknown-unknown"]
 profile = "minimal"
