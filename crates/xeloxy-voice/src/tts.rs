@@ -6,7 +6,7 @@
 
 use std::time::Duration;
 
-use xeloxy_core::{AudioChunk, Result, VoiceProfile, XeloxyError};
+use xeloxy_core::{AudioChunk, HideConsole, Result, VoiceProfile, XeloxyError};
 
 use crate::codec::{base64_encode, hex_decode, multipart_boundary, multipart_fields, wav_read};
 use crate::discovery::find_on_path;
@@ -273,6 +273,9 @@ impl TtsEngine {
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
+            // A desktop application must not open a console window every
+            // time it speaks.
+            .hide_console()
             .spawn()
             .map_err(|error| {
                 XeloxyError::Voice(format!("failed to start {}: {error}", binary.display()))
@@ -322,6 +325,9 @@ impl TtsEngine {
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
+            // A desktop application must not open a console window every
+            // time it speaks.
+            .hide_console()
             .spawn()
             .map_err(|error| {
                 XeloxyError::Voice(format!("failed to start the SAPI helper: {error}"))

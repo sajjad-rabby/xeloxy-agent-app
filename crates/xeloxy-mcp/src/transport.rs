@@ -9,7 +9,7 @@ use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
-use xeloxy_core::{Result, XeloxyError};
+use xeloxy_core::{HideConsole, Result, XeloxyError};
 
 use crate::protocol::{JsonRpcRequest, JsonRpcResponse};
 
@@ -87,7 +87,10 @@ impl StdioTransport {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .kill_on_drop(true);
+            .kill_on_drop(true)
+            // A desktop application must not open a console window every
+            // time it starts a server.
+            .hide_console();
         for (key, value) in &env {
             cmd.env(key, value);
         }

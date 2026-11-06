@@ -13,6 +13,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command;
+use xeloxy_core::HideConsole;
 
 use crate::fsguard::WorkspaceGuard;
 use crate::permissions::{Capability, Decision, PermissionSet};
@@ -293,7 +294,10 @@ pub async fn run_streaming(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        .kill_on_drop(true)
+        // The output is captured, so the person never needs a window for
+        // it. A desktop application must not flash one.
+        .hide_console();
 
     for (key, value) in &command.env {
         cmd.env(key, value);

@@ -7,7 +7,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use xeloxy_core::{Result, VoiceProfile, XeloxyError};
+use xeloxy_core::{HideConsole, Result, VoiceProfile, XeloxyError};
 
 use crate::discovery::{find_on_path, read_body};
 
@@ -199,6 +199,9 @@ impl SttEngine {
                 .arg("-otxt")
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped())
+                // A desktop application must not open a console window
+                // every time it transcribes.
+                .hide_console()
                 .output(),
         )
         .await
@@ -246,6 +249,9 @@ impl SttEngine {
         if let Some(cache) = whisper_cache_dir() {
             command.arg("--model_dir").arg(cache);
         }
+        // A desktop application must not open a console window every time
+        // it transcribes.
+        command.hide_console();
 
         let output = tokio::time::timeout(
             LOCAL_WHISPER_TIMEOUT,

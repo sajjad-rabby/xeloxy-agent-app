@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
-use xeloxy_core::{AppEvent, EventBus, Result, XeloxyError};
+use xeloxy_core::{AppEvent, EventBus, HideConsole, Result, XeloxyError};
 use xeloxy_security::{CredentialKind, CredentialVault};
 
 use crate::client::{EngineClient, ServerAuth};
@@ -230,7 +230,10 @@ impl EngineSupervisor {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .kill_on_drop(true);
+            .kill_on_drop(true)
+            // A desktop application must not open a console window every
+            // time it starts the agent.
+            .hide_console();
 
         if let Some(workdir) = &self.config.workdir {
             command.current_dir(workdir);

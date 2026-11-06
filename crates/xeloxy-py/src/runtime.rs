@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use tokio::process::Command;
-use xeloxy_core::{Result, XeloxyError};
+use xeloxy_core::{HideConsole, Result, XeloxyError};
 
 /// Result of running a Python command.
 #[derive(Debug, Clone, PartialEq)]
@@ -121,6 +121,9 @@ impl PythonRuntime {
     }
 
     async fn run(&self, mut command: Command) -> Result<CommandOutput> {
+        // A desktop application must not open a console window every time
+        // it runs a script.
+        command.hide_console();
         let output = command
             .output()
             .await

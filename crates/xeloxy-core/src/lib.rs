@@ -8,6 +8,7 @@ pub mod config;
 pub mod error;
 pub mod events;
 pub mod paths;
+pub mod process;
 pub mod types;
 pub mod util;
 
@@ -15,6 +16,7 @@ pub use config::{AppConfig, RoutingMode, VoiceMode};
 pub use error::{Result, XeloxyError};
 pub use events::{AppEvent, AvatarState, EventBus};
 pub use paths::XeloxyPaths;
+pub use process::HideConsole;
 pub use types::{
     ApiStyle, AudioChunk, ChatMessage, ConnectedProvider, CostTier, GpuBackend, HealthReport,
     HealthState, ImagePart, ModelDefinition, ProviderDefinition, ProviderKind, RouteDecision,
