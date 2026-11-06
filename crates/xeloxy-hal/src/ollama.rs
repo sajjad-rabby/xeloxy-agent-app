@@ -112,10 +112,16 @@ pub fn newest_server_log() -> Option<PathBuf> {
     newest.map(|(_, path)| path)
 }
 
-/// Read the newest Ollama server log.
+/// Read the newest Ollama server log, tolerating bytes that are not UTF-8.
+///
+/// Ollama writes model-loader output into this file, and some of that
+/// output is not valid UTF-8. A strict read loses the whole log — and
+/// with it the only evidence that a runtime ever did work — over a few
+/// stray bytes. Replacement characters keep the parseable lines intact.
 pub fn read_server_log() -> Option<String> {
     let path = newest_server_log()?;
-    std::fs::read_to_string(path).ok()
+    let bytes = std::fs::read(path).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Parse every `inference compute` record out of an Ollama server log.
@@ -464,6 +470,21 @@ mod tests {
     #[test]
     fn a_log_without_the_line_yields_nothing() {
         assert!(parse_inference_compute("time=... msg=\"server config\"").is_empty());
+    }
+
+    #[test]
+    fn a_log_with_bytes_that_are_not_utf8_still_yields_its_records() {
+        // Ollama appends raw loader output that is not always valid UTF-8.
+        // The read must survive it, or the exercised backend is lost.
+        let mut bytes = REAL_LINE.as_bytes().to_vec();
+        bytes.push(0xFF);
+        bytes.extend_from_slice(b"\ntrailer \xC3 garbage");
+
+        let text = String::from_utf8_lossy(&bytes);
+        let records = parse_inference_compute(&text);
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].library, "Vulkan");
+        assert_eq!(records[0].total_vram_mb, Some(6042));
     }
 
     #[test]
