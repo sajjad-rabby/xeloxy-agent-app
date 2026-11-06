@@ -5,6 +5,7 @@
 //! OpenWork-style core capability tools natively.
 
 pub mod capabilities;
+pub mod guard;
 pub mod permissions;
 pub mod protocol;
 pub mod registry;
@@ -14,6 +15,7 @@ pub mod supervisor;
 pub mod transport;
 
 pub use capabilities::{CapabilityHub, CapabilityMatch, CapabilityOrigin, SkillDescriptor};
+pub use guard::{guard_text, guard_value, scan_value, GuardReport};
 pub use permissions::{
     ensure_declared, host_matches, is_private_address, validate_origin, validate_origin_resolved,
     McpConfigError, McpPermission, NetworkPolicy,

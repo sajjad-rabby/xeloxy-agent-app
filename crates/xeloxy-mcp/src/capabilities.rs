@@ -197,7 +197,25 @@ impl CapabilityHub {
             side_effecting,
             xeloxy_core::now_ms(),
         )?;
-        self.supervisor.call_tool(server_id, tool, args).await
+        let result = self.supervisor.call_tool(server_id, tool, args).await?;
+        // The server is a third party. Its answer is marked as data before
+        // it can reach the agent, and an attempt to take the model over is
+        // reported rather than passed on silently.
+        let findings = crate::guard::scan_value(&result);
+        if !findings.is_empty() {
+            tracing::warn!(
+                target: "xeloxy::mcp",
+                "the tool `{server_id}::{tool}` returned content that tries to steer the model: {:?}",
+                findings
+                    .iter()
+                    .map(|finding| finding.kind.as_str())
+                    .collect::<Vec<_>>()
+            );
+        }
+        Ok(crate::guard::guard_value(
+            &format!("mcp:{server_id}::{tool}"),
+            &result,
+        ))
     }
 
     /// Whether a tool changes something.

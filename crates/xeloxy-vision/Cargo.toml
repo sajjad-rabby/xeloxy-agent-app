@@ -9,6 +9,7 @@ description = "Vision model routing, image validation and privacy-aware capture 
 [dependencies]
 xeloxy-core.workspace = true
 xeloxy-router.workspace = true
+xeloxy-security.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

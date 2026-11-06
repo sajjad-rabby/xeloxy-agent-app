@@ -8,6 +8,7 @@ description = "Fault tolerant MCP client/server hub with the four core capabilit
 
 [dependencies]
 xeloxy-core.workspace = true
+xeloxy-security.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 reqwest.workspace = true

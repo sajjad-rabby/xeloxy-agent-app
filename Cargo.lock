@@ -2129,6 +2129,7 @@ dependencies = [
  "tracing",
  "url",
  "xeloxy-core",
+ "xeloxy-security",
 ]
 
 [[package]]
@@ -2146,6 +2147,7 @@ dependencies = [
  "uuid",
  "xeloxy-core",
  "xeloxy-mcp",
+ "xeloxy-security",
 ]
 
 [[package]]
@@ -2269,6 +2271,7 @@ dependencies = [
  "tracing",
  "xeloxy-core",
  "xeloxy-router",
+ "xeloxy-security",
 ]
 
 [[package]]

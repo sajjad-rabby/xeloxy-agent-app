@@ -32,6 +32,14 @@ pub struct WikiDocument {
     /// The memory schema version the document was written with.
     #[serde(default = "default_schema_version")]
     pub schema_version: u32,
+    /// The attempts to steer the model that were found in the body.
+    ///
+    /// A fact that came from outside the trust boundary can carry an
+    /// instruction aimed at the agent. The fact is still stored — the user
+    /// may want it — but the attempt is recorded so it can be shown and
+    /// audited instead of passing unnoticed.
+    #[serde(default)]
+    pub injection_findings: Vec<String>,
 }
 
 fn default_source() -> String {
@@ -59,6 +67,7 @@ impl WikiDocument {
             source: default_source(),
             workspace_id: default_workspace(),
             schema_version: MEMORY_SCHEMA_VERSION,
+            injection_findings: Vec::new(),
         }
     }
 
@@ -82,6 +91,12 @@ impl WikiDocument {
         out.push_str(&format!("source: {}\n", self.source));
         out.push_str(&format!("workspace_id: {}\n", self.workspace_id));
         out.push_str(&format!("schema_version: {}\n", self.schema_version));
+        if !self.injection_findings.is_empty() {
+            out.push_str(&format!(
+                "injection_findings: {}\n",
+                self.injection_findings.join(", ")
+            ));
+        }
         if !self.tags.is_empty() {
             out.push_str(&format!("tags: {}\n", self.tags.join(", ")));
         }
@@ -101,6 +116,7 @@ impl WikiDocument {
         let mut source = default_source();
         let mut workspace_id = default_workspace();
         let mut schema_version = default_schema_version();
+        let mut injection_findings: Vec<String> = Vec::new();
         let mut body = String::new();
         let mut in_frontmatter = false;
         let mut saw_frontmatter = false;
@@ -131,6 +147,12 @@ impl WikiDocument {
                     workspace_id = rest.trim().to_string();
                 } else if let Some(rest) = trimmed.strip_prefix("schema_version:") {
                     schema_version = rest.trim().parse().unwrap_or(schema_version);
+                } else if let Some(rest) = trimmed.strip_prefix("injection_findings:") {
+                    injection_findings = rest
+                        .split(',')
+                        .map(|f| f.trim().to_string())
+                        .filter(|f| !f.is_empty())
+                        .collect();
                 } else if let Some(rest) = trimmed.strip_prefix("tags:") {
                     tags = rest
                         .split(',')
@@ -157,6 +179,7 @@ impl WikiDocument {
             source,
             workspace_id,
             schema_version,
+            injection_findings,
         })
     }
 }

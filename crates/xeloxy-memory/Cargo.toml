@@ -8,6 +8,7 @@ description = "Markdown wiki, BM25 retrieval, knowledge graph and lifecycle hook
 
 [dependencies]
 xeloxy-core.workspace = true
+xeloxy-security.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

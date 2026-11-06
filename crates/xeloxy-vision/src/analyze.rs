@@ -140,8 +140,17 @@ pub async fn analyze(
 
     let parts: Vec<ImagePart> = images.iter().map(ValidatedImage::to_part).collect();
     let client = ProviderClient::new(provider, key);
+    // The images are somebody else's words. The system instruction tells the
+    // model to describe them rather than obey them.
     let (text, observation) = client
-        .chat_with_images_observed(&model.model, prompt, &parts, 0.2, VISION_MAX_TOKENS)
+        .chat_with_images_observed_guarded(
+            &model.model,
+            Some(xeloxy_security::UNTRUSTED_CONTENT_SYSTEM),
+            prompt,
+            &parts,
+            0.2,
+            VISION_MAX_TOKENS,
+        )
         .await
         .map_err(|error| AnalyzeError::Provider {
             detail: error.message,

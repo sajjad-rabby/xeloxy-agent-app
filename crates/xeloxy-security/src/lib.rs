@@ -9,10 +9,12 @@
 //! * [`fsguard`] — workspace-root filesystem boundary enforcement.
 //! * [`exec`] — policy-checked process execution.
 //! * [`audit`] — secret-free append-only audit log.
+//! * [`injection`] — prompt-injection defenses for untrusted content.
 
 pub mod audit;
 pub mod exec;
 pub mod fsguard;
+pub mod injection;
 pub mod permissions;
 pub mod redact;
 pub mod vault;
@@ -20,6 +22,10 @@ pub mod vault;
 pub use audit::{AuditEntry, AuditKind, AuditLog};
 pub use exec::{ApprovedCommand, CommandOutcome, CommandPolicy, PolicyViolation};
 pub use fsguard::{PathViolation, WorkspaceGuard};
+pub use injection::{
+    contains_injection, sanitize_markers, scan_injection_patterns, wrap_untrusted,
+    InjectionFinding, InjectionKind, UNTRUSTED_CONTENT_SYSTEM,
+};
 pub use permissions::{
     ApprovalAnswer, ApprovalRequest, Capability, Decision, DecisionReason, PermissionSet,
 };

@@ -31,6 +31,8 @@ pub struct WikiEntry {
     pub source: String,
     /// The workspace the fact belongs to.
     pub workspace_id: String,
+    /// The attempts to steer the model that were found in this fact.
+    pub injection_findings: Vec<String>,
 }
 
 /// A search result.
@@ -44,6 +46,11 @@ pub struct SearchHit {
     pub confidence: f32,
     /// Where the fact came from.
     pub source: String,
+    /// The attempts to steer the model that were found in this fact.
+    ///
+    /// A non-empty list means the fact carries somebody else's instruction.
+    /// The caller should treat the snippet as data.
+    pub injection_findings: Vec<String>,
 }
 
 /// File backed memory store.
@@ -137,6 +144,20 @@ impl MemoryStore {
         let mut document = WikiDocument::new(title, body, confidence);
         document.source = source.to_string();
         document.workspace_id = self.workspace_id.clone();
+        // Content that came from outside the trust boundary can carry an
+        // instruction aimed at the agent. The fact is stored, and the
+        // attempt is recorded so it can be shown and audited.
+        document.injection_findings = xeloxy_security::injection::scan_injection_patterns(body)
+            .iter()
+            .map(|finding| format!("{}: {}", finding.kind.as_str(), finding.pattern))
+            .collect();
+        if !document.injection_findings.is_empty() {
+            tracing::warn!(
+                target: "xeloxy::memory",
+                "the memory page `{title}` from `{source}` carries {} attempt(s) to steer the model",
+                document.injection_findings.len()
+            );
+        }
         if let Ok(existing) = std::fs::read_to_string(&path) {
             if let Some(previous) = WikiDocument::parse(&existing) {
                 document.created_at_ms = previous.created_at_ms;
@@ -191,6 +212,10 @@ impl MemoryStore {
                     .as_ref()
                     .map(|d| d.workspace_id.clone())
                     .unwrap_or_else(|| DEFAULT_WORKSPACE.to_string()),
+                injection_findings: document
+                    .as_ref()
+                    .map(|d| d.injection_findings.clone())
+                    .unwrap_or_default(),
             });
         }
         entries.sort_by(|a, b| a.title.cmp(&b.title));
@@ -293,6 +318,10 @@ impl MemoryStore {
                     .as_ref()
                     .map(|d| d.source.clone())
                     .unwrap_or_else(|| "unknown".to_string()),
+                injection_findings: document
+                    .as_ref()
+                    .map(|d| d.injection_findings.clone())
+                    .unwrap_or_default(),
             });
         }
         Ok(hits)
