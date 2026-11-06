@@ -13,7 +13,7 @@
 //! or to the frontend.
 
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -45,6 +45,39 @@ pub fn backoff_delays(max_restarts: u32) -> Vec<Duration> {
     delays
 }
 
+/// True when something already owns the address.
+///
+/// The check binds and releases the port, so it is a probe rather than a
+/// reservation. A short retry keeps a socket that is still closing from
+/// being mistaken for a conflict.
+pub async fn port_is_taken(hostname: &str, port: u16) -> bool {
+    for attempt in 0..3 {
+        match tokio::net::TcpListener::bind((hostname, port)).await {
+            Ok(listener) => {
+                drop(listener);
+                return false;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AddrInUse => {
+                if attempt < 2 {
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                    continue;
+                }
+                return true;
+            }
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
+/// Ask the operating system for a free port on the address.
+pub async fn free_port(hostname: &str) -> Option<u16> {
+    let listener = tokio::net::TcpListener::bind((hostname, 0)).await.ok()?;
+    let port = listener.local_addr().ok()?.port();
+    drop(listener);
+    Some(port)
+}
+
 struct Inner {
     child: Option<Child>,
     readiness: Readiness,
@@ -54,6 +87,12 @@ struct Inner {
 /// Owns the OpenCode server process and its lifecycle.
 pub struct EngineSupervisor {
     config: EngineConfig,
+    /// The port the server actually runs on.
+    ///
+    /// It starts as the configured port. When another program already
+    /// owns that port the engine moves to a free one and says where it
+    /// went, rather than failing to bind and looking like a crash.
+    port: AtomicU16,
     bus: EventBus,
     inner: Arc<Mutex<Inner>>,
     restarts: Arc<AtomicU32>,
@@ -62,8 +101,10 @@ pub struct EngineSupervisor {
 
 impl EngineSupervisor {
     pub fn new(config: EngineConfig, bus: EventBus) -> Self {
+        let port = config.port;
         Self {
             config,
+            port: AtomicU16::new(port),
             bus,
             inner: Arc::new(Mutex::new(Inner {
                 child: None,
@@ -104,7 +145,16 @@ impl EngineSupervisor {
     }
 
     pub fn base_url(&self) -> String {
-        self.config.base_url()
+        format!(
+            "http://{}:{}",
+            self.config.hostname,
+            self.port.load(Ordering::Relaxed)
+        )
+    }
+
+    /// The port the server runs on right now.
+    pub fn port(&self) -> u16 {
+        self.port.load(Ordering::Relaxed)
     }
 
     pub fn pid(&self) -> Option<u32> {
@@ -154,9 +204,14 @@ impl EngineSupervisor {
 
         let auth = self.server_auth()?;
 
+        // Another program may already own the configured port. OpenCode
+        // would fail to bind and exit, and that reads like a crash rather
+        // than a conflict, so the port is settled before the child starts.
+        let port = self.resolve_port().await;
+
         self.set_readiness(
             Readiness::ProcessStarted,
-            Some(format!("launching {binary}")),
+            Some(format!("launching {binary} on port {port}")),
         )
         .await;
 
@@ -164,7 +219,7 @@ impl EngineSupervisor {
         command
             .arg("serve")
             .arg("--port")
-            .arg(self.config.port.to_string())
+            .arg(port.to_string())
             .arg("--hostname")
             .arg(&self.config.hostname)
             // The OpenCode server reads its Basic-auth credentials from these
@@ -218,6 +273,36 @@ impl EngineSupervisor {
                 self.set_readiness(Readiness::Failed, Some(err.to_string()))
                     .await;
                 Err(err)
+            }
+        }
+    }
+
+    /// Decide which port the server should use.
+    ///
+    /// The configured port is preferred. When something else already owns
+    /// it, a free port is chosen instead and the move is reported, so the
+    /// UI can show where the engine really is.
+    pub(crate) async fn resolve_port(&self) -> u16 {
+        let configured = self.config.port;
+        if !port_is_taken(&self.config.hostname, configured).await {
+            self.port.store(configured, Ordering::Relaxed);
+            return configured;
+        }
+
+        match free_port(&self.config.hostname).await {
+            Some(port) => {
+                tracing::warn!(
+                    target: "xeloxy::engine",
+                    "port {configured} is already in use by another program; the engine moved to port {port}"
+                );
+                self.port.store(port, Ordering::Relaxed);
+                port
+            }
+            None => {
+                // Nothing free was found. Keep the configured port and let
+                // the child report the failure in its own words.
+                self.port.store(configured, Ordering::Relaxed);
+                configured
             }
         }
     }

@@ -8,7 +8,7 @@ use crate::client::{extract_reply, EngineClient};
 use crate::config::EngineConfig;
 use crate::events::{parse_sse_block, parse_sse_line};
 use crate::readiness::Readiness;
-use crate::supervisor::{backoff_delays, EngineSupervisor};
+use crate::supervisor::{backoff_delays, free_port, port_is_taken, EngineSupervisor};
 
 #[test]
 fn sse_line_parsing_handles_event_and_data() {
@@ -73,6 +73,62 @@ fn supervisor_starts_stopped() {
     assert_eq!(supervisor.readiness(), Readiness::Stopped);
     assert_eq!(supervisor.base_url(), "http://127.0.0.1:4096");
     assert!(supervisor.pid().is_none());
+}
+
+#[tokio::test]
+async fn a_free_port_is_not_reported_as_taken() {
+    let port = free_port("127.0.0.1").await.expect("a free port");
+    assert!(!port_is_taken("127.0.0.1", port).await);
+}
+
+#[tokio::test]
+async fn a_port_in_use_is_reported_as_taken() {
+    // Hold the port so the probe has something to find.
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    assert!(port_is_taken("127.0.0.1", port).await);
+}
+
+#[tokio::test]
+async fn the_engine_moves_off_a_port_another_program_owns() {
+    // Another program holds the configured port.
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("bind");
+    let taken = listener.local_addr().expect("addr").port();
+
+    let supervisor = EngineSupervisor::new(
+        EngineConfig {
+            port: taken,
+            hostname: "127.0.0.1".into(),
+            ..Default::default()
+        },
+        EventBus::new(16),
+    );
+
+    let chosen = supervisor.resolve_port().await;
+    assert_ne!(chosen, taken, "the engine must not fight for the port");
+    assert_eq!(supervisor.port(), chosen);
+    assert_eq!(supervisor.base_url(), format!("http://127.0.0.1:{chosen}"));
+    // The port it moved to is genuinely free.
+    assert!(!port_is_taken("127.0.0.1", chosen).await);
+}
+
+#[tokio::test]
+async fn the_engine_keeps_a_port_that_is_free() {
+    let port = free_port("127.0.0.1").await.expect("a free port");
+    let supervisor = EngineSupervisor::new(
+        EngineConfig {
+            port,
+            hostname: "127.0.0.1".into(),
+            ..Default::default()
+        },
+        EventBus::new(16),
+    );
+    assert_eq!(supervisor.resolve_port().await, port);
+    assert_eq!(supervisor.port(), port);
 }
 
 #[tokio::test]
