@@ -16,7 +16,7 @@ port 4199 with its own profile at `E:\XELOXY-Rust\probe-profile`, stopped afterw
 | Safety branch/tag | `backup/pre-hermes-upgrade` branch + tags `backup/pre-hermes-upgrade-46f81c6`, `baseline/pre-upgrade` exist | `git branch -a`, `git tag` |
 | Approved avatar commit | `ad423ee` (nano-cube female face) exists; working-tree diff vs it is only the intended cube-budget plumbing + planet-sphere/strips removal | `git show ad423ee --stat`, `git diff ad423ee -- crates/xeloxy-ui/src/assets/avatar/nanocube.js` |
 | Workspace | 18 crates, tauri 2.12.5, identifier `com.xeloxy.desktop` | `cargo metadata --no-deps`, `tauri.conf.json` |
-| **Real test count** | **586 passed across 33 test binaries, 0 failed, 0 ignored, 0 compile errors** | `cargo test --workspace` full output |
+| **Real test count** | **591 passed across 33 test binaries, 0 failed, 0 ignored, 0 compile errors** (586 at Phase 0; +5 from the Phase 1 isolation and pointer tests) | `cargo test --workspace` full output |
 | Clippy | clean (`cargo clippy --workspace --all-targets`) | run output |
 | fmt | clean (`cargo fmt --all`) | run output |
 | MSVC linker | `E:\Game\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64\link.exe` FOUND | filesystem check |
@@ -27,6 +27,64 @@ port 4199 with its own profile at `E:\XELOXY-Rust\probe-profile`, stopped afterw
 | Desktop shell | Tauri v2.12.5 (`crates/xeloxy-desktop`), NOT Electron | `Cargo.toml`, source |
 | Legacy tree | `E:\Xeloxy` untouched except files listed in §3 | timestamp audit below |
 | Directive | `XELOXY_FINAL.txt` read in full (889 lines) | two reads covering 1–889 |
+
+### 1a. Dependency graph
+
+18 workspace crates, 25 unique external dependencies. Internal edges:
+
+| Crate | Depends on (workspace) |
+|---|---|
+| `xeloxy-core` | — (leaf; the only crate with no internal dependency) |
+| `xeloxy-hal` | core |
+| `xeloxy-router` | core |
+| `xeloxy-py` | core |
+| `xeloxy-installer` | core |
+| `xeloxy-security` | core |
+| `xeloxy-engine` | core, security |
+| `xeloxy-mcp` | core, security |
+| `xeloxy-tasks` | core, security |
+| `xeloxy-connectors` | core, security |
+| `xeloxy-workspace` | core, security, tasks |
+| `xeloxy-memory` | core, security, mcp |
+| `xeloxy-migrate` | core, memory, security, mcp |
+| `xeloxy-voice` | core, router |
+| `xeloxy-vision` | core, router, security |
+| `xeloxy-ui` | connectors, core, engine, hal, mcp, memory, migrate, py, router, tasks, vision, voice |
+| `xeloxy-desktop` | core, ui |
+| `xeloxy` (CLI) | core, engine, hal, mcp, memory, migrate, py, router, ui, voice |
+
+Direct external dependencies of the four root crates: `xeloxy-core` → chrono, dirs,
+once_cell, serde, serde_json, thiserror, tokio, tracing, uuid, tempfile · `xeloxy` →
+anyhow, clap, serde, serde_json, tokio, tracing, tracing-subscriber · `xeloxy-desktop` →
+anyhow, tauri, tokio, tracing, tracing-subscriber, tauri-build · `xeloxy-installer` →
+anyhow, clap, dirs, serde, serde_json, tempfile.
+
+### 1b. OpenCode binary / supervisor check
+
+| Item | Result |
+|---|---|
+| Resolved binary | `C:\Users\Sajjad\AppData\Local\Programs\@openworkdesktop\resources\sidecars\opencode.exe` (179,793,448 bytes, modified 2026-10-13 05:52:34) |
+| On PATH | yes — `Get-Command opencode` resolves to the same sidecar |
+| Resolution order | `config.binary` → `XELOXY_OPENCODE_BIN` → `opencode.exe` on PATH → `opencode.cmd` via the command interpreter (Windows only) → the OpenWork sidecar |
+| Supervisor outcome (live) | child pid 18108 on port 52986; `api_authenticated: true`, `http_reachable: true`, `process_started: true`, `model_ready: true`; `server_version: "unknown"`; `prompt_transport: v2` |
+| Caveat | `model_ready` here is the R9 defect — `provider_connected: false` and `active_model: null` at the same time |
+
+### 1c. Live MCP / Kanban endpoint check
+
+| Endpoint | Result |
+|---|---|
+| `GET /api/mcp/servers` | 200 — `{"running":[],"servers":[],"transports":[{"id":"stdio","label":"Local process (stdio)"},{"id":"http","label":"Cloud endpoint (HTTP)"},{"id":"sse","label":"Cloud endpoint (SSE)"}]}` |
+| `GET /api/mcp/status` | 404 — no such route; the live route is `/api/mcp/servers` |
+| `GET /api/board` | 200 — 4 columns (backlog, progress, review, done), 0 cards |
+
+### 1d. Diff stats
+
+| Range | Result |
+|---|---|
+| `master...wip/phase0-2026-11-07` | 45 files changed, 4,687 insertions(+), 137 deletions(-) |
+| `fe25922` phase 0 | 36 files changed, 4,363 insertions(+), 108 deletions(-) |
+| `29e4f01` vault isolation | 12 files changed, 274 insertions(+), 29 deletions(-) |
+| `4c1731b` profile pointer | 3 files changed, 62 insertions(+), 12 deletions(-) |
 
 ## 2. Completed work carried into this session (all uncommitted, in the working tree)
 
@@ -86,6 +144,7 @@ port 4199 with its own profile at `E:\XELOXY-Rust\probe-profile`, stopped afterw
 | R6 | **Smoke-test residue in the repo:** `E:\Xeloxy Agent APP\.xeloxy\` holds config/board.redb (1.58 MB), config/usage.json, config/xeloxy.json, mcp/servers.json, memory/index.json. | filesystem listing | 1 |
 | R7 | **Start-Menu shortcut points at the CLI** `XELOXY.exe` (created by the first install, before the shortcut fix). | `.lnk` target | 1b |
 | R8 | **install.ps1 staged flow is thin** (build → check → install) vs the directive §19.B nine-stage flow. | install.ps1 source | 1b |
+| R9 | **`model_ready` is reported while no provider is connected.** The check that produces it is **rung 4 of the readiness ladder** — `client.create_session(None, None, workdir)` returning `Ok(session)` in `crates/xeloxy-engine/src/supervisor.rs:411-423`. The code records `provider_connected = session.model.is_some()` but then sets `Readiness::ModelReady` **unconditionally**, so a session created with no model still yields `model_ready`, and `Readiness::is_usable()` (which matches only `ModelReady`) returns true. Live proof on an empty profile: `provider_connected: false`, `active_model: null`, `state: "model_ready"`, `readiness.model_ready: true`. | live `/api/status` on `E:\XELOXY-Rust\probe-profile`; `supervisor.rs:411-423`; `readiness.rs:81` | 2a |
 
 ## 5. Live probe result (blank-stage evidence, non-mutating)
 
@@ -134,3 +193,121 @@ exception inside `createNanoCubeAvatar`), which needs a browser-level probe in P
   webcam/capture hardware tests, interactive-browser visual confirmation.
 - REA cannot extract the OpenWork NSIS PE; Hermes full-bundle REA graph times out.
 - Blank-stage root cause needs a browser-level probe (tooling exists; scheduled Phase 2a).
+
+## 8. Phase 1 record (2026-11-07)
+
+Branch `wip/phase0-2026-11-07`, created from `master` @ `46f81c6`. The backup branch
+`backup/pre-hermes-upgrade` and the tags `backup/pre-hermes-upgrade-46f81c6` and
+`baseline/pre-upgrade` were not touched.
+
+### 8.1 Step 1 — repository hygiene
+
+- `.gitignore` extended: `**/.xeloxy/`, `*.redb`, `*.redb.lock`, `vault-index.txt`,
+  `probe-profile/`. The residue that was previously untracked
+  (`crates/xeloxy-connectors/.xeloxy/`, `crates/xeloxy-migrate/.xeloxy/`) is now ignored.
+- Secret scan over the staged diff and every untracked file: no secret-shaped strings.
+  The single regex hit was a JavaScript `replace(/([a-z])([A-Z])/g, "$1 $2")` call.
+- Commit `fe25922` — 36 files, +4,363 / −108.
+
+### 8.2 Step 2 — vault test isolation (R5, closed)
+
+- `CredentialVault::with_prefix_and_index_dir(prefix, dir)` added.
+- Every vault-touching test now uses a unique random target prefix and a temporary
+  index directory, and removes the credentials it created in a `Drop` guard:
+  `xeloxy-security` round-trip and not-found tests, the Slack store round-trip, the
+  Slack OAuth integration round-trip, and the migration provider-key test.
+- `MigrationEngine::with_vault(vault)` added so the migration test can inject an
+  isolated vault instead of the production one.
+- The per-process `vault_guard` was replaced by a **named operating system mutex**
+  (`xeloxy-security/src/test_support.rs`, feature `test-support`), because the Windows
+  Credential Manager is machine-global: two test binaries writing and deleting at the
+  same time made one `CredDeleteW` fail. This was observed, not assumed — the first
+  parallel run failed with `delete failed`, and the same test passed in isolation.
+- The real profile index was cleaned of two stale test names
+  (`provider/XELOXY_TEST_MIGRATION_KEY`, `provider/XELOXY_TEST_MIGRATION_KEYEY`); both
+  had no backing credential in the OS store. `opencode.server.password` was kept.
+- After the fix: three consecutive runs of the three suites passed, the real profile
+  index was untouched, no in-repo residue was regenerated, and no `XELOXY-TEST-*`
+  credential leaked into the OS store.
+- Commit `29e4f01` — 12 files, +274 / −29.
+
+### 8.3 Step 3 — profile move to `E:\XELOXY-Rust\profile`
+
+- Copied `E:\Xeloxy\profile` → `E:\XELOXY-Rust\profile`: 4 files, 8 directories, all
+  four files SHA256-identical, no extras.
+- `profile-path.txt` repointed to `E:\XELOXY-Rust\profile`.
+- A byte order mark written by a Windows text editor broke the pointer reader
+  (`os error 123`). `parse_profile_pointer` now strips the mark, and `profile_source()`
+  reports where the active profile came from. Four regression tests cover it.
+- The installed CLI now reports `root: E:\XELOXY-Rust\profile` and
+  `source: the installed profile pointer (profile-path.txt)`.
+- Commit `4c1731b` — 3 files, +62 / −12.
+
+### 8.4 Step 4 — legacy tree cleanup (executed, approved item by item)
+
+Preconditions, all satisfied before deleting:
+
+| Condition | Result |
+|---|---|
+| App launched against the new profile | `XELOXY Desktop.exe` (pid 24096) served on port 56218; `/api/board` → 4 columns; `/api/status` → engine `model_ready` |
+| Nothing written under `E:\Xeloxy\profile` | the new profile's `board.redb` advanced to 11:55:28; all four files under the old profile kept their pre-launch timestamps |
+| No xeloxy process running | none before launch, none after the app was stopped |
+| Registry | `HKCU\...\Uninstall\XELOXY` was already absent — nothing to export or remove; no XELOXY entry under HKLM |
+| `profile\python` and `profile\skills` empty | confirmed: 0 files, 0 subdirectories each |
+| No installer uninstall | `xeloxy-installer uninstall` was **not** run; every file was removed by explicit path |
+
+Removed: 9 files, 9 directories (non-recursive, each verified empty first), and the
+Start Menu shortcut (backed up first). The 12 pre-existing entries dated 2026-10-15 kept
+their creation and last-write times; `config` (0 files), `data` (2,229 files / 111.2 MB)
+and `scripts` (12 files) measured identical before and after. Full record:
+`E:\XELOXY-Rust\backups\2026-11-07-profile-migration\removal-list.md`.
+
+### 8.5 Pre-existing Python tree — read-only inventory
+
+**What it is.** A Python voice-assistant stack, not a Rust artifact. `app/` holds five
+modules — `agent.py` (a bridge to the OpenCode CLI over its JSON event stream),
+`state.py`, `stt.py`, `tts.py` and `ui.py` (a pystray tray icon with a global
+Ctrl+Alt+Space hotkey). `runtime/venv` is a Python 3.12.10 virtual environment.
+
+**Whether it works.** Yes, as far as can be checked without running it. All five modules
+parse (`ast.parse`, no bytecode written). The virtual environment runs and carries the
+full stack: numpy, onnxruntime, sounddevice, pystray, keyboard, torch, piper, soundfile
+and librosa are present; `webrtcvad` and `transformers` are not. All four ONNX models
+load in onnxruntime — three Piper voices (`en_GB-alba-medium`, `en_US-lessac-medium`,
+`en_US-ryan-medium`, 60 MB each) and the trained wake-word model `xeloxy.onnx`, which
+has a training history alongside it.
+
+**What runs from it.** `app/agent.py` launches
+`C:\Users\Sajjad\AppData\Local\Programs\@openworkdesktop\resources\sidecars\opencode.exe`
+with `WORKDIR = D:\Xeloxy`. That directory exists and is the user's main working
+directory — it holds their real projects (`ayucare`, `portfolio`, `symcora-aiops`,
+`QC Operations`, …), `opencode.jsonc` and `AGENTS.md`. The sidecar binary exists.
+
+**Whether data, logs and config hold real content.**
+
+| Directory | Content |
+|---|---|
+| `data/` | **real content** — 2,229 files, 111.2 MB: 2,200 speech clips (89.9 MB), 24 noise samples (7.3 MB), 5 feature files (14.0 MB) |
+| `logs/` | **real content** — 27 files: diagnostics, smoke-test logs, two `.wav` samples, a tray icon, and the scripts that produced them |
+| `config/` | **empty** — no files and no subdirectories |
+| `models/` | **real content** — 3 Piper voices, the wake-word model (`.onnx`, `.onnx.data`, `.pt`) and `train_history.json` |
+| `audio/`, `cache/`, `backups/`, `docs/`, `tests/` | **empty** |
+| `scripts/` | 12 files — smoke tests, diagnostics, training-data generation and wake-word training, plus their logs |
+
+**Disposition options — not yet chosen, the tree has not been touched.**
+
+1. **Keep it as is.** Nothing moves. The tree stays at `E:\Xeloxy` with its venv, models
+   and dataset, and the Rust application continues to use `E:\XELOXY-Rust\`. Cost: two
+   XELOXY trees on the same drive, and the Python one is the only place the trained
+   wake-word model and the 111 MB dataset exist.
+2. **Archive, then remove.** Copy the tree to `E:\XELOXY-Rust\archive\legacy-python-2026-11-07`
+   (or a compressed archive), verify it, then delete `E:\Xeloxy`. Cost: the archive is
+   still ~1 GB of venv and models; the venv is not relocatable without rebuilding.
+3. **Migrate the useful parts, then remove.** Move `models\wake-word\` (the trained
+   wake-word model, ~1.8 MB), the `data\` dataset and the `logs\` diagnostics into
+   `E:\XELOXY-Rust\`, keep the venv only if the Python path is still wanted, and delete
+   the rest. Cost: the Python bridge itself is not carried over — the Rust application
+   has its own voice path (`xeloxy-voice`), so the wake-word model would need a Rust
+   consumer before it is worth keeping.
+
+The tree is untouched pending the user's choice.
