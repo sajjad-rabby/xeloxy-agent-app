@@ -27,3 +27,7 @@ chrono.workspace = true
 # The MCP crate owns the registry type the supervisor loads. The importer is
 # tested against it so an imported server is guaranteed to parse.
 xeloxy-mcp.workspace = true
+# A unique credential prefix and a temporary index directory keep the
+# migration tests out of the real profile.
+uuid.workspace = true
+tempfile = "3"

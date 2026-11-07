@@ -5282,9 +5282,11 @@ dependencies = [
  "chrono",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "uuid",
  "xeloxy-core",
  "xeloxy-mcp",
  "xeloxy-memory",
@@ -5336,6 +5338,7 @@ dependencies = [
  "tracing",
  "uuid",
  "xeloxy-core",
+ "xeloxy-security",
 ]
 
 [[package]]

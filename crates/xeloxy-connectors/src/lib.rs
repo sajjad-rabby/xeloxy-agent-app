@@ -34,21 +34,13 @@ pub(crate) mod test_support {
     //!
     //! The Windows Credential Manager is a machine-global store. Two tests
     //! writing and deleting credentials in parallel watched a delete succeed
-    //! and a following read still find the credential — a race the OS store
+    //! and a following read still find the credential �?" a race the OS store
     //! may have under concurrent access. Tests that touch the real vault
     //! therefore run one at a time, without weakening what they assert.
-    use std::sync::{Mutex, MutexGuard, OnceLock};
-
-    static VAULT_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
-
-    /// Hold this guard for the duration of any test that touches the
-    /// real credential vault.
-    pub fn vault_guard() -> MutexGuard<'static, ()> {
-        VAULT_LOCK
-            .get_or_init(|| Mutex::new(()))
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
+    //!
+    //! The guard comes from `xeloxy-security` so it also serializes against
+    //! the tests in other crates, not only against the tests in this one.
+    pub use xeloxy_security::test_support::vault_guard;
 }
 
 /// How a connector reaches its service.

@@ -7,6 +7,11 @@ authors.workspace = true
 repository.workspace = true
 description = "Credential vault, redaction, permission model, audit log and safe process execution for XELOXY"
 
+[features]
+# Serializes tests that touch the real Windows credential store across
+# test binaries. It is only enabled for test builds.
+test-support = []
+
 [dependencies]
 xeloxy-core = { workspace = true }
 serde = { workspace = true }
@@ -21,3 +26,5 @@ dirs = { workspace = true }
 
 [dev-dependencies]
 tempfile = "3"
+# The crate's own tests need the shared vault guard.
+xeloxy-security = { path = ".", features = ["test-support"] }

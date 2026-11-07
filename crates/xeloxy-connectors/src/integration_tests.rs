@@ -332,7 +332,12 @@ async fn a_token_survives_a_vault_round_trip() {
     // The guard is taken after the last await so it is never held across
     // one.
     let _vault = crate::test_support::vault_guard();
-    let store = SlackTokenStore::with_vault(CredentialVault::with_prefix("XELOXY-TEST-SLACK-RT/"));
+    // A unique prefix and a temporary index directory keep this test out
+    // of the real profile and out of the way of other runs.
+    let prefix = format!("XELOXY-TEST-SLACK-RT-{}/", uuid::Uuid::new_v4().simple());
+    let index_dir = tempfile::tempdir().expect("a temporary index directory");
+    let vault = CredentialVault::with_prefix_and_index_dir(&prefix, index_dir.path());
+    let store = SlackTokenStore::with_vault(vault);
     store.save(&token).expect("save");
     let loaded = store.load("T-MOCK").expect("load");
     assert_eq!(loaded.access_token, "xoxb-round-trip");

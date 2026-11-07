@@ -593,7 +593,14 @@ fn an_imported_provider_key_never_lands_on_disk() {
 
     let paths = XeloxyPaths::new(&target);
     paths.ensure().expect("ensure");
-    let engine = MigrationEngine::new(paths.clone(), SourceDetector::new(&home, &workspace));
+    // An isolated vault keeps the imported key out of the real profile and
+    // out of the way of other runs.
+    let prefix = format!("XELOXY-TEST-MIGRATE-{}/", uuid::Uuid::new_v4().simple());
+    let index_dir = tempfile::tempdir().expect("a temporary index directory");
+    let vault =
+        xeloxy_security::CredentialVault::with_prefix_and_index_dir(&prefix, index_dir.path());
+    let engine = MigrationEngine::new(paths.clone(), SourceDetector::new(&home, &workspace))
+        .with_vault(vault.clone());
 
     let plan = engine
         .plan(MigrationSource::OpenCode, Some(&source_root))
@@ -610,7 +617,6 @@ fn an_imported_provider_key_never_lands_on_disk() {
     );
 
     // The value went to the OS vault instead.
-    let vault = xeloxy_security::CredentialVault::new();
     let stored = vault
         .load("provider/XELOXY_TEST_MIGRATION_KEY")
         .expect("the key must be in the vault");

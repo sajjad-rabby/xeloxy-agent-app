@@ -251,7 +251,11 @@ mod tests {
     #[test]
     fn save_load_delete_round_trip() {
         let _vault = crate::test_support::vault_guard();
-        let vault = CredentialVault::with_prefix("XELOXY-TEST-SLACK/");
+        // A unique prefix and a temporary index directory keep this test
+        // out of the real profile and out of the way of other runs.
+        let prefix = format!("XELOXY-TEST-SLACK-{}/", uuid::Uuid::new_v4().simple());
+        let index_dir = tempfile::tempdir().expect("a temporary index directory");
+        let vault = CredentialVault::with_prefix_and_index_dir(&prefix, index_dir.path());
         let store = SlackTokenStore::with_vault(vault);
         let token = sample_token();
 

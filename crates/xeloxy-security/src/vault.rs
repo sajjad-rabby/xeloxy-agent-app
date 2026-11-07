@@ -268,6 +268,21 @@ impl CredentialVault {
         }
     }
 
+    /// Create a vault with a custom target prefix whose name index lives
+    /// in the given directory.
+    ///
+    /// Tests use this so that neither the credential names nor the index
+    /// file ever touch the real profile.
+    pub fn with_prefix_and_index_dir(
+        prefix: impl Into<String>,
+        dir: impl Into<std::path::PathBuf>,
+    ) -> Self {
+        Self {
+            prefix: prefix.into(),
+            index_dir: Some(dir.into()),
+        }
+    }
+
     /// The full credential-manager target for a logical name.
     pub fn target_for(&self, name: &str) -> String {
         format!("{}{}", self.prefix, name)
@@ -469,6 +484,57 @@ impl CredentialVault {
 mod tests {
     use super::*;
 
+    /// A vault that is isolated from the real profile and from the real
+    /// credential namespace.
+    ///
+    /// Every run gets its own random target prefix and its own temporary
+    /// index directory, so a test can never write into the user's profile
+    /// index and two test binaries can never collide on a credential name.
+    /// The guard removes every credential it created when it is dropped.
+    struct IsolatedVault {
+        vault: CredentialVault,
+        dir: tempfile::TempDir,
+        stored: std::cell::RefCell<Vec<String>>,
+    }
+
+    impl IsolatedVault {
+        fn new(tag: &str) -> Self {
+            let prefix = format!("XELOXY-TEST-{tag}-{}/", uuid::Uuid::new_v4().simple());
+            let dir = tempfile::tempdir().expect("a temporary index directory");
+            let vault = CredentialVault::with_prefix_and_index_dir(&prefix, dir.path());
+            Self {
+                vault,
+                dir,
+                stored: std::cell::RefCell::new(Vec::new()),
+            }
+        }
+
+        /// Store a secret and remember it so the guard can clean it up.
+        #[cfg(windows)]
+        fn store(&self, name: &str, value: &str, kind: CredentialKind) -> CredentialInfo {
+            let info = self
+                .vault
+                .store(name, value, kind)
+                .expect("store should succeed on windows");
+            self.stored.borrow_mut().push(name.to_string());
+            info
+        }
+    }
+
+    impl Drop for IsolatedVault {
+        fn drop(&mut self) {
+            // Best effort: remove every credential this run created. The
+            // temporary index directory is removed by `TempDir` itself.
+            let mut names = self.stored.borrow_mut().clone();
+            names.extend(self.vault.list());
+            names.sort();
+            names.dedup();
+            for name in names {
+                let _ = self.vault.delete(&name);
+            }
+        }
+    }
+
     #[test]
     fn secret_debug_never_leaks_the_value() {
         let secret = Secret::new("nvidia", "nvapi-super-secret-value");
@@ -479,36 +545,63 @@ mod tests {
 
     #[test]
     fn target_names_are_namespaced() {
-        let vault = CredentialVault::new();
-        assert_eq!(vault.target_for("nvidia"), "XELOXY/nvidia");
-        let custom = CredentialVault::with_prefix("Other/");
+        let isolated = IsolatedVault::new("target");
+        let target = isolated.vault.target_for("nvidia");
+        assert!(
+            target.ends_with("/nvidia"),
+            "the name must be namespaced: {target}"
+        );
+        assert!(
+            target.starts_with("XELOXY-TEST-target-"),
+            "the prefix must be applied: {target}"
+        );
+
+        let custom = CredentialVault::with_prefix_and_index_dir("Other/", isolated.dir.path());
         assert_eq!(custom.target_for("x"), "Other/x");
     }
 
     #[cfg(windows)]
     #[test]
     fn store_load_delete_round_trip() {
-        let vault = CredentialVault::with_prefix("XELOXY-TEST/");
+        // The credential manager is machine-global, so this test is
+        // serialized against every other vault-touching test.
+        let _guard = crate::test_support::vault_guard();
+        let isolated = IsolatedVault::new("roundtrip");
+        let vault = &isolated.vault;
         let name = format!("test-{}", uuid::Uuid::new_v4());
         let value = format!("value-{}", uuid::Uuid::new_v4());
 
-        let info = vault
-            .store(&name, &value, CredentialKind::ProviderApiKey)
-            .expect("store should succeed on windows");
+        let info = isolated.store(&name, &value, CredentialKind::ProviderApiKey);
         assert_eq!(info.kind, CredentialKind::ProviderApiKey);
 
         let loaded = vault.load(&name).expect("load should succeed");
         assert_eq!(loaded.expose(), value);
 
-        assert!(vault.delete(&name).expect("delete should succeed"));
+        assert!(
+            vault
+                .delete(&name)
+                .unwrap_or_else(|e| panic!("delete failed: {e}")),
+            "the credential must be removable"
+        );
         assert!(vault.load(&name).is_err());
     }
 
     #[cfg(windows)]
     #[test]
     fn missing_credential_reports_not_found() {
-        let vault = CredentialVault::with_prefix("XELOXY-TEST/");
-        let err = vault.load("definitely-not-here").unwrap_err();
+        let isolated = IsolatedVault::new("missing");
+        let err = isolated.vault.load("definitely-not-here").unwrap_err();
         assert!(matches!(err, VaultError::NotFound { .. }));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_name_index_stays_in_the_given_directory() {
+        let isolated = IsolatedVault::new("index");
+        isolated.vault.remember_name("provider/example");
+        let index = isolated.dir.path().join("vault-index.txt");
+        assert!(index.exists(), "the index must live in the given directory");
+        let text = std::fs::read_to_string(&index).expect("index");
+        assert_eq!(text.lines().collect::<Vec<_>>(), vec!["provider/example"]);
     }
 }

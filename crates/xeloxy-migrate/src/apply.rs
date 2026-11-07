@@ -255,16 +255,34 @@ fn slugify(value: &str) -> String {
 pub struct MigrationEngine {
     paths: XeloxyPaths,
     detector: SourceDetector,
+    /// Vault used for imported provider keys.
+    ///
+    /// `None` means the real profile vault. Tests inject an isolated vault
+    /// so an import never writes into the user's profile.
+    vault: Option<CredentialVault>,
 }
 
 impl MigrationEngine {
     pub fn new(paths: XeloxyPaths, detector: SourceDetector) -> Self {
-        Self { paths, detector }
+        Self {
+            paths,
+            detector,
+            vault: None,
+        }
     }
 
     /// Engine rooted at the current user's home and working directory.
     pub fn discover(paths: XeloxyPaths) -> Self {
         Self::new(paths, SourceDetector::discover())
+    }
+
+    /// Use a specific vault for imported provider keys.
+    ///
+    /// The vault decides where the name-only index is written, so an
+    /// isolated vault keeps an import out of the real profile.
+    pub fn with_vault(mut self, vault: CredentialVault) -> Self {
+        self.vault = Some(vault);
+        self
     }
 
     pub fn detector(&self) -> &SourceDetector {
@@ -496,7 +514,7 @@ impl MigrationEngine {
             .cloned()
             .unwrap_or_default();
 
-        let vault = CredentialVault::new();
+        let vault = self.vault.clone().unwrap_or_default();
         for key in keys {
             let already = existing.iter().any(|entry| {
                 entry.get("env_key").and_then(|value| value.as_str()) == Some(key.env_key.as_str())

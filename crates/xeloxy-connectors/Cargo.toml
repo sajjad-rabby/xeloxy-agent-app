@@ -21,3 +21,6 @@ axum.workspace = true
 
 [dev-dependencies]
 tempfile = "3"
+# The shared vault guard serializes the connector tests against the
+# vault-touching tests in the other crates.
+xeloxy-security = { workspace = true, features = ["test-support"] }
