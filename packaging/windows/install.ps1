@@ -1,0 +1,100 @@
+# Installs XELOXY on this machine.
+#
+# The installer is dependency-aware: it checks what the machine has, says
+# plainly what is missing, and installs the program without touching the
+# person's profile. An upgrade replaces the program files and keeps the
+# profile.
+#
+# Usage:
+#   powershell -ExecutionPolicy Bypass -File packaging\windows\install.ps1
+#   powershell -ExecutionPolicy Bypass -File packaging\windows\install.ps1 -Target "E:\Xeloxy Agent"
+#   powershell -ExecutionPolicy Bypass -File packaging\windows\install.ps1 -Uninstall
+
+[CmdletBinding()]
+param(
+    # Where the program files go.
+    [string]$Target = "E:\Xeloxy Agent",
+    # Where the profile goes.
+    [string]$Profile = "E:\Xeloxy Agent\profile",
+    # Remove the program instead of installing it.
+    [switch]$Uninstall,
+    # Remove the profile as well.
+    [switch]$RemoveProfile,
+    # Only report what is on the machine.
+    [switch]$CheckOnly,
+    # Skip building and use the binaries already in target\release.
+    [switch]$SkipBuild
+)
+
+$ErrorActionPreference = "Stop"
+
+$RepoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+Set-Location -LiteralPath $RepoRoot
+
+# Toolchain on E: (never C:)
+$env:RUSTUP_HOME = "E:\Rust\rustup"
+$env:CARGO_HOME   = "E:\Rust\cargo"
+$env:Path = "E:\Rust\mingw64\mingw64\bin;E:\Rust\cargo\bin;$env:Path"
+
+$ReleaseDir = Join-Path $RepoRoot "target\release"
+$Installer  = Join-Path $ReleaseDir "xeloxy-installer.exe"
+
+function Invoke-Step {
+    param([string]$Name, [scriptblock]$Action)
+    Write-Host "[XELOXY] $Name ..." -ForegroundColor Cyan
+    & $Action
+    if ($LASTEXITCODE -ne 0) { throw "$Name failed with exit code $LASTEXITCODE" }
+}
+
+# ---------------------------------------------------------------- build
+
+if (-not $SkipBuild) {
+    Invoke-Step "building the release binaries" {
+        cargo build --release -p xeloxy -p xeloxy-desktop -p xeloxy-installer
+    }
+}
+
+if (-not (Test-Path -LiteralPath $Installer)) {
+    throw "the installer was not built: $Installer"
+}
+
+# ---------------------------------------------------------------- check
+
+Write-Host ""
+Write-Host "[XELOXY] checking what this machine has ..." -ForegroundColor Cyan
+& $Installer check
+$checkExit = $LASTEXITCODE
+
+if ($CheckOnly) {
+    # The check command exits with 2 when a required dependency is
+    # missing. That is information, not a failure of the script.
+    if ($checkExit -eq 2) { exit 2 }
+    exit 0
+}
+
+# ---------------------------------------------------------------- uninstall
+
+if ($Uninstall) {
+    Write-Host ""
+    Write-Host "[XELOXY] removing the program from $Target ..." -ForegroundColor Cyan
+    $arguments = @("uninstall", "--target", $Target)
+    if ($RemoveProfile) { $arguments += "--remove-profile" }
+    & $Installer @arguments
+    if ($LASTEXITCODE -ne 0) { throw "the uninstall failed" }
+    Write-Host "[XELOXY] done." -ForegroundColor Green
+    exit 0
+}
+
+# ---------------------------------------------------------------- install
+
+Write-Host ""
+Write-Host "[XELOXY] installing into $Target ..." -ForegroundColor Cyan
+& $Installer install --target $Target --profile $Profile --payload $ReleaseDir
+if ($LASTEXITCODE -ne 0) { throw "the install failed" }
+
+Write-Host ""
+Write-Host "[XELOXY] done." -ForegroundColor Green
+Write-Host "[XELOXY] program: $Target" -ForegroundColor Green
+Write-Host "[XELOXY] profile: $Profile" -ForegroundColor Green
+Write-Host "[XELOXY] start it from the Start Menu, or run:" -ForegroundColor Green
+Write-Host "[XELOXY]   $Target\XELOXY.exe" -ForegroundColor Green

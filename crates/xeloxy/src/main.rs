@@ -31,6 +31,8 @@ enum Command {
     },
     /// Audit hardware, toolchain and connected providers.
     Doctor,
+    /// Show where XELOXY keeps its files.
+    Paths,
     /// List the default provider catalog and connection state.
     Providers {
         /// Only show connected providers.
@@ -165,6 +167,10 @@ async fn main() -> anyhow::Result<()> {
     match cli.command {
         Command::Serve { port, with_engine } => serve(paths, port, with_engine).await,
         Command::Doctor => doctor(&paths).await,
+        Command::Paths => {
+            print_paths(&paths);
+            Ok(())
+        }
         Command::Providers { connected } => providers(&paths, connected),
         Command::Voices => voices(&paths).await,
         Command::Memory { query, limit } => memory(&paths, &query, limit).await,
@@ -228,6 +234,29 @@ async fn serve(paths: XeloxyPaths, port: Option<u16>, with_engine: bool) -> anyh
     println!("Press Ctrl+C to stop.");
 
     xeloxy_ui::serve(shared, ui_port).await
+}
+
+/// Print where XELOXY keeps its files.
+///
+/// The command line and the desktop shell can be pointed at different
+/// profiles. This prints the one that is active right now, so there is
+/// never a question about which directory holds the configuration.
+fn print_paths(paths: &XeloxyPaths) {
+    println!("=== {} paths ===", xeloxy_core::PRODUCT_NAME);
+    println!("root:          {}", paths.root().display());
+    println!("config:        {}", paths.config_file().display());
+    println!("mcp registry:  {}", paths.mcp_servers_file().display());
+    println!("skills:        {}", paths.skills_dir().display());
+    println!("plugins:       {}", paths.plugins_dir().display());
+    println!("memory:        {}", paths.memory_dir().display());
+    println!("logs:          {}", paths.log_file().display());
+    println!(
+        "source:        {}",
+        match std::env::var_os("XELOXY_HOME") {
+            Some(home) if !home.is_empty() => format!("XELOXY_HOME={}", home.to_string_lossy()),
+            _ => "the working directory (.xeloxy)".to_string(),
+        }
+    );
 }
 
 async fn doctor(paths: &XeloxyPaths) -> anyhow::Result<()> {

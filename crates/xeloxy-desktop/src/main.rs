@@ -103,11 +103,20 @@ async fn run_server(listener: tokio::net::TcpListener) -> anyhow::Result<()> {
 /// Where the desktop shell keeps its files.
 ///
 /// A desktop app is launched from anywhere, so it cannot use the working
-/// directory the way the command line does. It keeps everything in the
-/// user's profile unless `XELOXY_HOME` says otherwise.
+/// directory the way the command line does. It uses the same resolution
+/// the command line uses, so both always open the same profile:
+///
+/// 1. `XELOXY_HOME`, when it is set;
+/// 2. the `profile-path.txt` the installer wrote next to the program;
+/// 3. the user profile directory.
 fn root_paths() -> XeloxyPaths {
-    match std::env::var_os("XELOXY_HOME") {
-        Some(home) if !home.is_empty() => XeloxyPaths::new(std::path::PathBuf::from(home)),
-        _ => XeloxyPaths::user_root(),
+    if let Some(home) = std::env::var_os("XELOXY_HOME") {
+        if !home.is_empty() {
+            return XeloxyPaths::new(std::path::PathBuf::from(home));
+        }
     }
+    if let Some(path) = xeloxy_core::installed_profile_path() {
+        return XeloxyPaths::new(path);
+    }
+    XeloxyPaths::user_root()
 }

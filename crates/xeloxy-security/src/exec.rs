@@ -430,7 +430,10 @@ async fn terminate_tree(child: &mut tokio::process::Child) {
                 .args(["/PID", &pid.to_string(), "/T", "/F"])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
-                .stderr(Stdio::null());
+                .stderr(Stdio::null())
+                // The tree is killed from a desktop application, so the
+                // helper must not flash a console window.
+                .hide_console();
             let _ = killer.status().await;
         }
     }

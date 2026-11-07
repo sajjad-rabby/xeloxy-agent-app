@@ -10,6 +10,7 @@ use xeloxy_mcp::{McpRegistry, McpSupervisor};
 use xeloxy_memory::MemoryStore;
 use xeloxy_migrate::MigrationEngine;
 use xeloxy_router::Router;
+use xeloxy_tasks::board::BoardStore;
 use xeloxy_vision::CaptureRegistry;
 use xeloxy_voice::{SttEngine, TtsEngine, VoiceDiscovery};
 
@@ -26,6 +27,8 @@ pub struct AppState {
     pub mcp: Arc<McpSupervisor>,
     pub memory: MemoryStore,
     pub migration: MigrationEngine,
+    /// The Kanban board. Cards survive a restart.
+    pub board: BoardStore,
     /// Camera and screen capture sessions. Off until the user starts one.
     pub capture: RwLock<CaptureRegistry>,
     pub started_at: Instant,
@@ -59,6 +62,7 @@ impl AppState {
 
         let memory = MemoryStore::new(&paths);
         let migration = MigrationEngine::discover(paths.clone());
+        let board = BoardStore::open(paths.config_dir().join("board.redb"))?;
 
         Ok(Self {
             paths,
@@ -72,6 +76,7 @@ impl AppState {
             mcp,
             memory,
             migration,
+            board,
             capture: RwLock::new(CaptureRegistry::new()),
             started_at: Instant::now(),
             usage_path,

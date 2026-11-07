@@ -1,6 +1,11 @@
 /target
 /.research_cache
 /.xeloxy
+**/.xeloxy/
+*.redb
+*.redb.lock
+vault-index.txt
+probe-profile/
 *.log
 .env
 .env.*

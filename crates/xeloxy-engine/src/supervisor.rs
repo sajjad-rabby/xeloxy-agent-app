@@ -198,9 +198,21 @@ impl EngineSupervisor {
 
     /// Start the server and walk the readiness ladder.
     pub async fn start(&self) -> Result<()> {
-        let binary = self.config.resolve_binary().ok_or_else(|| {
-            XeloxyError::Engine("opencode binary not found (set XELOXY_OPENCODE_BIN)".into())
-        })?;
+        let binary = match self.config.resolve_binary() {
+            Some(binary) => binary,
+            None => {
+                // The engine cannot start without a binary. Saying so is
+                // the difference between "Stopped" and a reason the person
+                // can act on, so the failure is recorded before it is
+                // returned.
+                let detail = "the OpenCode binary was not found; set XELOXY_OPENCODE_BIN \
+                              or install OpenCode so it is on PATH"
+                    .to_string();
+                self.set_readiness(Readiness::Failed, Some(detail.clone()))
+                    .await;
+                return Err(XeloxyError::Engine(detail));
+            }
+        };
 
         let auth = self.server_auth()?;
 
@@ -215,7 +227,16 @@ impl EngineSupervisor {
         )
         .await;
 
-        let mut command = Command::new(&binary);
+        let mut command = if is_batch_launcher(&binary) {
+            // A `.cmd` launcher is a batch file. The operating system runs
+            // it through the command interpreter, so it is started that
+            // way rather than as a program.
+            let mut command = Command::new("cmd.exe");
+            command.arg("/c").arg(&binary);
+            command
+        } else {
+            Command::new(&binary)
+        };
         command
             .arg("serve")
             .arg("--port")
@@ -239,9 +260,15 @@ impl EngineSupervisor {
             command.current_dir(workdir);
         }
 
-        let mut child = command
-            .spawn()
-            .map_err(|e| XeloxyError::Engine(format!("failed to spawn {binary}: {e}")))?;
+        let mut child = match command.spawn() {
+            Ok(child) => child,
+            Err(err) => {
+                let detail = format!("failed to spawn {binary}: {err}");
+                self.set_readiness(Readiness::Failed, Some(detail.clone()))
+                    .await;
+                return Err(XeloxyError::Engine(detail));
+            }
+        };
 
         // Drain the pipes so the child never blocks on a full buffer.
         if let Some(stdout) = child.stdout.take() {
@@ -497,6 +524,16 @@ impl EngineSupervisor {
             detail,
         });
     }
+}
+
+/// Whether the binary is a Windows batch launcher rather than a program.
+///
+/// Package managers install a `.cmd` shim next to the real executable.
+/// The shim cannot be started directly, so it is run through the command
+/// interpreter instead.
+fn is_batch_launcher(binary: &str) -> bool {
+    let lowered = binary.to_ascii_lowercase();
+    lowered.ends_with(".cmd") || lowered.ends_with(".bat")
 }
 
 /// Generate a strong random password for the local server.

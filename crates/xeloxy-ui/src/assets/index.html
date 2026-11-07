@@ -22,9 +22,9 @@
     </div>
 
     <div class="topbar-right">
-      <div class="pill pill-power" id="engine-pill" title="OpenCode engine status">
+      <div class="pill pill-power" id="engine-pill" title="XELOXY Agent Engine status">
         <span class="bolt">⚡</span>
-        <span>Powered by OpenCode</span>
+        <span id="engine-pill-label">XELOXY Agent Engine</span>
         <span class="dot" id="engine-dot"></span>
       </div>
 
@@ -71,6 +71,7 @@
         <li><button class="nav-item active" data-view="home"><span class="ico">⌂</span>Home</button></li>
         <li><button class="nav-item" data-view="agents"><span class="ico">◈</span>Agents</button></li>
         <li><button class="nav-item" data-view="skills"><span class="ico">✦</span>Skills</button></li>
+        <li><button class="nav-item" data-view="kanban"><span class="ico">▦</span>Board</button></li>
         <li><button class="nav-item" data-view="plugins"><span class="ico">◧</span>Plugins</button></li>
         <li><button class="nav-item" data-view="mcp"><span class="ico">⌘</span>MCP</button></li>
         <li><button class="nav-item" data-view="workflows"><span class="ico">⛭</span>Workflows</button></li>
@@ -130,7 +131,7 @@
         </header>
         <div class="status-rows">
           <div class="status-row ok"><span class="badge-ico">✓</span><span>All Systems Online</span></div>
-          <div class="status-row"><span class="badge-ico purple">◈</span><span>Local Agent: <b id="engine-state">Running via OpenCode</b></span></div>
+          <div class="status-row"><span class="badge-ico purple">◈</span><span>Local Agent: <b id="engine-state">Starting…</b></span></div>
           <div class="status-row"><span class="badge-ico cyan">▣</span><span id="gpu-badge">Detecting GPU…</span></div>
         </div>
         <canvas class="meter" id="meter" width="220" height="46"></canvas>
@@ -138,9 +139,24 @@
     </aside>
 
     <!-- ---------- CENTER STAGE ---------- -->
-    <main class="stage">
+    <main class="stage" id="stage">
       <canvas id="avatar-canvas" class="avatar-canvas"></canvas>
       <canvas id="avatar-webgl" class="avatar-canvas" hidden></canvas>
+
+      <!-- Avatar controls. The avatar can shrink itself to a corner bubble so
+           the workspace or chat takes the stage, and it can come back. -->
+      <div class="avatar-controls" id="avatar-controls">
+        <button class="avatar-ctl" id="avatar-chat-toggle" title="Open the chat panel" aria-label="Open the chat panel">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+          </svg>
+        </button>
+        <button class="avatar-ctl" id="avatar-minimize" title="Minimise the avatar" aria-label="Minimise the avatar">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M5 12h14"/>
+          </svg>
+        </button>
+      </div>
 
       <!-- Reply bubble: hidden until the agent actually says something,
            so the avatar face stays unobstructed. -->
@@ -154,6 +170,28 @@
         <span class="chip ghost" id="model-chip">No model connected</span>
       </div>
     </main>
+
+    <!-- ---------- CHAT PANEL ---------- -->
+    <aside class="chat-panel" id="chat-panel" hidden aria-label="Conversation">
+      <header class="chat-head">
+        <div class="chat-title">
+          <strong>Conversation</strong>
+          <span class="v-sub" id="chat-subtitle">XELOXY Agent</span>
+        </div>
+        <button class="icon-btn" id="chat-close" title="Close the chat panel" aria-label="Close the chat panel">×</button>
+      </header>
+      <div class="chat-log" id="chat-log">
+        <p class="chat-empty">Ask XELOXY to plan, build or explain something. The transcript stays on this machine.</p>
+      </div>
+      <form class="chat-compose" id="chat-form">
+        <textarea id="chat-input" class="chat-input" rows="2" placeholder="Message XELOXY…" autocomplete="off"></textarea>
+        <button class="send-btn" id="chat-send" type="submit" title="Send">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 19V5"/><path d="M5 12l7-7 7 7"/>
+          </svg>
+        </button>
+      </form>
+    </aside>
 
     <!-- ---------- RIGHT COLUMN ---------- -->
     <aside class="column column-right">
@@ -224,11 +262,6 @@
       <button class="pill-action" data-pill="Set Task">☑ Set Task</button>
     </div>
   </footer>
-
-  <div class="corner-badge">
-    <div class="cb-mark"><span class="diamond small"></span></div>
-    <div class="cb-text"><strong>XELOXY</strong><span>Your AI-Powered Personal Assistant</span></div>
-  </div>
 
   <!-- Unmistakable indicator while the camera or screen is being captured -->
   <div class="camera-indicator" id="camera-indicator" hidden>

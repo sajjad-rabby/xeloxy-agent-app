@@ -32,6 +32,10 @@ impl Default for EngineConfig {
 impl EngineConfig {
     /// Resolve the OpenCode binary: explicit path, then `XELOXY_OPENCODE_BIN`,
     /// then `opencode` on PATH, then the OpenWork desktop sidecar.
+    ///
+    /// On Windows a package manager also drops an extensionless shell
+    /// script next to the real executable. That file cannot be run by the
+    /// operating system, so it is never accepted as the engine binary.
     pub fn resolve_binary(&self) -> Option<String> {
         if let Some(binary) = &self.binary {
             if !binary.is_empty() {
@@ -43,7 +47,16 @@ impl EngineConfig {
                 return Some(explicit.trim().to_string());
             }
         }
-        if let Some(found) = find_on_path("opencode.exe").or_else(|| find_on_path("opencode")) {
+        if let Some(found) = find_on_path("opencode.exe") {
+            return Some(found);
+        }
+        if cfg!(windows) {
+            // A `.cmd` launcher is run through the command interpreter, so
+            // it is only accepted when no real executable is available.
+            if let Some(found) = find_on_path("opencode.cmd") {
+                return Some(found);
+            }
+        } else if let Some(found) = find_on_path("opencode") {
             return Some(found);
         }
         let sidecar = PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_default())

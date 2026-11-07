@@ -97,8 +97,25 @@ impl XeloxyPaths {
         Ok(())
     }
 
-    /// Default root: `<workspace>/.xeloxy`, falling back to the user home.
+    /// The root used when nothing else is specified.
+    ///
+    /// The order is deliberate, and it is the same for the command line
+    /// and the desktop shell, so both always use the same profile:
+    ///
+    /// 1. `XELOXY_HOME` — an explicit override.
+    /// 2. `profile-path.txt` next to the running program — what the
+    ///    installer writes, so an installed copy uses the profile it was
+    ///    installed with.
+    /// 3. The working directory's `.xeloxy` — what a checkout wants.
     pub fn discover_default() -> Self {
+        if let Some(home) = std::env::var_os("XELOXY_HOME") {
+            if !home.is_empty() {
+                return Self::new(PathBuf::from(home));
+            }
+        }
+        if let Some(path) = installed_profile_path() {
+            return Self::new(path);
+        }
         let base = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         Self::new(base.join(".xeloxy"))
     }
@@ -110,4 +127,32 @@ impl XeloxyPaths {
             .unwrap_or_else(|| PathBuf::from("."));
         Self::new(base.join("xeloxy"))
     }
+}
+
+/// The name of the file the installer writes next to the program.
+pub const PROFILE_POINTER: &str = "profile-path.txt";
+
+/// The profile root the program uses when nothing else is specified.
+///
+/// This is the same resolution [`XeloxyPaths::discover_default`] performs,
+/// exposed on its own for the parts of the program that need only the
+/// root.
+pub fn default_profile_root() -> PathBuf {
+    XeloxyPaths::discover_default().root().to_path_buf()
+}
+
+/// The profile an installed program was installed with.
+///
+/// The installer writes the profile location next to the program, so an
+/// installed copy always opens the profile it was installed with rather
+/// than a new one somewhere else.
+pub fn installed_profile_path() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let pointer = exe.parent()?.join(PROFILE_POINTER);
+    let raw = std::fs::read_to_string(pointer).ok()?;
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(trimmed))
 }

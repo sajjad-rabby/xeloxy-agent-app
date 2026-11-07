@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use serde_json::Value;
-use xeloxy_core::{ConnectedProvider, VoiceProfile, XeloxyError};
+use xeloxy_core::{ConnectedProvider, HideConsole, VoiceProfile, XeloxyError};
 use xeloxy_router::ProviderRegistry;
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(60);
@@ -654,6 +654,9 @@ fn sapi_available() -> bool {
             .arg("import pyttsx3")
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
+            // The check runs from the desktop shell; Python must not open
+            // a console window.
+            .hide_console()
             .status()
             .map(|status| status.success())
             .unwrap_or(false)

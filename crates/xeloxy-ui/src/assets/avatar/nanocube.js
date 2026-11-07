@@ -201,15 +201,15 @@ export function createNanoCubeAvatar(options = {}) {
     return m;
   });
 
-  /* Room: pillars, floor grid, back-glow, distant planet. */
-  const lit = new THREE.MeshBasicMaterial({ color: 0x3fa9ff });
+  /* Room: pillars, floor grid and back-glow.
+     The distant planet and the vertical light strips were removed: both read
+     as a stray sphere and a stray vertical line behind the face, which
+     competed with the avatar instead of supporting it. The face, the
+     platform and the grid are untouched. */
   for (const s of [-1, 1]) {
     const p = new THREE.Mesh(new THREE.BoxGeometry(0.3, 10, 0.3), new THREE.MeshBasicMaterial({ color: 0x151c70 }));
     p.position.set(s * 6.2, 0.5, -6);
     scene.add(p);
-    const l = new THREE.Mesh(new THREE.BoxGeometry(0.05, 10, 0.05), lit);
-    l.position.set(s * 6, 0.5, -5.85);
-    scene.add(l);
   }
   const grid = new THREE.GridHelper(60, 60, 0x6a3cff, 0x1a2a8a);
   grid.position.y = -2.15;
@@ -225,21 +225,6 @@ export function createNanoCubeAvatar(options = {}) {
   );
   backGlow.position.set(0, 0.3, -4);
   scene.add(backGlow);
-  const planet = new THREE.Group();
-  planet.position.set(6.5, 2.8, -13);
-  scene.add(planet);
-  planet.add(new THREE.Mesh(
-    new THREE.SphereGeometry(2.6, 48, 48),
-    new THREE.ShaderMaterial({
-      vertexShader: "varying vec3 vN,vP;void main(){vN=normalMatrix*normal;vP=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}",
-      fragmentShader: `varying vec3 vN,vP;void main(){vec3 n=normalize(vN);
-        float l=clamp(dot(n,normalize(vec3(-.6,.5,.6)))*.5+.5,0.,1.);
-        float b=sin(vP.y*3.+sin(vP.x*2.+vP.z*2.)*1.5)*.5+.5;
-        vec3 c=mix(vec3(.05,.12,.4),vec3(.2,.55,1.),b)*l;
-        c+=vec3(.3,.5,1.)*pow(1.-max(n.z,0.),2.5);
-        gl_FragColor=vec4(c,1.);}`,
-    }),
-  ));
 
   /* Floating translucent cubes + light dust. */
   const FC = 150;

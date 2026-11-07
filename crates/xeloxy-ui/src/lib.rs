@@ -4,7 +4,9 @@
 //! directory, the voice stack, the memory engine, the migration engine and
 //! live telemetry over Server-Sent Events.
 
+pub mod board_api;
 pub mod connectors_api;
+pub mod mcp_api;
 pub mod state;
 pub mod vision_api;
 pub mod voice_api;
@@ -104,6 +106,21 @@ pub fn router(state: SharedState) -> Router {
         .route("/api/vision/capture", get(vision_api::capture_status))
         .route("/api/vision/capture", post(vision_api::capture))
         .route("/api/connectors", get(connectors_api::list))
+        .route("/api/mcp/servers", get(mcp_api::list))
+        .route("/api/mcp/servers", post(mcp_api::add))
+        .route("/api/mcp/servers/update", post(mcp_api::update))
+        .route("/api/mcp/servers/remove", post(mcp_api::remove))
+        .route("/api/mcp/permissions", get(mcp_api::permissions))
+        .route("/api/board", get(board_api::board))
+        .route("/api/board/cards", post(board_api::create_card))
+        .route("/api/board/cards/update", post(board_api::update_card))
+        .route("/api/board/cards/remove", post(board_api::remove_card))
+        .route(
+            "/api/board/cards/{id}/history",
+            get(board_api::card_history),
+        )
+        .route("/api/board/columns", post(board_api::add_column))
+        .route("/api/board/columns/remove", post(board_api::remove_column))
         .route(
             "/api/connectors/slack/scopes",
             get(connectors_api::slack_scopes),
@@ -290,7 +307,11 @@ async fn status(State(state): State<SharedState>) -> Json<Value> {
 }
 
 async fn hal(State(_state): State<SharedState>) -> Json<Value> {
-    let profile = xeloxy_hal::detect();
+    // The hardware profile is detected once per process. Detection reads
+    // the machine through WMI and `nvidia-smi`, and the UI polls this
+    // route every few seconds, so re-detecting on every poll would be
+    // both slow and noisy.
+    let profile = xeloxy_hal::cached_profile().clone();
     let governor = xeloxy_hal::Governor::new(profile.clone());
     let allocation = governor.vram_allocation();
     let environment = governor

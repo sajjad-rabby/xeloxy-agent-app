@@ -5227,6 +5227,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "xeloxy-installer"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "dirs 6.0.0",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "xeloxy-core",
+]
+
+[[package]]
 name = "xeloxy-mcp"
 version = "0.1.0"
 dependencies = [
@@ -5367,6 +5380,7 @@ dependencies = [
  "xeloxy-migrate",
  "xeloxy-py",
  "xeloxy-router",
+ "xeloxy-tasks",
  "xeloxy-vision",
  "xeloxy-voice",
 ]

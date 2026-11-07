@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use serde::{Deserialize, Serialize};
+use xeloxy_core::HideConsole;
 
 use crate::backend::{ExercisedBackend, InferenceBackend};
 
@@ -369,7 +370,13 @@ pub fn ollama_executable() -> Option<PathBuf> {
 /// Run `ollama ps` and return the table it printed.
 pub fn read_loaded_models() -> Option<Vec<LoadedModel>> {
     let executable = ollama_executable()?;
-    let output = Command::new(executable).arg("ps").output().ok()?;
+    let output = Command::new(executable)
+        .arg("ps")
+        // The desktop shell asks for this while it is drawing, so the
+        // console must stay out of sight.
+        .hide_console()
+        .output()
+        .ok()?;
     if !output.status.success() {
         return None;
     }

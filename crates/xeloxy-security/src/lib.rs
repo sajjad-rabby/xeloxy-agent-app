@@ -43,11 +43,14 @@ pub struct SecurityContext {
 
 impl SecurityContext {
     /// Build a security context rooted at `data_dir`.
+    ///
+    /// The credential *names* are indexed next to the audit log, so the
+    /// index follows the profile rather than landing on the system drive.
     pub fn new(data_dir: &std::path::Path) -> Self {
         let redactor = Redactor::new();
         let audit = AuditLog::new(data_dir.join("audit").join("audit.jsonl"), redactor.clone());
         Self {
-            vault: CredentialVault::new(),
+            vault: CredentialVault::with_index_dir(data_dir),
             redactor,
             audit,
             permissions: PermissionSet::default_agent(),

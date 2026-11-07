@@ -8,6 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::process::Command;
+use xeloxy_core::HideConsole;
 
 /// The Windows registry key of the evergreen WebView2 runtime.
 pub const WEBVIEW2_EVERGREEN_KEY: &str = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
@@ -67,6 +68,9 @@ pub fn detect_webview2() -> Option<WebView2Runtime> {
 fn reg_query(key: &str, value: &str) -> Option<String> {
     let output = Command::new("reg")
         .args(["query", key, "/v", value])
+        // The registry query runs from the desktop shell; it must not
+        // open a console window.
+        .hide_console()
         .output()
         .ok()?;
     if !output.status.success() {

@@ -11,7 +11,7 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use xeloxy_core::GpuBackend;
+use xeloxy_core::{GpuBackend, HideConsole};
 
 /// One gibibyte.
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -428,6 +428,10 @@ fn run_powershell(script: &str) -> Option<String> {
     for program in powershell_candidates() {
         let output = Command::new(&program)
             .args(["-NoProfile", "-Command", script])
+            // The inventory runs from a desktop application that polls it
+            // every few seconds. Without this flag every poll would flash
+            // a console window on the screen.
+            .hide_console()
             .output()
             .ok();
         if let Some(output) = output {
@@ -516,6 +520,9 @@ fn run_nvidia_smi() -> Option<String> {
             "--query-gpu=name,memory.total,driver_version",
             "--format=csv,noheader",
         ])
+        // A console application must not open a window when the desktop
+        // shell asks it for the hardware inventory.
+        .hide_console()
         .output()
         .ok()?;
 

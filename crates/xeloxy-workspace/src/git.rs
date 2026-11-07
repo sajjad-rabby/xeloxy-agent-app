@@ -10,7 +10,7 @@
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use xeloxy_core::XeloxyError;
+use xeloxy_core::{HideConsole, XeloxyError};
 use xeloxy_security::exec::{self, ApprovedCommand, CommandPolicy};
 use xeloxy_security::fsguard::WorkspaceGuard;
 use xeloxy_security::permissions::{Capability, Decision, PermissionSet};
@@ -157,6 +157,9 @@ impl GitService {
             .current_dir(root)
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
+            // The desktop shell asks this while it is drawing; Git must
+            // not open a console window.
+            .hide_console()
             .status()
             .map(|s| s.success())
             .unwrap_or(false)

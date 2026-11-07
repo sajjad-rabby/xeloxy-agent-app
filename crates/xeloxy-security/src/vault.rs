@@ -218,18 +218,34 @@ mod ffi {
 }
 
 /// The OS-native credential vault.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct CredentialVault {
     /// Prefix applied to every target name so XELOXY entries are grouped and
     /// easy to identify (and revoke) in the Windows credential manager UI.
     prefix: String,
+    /// Where the name-only index is written.
+    ///
+    /// The index holds credential *names*, never secrets, but it is still
+    /// part of the profile, so it follows the profile root rather than
+    /// landing in a fixed location on the system drive.
+    index_dir: Option<std::path::PathBuf>,
+}
+
+impl Default for CredentialVault {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl CredentialVault {
     /// Create a vault that stores entries under `XELOXY/<name>`.
+    ///
+    /// The name index is written to the profile root, so it lands beside
+    /// the rest of the profile rather than on the system drive.
     pub fn new() -> Self {
         Self {
             prefix: "XELOXY/".to_string(),
+            index_dir: Some(xeloxy_core::default_profile_root()),
         }
     }
 
@@ -237,6 +253,18 @@ impl CredentialVault {
     pub fn with_prefix(prefix: impl Into<String>) -> Self {
         Self {
             prefix: prefix.into(),
+            index_dir: Some(xeloxy_core::default_profile_root()),
+        }
+    }
+
+    /// Create a vault whose name index lives in the given directory.
+    ///
+    /// The secrets themselves always live in the Windows credential
+    /// manager. Only the list of names is written here.
+    pub fn with_index_dir(dir: impl Into<std::path::PathBuf>) -> Self {
+        Self {
+            prefix: "XELOXY/".to_string(),
+            index_dir: Some(dir.into()),
         }
     }
 
@@ -389,7 +417,10 @@ impl CredentialVault {
     /// Path of the name-only index file.
     #[cfg(windows)]
     fn index_path(&self) -> Option<std::path::PathBuf> {
-        dirs::data_dir().map(|dir| dir.join("xeloxy").join("vault-index.txt"))
+        match &self.index_dir {
+            Some(dir) => Some(dir.join("vault-index.txt")),
+            None => dirs::data_dir().map(|dir| dir.join("xeloxy").join("vault-index.txt")),
+        }
     }
 
     /// Record a credential *name* in the name-only index.

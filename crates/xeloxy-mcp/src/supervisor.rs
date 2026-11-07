@@ -1,7 +1,8 @@
 //! Actor-style supervision of MCP servers.
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::path::Path;
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -32,7 +33,9 @@ struct ServerActor {
 /// Supervises every configured MCP server.
 #[derive(Clone)]
 pub struct McpSupervisor {
-    registry: McpRegistry,
+    /// The live registry. It is shared so the UI can add or remove a server
+    /// while the app is running, without restarting the process.
+    registry: Arc<RwLock<McpRegistry>>,
     bus: EventBus,
     actors: Arc<Mutex<HashMap<String, ServerActor>>>,
 }
@@ -40,20 +43,82 @@ pub struct McpSupervisor {
 impl McpSupervisor {
     pub fn new(registry: McpRegistry, bus: EventBus) -> Self {
         Self {
-            registry,
+            registry: Arc::new(RwLock::new(registry)),
             bus,
             actors: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
-    pub fn registry(&self) -> &McpRegistry {
-        &self.registry
+    /// A snapshot of the registry.
+    ///
+    /// This returns an owned copy rather than a borrow so a caller can hold
+    /// it across an `await` without keeping a lock guard alive.
+    pub fn registry(&self) -> McpRegistry {
+        self.registry
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    /// Replace the live registry.
+    pub fn set_registry(&self, registry: McpRegistry) {
+        let mut guard = self
+            .registry
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = registry;
+    }
+
+    /// Bring the running servers in line with the registry.
+    ///
+    /// A server that was removed or disabled is stopped; a server that was
+    /// added or re-enabled is started. Servers that are already running are
+    /// left alone, so this is safe to call after any registry change.
+    pub async fn reconcile(&self) -> Result<()> {
+        let registry = self.registry();
+
+        {
+            let mut actors = self.actors.lock().await;
+            let ids: Vec<String> = actors.keys().cloned().collect();
+            for id in ids {
+                let keep = registry
+                    .get(&id)
+                    .map(|config| config.enabled)
+                    .unwrap_or(false);
+                if !keep {
+                    if let Some(actor) = actors.remove(&id) {
+                        let _ = actor.transport.close().await;
+                    }
+                }
+            }
+        }
+
+        let running = self.running_servers();
+        for config in registry.servers().iter().filter(|s| s.enabled) {
+            if running.contains(&config.id) {
+                continue;
+            }
+            if let Err(err) = self.start_server(config).await {
+                self.bus.publish(AppEvent::Status {
+                    message: format!("MCP server `{}` failed to start: {err}", config.id),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Load the registry from disk, adopt it and reconcile the running servers.
+    pub async fn reload(&self, path: &Path) -> Result<()> {
+        let registry = McpRegistry::load(path)?;
+        self.set_registry(registry);
+        self.reconcile().await
     }
 
     /// Start every enabled server and perform the MCP handshake.
     pub async fn start_all(&self) -> Result<()> {
         let mut errors = Vec::new();
-        for config in self.registry.servers().iter().filter(|s| s.enabled) {
+        let registry = self.registry();
+        for config in registry.servers().iter().filter(|s| s.enabled) {
             match self.start_server(config).await {
                 Ok(()) => {}
                 Err(err) => {
@@ -199,7 +264,7 @@ impl McpSupervisor {
         tokio::time::sleep(delay).await;
 
         let config = self
-            .registry
+            .registry()
             .get(server_id)
             .cloned()
             .ok_or_else(|| XeloxyError::NotFound(format!("MCP server `{server_id}`")))?;

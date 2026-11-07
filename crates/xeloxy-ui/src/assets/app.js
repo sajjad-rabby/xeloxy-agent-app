@@ -130,19 +130,46 @@ function renderStatus() {
   if (!s) return;
 
   const dot = $("#engine-dot");
-  const engineState = s.engine?.state || "stopped";
-  const online = engineState === "ready";
+  const engine = s.engine || {};
+  // The engine reports the readiness ladder, not a single on/off flag.
+  // These are the exact states the backend can send; anything else is
+  // shown as unknown rather than guessed at.
+  const engineState = engine.state || "stopped";
+  const online = engineState === "model_ready";
   dot.classList.toggle("off", !online);
-  $("#engine-state").textContent =
-    engineState === "ready"
-      ? "Running via OpenCode"
-      : engineState === "starting"
-        ? "Starting…"
-        : engineState === "degraded"
-          ? "Degraded (restarting)"
-          : engineState === "failed"
-            ? "Engine failed"
-            : "Stopped";
+
+  const labels = {
+    model_ready: "Ready",
+    api_authenticated: "API authenticated",
+    http_reachable: "Server reachable",
+    process_started: "Starting…",
+    degraded: "Degraded (restarting)",
+    failed: "Engine failed",
+    stopped: "Stopped",
+  };
+  const label = labels[engineState] || "Unknown";
+
+  const stateEl = $("#engine-state");
+  if (stateEl) {
+    stateEl.textContent = label;
+    // The reason belongs next to the claim, not hidden in a log.
+    const detail = engine.detail || engine.label || "";
+    stateEl.title = detail;
+    stateEl.parentElement.title = detail;
+  }
+
+  const pillLabel = $("#engine-pill-label");
+  if (pillLabel) {
+    pillLabel.textContent = online ? "XELOXY Agent Engine" : `XELOXY Agent Engine · ${label}`;
+  }
+
+  const pill = $("#engine-pill");
+  if (pill) {
+    const detail = engine.detail || engine.label || "";
+    pill.title = detail
+      ? `XELOXY Agent Engine — ${label}: ${detail}`
+      : `XELOXY Agent Engine — ${label}`;
+  }
 
   $("#model-chip").textContent =
     s.providers_connected > 0
@@ -447,6 +474,31 @@ $("#migrate-btn").addEventListener("click", () => openMigration());
    Chat
    ------------------------------------------------------------ */
 
+/* The one place a prompt is sent. Both the main composer and the
+   conversation panel go through here, so the avatar, the activity
+   feed and the transcript always agree about what happened. */
+async function askAgent(prompt) {
+  const data = await api("/api/chat", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ message: prompt }),
+  });
+  setBubbleReply(data.reply);
+  $("#task-chip").textContent = data.task?.replace(/([a-z])([A-Z])/g, "$1 $2") || "Done";
+  pushActivity("✓", "green", `<b>Replied via</b> ${escapeHtml(data.model?.display_name || "model")}`);
+  setAgentSteps([
+    `Task: ${data.task}`,
+    `Model: ${data.model?.display_name}`,
+    `Score: ${Number(data.score).toFixed(2)}`,
+    "Ready to help!",
+  ]);
+  // Speak the reply when a text to speech voice is connected.
+  if (state.selection && state.selection.tts) {
+    speakText(data.reply);
+  }
+  return data;
+}
+
 async function sendPrompt(text) {
   const prompt = (text ?? $("#prompt").value).trim();
   if (!prompt) return;
@@ -455,24 +507,7 @@ async function sendPrompt(text) {
   state.speaking = true;
 
   try {
-    const data = await api("/api/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ message: prompt }),
-    });
-    setBubbleReply(data.reply);
-    $("#task-chip").textContent = data.task?.replace(/([a-z])([A-Z])/g, "$1 $2") || "Done";
-    pushActivity("✓", "green", `<b>Replied via</b> ${escapeHtml(data.model?.display_name || "model")}`);
-    setAgentSteps([
-      `Task: ${data.task}`,
-      `Model: ${data.model?.display_name}`,
-      `Score: ${Number(data.score).toFixed(2)}`,
-      "Ready to help!",
-    ]);
-    // Speak the reply when a text to speech voice is connected.
-    if (state.selection && state.selection.tts) {
-      speakText(data.reply);
-    }
+    await askAgent(prompt);
   } catch (err) {
     toast(err.message, true);
     setAgentSteps(["Routing failed", err.message.slice(0, 40), "Connect a provider", "Ready to help!"]);
@@ -485,6 +520,114 @@ async function sendPrompt(text) {
 $("#send-btn").addEventListener("click", () => sendPrompt());
 $("#prompt").addEventListener("keydown", (e) => {
   if (e.key === "Enter") sendPrompt();
+});
+
+/* ------------------------------------------------------------
+   Avatar: minimise, expand, and the conversation panel
+   ------------------------------------------------------------ */
+
+const stage = $("#stage");
+const chatPanel = $("#chat-panel");
+const chatLog = $("#chat-log");
+
+/* The avatar shrinks to a corner bubble so the workspace or the
+   conversation can take the stage. It is a view change, not a
+   shutdown: the same avatar keeps running and can be brought back. */
+function setAvatarMinimized(minimized) {
+  if (!stage) return;
+  stage.classList.toggle("avatar-minimized", minimized);
+  const button = $("#avatar-minimize");
+  if (button) {
+    button.title = minimized ? "Expand the avatar" : "Minimise the avatar";
+    button.setAttribute("aria-label", button.title);
+    button.innerHTML = minimized
+      ? '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14"/><path d="M5 12h14"/></svg>'
+      : '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12h14"/></svg>';
+  }
+  // The canvas has to be told that its box changed, or the drawing
+  // keeps the old size and the face is cropped.
+  window.dispatchEvent(new Event("resize"));
+}
+
+function toggleAvatarMinimized() {
+  setAvatarMinimized(!stage.classList.contains("avatar-minimized"));
+}
+
+function openChat() {
+  if (!chatPanel) return;
+  chatPanel.hidden = false;
+  const input = $("#chat-input");
+  if (input) input.focus();
+}
+
+function closeChat() {
+  if (!chatPanel) return;
+  chatPanel.hidden = true;
+}
+
+/* One line in the transcript. The text is inserted as text, never as
+   markup, so a reply cannot inject anything into the page. */
+function appendChat(role, text) {
+  if (!chatLog) return;
+  const empty = chatLog.querySelector(".chat-empty");
+  if (empty) empty.remove();
+
+  const row = document.createElement("div");
+  row.className = `chat-msg ${role}`;
+
+  const who = document.createElement("span");
+  who.className = "chat-who";
+  who.textContent = role === "user" ? "You" : "XELOXY";
+
+  const body = document.createElement("p");
+  body.className = "chat-body";
+  body.textContent = text;
+
+  row.appendChild(who);
+  row.appendChild(body);
+  chatLog.appendChild(row);
+  chatLog.scrollTop = chatLog.scrollHeight;
+}
+
+async function sendChatMessage(text) {
+  const prompt = (text ?? $("#chat-input")?.value ?? "").trim();
+  if (!prompt) return;
+  if ($("#chat-input")) $("#chat-input").value = "";
+  appendChat("user", prompt);
+
+  const pending = document.createElement("div");
+  pending.className = "chat-msg agent pending";
+  pending.textContent = "Thinking…";
+  chatLog.appendChild(pending);
+  chatLog.scrollTop = chatLog.scrollHeight;
+
+  try {
+    const data = await askAgent(prompt);
+    pending.remove();
+    appendChat("agent", data.reply || "(no reply)");
+  } catch (err) {
+    pending.remove();
+    appendChat("agent", `The request failed: ${err.message}`);
+    toast(err.message, true);
+  }
+}
+
+$("#avatar-minimize")?.addEventListener("click", toggleAvatarMinimized);
+$("#avatar-chat-toggle")?.addEventListener("click", () => {
+  if (chatPanel?.hidden) openChat();
+  else closeChat();
+});
+$("#chat-close")?.addEventListener("click", closeChat);
+$("#chat-form")?.addEventListener("submit", (e) => {
+  e.preventDefault();
+  sendChatMessage();
+});
+$("#chat-input")?.addEventListener("keydown", (e) => {
+  // Enter sends, Shift+Enter makes a new line.
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    sendChatMessage();
+  }
 });
 
 /* ------------------------- usage panel ------------------------- */
@@ -748,9 +891,10 @@ $$(".nav-item").forEach((item) => {
     item.classList.add("active");
     const view = item.dataset.view;
     if (view === "settings") openProviderDirectory();
-    if (view === "mcp") openConnectors();
+    if (view === "mcp") openMcpManager();
     if (view === "skills") openSkills();
     if (view === "knowledge") openKnowledge();
+    if (view === "kanban") openBoard();
   });
 });
 
@@ -1796,6 +1940,530 @@ async function refreshSlackScopes() {
 
 function connectorKindLabel(kind) {
   return kind === "native_oauth" ? "Native OAuth" : "MCP server";
+}
+
+/* ------------------------------------------------------------
+   Custom MCP servers
+   ------------------------------------------------------------ */
+
+const mcp = {
+  servers: [],
+  permissions: [],
+  networkPolicies: [],
+};
+
+async function refreshMcpServers() {
+  try {
+    const data = await api("/api/mcp/servers");
+    mcp.servers = data.servers || [];
+  } catch (err) {
+    mcp.servers = [];
+  }
+}
+
+async function refreshMcpPermissions() {
+  try {
+    const data = await api("/api/mcp/permissions");
+    mcp.permissions = data.permissions || [];
+    mcp.networkPolicies = data.network_policies || [];
+  } catch (err) {
+    mcp.permissions = [];
+    mcp.networkPolicies = [];
+  }
+}
+
+/* One row per configured server. The row says what the server is, what
+   it may do, and whether it is running right now. */
+function mcpServerRow(server) {
+  const stateBadge = server.running
+    ? '<span class="v-badge local">running</span>'
+    : server.enabled
+      ? '<span class="v-badge">stopped</span>'
+      : '<span class="v-badge">disabled</span>';
+
+  const problem = server.problem
+    ? `<span class="v-sub problem">${escapeHtml(server.problem)}</span>`
+    : "";
+
+  const detail = server.command
+    ? `<span class="v-sub">${escapeHtml(server.command.command)}${
+        server.command.args?.length ? " " + escapeHtml(server.command.args.join(" ")) : ""
+      }</span>`
+    : server.url
+      ? `<span class="v-sub">${escapeHtml(server.url)}</span>`
+      : "";
+
+  const permissionTags = (server.permissions || [])
+    .map((p) => `<span class="p-tag">${escapeHtml(p)}</span>`)
+    .join("");
+
+  const network = server.network_policy_label || "No network access";
+  const origins = (server.allowed_origins || []).length
+    ? `<span class="v-sub">origins: ${escapeHtml(server.allowed_origins.join(", "))}</span>`
+    : "";
+
+  return `<div class="voice-row connector-row" data-mcp-id="${escapeHtml(server.id)}">
+    <div class="v-meta">
+      <strong>${escapeHtml(server.name)}</strong>
+      <span class="v-sub">${escapeHtml(server.transport_label)} · ${escapeHtml(network)}</span>
+      ${detail}
+      ${problem}
+      ${origins}
+      ${permissionTags ? `<div class="p-tags">${permissionTags}</div>` : ""}
+    </div>
+    <div class="connector-badges">
+      ${stateBadge}
+      <button class="connect-btn" data-mcp-toggle="${escapeHtml(server.id)}">${
+        server.enabled ? "Disable" : "Enable"
+      }</button>
+      <button class="connect-btn danger" data-mcp-remove="${escapeHtml(server.id)}">Remove</button>
+    </div>
+  </div>`;
+}
+
+function mcpFormHtml() {
+  const permissionBoxes = mcp.permissions
+    .map(
+      (p) => `<label class="mcp-check">
+        <input type="checkbox" name="mcp-permission" value="${escapeHtml(p.id)}" />
+        <span>${escapeHtml(p.label)}</span>
+      </label>`,
+    )
+    .join("");
+
+  const policyOptions = mcp.networkPolicies
+    .map(
+      (p) =>
+        `<option value="${escapeHtml(p.id)}"${p.id === "disabled" ? " selected" : ""}>${escapeHtml(
+          p.label,
+        )}</option>`,
+    )
+    .join("");
+
+  return `<section class="vision-block">
+    <h3>Add a server</h3>
+    <p class="section-note">A local server is a program on this machine. A cloud server is a remote endpoint. Nothing is granted implicitly: the network starts closed and every permission is yours to tick.</p>
+    <label class="vision-label" for="mcp-name">Name</label>
+    <input id="mcp-name" class="vision-select" type="text" placeholder="Files" />
+    <label class="vision-label" for="mcp-transport">Kind</label>
+    <select id="mcp-transport" class="vision-select">
+      <option value="stdio">Local process (stdio)</option>
+      <option value="http">Cloud endpoint (HTTP)</option>
+      <option value="sse">Cloud endpoint (SSE)</option>
+    </select>
+
+    <div class="mcp-local-fields" id="mcp-local-fields">
+      <label class="vision-label" for="mcp-command">Command</label>
+      <input id="mcp-command" class="vision-select" type="text" placeholder="npx" />
+      <label class="vision-label" for="mcp-args">Arguments</label>
+      <input id="mcp-args" class="vision-select" type="text" placeholder="-y @modelcontextprotocol/server-filesystem" />
+    </div>
+
+    <div class="mcp-cloud-fields" id="mcp-cloud-fields" hidden>
+      <label class="vision-label" for="mcp-url">Endpoint URL</label>
+      <input id="mcp-url" class="vision-select" type="text" placeholder="https://api.example.com/mcp" />
+    </div>
+
+    <label class="vision-label" for="mcp-policy">Network</label>
+    <select id="mcp-policy" class="vision-select">${policyOptions}</select>
+    <label class="vision-label" for="mcp-origins">Allowed origins</label>
+    <input id="mcp-origins" class="vision-select" type="text" placeholder="api.example.com, *.example.org" />
+
+    <label class="vision-label">Permissions</label>
+    <div class="mcp-permissions">${permissionBoxes || '<span class="v-sub">No permissions are known.</span>'}</div>
+
+    <div class="vision-actions">
+      <button class="connect-btn" id="mcp-add">Add server</button>
+      <button class="connect-btn" id="mcp-open-connectors">Workspace connectors</button>
+    </div>
+    <p class="section-note" id="mcp-note"></p>
+  </section>`;
+}
+
+async function openMcpManager() {
+  await Promise.all([refreshMcpServers(), refreshMcpPermissions()]);
+
+  const rows = mcp.servers.length
+    ? mcp.servers.map(mcpServerRow).join("")
+    : '<p class="section-note">No MCP servers are configured yet.</p>';
+
+  modal.open(
+    "MCP servers",
+    `<p class="section-note">These are the servers XELOXY talks to. A local server runs as a process on this machine; a cloud server is a remote endpoint. Both are stored in your profile, and both are started only when you enable them.</p>
+     <div class="vision-grid">
+       <section class="vision-block">
+         <h3>Configured servers</h3>
+         ${rows}
+       </section>
+       ${mcpFormHtml()}
+     </div>`,
+  );
+
+  const transport = $("#mcp-transport");
+  const localFields = $("#mcp-local-fields");
+  const cloudFields = $("#mcp-cloud-fields");
+  const policy = $("#mcp-policy");
+  const origins = $("#mcp-origins");
+
+  const syncTransport = () => {
+    const kind = transport.value;
+    localFields.hidden = kind !== "stdio";
+    cloudFields.hidden = kind === "stdio";
+    // A local process does not reach the network, so the network choice
+    // is meaningless for it.
+    policy.disabled = kind === "stdio";
+    origins.disabled = kind === "stdio";
+  };
+  transport.addEventListener("change", syncTransport);
+  syncTransport();
+
+  $("#mcp-add").addEventListener("click", async () => {
+    const note = $("#mcp-note");
+    const name = $("#mcp-name").value.trim();
+    const kind = transport.value;
+    const args = $("#mcp-args")
+      .value.trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    const permissions = $$('input[name="mcp-permission"]:checked').map((box) => box.value);
+    const originList = origins.value
+      .split(",")
+      .map((value) => value.trim())
+      .filter(Boolean);
+
+    const body = {
+      name,
+      transport: kind,
+      command: kind === "stdio" ? $("#mcp-command").value.trim() : "",
+      args: kind === "stdio" ? args : [],
+      url: kind === "stdio" ? "" : $("#mcp-url").value.trim(),
+      permissions,
+      network_policy: kind === "stdio" ? "disabled" : policy.value,
+      allowed_origins: kind === "stdio" ? [] : originList,
+      enabled: true,
+    };
+
+    try {
+      const result = await api("/api/mcp/servers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      toast(result.message || "The server was added.");
+      await openMcpManager();
+    } catch (err) {
+      if (note) note.textContent = err.message;
+      toast(err.message, true);
+    }
+  });
+
+  $("#mcp-open-connectors").addEventListener("click", () => openConnectors());
+
+  $$("[data-mcp-toggle]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const id = button.dataset.mcpToggle;
+      const server = mcp.servers.find((s) => s.id === id);
+      if (!server) return;
+      try {
+        await api("/api/mcp/servers/update", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id, enabled: !server.enabled }),
+        });
+        await openMcpManager();
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+  });
+
+  $$("[data-mcp-remove]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const id = button.dataset.mcpRemove;
+      const server = mcp.servers.find((s) => s.id === id);
+      if (!server) return;
+      if (!confirm(`Remove "${server.name}"? The server will be stopped and deleted from your profile.`)) {
+        return;
+      }
+      try {
+        await api("/api/mcp/servers/remove", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id }),
+        });
+        toast("The server was removed.");
+        await openMcpManager();
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+  });
+}
+
+/* ------------------------------------------------------------
+   The board
+   ------------------------------------------------------------ */
+
+const board = {
+  columns: [],
+  cards: [],
+};
+
+async function refreshBoard() {
+  try {
+    const data = await api("/api/board");
+    board.columns = data.columns || [];
+    board.cards = data.cards || [];
+  } catch (err) {
+    board.columns = [];
+    board.cards = [];
+  }
+}
+
+function boardCardHtml(card) {
+  const labels = (card.labels || [])
+    .map((label) => `<span class="p-tag">${escapeHtml(label)}</span>`)
+    .join("");
+  const priorityClass =
+    card.priority === "urgent" || card.priority === "high"
+      ? "high"
+      : card.priority === "normal"
+        ? "medium"
+        : "low";
+  const assignee = card.assignee
+    ? `<span class="board-card-meta-item">${escapeHtml(card.assignee)}</span>`
+    : "";
+  return `<article class="board-card" draggable="true" data-card-id="${escapeHtml(card.id)}">
+    <div class="board-card-title">${escapeHtml(card.title)}</div>
+    <div class="board-card-meta">
+      <span class="prio ${priorityClass}">${escapeHtml(card.priority_label || card.priority)}</span>
+      ${assignee}
+    </div>
+    ${labels ? `<div class="p-tags">${labels}</div>` : ""}
+  </article>`;
+}
+
+function boardColumnHtml(column) {
+  const cards = board.cards.filter((card) => card.column === column.id);
+  const body = cards.length
+    ? cards.map(boardCardHtml).join("")
+    : '<p class="board-empty">Nothing here yet.</p>';
+  return `<section class="board-col" data-column-id="${escapeHtml(column.id)}">
+    <header class="board-col-head">
+      <strong>${escapeHtml(column.title)}</strong>
+      <span class="board-col-count">${cards.length}</span>
+    </header>
+    <div class="board-cards" data-drop-column="${escapeHtml(column.id)}">${body}</div>
+    <button class="board-add" data-add-to="${escapeHtml(column.id)}">+ Add card</button>
+  </section>`;
+}
+
+async function openBoard() {
+  await refreshBoard();
+
+  const columns = board.columns
+    .map(boardColumnHtml)
+    .join("");
+
+  modal.open(
+    "Board",
+    `<p class="section-note">Cards are stored on this machine and survive a restart. Drag a card to another column to move it.</p>
+     <div class="board" id="board">${columns}</div>
+     <div class="vision-actions">
+       <input id="board-new-column" class="vision-select" type="text" placeholder="New column name" />
+       <button class="connect-btn" id="board-add-column">Add column</button>
+     </div>`,
+  );
+
+  wireBoard();
+}
+
+function wireBoard() {
+  // -- drag and drop ------------------------------------------------
+  let draggedId = null;
+
+  $$(".board-card").forEach((card) => {
+    card.addEventListener("dragstart", (e) => {
+      draggedId = card.dataset.cardId;
+      card.classList.add("dragging");
+      e.dataTransfer.effectAllowed = "move";
+      // Firefox refuses to start a drag without data.
+      e.dataTransfer.setData("text/plain", draggedId);
+    });
+    card.addEventListener("dragend", () => {
+      draggedId = null;
+      card.classList.remove("dragging");
+      $$(".board-col").forEach((col) => col.classList.remove("drop-target"));
+    });
+    card.addEventListener("click", () => openCardEditor(card.dataset.cardId));
+  });
+
+  $$("[data-drop-column]").forEach((zone) => {
+    zone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+      zone.closest(".board-col")?.classList.add("drop-target");
+    });
+    zone.addEventListener("dragleave", () => {
+      zone.closest(".board-col")?.classList.remove("drop-target");
+    });
+    zone.addEventListener("drop", async (e) => {
+      e.preventDefault();
+      zone.closest(".board-col")?.classList.remove("drop-target");
+      const id = draggedId || e.dataTransfer.getData("text/plain");
+      const column = zone.dataset.dropColumn;
+      if (!id || !column) return;
+      const card = board.cards.find((c) => c.id === id);
+      if (!card || card.column === column) return;
+      try {
+        await api("/api/board/cards/update", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id, column }),
+        });
+        await openBoard();
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+  });
+
+  // -- add a card ----------------------------------------------------
+  $$("[data-add-to]").forEach((button) => {
+    button.addEventListener("click", () => openCardEditor(null, button.dataset.addTo));
+  });
+
+  // -- add a column --------------------------------------------------
+  const addColumn = $("#board-add-column");
+  if (addColumn) {
+    addColumn.addEventListener("click", async () => {
+      const input = $("#board-new-column");
+      const title = input.value.trim();
+      if (!title) return;
+      try {
+        await api("/api/board/columns", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title }),
+        });
+        await openBoard();
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+  }
+}
+
+/* The card editor. With no id it creates a card; with one it edits it. */
+function openCardEditor(id, column) {
+  const card = id ? board.cards.find((c) => c.id === id) : null;
+  const targetColumn = card?.column || column || board.columns[0]?.id || "backlog";
+  const columnOptions = board.columns
+    .map(
+      (c) =>
+        `<option value="${escapeHtml(c.id)}"${c.id === targetColumn ? " selected" : ""}>${escapeHtml(
+          c.title,
+        )}</option>`,
+    )
+    .join("");
+
+  const priorityOptions = ["low", "normal", "high", "urgent"]
+    .map(
+      (p) =>
+        `<option value="${p}"${p === (card?.priority || "normal") ? " selected" : ""}>${p}</option>`,
+    )
+    .join("");
+
+  modal.open(
+    card ? "Edit card" : "New card",
+    `<div class="vision-block">
+      <label class="vision-label" for="card-title">Title</label>
+      <input id="card-title" class="vision-select" type="text" value="${escapeHtml(card?.title || "")}" />
+      <label class="vision-label" for="card-body">Details</label>
+      <textarea id="card-body" class="vision-select" rows="4">${escapeHtml(card?.body || "")}</textarea>
+      <label class="vision-label" for="card-column">Column</label>
+      <select id="card-column" class="vision-select">${columnOptions}</select>
+      <label class="vision-label" for="card-priority">Priority</label>
+      <select id="card-priority" class="vision-select">${priorityOptions}</select>
+      <label class="vision-label" for="card-labels">Labels</label>
+      <input id="card-labels" class="vision-select" type="text" value="${escapeHtml(
+        (card?.labels || []).join(", "),
+      )}" placeholder="backend, release" />
+      <label class="vision-label" for="card-assignee">Owner</label>
+      <input id="card-assignee" class="vision-select" type="text" value="${escapeHtml(
+        card?.assignee || "",
+      )}" />
+      <div class="vision-actions">
+        <button class="connect-btn" id="card-save">${card ? "Save" : "Add card"}</button>
+        ${
+          card
+            ? '<button class="connect-btn danger" id="card-delete">Delete</button>'
+            : ""
+        }
+        <button class="connect-btn" id="card-cancel">Cancel</button>
+      </div>
+      <p class="section-note" id="card-note"></p>
+    </div>`,
+  );
+
+  $("#card-cancel").addEventListener("click", () => openBoard());
+
+  $("#card-save").addEventListener("click", async () => {
+    const note = $("#card-note");
+    const title = $("#card-title").value.trim();
+    if (!title) {
+      if (note) note.textContent = "Give the card a title.";
+      return;
+    }
+    const labels = $("#card-labels")
+      .value.split(",")
+      .map((value) => value.trim())
+      .filter(Boolean);
+    const body = {
+      title,
+      body: $("#card-body").value,
+      column: $("#card-column").value,
+      priority: $("#card-priority").value,
+      labels,
+      assignee: $("#card-assignee").value.trim(),
+    };
+
+    try {
+      if (card) {
+        await api("/api/board/cards/update", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: card.id, ...body }),
+        });
+      } else {
+        await api("/api/board/cards", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      }
+      await openBoard();
+    } catch (err) {
+      if (note) note.textContent = err.message;
+      toast(err.message, true);
+    }
+  });
+
+  const remove = $("#card-delete");
+  if (remove) {
+    remove.addEventListener("click", async () => {
+      try {
+        await api("/api/board/cards/remove", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: card.id }),
+        });
+        await openBoard();
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+  }
 }
 
 async function openConnectors(focus) {
