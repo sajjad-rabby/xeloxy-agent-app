@@ -250,13 +250,7 @@ fn print_paths(paths: &XeloxyPaths) {
     println!("plugins:       {}", paths.plugins_dir().display());
     println!("memory:        {}", paths.memory_dir().display());
     println!("logs:          {}", paths.log_file().display());
-    println!(
-        "source:        {}",
-        match std::env::var_os("XELOXY_HOME") {
-            Some(home) if !home.is_empty() => format!("XELOXY_HOME={}", home.to_string_lossy()),
-            _ => "the working directory (.xeloxy)".to_string(),
-        }
-    );
+    println!("source:        {}", xeloxy_core::profile_source());
 }
 
 async fn doctor(paths: &XeloxyPaths) -> anyhow::Result<()> {

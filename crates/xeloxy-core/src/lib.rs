@@ -15,7 +15,9 @@ pub mod util;
 pub use config::{AppConfig, RoutingMode, VoiceMode};
 pub use error::{Result, XeloxyError};
 pub use events::{AppEvent, AvatarState, EventBus};
-pub use paths::{default_profile_root, installed_profile_path, XeloxyPaths, PROFILE_POINTER};
+pub use paths::{
+    default_profile_root, installed_profile_path, profile_source, XeloxyPaths, PROFILE_POINTER,
+};
 pub use process::HideConsole;
 pub use types::{
     ApiStyle, AudioChunk, ChatMessage, ConnectedProvider, CostTier, GpuBackend, HealthReport,

@@ -102,11 +102,11 @@ impl XeloxyPaths {
     /// The order is deliberate, and it is the same for the command line
     /// and the desktop shell, so both always use the same profile:
     ///
-    /// 1. `XELOXY_HOME` — an explicit override.
-    /// 2. `profile-path.txt` next to the running program — what the
+    /// 1. `XELOXY_HOME` â€” an explicit override.
+    /// 2. `profile-path.txt` next to the running program â€” what the
     ///    installer writes, so an installed copy uses the profile it was
     ///    installed with.
-    /// 3. The working directory's `.xeloxy` — what a checkout wants.
+    /// 3. The working directory's `.xeloxy` â€” what a checkout wants.
     pub fn discover_default() -> Self {
         if let Some(home) = std::env::var_os("XELOXY_HOME") {
             if !home.is_empty() {
@@ -150,9 +150,63 @@ pub fn installed_profile_path() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     let pointer = exe.parent()?.join(PROFILE_POINTER);
     let raw = std::fs::read_to_string(pointer).ok()?;
-    let trimmed = raw.trim();
+    parse_profile_pointer(&raw)
+}
+
+/// Read a profile path out of the pointer file.
+///
+/// A text editor on Windows may leave a byte order mark in front of the
+/// path, and that mark is not whitespace, so it has to go explicitly.
+pub fn parse_profile_pointer(raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim().trim_start_matches('\u{feff}').trim();
     if trimmed.is_empty() {
         return None;
     }
     Some(PathBuf::from(trimmed))
+}
+
+/// Where the active profile root came from.
+///
+/// The command line and the desktop shell print this so there is never a
+/// question about which directory holds the configuration.
+pub fn profile_source() -> String {
+    if let Some(home) = std::env::var_os("XELOXY_HOME") {
+        if !home.is_empty() {
+            return format!("XELOXY_HOME={}", home.to_string_lossy());
+        }
+    }
+    if installed_profile_path().is_some() {
+        return format!("the installed profile pointer ({PROFILE_POINTER})");
+    }
+    "the working directory (.xeloxy)".to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plain_pointer_is_read_as_written() {
+        let path = parse_profile_pointer("E:\\XELOXY-Rust\\profile").expect("a path");
+        assert_eq!(path, PathBuf::from("E:\\XELOXY-Rust\\profile"));
+    }
+
+    #[test]
+    fn a_byte_order_mark_does_not_become_part_of_the_path() {
+        let path = parse_profile_pointer("\u{feff}E:\\XELOXY-Rust\\profile").expect("a path");
+        assert_eq!(path, PathBuf::from("E:\\XELOXY-Rust\\profile"));
+    }
+
+    #[test]
+    fn surrounding_whitespace_is_ignored() {
+        let path = parse_profile_pointer("  E:\\XELOXY-Rust\\profile \r\n").expect("a path");
+        assert_eq!(path, PathBuf::from("E:\\XELOXY-Rust\\profile"));
+    }
+
+    #[test]
+    fn an_empty_pointer_is_not_a_profile() {
+        assert!(parse_profile_pointer("").is_none());
+        assert!(parse_profile_pointer("   \r\n").is_none());
+        assert!(parse_profile_pointer("\u{feff}").is_none());
+    }
 }
