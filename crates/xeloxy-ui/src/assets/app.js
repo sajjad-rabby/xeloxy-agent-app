@@ -38,6 +38,11 @@ const state = {
   selectedModel: null,
   selectedEffort: null,
   routingMode: "auto_route",
+  /* The conversations, the folders they can be bound to, and the one in
+     front of the user. */
+  sessions: [],
+  workspaces: [],
+  session: null,
   voices: [],
   selection: null,
   listening: false,
@@ -354,6 +359,226 @@ function renderEffortSelect() {
   select.title = "Reasoning effort";
 }
 
+/* ------------------------- conversations ------------------------- */
+
+/* The conversations and the folders they can be bound to. */
+async function refreshSessions() {
+  try {
+    const data = await api("/api/sessions");
+    state.sessions = data.sessions || [];
+    state.workspaces = data.workspaces || [];
+  } catch (err) {
+    console.warn("sessions failed", err);
+  }
+}
+
+/* The header says which conversation is open and where it works. */
+function renderSessionHeader() {
+  const title = $("#chat-title-text");
+  const subtitle = $("#chat-subtitle");
+  const session = state.session;
+
+  if (title) title.textContent = session ? session.title : "Conversation";
+  if (subtitle) {
+    subtitle.textContent = session
+      ? session.workspace
+      : "XELOXY Agent";
+    subtitle.title = session ? session.workspace : "";
+  }
+}
+
+/* Start a new conversation.
+
+   The workspace is chosen here, the way a coding agent is bound to the
+   project it works on. The model and the effort can be set for this
+   conversation alone, without changing the default for the app. */
+function openNewChatModal() {
+  const workspaces = state.workspaces.length
+    ? state.workspaces
+    : [state.workspaces[0] || ""];
+
+  const workspaceOptions = workspaces
+    .map(
+      (path) =>
+        `<option value="${escapeHtml(path)}">${escapeHtml(path)}</option>`,
+    )
+    .join("");
+
+  const modelOptions = state.modelOptions.length
+    ? `<option value="auto">Auto (best model)</option>` +
+      state.modelOptions
+        .map(
+          (model) =>
+            `<option value="${escapeHtml(model.id)}"${model.id === state.selectedModel ? " selected" : ""}>${escapeHtml(model.display_name || model.model)}</option>`,
+        )
+        .join("")
+    : `<option value="auto">Auto (best model)</option>`;
+
+  modal.open(
+    "New conversation",
+    `<div class="new-chat">
+      <label class="new-chat-field">
+        <span class="new-chat-label">Title</span>
+        <input id="new-chat-title" class="new-chat-input" type="text" placeholder="What is this conversation about?" />
+      </label>
+      <label class="new-chat-field">
+        <span class="new-chat-label">Workspace</span>
+        <select id="new-chat-workspace" class="new-chat-select">${workspaceOptions}</select>
+      </label>
+      <label class="new-chat-field">
+        <span class="new-chat-label">Another folder</span>
+        <input id="new-chat-workspace-new" class="new-chat-input" type="text" placeholder="C:\\work\\my-project" />
+      </label>
+      <label class="new-chat-field">
+        <span class="new-chat-label">Model</span>
+        <select id="new-chat-model" class="new-chat-select">${modelOptions}</select>
+      </label>
+      <label class="new-chat-field" id="new-chat-effort-field" hidden>
+        <span class="new-chat-label">Effort</span>
+        <select id="new-chat-effort" class="new-chat-select"></select>
+      </label>
+      <div class="new-chat-actions">
+        <button class="connect-btn" id="new-chat-cancel" type="button">Cancel</button>
+        <button class="connect-btn primary" id="new-chat-create" type="button">Start conversation</button>
+      </div>
+    </div>`,
+    { hideSearch: true },
+  );
+
+  const modelSelect = $("#new-chat-model");
+  const effortField = $("#new-chat-effort-field");
+  const effortSelect = $("#new-chat-effort");
+
+  /* The effort control only appears for a model that has one. */
+  const syncEffort = () => {
+    const model = state.modelOptions.find((m) => m.id === modelSelect.value);
+    const levels = (model && model.effort_levels) || [];
+    effortField.hidden = levels.length === 0;
+    effortSelect.innerHTML = "";
+    const automatic = document.createElement("option");
+    automatic.value = "";
+    automatic.textContent = "Default";
+    effortSelect.appendChild(automatic);
+    for (const level of levels) {
+      const option = document.createElement("option");
+      option.value = level;
+      option.textContent = level.charAt(0).toUpperCase() + level.slice(1);
+      effortSelect.appendChild(option);
+    }
+  };
+  modelSelect.addEventListener("change", syncEffort);
+  syncEffort();
+
+  $("#new-chat-cancel").addEventListener("click", () => modal.close());
+  $("#new-chat-create").addEventListener("click", createSession);
+  $("#new-chat-title").focus();
+}
+
+/* Create the conversation and put it in front of the user. */
+async function createSession() {
+  const title = $("#new-chat-title")?.value ?? "";
+  const extra = $("#new-chat-workspace-new")?.value?.trim() ?? "";
+  let workspace = $("#new-chat-workspace")?.value ?? "";
+
+  /* A folder that was typed in is registered first, so it can be chosen
+     from then on. */
+  if (extra) {
+    try {
+      const data = await api("/api/workspaces", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: extra }),
+      });
+      workspace = data.path || extra;
+    } catch (err) {
+      toast(err.message || "that folder could not be added", true);
+      return;
+    }
+  }
+
+  if (!workspace) {
+    toast("a conversation needs a workspace", true);
+    return;
+  }
+
+  const model = $("#new-chat-model")?.value || "auto";
+  const effort = $("#new-chat-effort")?.value || "";
+
+  try {
+    const data = await api("/api/sessions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title,
+        workspace,
+        model: model === "auto" ? null : model,
+        effort: effort || null,
+      }),
+    });
+    state.session = data.session;
+    await refreshSessions();
+    renderSessionHeader();
+    clearChatLog();
+    modal.close();
+    openChat();
+  } catch (err) {
+    toast(err.message || "the conversation could not be started", true);
+  }
+}
+
+/* Empty the transcript, so a new conversation starts clean. */
+function clearChatLog() {
+  if (!chatLog) return;
+  chatLog.innerHTML =
+    '<p class="chat-empty">Ask XELOXY to plan, build or explain something. The transcript stays on this machine.</p>';
+}
+
+/* Keep the transcript on disk, so the conversation survives a restart. */
+async function saveSessionMessage(role, content) {
+  const session = state.session;
+  if (!session) return;
+  try {
+    await api(`/api/sessions/${encodeURIComponent(session.id)}/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role, content }),
+    });
+  } catch (err) {
+    console.warn("the message was not saved", err);
+  }
+}
+
+/* Make sure there is a conversation to write into.
+
+   The conversation is created when the first message is sent, not when
+   the panel is opened, so opening the chat does not leave empty
+   conversations behind. */
+async function ensureSession() {
+  if (state.session) return state.session;
+  await refreshSessions();
+  const workspace = state.workspaces[0];
+  if (!workspace) return null;
+
+  try {
+    const data = await api("/api/sessions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "",
+        workspace,
+        model: state.selectedModel,
+        effort: state.selectedEffort,
+      }),
+    });
+    state.session = data.session;
+    renderSessionHeader();
+    return state.session;
+  } catch (err) {
+    console.warn("the conversation could not be started", err);
+    return null;
+  }
+}
+
 function renderVoiceLabel() {
   const label = $("#voice-selector-label");
   const sel = state.selection;
@@ -391,9 +616,14 @@ function pushActivity(icon, cls, html) {
    ------------------------------------------------------------ */
 
 const modal = {
-  open(title, bodyHtml) {
+  open(title, bodyHtml, options = {}) {
     $("#modal-title").textContent = title;
     $("#modal-body").innerHTML = bodyHtml;
+    /* Some dialogs have nothing to search for, so the box is hidden
+       rather than left there doing nothing. */
+    const search = $("#modal-search");
+    search.hidden = Boolean(options.hideSearch);
+    search.value = "";
     $("#modal-backdrop").hidden = false;
   },
   close() {
@@ -702,7 +932,21 @@ const chatLog = $("#chat-log");
    shutdown: the same avatar keeps running and can be brought back. */
 function setAvatarMinimized(minimized) {
   if (!stage) return;
+  if (minimized) {
+    /* The bubble belongs to the stage, so it is anchored to the right
+       edge of the stage's own track. Anchoring it to the window corner
+       would drop it on top of the right-hand column. The tracks are
+       fluid, so the offset is measured rather than hard-coded. */
+    const rect = stage.getBoundingClientRect();
+    const offset = Math.max(18, Math.round(window.innerWidth - rect.right + 18));
+    stage.style.setProperty("--bubble-right", `${offset}px`);
+  } else {
+    stage.style.removeProperty("--bubble-right");
+  }
   stage.classList.toggle("avatar-minimized", minimized);
+  /* The bubble floats over the bottom-right of the conversation panel,
+     so the composer keeps that corner clear. */
+  if (chatPanel) chatPanel.classList.toggle("avatar-bubble", minimized);
   const button = $("#avatar-minimize");
   if (button) {
     button.title = minimized ? "Expand the avatar" : "Minimise the avatar";
@@ -720,9 +964,24 @@ function toggleAvatarMinimized() {
   setAvatarMinimized(!stage.classList.contains("avatar-minimized"));
 }
 
+/* The conversation takes the middle track, so the avatar has to step
+   aside for it. The avatar only comes back if the chat was what sent
+   it away: a bubble the user chose stays a bubble. */
+let chatMinimizedAvatar = false;
+
+/* The dock and the conversation panel are two ways to talk to the same
+   agent. Only one of them is on screen, so the app never shows two
+   composers at once. */
 function openChat() {
   if (!chatPanel) return;
   chatPanel.hidden = false;
+  const dock = $(".dock");
+  if (dock) dock.hidden = true;
+  if (stage && !stage.classList.contains("avatar-minimized")) {
+    setAvatarMinimized(true);
+    chatMinimizedAvatar = true;
+  }
+  renderSessionHeader();
   const input = $("#chat-input");
   if (input) input.focus();
 }
@@ -730,6 +989,12 @@ function openChat() {
 function closeChat() {
   if (!chatPanel) return;
   chatPanel.hidden = true;
+  const dock = $(".dock");
+  if (dock) dock.hidden = false;
+  if (chatMinimizedAvatar) {
+    setAvatarMinimized(false);
+    chatMinimizedAvatar = false;
+  }
 }
 
 /* One line in the transcript. The text is inserted as text, never as
@@ -760,7 +1025,9 @@ async function sendChatMessage(text) {
   const prompt = (text ?? $("#chat-input")?.value ?? "").trim();
   if (!prompt) return;
   if ($("#chat-input")) $("#chat-input").value = "";
+  await ensureSession();
   appendChat("user", prompt);
+  saveSessionMessage("user", prompt);
 
   const pending = document.createElement("div");
   pending.className = "chat-msg agent pending";
@@ -771,7 +1038,9 @@ async function sendChatMessage(text) {
   try {
     const data = await askAgent(prompt);
     pending.remove();
-    appendChat("agent", data.reply || "(no reply)");
+    const reply = data.reply || "(no reply)";
+    appendChat("agent", reply);
+    saveSessionMessage("assistant", reply);
   } catch (err) {
     pending.remove();
     appendChat("agent", `The request failed: ${err.message}`);
@@ -785,6 +1054,10 @@ $("#avatar-chat-toggle")?.addEventListener("click", () => {
   else closeChat();
 });
 $("#chat-close")?.addEventListener("click", closeChat);
+$("#chat-new")?.addEventListener("click", async () => {
+  await refreshSessions();
+  openNewChatModal();
+});
 $("#chat-form")?.addEventListener("submit", (e) => {
   e.preventDefault();
   sendChatMessage();
@@ -1014,8 +1287,14 @@ function escapeHtml(value) {
   return holder.innerHTML;
 }
 
+/* A step carries its own state, so a failure never reads as a finished
+   task. `done` is a green tick, `active` pulses, `failed` is a red cross
+   and `pending` is an empty ring. A plain string means `done`. */
+const STEP_GLYPH = { done: "✓", active: "◐", failed: "✕", pending: "" };
+
 function setAgentSteps(steps) {
   const list = $("#agent-steps");
+  if (!list) return;
   list.innerHTML = steps
     .map((step) => {
       const text = typeof step === "string" ? step : step.text;
@@ -1030,6 +1309,12 @@ function setAgentSteps(steps) {
 
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 let recognition = null;
+
+/* The mic lives in the dock and in the conversation composer, so the
+   listening state is applied to every mic button at once. */
+function setMicListening(on) {
+  $$(".mic-btn").forEach((btn) => btn.classList.toggle("listening", on));
+}
 
 function toggleListening() {
   if (state.listening) {
@@ -1053,6 +1338,7 @@ function toggleListening() {
 }
 
 $("#mic-btn").addEventListener("click", toggleListening);
+$("#chat-mic-btn")?.addEventListener("click", toggleListening);
 $("#mic-header").addEventListener("click", toggleListening);
 
 /* ------------------------- misc buttons ------------------------- */
@@ -1095,21 +1381,7 @@ async function openKnowledge() {
 }
 
 $$(".quick").forEach((btn) => {
-  if (minimized) {
-    /* The bubble belongs to the stage, so it is anchored to the right
-       edge of the stage's own track. Anchoring it to the window corner
-       would drop it on top of the right-hand column. The tracks are
-       fluid, so the offset is measured rather than hard-coded. */
-    const rect = stage.getBoundingClientRect();
-    const offset = Math.max(18, Math.round(window.innerWidth - rect.right + 18));
-    stage.style.setProperty("--bubble-right", `${offset}px`);
-  } else {
-    stage.style.removeProperty("--bubble-right");
-  }
   btn.addEventListener("click", () => {
-  /* The bubble floats over the bottom-right of the conversation panel,
-     so the composer keeps that corner clear. */
-  if (chatPanel) chatPanel.classList.toggle("avatar-bubble", minimized);
     const action = btn.dataset.action;
     if (action === "More") {
       openProviderDirectory();
@@ -1127,23 +1399,9 @@ $$(".cap").forEach((btn) => {
     else if (cap === "Chat") $("#prompt").focus();
     else toast(`${cap} — coming online`);
   });
-/* The conversation takes the middle track, so the avatar has to step
-   aside for it. The avatar only comes back if the chat was what sent
-   it away: a bubble the user chose stays a bubble. */
-let chatMinimizedAvatar = false;
-
-/* The dock and the conversation panel are two ways to talk to the same
-   agent. Only one of them is on screen, so the app never shows two
-   composers at once. */
 });
 
 $$(".pill-action").forEach((btn) => {
-  const dock = $(".dock");
-  if (dock) dock.hidden = true;
-  if (stage && !stage.classList.contains("avatar-minimized")) {
-    setAvatarMinimized(true);
-    chatMinimizedAvatar = true;
-  }
   btn.addEventListener("click", () => {
     if (btn.dataset.pill === "Take Screenshot") {
       openVision();
@@ -1152,12 +1410,6 @@ $$(".pill-action").forEach((btn) => {
     toast(`${btn.dataset.pill} - coming online`);
   });
 });
-  const dock = $(".dock");
-  if (dock) dock.hidden = false;
-  if (chatMinimizedAvatar) {
-    setAvatarMinimized(false);
-    chatMinimizedAvatar = false;
-  }
 
 $$(".cap").forEach((btn) => {
   if (btn.dataset.cap === "Analyze") {
@@ -1288,14 +1540,8 @@ function makeWave(canvasId, bars, colorA, colorB) {
       grad.addColorStop(0, colorA);
       grad.addColorStop(1, colorB);
       ctx.fillStyle = grad;
-/* A step carries its own state, so a failure never reads as a finished
-   task. `done` is a green tick, `active` pulses, `failed` is a red cross
-   and `pending` is an empty ring. A plain string means `done`. */
-const STEP_GLYPH = { done: "✓", active: "◐", failed: "✕", pending: "" };
-
       const bw = barWidth * 0.56;
       const y = h / 2 - amp / 2;
-  if (!list) return;
       ctx.beginPath();
       ctx.roundRect(x, y, bw, amp, bw / 2);
       ctx.fill();
@@ -1305,12 +1551,6 @@ const STEP_GLYPH = { done: "✓", active: "◐", failed: "✕", pending: "" };
 
 const drawAgentWave = makeWave("#agent-wave", 26, "rgba(53, 230, 255, 0.95)", "rgba(139, 92, 246, 0.75)");
 const drawBubbleWave = makeWave("#bubble-wave", 30, "rgba(217, 70, 239, 0.9)", "rgba(53, 230, 255, 0.8)");
-
-/* The mic lives in the dock and in the conversation composer, so the
-   listening state is applied to every mic button at once. */
-function setMicListening(on) {
-  $$(".mic-btn").forEach((btn) => btn.classList.toggle("listening", on));
-}
 
 /* ------------------------------------------------------------
    Canvas: CPU / RAM meter
@@ -1334,7 +1574,6 @@ async function sampleMeter() {
 }
 setInterval(sampleMeter, 3000);
 
-$("#chat-mic-btn")?.addEventListener("click", toggleListening);
 function drawMeter() {
   const canvas = meter.canvas;
   const ctx = canvas.getContext("2d");
@@ -2771,6 +3010,7 @@ async function boot() {
   refreshStatus();
   refreshProviders();
   refreshModels();
+  refreshSessions();
   refreshVoices();
   connectEvents();
   setInterval(refreshStatus, 8000);

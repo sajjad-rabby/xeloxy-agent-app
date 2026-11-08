@@ -14,6 +14,8 @@ use xeloxy_tasks::board::BoardStore;
 use xeloxy_vision::CaptureRegistry;
 use xeloxy_voice::{SttEngine, TtsEngine, VoiceDiscovery};
 
+use crate::sessions::SessionStore;
+
 /// Everything the UI server needs.
 pub struct AppState {
     pub paths: XeloxyPaths,
@@ -29,6 +31,8 @@ pub struct AppState {
     pub migration: MigrationEngine,
     /// The Kanban board. Cards survive a restart.
     pub board: BoardStore,
+    /// The conversations and the workspaces they are bound to.
+    pub sessions: RwLock<SessionStore>,
     /// Camera and screen capture sessions. Off until the user starts one.
     pub capture: RwLock<CaptureRegistry>,
     /// Providers whose model list has already been asked for.
@@ -68,6 +72,7 @@ impl AppState {
         let memory = MemoryStore::new(&paths);
         let migration = MigrationEngine::discover(paths.clone());
         let board = BoardStore::open(paths.config_dir().join("board.redb"))?;
+        let sessions = SessionStore::load(&paths.sessions_file());
 
         Ok(Self {
             paths,
@@ -82,6 +87,7 @@ impl AppState {
             memory,
             migration,
             board,
+            sessions: RwLock::new(sessions),
             capture: RwLock::new(CaptureRegistry::new()),
             discovered: RwLock::new(std::collections::HashSet::new()),
             started_at: Instant::now(),

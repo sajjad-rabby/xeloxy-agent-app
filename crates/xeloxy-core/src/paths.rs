@@ -40,6 +40,11 @@ impl XeloxyPaths {
         self.config_dir().join("xeloxy.json")
     }
 
+    /// The conversations and the workspaces they are bound to.
+    pub fn sessions_file(&self) -> PathBuf {
+        self.config_dir().join("sessions.json")
+    }
+
     pub fn memory_dir(&self) -> PathBuf {
         self.root.join("memory")
     }
@@ -80,11 +85,6 @@ impl XeloxyPaths {
         self.mcp_dir().join("servers.json")
     }
 
-    /// Create every directory the runtime expects.
-    pub fn ensure(&self) -> Result<()> {
-        for dir in [
-            self.config_dir(),
-            self.memory_dir(),
     /// The cache directory.
     ///
     /// The cache sits beside the profile rather than inside it, so a
@@ -107,6 +107,11 @@ impl XeloxyPaths {
         self.cache_dir().join("webview2")
     }
 
+    /// Create every directory the runtime expects.
+    pub fn ensure(&self) -> Result<()> {
+        for dir in [
+            self.config_dir(),
+            self.memory_dir(),
             self.wiki_dir(),
             self.skills_dir(),
             self.plugins_dir(),

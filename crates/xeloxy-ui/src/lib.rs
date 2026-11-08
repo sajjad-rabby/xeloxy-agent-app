@@ -7,16 +7,17 @@
 pub mod board_api;
 pub mod connectors_api;
 pub mod mcp_api;
+pub mod sessions;
 pub mod state;
 pub mod vision_api;
 pub mod voice_api;
 
 use std::net::SocketAddr;
 
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -97,6 +98,12 @@ pub fn router(state: SharedState) -> Router {
         .route("/api/providers", get(providers))
         .route("/api/models", get(models))
         .route("/api/models/select", post(select_model))
+        .route("/api/sessions", get(list_sessions))
+        .route("/api/sessions", post(create_session))
+        .route("/api/sessions/{id}", get(get_session))
+        .route("/api/sessions/{id}", delete(remove_session))
+        .route("/api/sessions/{id}/messages", post(append_session_message))
+        .route("/api/workspaces", post(add_workspace))
         .route("/api/providers/connect", post(connect_provider))
         .route("/api/providers/disconnect", post(disconnect_provider))
         .route("/api/providers/discover", post(discover_local))
@@ -548,6 +555,167 @@ async fn select_model(
         "effort": saved.preferred_effort,
     }))
     .into_response()
+}
+
+/* ------------------------- conversations ------------------------- */
+
+/// The conversations and the workspaces they can be bound to.
+async fn list_sessions(State(state): State<SharedState>) -> Json<Value> {
+    let store = state.sessions.read().await;
+    let sessions: Vec<Value> = store
+        .list()
+        .into_iter()
+        .map(|session| {
+            json!({
+                "id": session.id,
+                "title": session.title,
+                "workspace": session.workspace,
+                "model": session.model,
+                "effort": session.effort,
+                "created_at_ms": session.created_at_ms,
+                "updated_at_ms": session.updated_at_ms,
+                "message_count": session.messages.len(),
+            })
+        })
+        .collect();
+
+    Json(json!({
+        "sessions": sessions,
+        "workspaces": store.workspace_list(state.paths.root()),
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+struct NewSessionRequest {
+    /// The title the user typed.
+    #[serde(default)]
+    title: Option<String>,
+    /// The folder the conversation works in.
+    workspace: String,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    effort: Option<String>,
+}
+
+/// Start a new conversation in a workspace.
+async fn create_session(
+    State(state): State<SharedState>,
+    Json(request): Json<NewSessionRequest>,
+) -> Response {
+    let workspace = request.workspace.trim().to_string();
+    if workspace.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "a conversation needs a workspace" })),
+        )
+            .into_response();
+    }
+
+    let session = {
+        let mut store = state.sessions.write().await;
+        let session = store.create(
+            request.title.as_deref().unwrap_or_default(),
+            &workspace,
+            request.model.clone(),
+            request.effort.clone(),
+        );
+        if let Err(err) = store.save(&state.paths.sessions_file()) {
+            tracing::warn!(target: "xeloxy::ui", "saving the session failed: {err}");
+        }
+        session
+    };
+
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "session": session })),
+    )
+        .into_response()
+}
+
+/// One conversation, with its transcript.
+async fn get_session(State(state): State<SharedState>, Path(id): Path<String>) -> Response {
+    let store = state.sessions.read().await;
+    match store.get(&id) {
+        Some(session) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "session": session })),
+        )
+            .into_response(),
+        None => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "that conversation does not exist" })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct SessionMessageRequest {
+    /// `user` or `assistant`.
+    role: String,
+    content: String,
+}
+
+/// Add a message to a conversation.
+async fn append_session_message(
+    State(state): State<SharedState>,
+    Path(id): Path<String>,
+    Json(request): Json<SessionMessageRequest>,
+) -> Response {
+    let mut store = state.sessions.write().await;
+    if let Err(err) = store.append_message(&id, &request.role, &request.content) {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": err.to_string() })),
+        )
+            .into_response();
+    }
+    if let Err(err) = store.save(&state.paths.sessions_file()) {
+        tracing::warn!(target: "xeloxy::ui", "saving the session failed: {err}");
+    }
+    Json(json!({ "ok": true })).into_response()
+}
+
+/// Remove a conversation.
+async fn remove_session(State(state): State<SharedState>, Path(id): Path<String>) -> Response {
+    let mut store = state.sessions.write().await;
+    let removed = store.remove(&id);
+    if removed {
+        if let Err(err) = store.save(&state.paths.sessions_file()) {
+            tracing::warn!(target: "xeloxy::ui", "saving the session failed: {err}");
+        }
+    }
+    Json(json!({ "ok": removed })).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+struct WorkspaceRequest {
+    path: String,
+}
+
+/// Add a workspace folder.
+///
+/// The folder has to exist on this machine: a conversation bound to a
+/// folder that is not there would point at nothing.
+async fn add_workspace(
+    State(state): State<SharedState>,
+    Json(request): Json<WorkspaceRequest>,
+) -> Response {
+    let mut store = state.sessions.write().await;
+    match store.add_workspace(&request.path) {
+        Ok(path) => {
+            if let Err(err) = store.save(&state.paths.sessions_file()) {
+                tracing::warn!(target: "xeloxy::ui", "saving the workspace failed: {err}");
+            }
+            Json(json!({ "ok": true, "path": path })).into_response()
+        }
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": err.to_string() })),
+        )
+            .into_response(),
+    }
 }
 
 #[derive(Debug, Deserialize)]

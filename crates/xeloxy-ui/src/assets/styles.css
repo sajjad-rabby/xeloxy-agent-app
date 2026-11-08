@@ -769,6 +769,90 @@ button:focus-visible, input:focus-visible { outline: 1px solid var(--cyan); outl
   min-width: 0;
 }
 
+/* The new-conversation dialog: a title, the folder the conversation
+   works in, and the model it should use. */
+.new-chat {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 520px;
+}
+.new-chat-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.new-chat-label {
+  font-size: 10.5px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.new-chat-input,
+.new-chat-select {
+  width: 100%;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  font-family: inherit;
+  color: var(--text);
+  background: rgba(8, 10, 24, 0.6);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.new-chat-input:focus,
+.new-chat-select:focus {
+  outline: none;
+  border-color: var(--cyan);
+}
+.new-chat-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 4px;
+}
+.new-chat-actions .connect-btn {
+  margin-top: 0;
+}
+/* The action that starts the conversation is the one the user came for,
+   so it is the filled one. */
+.new-chat-actions .connect-btn.primary {
+  color: #06121a;
+  background: var(--cyan);
+  border-color: var(--cyan);
+  font-weight: 600;
+}
+.new-chat-actions .connect-btn.primary:hover {
+  background: #7df1ff;
+  box-shadow: 0 0 14px rgba(53, 230, 255, 0.35);
+}
+.chat-model-field[hidden] { display: none; }
+.chat-model-label {
+  font-size: 10px;
+  letter-spacing: .8px;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.chat-model-select {
+  max-width: 220px;
+  padding: 6px 9px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: rgba(8, 10, 24, 0.85);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.chat-model-select:focus {
+  outline: none;
+  border-color: rgba(53, 230, 255, 0.5);
+}
+.chat-model-select:disabled {
+  opacity: .55;
+  cursor: not-allowed;
+}
+.chat-model-select option { background: #0b0e20; color: var(--text); }
 .chat-log {
   flex: 1;
   min-height: 0;
@@ -817,6 +901,9 @@ button:focus-visible, input:focus-visible { outline: 1px solid var(--cyan); outl
   padding: 12px 14px;
   border-top: 1px solid var(--line);
 }
+/* The avatar bubble floats over the bottom-right of the conversation
+   panel, so the composer leaves that corner clear. */
+.chat-panel.avatar-bubble .chat-compose { padding-right: 186px; }
 .chat-input {
   flex: 1;
   resize: none;
@@ -920,9 +1007,6 @@ button:focus-visible, input:focus-visible { outline: 1px solid var(--cyan); outl
 /* ------------------------- CUSTOM MCP SERVERS ------------------------- */
 
 .mcp-permissions {
-/* The avatar bubble floats over the bottom-right of the conversation
-   panel, so the composer leaves that corner clear. */
-.chat-panel.avatar-bubble .chat-compose { padding-right: 186px; }
   display: flex;
   flex-direction: column;
   gap: 7px;
