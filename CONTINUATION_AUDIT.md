@@ -395,3 +395,75 @@ without changing the default for the app.
   OpenCode sidecar port, credentials and workdir, are not yet written down.
 - `BUILD_STATUS.md` still needs the five-status rewrite with evidence.
 
+
+## 10. Phase 2 engine: the readiness ladder proves what it reports (2026-11-08)
+
+Commit `fbd4785`. This closes R9 and the `/doc` requirement of directive line 272.
+
+### 10.1 What the live engine actually does
+
+Probed against the pinned sidecar (`opencode.exe`, reports `1.18.30`):
+
+- `/api/health` answers `{"healthy":true}` with **no version field**; `/global/health`
+  carries the real version. The ladder now falls back to the legacy endpoint so the
+  report says `1.18.30`, not `unknown`.
+- `/doc` serves a 478,968-byte OpenAPI 3.1.0 document whose `info.version` is a
+  useless `1.0.0`; the 162 paths are what matter. All 13 endpoints the client calls
+  are documented, including the legacy `/session/{sessionID}/message`.
+- `POST /api/session` succeeds with **no `model` field even when a provider answers**,
+  so `session.model.is_some()` cannot decide readiness. Only the prompt itself can.
+- The v2 prompt route returns HTTP 500 (`UnknownError`, engine ref attached); the
+  legacy surface answers in ~11 s with the real model id. A prompt costs ~82k input
+  tokens on paid providers (the agent system prompt is that large); on the opencode
+  gateway it is free, which is why the startup probe is acceptable.
+
+### 10.2 The fourth rung
+
+`wait_ready` no longer stops at a created session. After `ApiAuthenticated` it:
+
+1. fetches `/doc` and validates it against the endpoints the client calls
+   (`openapi.rs`, `EXPECTED_ENDPOINTS`); the result is recorded as `api_compat` in
+   the readiness report and surfaced through `/api/status`. A missing or
+   non-conforming document is recorded, not fatal;
+2. sends `MINIMAL_PROMPT` ("Reply with the single word: ready.") through the
+   dispatcher. Success sets `ModelReady` with the transport the prompt actually
+   used and the model that answered (`active_model`, `provider_connected`);
+   failure leaves the engine at `ApiAuthenticated` with the reason in `detail` -
+   an honest "authenticated but the model did not answer" instead of a false
+   `model_ready`.
+
+The transport is recorded from the outcome, never wished for: the pinned build's
+v2 prompt fails, so the report says `legacy_compat` and `prompt_transport_reason`
+carries the engine's own error. The false `"v2"` claim is gone.
+
+### 10.3 Tests
+
+A canned HTTP server (`spawn_canned_server`) serves fixed bodies on a real
+`TcpListener`, so the ladder is walked without spawning a child. Two ladder tests:
+a session whose prompts all fail stays at `ApiAuthenticated` with the reason, and
+an answering model reaches `ModelReady` with `legacy_compat` and the answering
+model recorded. Three tests cover the OpenAPI validation.
+
+- `cargo fmt --all` clean, `cargo clippy --workspace --all-targets` clean.
+- `cargo test --workspace`: **613 passed, 0 failed** (baseline 607).
+
+### 10.4 Live verification
+
+Release build, real sidecar: the ladder reached `model_ready` with
+`transport=legacy_compat`, `model=opencode/deepseek-v4.1-flash-free`,
+`provider_connected=true`, `version=1.18.30`, and
+`api_compat="OpenAPI 3.1.0 - all 13 client endpoints documented"`. The probe
+session was deleted afterwards; the app and the engine were stopped.
+
+One cold-start flake was observed: on the very first launch after a rebuild the
+sidecar took longer than the 20 s startup timeout to bind its port, and the ladder
+reported `failed` with the honest reason. The next launch bound instantly. The
+timeout is the configured default; the failure path worked as designed.
+
+### 10.5 Still open
+
+- The installer defaults still point at `E:\Xeloxy Agent` instead of
+  `E:\XELOXY-Rust\app` / `E:\XELOXY-Rust\profile` (A6, Phase 1b).
+- The Ctrl+Alt+Space hotkey conflict with the legacy Python bridge, and the separate
+  OpenCode sidecar port, credentials and workdir, are not yet written down.
+- `BUILD_STATUS.md` still needs the five-status rewrite with evidence.
