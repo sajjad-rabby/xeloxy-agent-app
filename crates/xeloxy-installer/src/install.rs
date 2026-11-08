@@ -51,17 +51,37 @@ pub struct InstallReport {
     pub upgraded: bool,
 }
 
+/// What preparing the profile did.
+#[derive(Debug, Clone)]
+pub struct ProfileReport {
+    /// The profile directory.
+    pub profile_dir: PathBuf,
+    /// Whether the profile was created by this run.
+    pub created: bool,
+    /// Whether a default configuration was written.
+    pub config_written: bool,
+}
+
 /// Where the program files go by default.
 ///
 /// The drive is part of the default because a machine with a small system
 /// drive should not have the program land on it.
+///
+/// The path is the dedicated Rust tree, `E:\XELOXY-Rust\app`. It is
+/// deliberately not `E:\Xeloxy`: that is the legacy Python installation
+/// with the person's own data in it, and the Rust program must never
+/// share a folder with it.
 pub fn default_install_dir() -> PathBuf {
-    PathBuf::from(r"E:\Xeloxy Agent")
+    PathBuf::from(r"E:\XELOXY-Rust\app")
 }
 
 /// Where the profile goes by default.
+///
+/// `E:\XELOXY-Rust\profile`, beside the program rather than inside it,
+/// so the profile can be backed up or copied without the program files.
+/// The logs land in `profile\logs` and the cache in `E:\XELOXY-Rust\cache`.
 pub fn default_profile_dir() -> PathBuf {
-    PathBuf::from(r"E:\Xeloxy Agent\profile")
+    PathBuf::from(r"E:\XELOXY-Rust\profile")
 }
 
 /// Copy one file, creating the parent directory when it is missing.
@@ -73,11 +93,37 @@ fn copy_file(source: &Path, destination: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Prepare the profile.
+///
+/// The directories are created and a default configuration is written when
+/// there is none. An existing profile is left exactly as it is: the
+/// person's own configuration is never overwritten.
+pub fn prepare_profile(profile_dir: &Path) -> std::io::Result<ProfileReport> {
+    let existed = profile_dir.is_dir();
+    std::fs::create_dir_all(profile_dir)?;
+
+    let config = profile_dir.join("config").join("xeloxy.json");
+    let config_written = !config.is_file();
+    if config_written {
+        if let Some(parent) = config.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&config, default_config())?;
+    }
+
+    Ok(ProfileReport {
+        profile_dir: profile_dir.to_path_buf(),
+        created: !existed,
+        config_written,
+    })
+}
+
 /// Install the program files.
 ///
 /// `payload` is the list of files to place, as `(source, relative
-/// destination)` pairs. The profile directory is created but never
-/// overwritten.
+/// destination)` pairs. The profile is not touched here: it is prepared
+/// separately, so the staged flow can report on it before anything is
+/// written.
 pub fn install(
     payload: &[(PathBuf, String)],
     install_dir: &Path,
@@ -88,23 +134,12 @@ pub fn install(
     let upgraded = manifest_path.is_file();
 
     std::fs::create_dir_all(install_dir)?;
-    std::fs::create_dir_all(profile_dir)?;
 
     let mut files = Vec::new();
     for (source, relative) in payload {
         let destination = install_dir.join(relative);
         copy_file(source, &destination)?;
         files.push(destination);
-    }
-
-    // The profile keeps its own configuration. A fresh profile gets a
-    // default one; an existing profile is left exactly as it is.
-    let config = profile_dir.join("config").join("xeloxy.json");
-    if !config.is_file() {
-        if let Some(parent) = config.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(&config, default_config())?;
     }
 
     // The program is told where its profile is, so an installed copy
@@ -165,11 +200,13 @@ pub fn uninstall(install_dir: &Path, remove_profile: bool) -> std::io::Result<Un
     let manifest_path = install_dir.join(MANIFEST_NAME);
     let mut removed = Vec::new();
     let mut profile_removed = false;
+    let mut profile_dir = None;
 
     if manifest_path.is_file() {
         let raw = std::fs::read_to_string(&manifest_path)?;
         let manifest: Manifest = serde_json::from_str(&raw)
             .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+        profile_dir = Some(manifest.profile_dir.clone());
 
         for relative in &manifest.files {
             let path = install_dir.join(relative);
@@ -204,6 +241,7 @@ pub fn uninstall(install_dir: &Path, remove_profile: bool) -> std::io::Result<Un
     Ok(UninstallReport {
         removed,
         profile_removed,
+        profile_dir,
     })
 }
 
@@ -214,6 +252,8 @@ pub struct UninstallReport {
     pub removed: Vec<PathBuf>,
     /// Whether the profile was removed too.
     pub profile_removed: bool,
+    /// The profile the install was using, when the manifest knew it.
+    pub profile_dir: Option<PathBuf>,
 }
 
 /// The configuration a fresh profile starts with.
@@ -255,6 +295,19 @@ mod tests {
         vec![(source, "XELOXY.exe".to_string())]
     }
 
+    /// Prepare the profile and install the files, the way the staged
+    /// flow does.
+    fn install_all(
+        dir: &Path,
+        install_dir: &Path,
+        profile_dir: &Path,
+        version: &str,
+    ) -> (InstallReport, ProfileReport) {
+        let profile = prepare_profile(profile_dir).unwrap();
+        let report = install(&payload(dir), install_dir, profile_dir, version).unwrap();
+        (report, profile)
+    }
+
     #[test]
     fn an_install_places_the_files_and_writes_a_manifest() {
         let dir = tempfile::tempdir().unwrap();
@@ -262,11 +315,32 @@ mod tests {
         let profile_dir = dir.path().join("profile");
         let files = payload(dir.path());
 
+        let profile = prepare_profile(&profile_dir).unwrap();
         let report = install(&files, &install_dir, &profile_dir, "0.1.0").unwrap();
         assert!(!report.upgraded);
+        assert!(profile.created);
+        assert!(profile.config_written);
         assert!(install_dir.join("XELOXY.exe").is_file());
         assert!(install_dir.join(MANIFEST_NAME).is_file());
         assert!(profile_dir.join("config").join("xeloxy.json").is_file());
+    }
+
+    #[test]
+    fn preparing_the_profile_again_keeps_the_persons_own_configuration() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile_dir = dir.path().join("profile");
+
+        let first = prepare_profile(&profile_dir).unwrap();
+        assert!(first.created);
+        assert!(first.config_written);
+
+        let config = profile_dir.join("config").join("xeloxy.json");
+        std::fs::write(&config, "{\"mine\":true}").unwrap();
+
+        let second = prepare_profile(&profile_dir).unwrap();
+        assert!(!second.created, "the profile was reported as new");
+        assert!(!second.config_written, "the configuration was overwritten");
+        assert_eq!(std::fs::read_to_string(&config).unwrap(), "{\"mine\":true}");
     }
 
     #[test]
@@ -274,14 +348,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let install_dir = dir.path().join("install");
         let profile_dir = dir.path().join("profile");
-        let files = payload(dir.path());
 
-        install(&files, &install_dir, &profile_dir, "0.1.0").unwrap();
+        install_all(dir.path(), &install_dir, &profile_dir, "0.1.0");
         let config = profile_dir.join("config").join("xeloxy.json");
         std::fs::write(&config, "{\"mine\":true}").unwrap();
 
-        let report = install(&files, &install_dir, &profile_dir, "0.2.0").unwrap();
+        let (report, profile) = install_all(dir.path(), &install_dir, &profile_dir, "0.2.0");
         assert!(report.upgraded);
+        assert!(!profile.created);
+        assert!(!profile.config_written);
         // The person's own configuration is untouched.
         assert_eq!(std::fs::read_to_string(&config).unwrap(), "{\"mine\":true}");
     }
@@ -291,8 +366,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let install_dir = dir.path().join("install");
         let profile_dir = dir.path().join("profile");
-        let files = payload(dir.path());
-        install(&files, &install_dir, &profile_dir, "0.1.0").unwrap();
+        install_all(dir.path(), &install_dir, &profile_dir, "0.1.0");
 
         // A file the installer did not place.
         let stranger = install_dir.join("notes.txt");
@@ -317,8 +391,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let install_dir = dir.path().join("install");
         let profile_dir = dir.path().join("profile");
-        let files = payload(dir.path());
-        install(&files, &install_dir, &profile_dir, "0.1.0").unwrap();
+        install_all(dir.path(), &install_dir, &profile_dir, "0.1.0");
 
         let report = uninstall(&install_dir, true).unwrap();
         assert!(report.profile_removed);
@@ -331,5 +404,44 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
         assert_eq!(parsed["ui_port"], 4173);
         assert_eq!(parsed["engine_enabled"], true);
+    }
+
+    #[test]
+    fn the_defaults_are_the_dedicated_rust_tree_on_e() {
+        assert_eq!(default_install_dir(), PathBuf::from(r"E:\XELOXY-Rust\app"));
+        assert_eq!(
+            default_profile_dir(),
+            PathBuf::from(r"E:\XELOXY-Rust\profile")
+        );
+    }
+
+    #[test]
+    fn the_defaults_never_point_at_the_legacy_python_installation() {
+        // `E:\Xeloxy` is the legacy Python tree with the person's own
+        // data in it. The Rust program must never share a folder with it.
+        for path in [default_install_dir(), default_profile_dir()] {
+            let text = path.to_string_lossy().to_lowercase();
+            assert!(
+                !text.starts_with(r"e:\xeloxy\\"),
+                "the default points at the legacy Python tree: {text}"
+            );
+            assert!(
+                !text.starts_with(r"e:\xeloxy agent"),
+                "the default points at the old Rust build folder: {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_profile_sits_beside_the_program_and_the_cache_beside_the_profile() {
+        // The profile is a sibling of the program, so the cache lands on
+        // `E:\XELOXY-Rust\cache` and the logs on
+        // `E:\XELOXY-Rust\profile\logs`.
+        let paths = xeloxy_core::paths::XeloxyPaths::new(default_profile_dir());
+        assert_eq!(paths.cache_dir(), PathBuf::from(r"E:\XELOXY-Rust\cache"));
+        assert_eq!(
+            paths.logs_dir(),
+            PathBuf::from(r"E:\XELOXY-Rust\profile\logs")
+        );
     }
 }

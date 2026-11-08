@@ -47,94 +47,69 @@ pub fn register_uninstall(
     version: &str,
     uninstaller: &Path,
 ) -> std::io::Result<()> {
-    let key = format!(r"HKEY_CURRENT_USER\{UNINSTALL_KEY}");
-    let program = install_dir.join("XELOXY.exe");
+    register_uninstall_at(UNINSTALL_KEY, install_dir, version, uninstaller)
+}
 
-    let commands = [
-        vec!["add".to_string(), key.clone()],
-        vec![
-            "/v".to_string(),
-            "DisplayName".to_string(),
-            "/t".to_string(),
-            "REG_SZ".to_string(),
-            "/d".to_string(),
-            "XELOXY".to_string(),
-            "/f".to_string(),
-        ],
-        vec![
-            "/v".to_string(),
-            "DisplayVersion".to_string(),
-            "/t".to_string(),
-            "REG_SZ".to_string(),
-            "/d".to_string(),
-            version.to_string(),
-            "/f".to_string(),
-        ],
-        vec![
-            "/v".to_string(),
-            "Publisher".to_string(),
-            "/t".to_string(),
-            "REG_SZ".to_string(),
-            "/d".to_string(),
-            "XELOXY".to_string(),
-            "/f".to_string(),
-        ],
-        vec![
-            "/v".to_string(),
-            "DisplayIcon".to_string(),
-            "/t".to_string(),
-            "REG_SZ".to_string(),
-            "/d".to_string(),
-            program.display().to_string(),
-            "/f".to_string(),
-        ],
-        vec![
-            "/v".to_string(),
-            "InstallLocation".to_string(),
-            "/t".to_string(),
-            "REG_SZ".to_string(),
-            "/d".to_string(),
+/// Write an uninstall entry under a given key.
+///
+/// The key is a parameter so a test can write to its own key and clean
+/// up after itself, instead of touching the real entry.
+fn register_uninstall_at(
+    uninstall_key: &str,
+    install_dir: &Path,
+    version: &str,
+    uninstaller: &Path,
+) -> std::io::Result<()> {
+    let key = format!(r"HKEY_CURRENT_USER\{uninstall_key}");
+    // The icon is the desktop shell when it is there, because that is
+    // what the person launches.
+    let program = install_dir.join("XELOXY Desktop.exe");
+    let program = if program.is_file() {
+        program
+    } else {
+        install_dir.join("XELOXY.exe")
+    };
+
+    let values: [(&str, &str, String); 8] = [
+        ("DisplayName", "REG_SZ", "XELOXY".to_string()),
+        ("DisplayVersion", "REG_SZ", version.to_string()),
+        ("Publisher", "REG_SZ", "XELOXY".to_string()),
+        ("DisplayIcon", "REG_SZ", program.display().to_string()),
+        (
+            "InstallLocation",
+            "REG_SZ",
             install_dir.display().to_string(),
-            "/f".to_string(),
-        ],
-        vec![
-            "/v".to_string(),
-            "UninstallString".to_string(),
-            "/t".to_string(),
-            "REG_SZ".to_string(),
-            "/d".to_string(),
+        ),
+        (
+            "UninstallString",
+            "REG_SZ",
             format!("\"{}\" uninstall", uninstaller.display()),
-            "/f".to_string(),
-        ],
-        vec![
-            "/v".to_string(),
-            "NoModify".to_string(),
-            "/t".to_string(),
-            "REG_DWORD".to_string(),
-            "/d".to_string(),
-            "1".to_string(),
-            "/f".to_string(),
-        ],
-        vec![
-            "/v".to_string(),
-            "NoRepair".to_string(),
-            "/t".to_string(),
-            "REG_DWORD".to_string(),
-            "/d".to_string(),
-            "1".to_string(),
-            "/f".to_string(),
-        ],
+        ),
+        ("NoModify", "REG_DWORD", "1".to_string()),
+        ("NoRepair", "REG_DWORD", "1".to_string()),
     ];
 
-    for arguments in commands {
-        let status = std::process::Command::new("reg")
+    for (name, kind, value) in values {
+        // `/f` matters: without it `reg` asks whether to overwrite an
+        // existing value and waits for an answer that never comes.
+        let arguments = [
+            "add".to_string(),
+            key.clone(),
+            "/v".to_string(),
+            name.to_string(),
+            "/t".to_string(),
+            kind.to_string(),
+            "/d".to_string(),
+            value,
+            "/f".to_string(),
+        ];
+        let output = std::process::Command::new("reg")
             .args(&arguments)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()?;
-        if !status.success() {
+            .output()?;
+        if !output.status.success() {
             return Err(std::io::Error::other(format!(
-                "could not write the uninstall entry: {arguments:?}"
+                "could not write {name}: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
             )));
         }
     }
@@ -143,7 +118,12 @@ pub fn register_uninstall(
 
 /// Remove the uninstall entry.
 pub fn unregister_uninstall() -> std::io::Result<()> {
-    let key = format!(r"HKEY_CURRENT_USER\{UNINSTALL_KEY}");
+    unregister_uninstall_at(UNINSTALL_KEY)
+}
+
+/// Remove an uninstall entry under a given key.
+fn unregister_uninstall_at(uninstall_key: &str) -> std::io::Result<()> {
+    let key = format!(r"HKEY_CURRENT_USER\{uninstall_key}");
     let _ = std::process::Command::new("reg")
         .args(["delete", &key, "/f"])
         .stdout(std::process::Stdio::null())
@@ -228,5 +208,63 @@ mod tests {
         if let Some(path) = desktop_shortcut() {
             assert!(path.ends_with("XELOXY.lnk"));
         }
+    }
+
+    #[test]
+    fn the_uninstall_entry_is_written_with_every_value() {
+        // The test writes to its own key and removes it afterwards, so
+        // the real entry is never touched.
+        let key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\XELOXY-Test";
+        let dir = tempfile::tempdir().unwrap();
+        let uninstaller = dir.path().join("xeloxy-installer.exe");
+        std::fs::write(&uninstaller, b"x").unwrap();
+
+        register_uninstall_at(key, dir.path(), "9.9.9", &uninstaller)
+            .expect("the uninstall entry is written");
+
+        let output = std::process::Command::new("reg")
+            .args(["query", &format!(r"HKEY_CURRENT_USER\{key}")])
+            .output()
+            .expect("reg query");
+        let text = String::from_utf8_lossy(&output.stdout);
+        for value in [
+            "DisplayName",
+            "DisplayVersion",
+            "Publisher",
+            "DisplayIcon",
+            "InstallLocation",
+            "UninstallString",
+            "NoModify",
+            "NoRepair",
+        ] {
+            assert!(text.contains(value), "{value} was not written: {text}");
+        }
+        assert!(
+            text.contains("9.9.9"),
+            "the version was not written: {text}"
+        );
+
+        unregister_uninstall_at(key).unwrap();
+        let output = std::process::Command::new("reg")
+            .args(["query", &format!(r"HKEY_CURRENT_USER\{key}")])
+            .output()
+            .expect("reg query");
+        assert!(!output.status.success(), "the test key was left behind");
+    }
+
+    #[test]
+    fn writing_the_uninstall_entry_twice_does_not_hang() {
+        // Without `/f`, `reg` asks whether to overwrite and waits for an
+        // answer that never comes.
+        let key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\XELOXY-Test-Twice";
+        let dir = tempfile::tempdir().unwrap();
+        let uninstaller = dir.path().join("xeloxy-installer.exe");
+        std::fs::write(&uninstaller, b"x").unwrap();
+
+        register_uninstall_at(key, dir.path(), "1.0.0", &uninstaller).unwrap();
+        register_uninstall_at(key, dir.path(), "1.0.1", &uninstaller)
+            .expect("the second write must not wait for an answer");
+
+        unregister_uninstall_at(key).unwrap();
     }
 }

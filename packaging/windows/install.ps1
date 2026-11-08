@@ -5,17 +5,29 @@
 # person's profile. An upgrade replaces the program files and keeps the
 # profile.
 #
+# The install itself runs the nine setup stages and prints what each one
+# found:
+#
+#   1. System prerequisites        6. Providers and connectors
+#   2. XELOXY program package      7. Python extension runtime (optional)
+#   3. WebView2 runtime            8. Kiri (optional, never installed)
+#   4. Engine and sidecar deps     9. Shortcuts, registration and finish
+#   5. Profile
+#
+# Nothing is downloaded behind your back: a missing WebView2 runtime is
+# reported with guidance, and Kiri is only ever detected, never installed.
+#
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File packaging\windows\install.ps1
-#   powershell -ExecutionPolicy Bypass -File packaging\windows\install.ps1 -Target "E:\Xeloxy Agent"
+#   powershell -ExecutionPolicy Bypass -File packaging\windows\install.ps1 -Target "E:\XELOXY-Rust\app"
 #   powershell -ExecutionPolicy Bypass -File packaging\windows\install.ps1 -Uninstall
 
 [CmdletBinding()]
 param(
     # Where the program files go.
-    [string]$Target = "E:\Xeloxy Agent",
+    [string]$Target = "E:\XELOXY-Rust\app",
     # Where the profile goes.
-    [string]$Profile = "E:\Xeloxy Agent\profile",
+    [string]$Profile = "E:\XELOXY-Rust\profile",
     # Remove the program instead of installing it.
     [switch]$Uninstall,
     # Remove the profile as well.
@@ -93,8 +105,13 @@ Write-Host "[XELOXY] installing into $Target ..." -ForegroundColor Cyan
 if ($LASTEXITCODE -ne 0) { throw "the install failed" }
 
 Write-Host ""
+Write-Host "[XELOXY] where everything lives:" -ForegroundColor Cyan
+& $Installer paths
+if ($LASTEXITCODE -ne 0) { throw "the paths could not be read" }
+
+Write-Host ""
 Write-Host "[XELOXY] done." -ForegroundColor Green
 Write-Host "[XELOXY] program: $Target" -ForegroundColor Green
 Write-Host "[XELOXY] profile: $Profile" -ForegroundColor Green
 Write-Host "[XELOXY] start it from the Start Menu, or run:" -ForegroundColor Green
-Write-Host "[XELOXY]   $Target\XELOXY.exe" -ForegroundColor Green
+Write-Host "[XELOXY]   $Target\XELOXY Desktop.exe" -ForegroundColor Green

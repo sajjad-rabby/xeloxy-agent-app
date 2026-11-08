@@ -13,6 +13,7 @@
 
 mod deps;
 mod install;
+mod stages;
 mod windows;
 
 use std::path::{Path, PathBuf};
@@ -21,6 +22,7 @@ use clap::{Parser, Subcommand};
 
 use deps::{check_all, missing_required};
 use install::{default_install_dir, default_profile_dir, MANIFEST_NAME};
+use stages::{StageReport, Status};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -125,6 +127,9 @@ fn check() -> anyhow::Result<()> {
 }
 
 /// Install or upgrade.
+///
+/// The nine stages run in order and each one says what it found, so the
+/// person watching sees the same thing the installer knows.
 fn install(
     target: Option<PathBuf>,
     profile: Option<PathBuf>,
@@ -139,18 +144,6 @@ fn install(
     println!("program:  {}", install_dir.display());
     println!("profile:  {}", profile_dir.display());
 
-    // The dependency check runs first, so a machine that cannot run
-    // XELOXY is told so before anything is written.
-    let checks = check_all();
-    let missing = missing_required(&checks);
-    if !missing.is_empty() {
-        println!("\nThese required dependencies are missing:");
-        for dependency in &missing {
-            println!("  - {} ({})", dependency.name, dependency.purpose);
-        }
-        println!("\nThe program is still installed, but it will not answer prompts until they are there.");
-    }
-
     let files = collect_payload(&payload_dir)?;
     if files.is_empty() {
         anyhow::bail!(
@@ -159,6 +152,51 @@ fn install(
         );
     }
 
+    // Stage 1: the machine.
+    let mut reports = vec![stages::system_prerequisites(&install_dir)];
+    print_stage(&reports[0]);
+    if reports[0].status == Status::Failed {
+        anyhow::bail!("the machine is not ready for this install");
+    }
+
+    // Stage 2: the package that will be installed.
+    reports.push(stages::package_verification(&files));
+    print_stage(&reports[1]);
+    if reports[1].status == Status::Failed {
+        anyhow::bail!("the program package could not be verified");
+    }
+
+    // Stage 3: the webview runtime.
+    reports.push(stages::webview2());
+    print_stage(&reports[2]);
+
+    // Stage 4: the engine and the tools around it.
+    reports.push(stages::sidecar_dependencies());
+    print_stage(&reports[3]);
+
+    // Stage 5: the profile. It is prepared here, before the provider
+    // stage reads it, and an existing profile is left exactly as it is.
+    let profile_report = install::prepare_profile(&profile_dir)?;
+    reports.push(stages::profile(
+        &profile_report.profile_dir,
+        profile_report.created,
+        profile_report.config_written,
+    ));
+    print_stage(&reports[4]);
+
+    // Stage 6: providers and connectors.
+    reports.push(stages::providers(&profile_dir));
+    print_stage(&reports[5]);
+
+    // Stage 7: the optional Python extension runtime.
+    reports.push(stages::python_runtime());
+    print_stage(&reports[6]);
+
+    // Stage 8: Kiri, when the person has installed it.
+    reports.push(stages::kiri());
+    print_stage(&reports[7]);
+
+    // The program files go in, then the shortcuts and the registration.
     let report = install::install(&files, &install_dir, &profile_dir, xeloxy_core::VERSION)?;
     println!(
         "\n{} {} files into {}",
@@ -170,19 +208,41 @@ fn install(
         report.files.len(),
         report.install_dir.display()
     );
-    println!("profile:  {}", report.profile_dir.display());
 
-    if !no_register {
-        register(&install_dir, &report.profile_dir);
-    }
+    // Stage 9: shortcuts, registration and the finish.
+    let (shortcut, registered) = if no_register {
+        (None, false)
+    } else {
+        register(&install_dir, &report.profile_dir)
+    };
+    reports.push(stages::finish(
+        &install_dir,
+        shortcut.as_deref(),
+        registered,
+    ));
+    print_stage(&reports[8]);
 
     println!("\nDone. Start XELOXY with:");
     println!("  {}", install_dir.join("XELOXY Desktop.exe").display());
     Ok(())
 }
 
+/// Print one stage.
+fn print_stage(report: &StageReport) {
+    println!(
+        "[{}] stage {}/9  {}\n         {}",
+        report.status.label(),
+        report.number,
+        report.title,
+        report.detail
+    );
+}
+
 /// Register the program with Windows.
-fn register(install_dir: &Path, profile_dir: &Path) {
+///
+/// Returns the shortcut that was created and whether the uninstall entry
+/// was written, so the last stage can say what was registered.
+fn register(install_dir: &Path, profile_dir: &Path) -> (Option<PathBuf>, bool) {
     // The Start Menu entry opens the desktop shell, which is what a
     // person clicking it expects. The command line program is still
     // installed beside it.
@@ -211,12 +271,17 @@ fn register(install_dir: &Path, profile_dir: &Path) {
         }
     }
 
-    if let Err(error) = windows::register_uninstall(install_dir, xeloxy_core::VERSION, &uninstaller)
-    {
-        println!("register:  not registered ({error})");
-    } else {
-        println!("register:  added to Apps & Features");
-    }
+    let registered =
+        match windows::register_uninstall(install_dir, xeloxy_core::VERSION, &uninstaller) {
+            Ok(()) => {
+                println!("register:  added to Apps & Features");
+                true
+            }
+            Err(error) => {
+                println!("register:  not registered ({error})");
+                false
+            }
+        };
 
     // The shortcuts are recorded so an uninstall removes them too.
     if let Err(error) = install::record_shortcuts(install_dir, &shortcuts) {
@@ -225,23 +290,45 @@ fn register(install_dir: &Path, profile_dir: &Path) {
 
     // The profile is recorded so the uninstaller knows where it is.
     let _ = profile_dir;
+
+    (shortcuts.into_iter().next(), registered)
 }
 
 /// Remove the program.
+///
+/// The four kinds of thing are reported separately, because they are not
+/// the same kind of thing: the program files, the person's own data, the
+/// logs and cache, and the runtimes that live outside XELOXY entirely.
 fn uninstall(target: Option<PathBuf>, remove_profile: bool) -> anyhow::Result<()> {
     let install_dir = target.unwrap_or_else(default_install_dir);
     println!("=== XELOXY uninstall ===");
     println!("program:  {}", install_dir.display());
 
     let report = install::uninstall(&install_dir, remove_profile)?;
+
+    println!("\nprogram files:");
+    if report.removed.is_empty() {
+        println!("  (nothing was there)");
+    }
     for path in &report.removed {
-        println!("removed:  {}", path.display());
+        println!("  removed  {}", path.display());
     }
-    if report.profile_removed {
-        println!("profile:  removed");
-    } else {
-        println!("profile:  kept");
+
+    println!("\nprofile and user data:");
+    match (&report.profile_dir, report.profile_removed) {
+        (Some(profile), true) => println!("  removed  {}", profile.display()),
+        (Some(profile), false) => println!(
+            "  kept     {} (pass --remove-profile to remove it)",
+            profile.display()
+        ),
+        (None, _) => println!("  (the manifest did not name a profile)"),
     }
+
+    println!("\nlogs and cache:");
+    println!("  kept     they live inside the profile and beside it");
+
+    println!("\nexternal runtimes:");
+    println!("  kept     OpenCode, Python, Node and Kiri are never touched");
 
     windows::unregister_uninstall()?;
     if let Some(shortcut) = windows::start_menu_shortcut() {

@@ -18,6 +18,8 @@ serde_json.workspace = true
 clap.workspace = true
 anyhow.workspace = true
 dirs.workspace = true
+sysinfo.workspace = true
+sha2 = "0.10"
 
 [dev-dependencies]
 tempfile = "3"
