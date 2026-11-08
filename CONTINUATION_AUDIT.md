@@ -467,3 +467,141 @@ timeout is the configured default; the failure path worked as designed.
 - The Ctrl+Alt+Space hotkey conflict with the legacy Python bridge, and the separate
   OpenCode sidecar port, credentials and workdir, are not yet written down.
 - `BUILD_STATUS.md` still needs the five-status rewrite with evidence.
+
+## 11. Phase 1b installer: the nine stages and a working Apps & Features entry (2026-11-08)
+
+Commit `ed7e8a1`. The installer was the last open item from §10.5.
+
+### 11.1 The paths
+
+`default_install_dir()` now returns `E:\XELOXY-Rust\app` and
+`default_profile_dir()` returns `E:\XELOXY-Rust\profile`, and
+`packaging/windows/install.ps1` carries the same defaults. The installer refuses
+the legacy Python tree. The profile is no longer created as a side effect of
+`install()`; it is its own stage, so a second install cannot overwrite it.
+
+### 11.2 The nine stages
+
+A new `crates/xeloxy-installer/src/stages.rs` holds the nine stages of the
+directive's §19.B flow, each returning a `StageReport` with a status of
+`Ready`, `Warn`, `Skipped` or `Failed`:
+
+| # | Stage | What it does |
+|---|---|---|
+| 1 | System prerequisites | the machine, the target drive, the free space through `sysinfo` |
+| 2 | Package verification | the SHA-256 of every binary in the payload, through `sha2` |
+| 3 | WebView2 | the installed runtime version, or guidance when it is absent |
+| 4 | Sidecar dependencies | the OpenCode engine, Node, Git, and what was found |
+| 5 | Profile | creates the profile if it is new, leaves it alone if it is not |
+| 6 | Providers and connectors | what is configured; skippable; writes no credential |
+| 7 | Optional Python runtime | reported, never installed |
+| 8 | Optional Kiri | detection only, never installed |
+| 9 | Shortcuts, registration, finish | the Start Menu shortcut, the registry entry, the paths |
+
+Nothing is downloaded behind the person's back. A missing WebView2 runtime is
+reported with guidance, Kiri is only detected, and no provider credential is
+written during setup.
+
+### 11.3 The registry bug
+
+The Apps & Features entry was never actually written. The value commands were
+missing both the `add` subcommand and the key path, so only the first `reg`
+call did anything, and the install failed with
+`could not write the uninstall entry: ["/v", "DisplayName", ...]`.
+
+Every value is now written as `reg add <key> /v <name> /t <kind> /d <value> /f`.
+The `/f` also removes the "overwrite (Yes/No)?" prompt, which would otherwise
+hang a second install. The key is a parameter, so two tests write to their own
+registry key (`XELOXY-Test`, `XELOXY-Test-Twice`) and clean up after
+themselves.
+
+### 11.4 The uninstall
+
+`UninstallReport` gained the profile directory, read from the install manifest.
+The uninstall prints four categories: the program files, the person's own data,
+the logs and cache, and the external runtimes, which are never touched.
+
+### 11.5 The real install
+
+`xeloxy-installer.exe install --payload .\target\release` was run against the
+release build. The result:
+
+- `E:\XELOXY-Rust\app` holds `XELOXY.exe`, `XELOXY Desktop.exe`,
+  `xeloxy-installer.exe`, `install-manifest.json` and `profile-path.txt`, the
+  last pointing at `E:\XELOXY-Rust\profile`.
+- The Start Menu shortcut `…\Programs\XELOXY.lnk` points at
+  `E:\XELOXY-Rust\app\XELOXY Desktop.exe` (R7 closed).
+- `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\XELOXY` holds
+  DisplayName, DisplayVersion 0.1.0, Publisher, DisplayIcon (the desktop
+  shell), InstallLocation, UninstallString, NoModify and NoRepair.
+- The installed CLI resolves the profile through the pointer file:
+  `xeloxy.exe paths` → root `E:\XELOXY-Rust\profile`, source "the installed
+  profile pointer (profile-path.txt)" (R4 closed).
+- The installed desktop app reached `model_ready` with
+  `transport=legacy_compat` and `model=opencode/deepseek-v4.1-flash-free`.
+- The WebView2 data folder landed in `E:\XELOXY-Rust\cache\webview2\EBWebView`
+  and `C:\Users\Sajjad\AppData\Local\com.xeloxy.desktop` was not recreated
+  (R2 closed).
+- No XELOXY folder exists anywhere on C: after the install and the launch.
+
+The scratch install directory was deleted afterwards, and the uninstall output
+was checked: four categories, and the profile kept without `--remove-profile`.
+
+### 11.6 The gate
+
+`cargo fmt --all` clean, `cargo clippy --workspace --all-targets` clean,
+`cargo test --workspace`: **629 passed, 0 failed** (baseline 613). The
+installer crate went from 11 tests to 28.
+
+## 12. The five reports, and the last open item (2026-11-08)
+
+Commit `f2f6ea2`. Section 23 asks for five documents in the repository root.
+Four did not exist and the fifth was dated 2026-11-06 with 525 tests in it.
+
+| Document | What it carries |
+|---|---|
+| `BUILD_STATUS.md` | the five statuses used verbatim, one row per directive section, the evidence for every claim, the live verification table, and the blocked table with the exact cause of each blocker |
+| `ARCHITECTURE.md` | the crate map, the engine adapter, the three settings that keep XELOXY's engine apart from the OpenWork sidecar, the profile ownership, the Python and Kiri boundaries, and the hotkey decision |
+| `REFERENCE_ANALYSIS.md` | the Hermes and OpenWork analysis and the adoption decisions, with the OpenWork EE licence boundary |
+| `INSTALLATION.md` | the E: paths, the nine stages, the profile resolution, updating, uninstalling and recovery |
+| `THIRD_PARTY_NOTICES.md` | the 35 direct Rust dependencies with their licences, the vendored Three.js r160, and the external programs XELOXY calls but never bundles |
+
+### 12.1 The hotkey and the sidecar settings
+
+Both were written down in `ARCHITECTURE.md` rather than left as folklore.
+
+The legacy Python bridge registers `Ctrl+Alt+Space` system-wide at
+`E:\Xeloxy\app\ui.py:73`. The Rust application registers no global hotkey. If
+XELOXY takes one, it cannot be that chord while the legacy bridge runs, because
+the `keyboard` library holds it system-wide and the second registration fails.
+The choice is a different chord or stopping the legacy bridge first.
+
+The three sidecar settings, and why each is deliberate:
+
+| Setting | XELOXY | The trap |
+|---|---|---|
+| Port | `config.engine_port`, default 4096, from the profile | the OpenWork sidecar uses its own port and pipe |
+| Credentials | a generated password in the Windows Credential Manager, passed to the child only as `OPENCODE_SERVER_USERNAME` and `OPENCODE_SERVER_PASSWORD` | the vault stores UTF-8 bytes; a UTF-16 read returns half the characters and produces a false 401 |
+| Working directory | the workspace of the request | the legacy bridge hardcodes `WORKDIR = D:\Xeloxy`, the person's real project directory |
+
+### 12.2 R6 closed
+
+The smoke residue at `E:\Xeloxy Agent APP\.xeloxy\` was listed (five files:
+`config\board.redb` 1.58 MB, `config\usage.json`, `config\xeloxy.json`,
+`mcp\servers.json`, `memory\index.json`), confirmed gitignored and untracked,
+and removed. R6 is closed.
+
+### 12.3 The gate
+
+`cargo fmt --all` clean, `cargo clippy --workspace --all-targets` clean,
+`cargo test --workspace`: **629 passed, 0 failed**.
+
+### 12.4 Still open
+
+- Phase 2b (Rig adapter), 2c (the Python audit), 2d (the NVIDIA NIM live test),
+  phase 3 (the REA analysis) and phases 4 to 11.
+- The C: cleanup of phase 10, gated on the E: install passing its smoke tests.
+- The live cloud provider test, the live Slack OAuth, the webcam hardware test
+  and the REA extraction of both targets, all blocked as recorded in
+  `BUILD_STATUS.md`.
+
