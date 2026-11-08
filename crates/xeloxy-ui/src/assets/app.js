@@ -7,7 +7,7 @@
    - live telemetry over SSE
    ============================================================ */
 
-import { createNanoCubeAvatar } from "/assets/avatar/nanocube.js";
+import { createNanoCubeAvatar, createFallbackAvatar } from "/assets/avatar/nanocube.js";
 
 "use strict";
 
@@ -490,7 +490,7 @@ async function askAgent(prompt) {
     `Task: ${data.task}`,
     `Model: ${data.model?.display_name}`,
     `Score: ${Number(data.score).toFixed(2)}`,
-    "Ready to help!",
+    { text: "Ready to help!", status: "done" },
   ]);
   // Speak the reply when a text to speech voice is connected.
   if (state.selection && state.selection.tts) {
@@ -503,14 +503,23 @@ async function sendPrompt(text) {
   const prompt = (text ?? $("#prompt").value).trim();
   if (!prompt) return;
   $("#prompt").value = "";
-  setAgentSteps([`Routing: "${prompt.slice(0, 34)}…"`, "Selecting best model…", "Waiting for reply…"]);
+  setAgentSteps([
+    { text: `Routing: "${prompt.slice(0, 34)}…"`, status: "active" },
+    { text: "Selecting best model…", status: "pending" },
+    { text: "Waiting for reply…", status: "pending" },
+  ]);
   state.speaking = true;
 
   try {
     await askAgent(prompt);
   } catch (err) {
     toast(err.message, true);
-    setAgentSteps(["Routing failed", err.message.slice(0, 40), "Connect a provider", "Ready to help!"]);
+    setAgentSteps([
+      { text: "Routing failed", status: "failed" },
+      { text: err.message.slice(0, 40), status: "failed" },
+      { text: "Connect a provider", status: "pending" },
+      { text: "Ready to help!", status: "pending" },
+    ]);
   } finally {
     // Do not clear the flag while the reply is still being spoken.
     if (!voice.playing) state.speaking = false;
@@ -850,7 +859,12 @@ function escapeHtml(value) {
 function setAgentSteps(steps) {
   const list = $("#agent-steps");
   list.innerHTML = steps
-    .map((s) => `<li><span class="tick">✓</span>${escapeHtml(s)}</li>`)
+    .map((step) => {
+      const text = typeof step === "string" ? step : step.text;
+      const status = typeof step === "string" ? "done" : step.status || "done";
+      const glyph = STEP_GLYPH[status] ?? STEP_GLYPH.done;
+      return `<li class="step-${status}"><span class="tick">${glyph}</span>${escapeHtml(text)}</li>`;
+    })
     .join("");
 }
 
@@ -865,7 +879,7 @@ function toggleListening() {
       stopRecording();
     } else {
       state.listening = false;
-      $("#mic-btn").classList.remove("listening");
+      setMicListening(false);
       if (recognition) recognition.stop();
     }
     return;
@@ -923,7 +937,21 @@ async function openKnowledge() {
 }
 
 $$(".quick").forEach((btn) => {
+  if (minimized) {
+    /* The bubble belongs to the stage, so it is anchored to the right
+       edge of the stage's own track. Anchoring it to the window corner
+       would drop it on top of the right-hand column. The tracks are
+       fluid, so the offset is measured rather than hard-coded. */
+    const rect = stage.getBoundingClientRect();
+    const offset = Math.max(18, Math.round(window.innerWidth - rect.right + 18));
+    stage.style.setProperty("--bubble-right", `${offset}px`);
+  } else {
+    stage.style.removeProperty("--bubble-right");
+  }
   btn.addEventListener("click", () => {
+  /* The bubble floats over the bottom-right of the conversation panel,
+     so the composer keeps that corner clear. */
+  if (chatPanel) chatPanel.classList.toggle("avatar-bubble", minimized);
     const action = btn.dataset.action;
     if (action === "More") {
       openProviderDirectory();
@@ -941,9 +969,23 @@ $$(".cap").forEach((btn) => {
     else if (cap === "Chat") $("#prompt").focus();
     else toast(`${cap} — coming online`);
   });
+/* The conversation takes the middle track, so the avatar has to step
+   aside for it. The avatar only comes back if the chat was what sent
+   it away: a bubble the user chose stays a bubble. */
+let chatMinimizedAvatar = false;
+
+/* The dock and the conversation panel are two ways to talk to the same
+   agent. Only one of them is on screen, so the app never shows two
+   composers at once. */
 });
 
 $$(".pill-action").forEach((btn) => {
+  const dock = $(".dock");
+  if (dock) dock.hidden = true;
+  if (stage && !stage.classList.contains("avatar-minimized")) {
+    setAvatarMinimized(true);
+    chatMinimizedAvatar = true;
+  }
   btn.addEventListener("click", () => {
     if (btn.dataset.pill === "Take Screenshot") {
       openVision();
@@ -952,6 +994,12 @@ $$(".pill-action").forEach((btn) => {
     toast(`${btn.dataset.pill} - coming online`);
   });
 });
+  const dock = $(".dock");
+  if (dock) dock.hidden = false;
+  if (chatMinimizedAvatar) {
+    setAvatarMinimized(false);
+    chatMinimizedAvatar = false;
+  }
 
 $$(".cap").forEach((btn) => {
   if (btn.dataset.cap === "Analyze") {
@@ -998,64 +1046,52 @@ function connectEvents() {
 }
 
 /* ------------------------------------------------------------
-   Avatar: 3D nano-cube face, with a 2D canvas fallback
+   Avatar: the 3D nano-cube face
    ------------------------------------------------------------ */
 
 const avatar = {
-  canvas: $("#avatar-canvas"),
-  particles: [],
-  t: 0,
-  mouth: 0,
-  viseme: "rest",
-  /* The live 3D avatar. Null when WebGL is unavailable, in which case
-     the 2D canvas hologram below stays on screen. */
+  /* The live avatar handle. It is never null: when the GPU cannot run
+     the face the handle is the fallback, and the stage says why instead
+     of putting a different, generic face on screen. `mode` tells the
+     two apart. */
   three: null,
   state: "idle",
 };
 
+/* The stage explains itself when the face cannot run. There is no second
+   face: the nano-cube avatar is the only one the app has. */
+function showAvatarUnavailable(reason) {
+  const notice = $("#avatar-unavailable");
+  const detail = $("#avatar-unavailable-reason");
+  if (detail) detail.textContent = reason || "";
+  if (notice) notice.hidden = false;
+  const glCanvas = $("#avatar-webgl");
+  if (glCanvas) glCanvas.hidden = true;
+}
+
 function initAvatar(cubeBudget) {
-  const canvas = avatar.canvas;
-  const resize = () => {
-    canvas.width = canvas.clientWidth * devicePixelRatio;
-    canvas.height = canvas.clientHeight * devicePixelRatio;
-  };
-  resize();
-  window.addEventListener("resize", resize);
-
-  const count = 150;
-  for (let i = 0; i < count; i += 1) {
-    avatar.particles.push({
-      angle: Math.random() * Math.PI * 2,
-      radius: 0.18 + Math.random() * 0.42,
-      speed: 0.0015 + Math.random() * 0.004,
-      size: 0.6 + Math.random() * 1.8,
-      y: Math.random(),
-      drift: 0.0004 + Math.random() * 0.0012,
-      hue: Math.random() > 0.5 ? 187 : 265,
-    });
-  }
-
-  /* Try the real 3D face. It returns null when WebGL is missing, so the
-     2D hologram stays as the low-power fallback. */
+  /* The nano-cube face. It always hands back a handle: when the GPU
+     cannot run it the handle is the fallback and the stage explains
+     itself. */
   const glCanvas = $("#avatar-webgl");
   if (glCanvas) {
     avatar.three = createNanoCubeAvatar({
       canvas: glCanvas,
       container: glCanvas.parentElement,
       /* The hardware layer decides how many cubes the machine may carry.
-         A budget of zero means the CPU-only tier, where the 3D face is
-         skipped and the 2D hologram stays on screen. */
+         A budget of zero means the CPU-only tier, where the face is
+         skipped and the stage says so. */
       cubeBudget,
-      onLost: () => {
-        /* The GPU context went away: fall back to the 2D canvas. */
-        avatar.three = null;
-        glCanvas.hidden = true;
-        canvas.hidden = false;
+      onLost: (reason) => {
+        /* The GPU context went away. */
+        avatar.three = createFallbackAvatar(reason || "the GPU context was lost");
+        showAvatarUnavailable(reason || "the GPU context was lost");
       },
     });
-    if (avatar.three) {
+    if (avatar.three.mode === "webgl") {
       glCanvas.hidden = false;
-      canvas.hidden = true;
+    } else {
+      showAvatarUnavailable(avatar.three.error);
     }
   }
 }
@@ -1063,165 +1099,12 @@ function initAvatar(cubeBudget) {
 /* Route an animation state to whichever avatar is live. */
 function setAvatarState(name) {
   avatar.state = name;
-  if (avatar.three) avatar.three.setState(name);
+  avatar.three?.setState(name);
   const chip = $("#task-chip");
   if (chip && name !== "idle") {
     chip.textContent = name.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
   }
 }
-
-function drawAvatar() {
-  if (avatar.three) return; // the 3D avatar renders itself
-  const canvas = avatar.canvas;
-  const ctx = canvas.getContext("2d");
-  const w = canvas.width;
-  const h = canvas.height;
-  avatar.t += 1;
-
-  ctx.clearRect(0, 0, w, h);
-  const cx = w / 2;
-  const cy = h * 0.56;
-  const scale = Math.min(w, h) / 620;
-
-  /* pedestal glow */
-  const pedestal = ctx.createRadialGradient(cx, h * 0.86, 10, cx, h * 0.86, 240 * scale);
-  pedestal.addColorStop(0, "rgba(53, 230, 255, 0.30)");
-  pedestal.addColorStop(0.5, "rgba(139, 92, 246, 0.12)");
-  pedestal.addColorStop(1, "rgba(0, 0, 0, 0)");
-  ctx.fillStyle = pedestal;
-  ctx.beginPath();
-  ctx.ellipse(cx, h * 0.86, 250 * scale, 60 * scale, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  /* rotating rings */
-  for (let r = 0; r < 3; r += 1) {
-    const radius = (120 + r * 46) * scale;
-    const squash = 0.28;
-    ctx.save();
-    ctx.translate(cx, h * 0.84);
-    ctx.rotate(avatar.t * 0.004 * (r % 2 === 0 ? 1 : -1) + r);
-    ctx.strokeStyle = `rgba(${r === 1 ? "139, 92, 246" : "53, 230, 255"}, ${0.5 - r * 0.12})`;
-    ctx.lineWidth = 1.4 * scale;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, radius, radius * squash, 0, 0, Math.PI * 2);
-    ctx.stroke();
-    /* orbit node */
-    const nodeAngle = avatar.t * 0.02 + r * 2.1;
-    ctx.fillStyle = "rgba(53, 230, 255, 0.9)";
-    ctx.beginPath();
-    ctx.arc(Math.cos(nodeAngle) * radius, Math.sin(nodeAngle) * radius * squash, 2.6 * scale, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  /* holographic bust: layered silhouette */
-  const bob = Math.sin(avatar.t * 0.02) * 6 * scale;
-  const bodyGrad = ctx.createLinearGradient(cx, cy - 180 * scale, cx, cy + 160 * scale);
-  bodyGrad.addColorStop(0, "rgba(53, 230, 255, 0.34)");
-  bodyGrad.addColorStop(0.45, "rgba(139, 92, 246, 0.26)");
-  bodyGrad.addColorStop(1, "rgba(217, 70, 239, 0.10)");
-
-  ctx.save();
-  ctx.translate(0, bob);
-  ctx.fillStyle = bodyGrad;
-  ctx.shadowColor = "rgba(53, 230, 255, 0.55)";
-  ctx.shadowBlur = 26 * scale;
-
-  /* head */
-  ctx.beginPath();
-  ctx.ellipse(cx, cy - 118 * scale, 62 * scale, 76 * scale, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  /* neck + shoulders */
-  ctx.beginPath();
-  ctx.moveTo(cx - 34 * scale, cy - 52 * scale);
-  ctx.quadraticCurveTo(cx - 30 * scale, cy - 20 * scale, cx - 120 * scale, cy + 40 * scale);
-  ctx.quadraticCurveTo(cx - 150 * scale, cy + 120 * scale, cx - 150 * scale, cy + 170 * scale);
-  ctx.lineTo(cx + 150 * scale, cy + 170 * scale);
-  ctx.quadraticCurveTo(cx + 150 * scale, cy + 120 * scale, cx + 120 * scale, cy + 40 * scale);
-  ctx.quadraticCurveTo(cx + 30 * scale, cy - 20 * scale, cx + 34 * scale, cy - 52 * scale);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-
-  /* face hint: eyes */
-  const eyeY = cy - 128 * scale + bob;
-  const blink = Math.sin(avatar.t * 0.05) > 0.97 ? 0.15 : 1;
-  for (const side of [-1, 1]) {
-    ctx.fillStyle = "rgba(233, 250, 255, 0.95)";
-    ctx.shadowColor = "rgba(53, 230, 255, 0.9)";
-    ctx.shadowBlur = 12 * scale;
-    ctx.beginPath();
-    ctx.ellipse(cx + side * 22 * scale, eyeY, 9 * scale, 4.5 * scale * blink, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.shadowBlur = 0;
-
-  /* face hint: mouth, driven by the viseme frames while speaking */
-  const mouthY = cy - 92 * scale + bob;
-  const openness = avatar.mouth || 0;
-  const viseme = avatar.viseme || "rest";
-  let mouthW = 15 * scale;
-  let mouthH = 1.6 * scale + openness * 13 * scale;
-  if (viseme === "wide") mouthW = 23 * scale;
-  if (viseme === "round") {
-    mouthW = 9 * scale;
-    mouthH = 3 * scale + openness * 11 * scale;
-  }
-  if (viseme === "narrow") {
-    mouthW = 19 * scale;
-    mouthH = 1.4 * scale + openness * 4 * scale;
-  }
-  if (viseme === "closed" || viseme === "rest") mouthH = 1.6 * scale;
-  ctx.fillStyle = "rgba(233, 250, 255, 0.92)";
-  ctx.shadowColor = "rgba(217, 70, 239, 0.85)";
-  ctx.shadowBlur = 10 * scale;
-  ctx.beginPath();
-  ctx.ellipse(cx, mouthY, mouthW, Math.max(mouthH, 1.2 * scale), 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.shadowBlur = 0;
-
-  /* scan lines */
-  ctx.strokeStyle = "rgba(53, 230, 255, 0.05)";
-  ctx.lineWidth = 1;
-  const scanY = ((avatar.t * 1.4) % (h * 0.7)) + h * 0.15;
-  ctx.beginPath();
-  ctx.moveTo(cx - 170 * scale, scanY);
-  ctx.lineTo(cx + 170 * scale, scanY);
-  ctx.stroke();
-
-  /* particle field */
-  for (const p of avatar.particles) {
-    p.angle += p.speed * (state.speaking ? 2.4 : 1);
-    p.y -= p.drift;
-    if (p.y < -0.05) p.y = 1.05;
-    const px = cx + Math.cos(p.angle) * p.radius * 300 * scale;
-    const py = h * 0.15 + p.y * h * 0.72 + Math.sin(p.angle * 3) * 8 * scale;
-    ctx.fillStyle = `hsla(${p.hue}, 95%, 70%, ${0.35 + 0.4 * Math.sin(p.angle * 2)})`;
-    ctx.beginPath();
-    ctx.arc(px, py, p.size * scale, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  /* floating cubes */
-  for (let i = 0; i < 5; i += 1) {
-    const a = avatar.t * 0.008 + i * 1.256;
-    const px = cx + Math.cos(a) * (200 + i * 26) * scale;
-    const py = h * 0.3 + Math.sin(a * 1.4) * 90 * scale + i * 18 * scale;
-    const size = (7 + i * 2.4) * scale;
-    ctx.save();
-    ctx.translate(px, py);
-    ctx.rotate(a);
-    ctx.strokeStyle = `rgba(${i % 2 ? "139, 92, 246" : "53, 230, 255"}, 0.55)`;
-    ctx.lineWidth = 1.2 * scale;
-    ctx.strokeRect(-size / 2, -size / 2, size, size);
-    ctx.restore();
-  }
-}
-
-/* ------------------------------------------------------------
-   Canvas: waveforms (agent card + bubble)
-   ------------------------------------------------------------ */
 
 function makeWave(canvasId, bars, colorA, colorB) {
   const canvas = $(canvasId);
@@ -1244,8 +1127,14 @@ function makeWave(canvasId, bars, colorA, colorB) {
       grad.addColorStop(0, colorA);
       grad.addColorStop(1, colorB);
       ctx.fillStyle = grad;
+/* A step carries its own state, so a failure never reads as a finished
+   task. `done` is a green tick, `active` pulses, `failed` is a red cross
+   and `pending` is an empty ring. A plain string means `done`. */
+const STEP_GLYPH = { done: "✓", active: "◐", failed: "✕", pending: "" };
+
       const bw = barWidth * 0.56;
       const y = h / 2 - amp / 2;
+  if (!list) return;
       ctx.beginPath();
       ctx.roundRect(x, y, bw, amp, bw / 2);
       ctx.fill();
@@ -1255,6 +1144,12 @@ function makeWave(canvasId, bars, colorA, colorB) {
 
 const drawAgentWave = makeWave("#agent-wave", 26, "rgba(53, 230, 255, 0.95)", "rgba(139, 92, 246, 0.75)");
 const drawBubbleWave = makeWave("#bubble-wave", 30, "rgba(217, 70, 239, 0.9)", "rgba(53, 230, 255, 0.8)");
+
+/* The mic lives in the dock and in the conversation composer, so the
+   listening state is applied to every mic button at once. */
+function setMicListening(on) {
+  $$(".mic-btn").forEach((btn) => btn.classList.toggle("listening", on));
+}
 
 /* ------------------------------------------------------------
    Canvas: CPU / RAM meter
@@ -1278,6 +1173,7 @@ async function sampleMeter() {
 }
 setInterval(sampleMeter, 3000);
 
+$("#chat-mic-btn")?.addEventListener("click", toggleListening);
 function drawMeter() {
   const canvas = meter.canvas;
   const ctx = canvas.getContext("2d");
@@ -1427,9 +1323,7 @@ function playAudio(data) {
       const elapsed = (ctx.currentTime - startedAt) * 1000;
       while (index < voice.frames.length && voice.frames[index].time_ms <= elapsed) {
         const frame = voice.frames[index];
-        avatar.mouth = frame.openness;
-        avatar.viseme = frame.viseme;
-        if (avatar.three) avatar.three.setMouth(frame.openness, frame.viseme);
+        avatar.three?.setMouth(frame.openness, frame.viseme);
         index += 1;
       }
       if (elapsed < data.audio.duration_ms + 150) {
@@ -1454,13 +1348,9 @@ function playAudio(data) {
 function stopMouth() {
   voice.playing = false;
   state.speaking = false;
-  avatar.mouth = 0;
-  avatar.viseme = "rest";
-  if (avatar.three) {
-    avatar.three.setMouth(0, "rest");
-    /* The audio finished, so the speaking state is over. */
-    if (avatar.state === "speaking") setAvatarState("idle");
-  }
+  avatar.three?.setMouth(0, "rest");
+  /* The audio finished, so the speaking state is over. */
+  if (avatar.state === "speaking") setAvatarState("idle");
   if (voice.frameTimer) cancelAnimationFrame(voice.frameTimer);
   voice.frameTimer = null;
 }
@@ -1494,7 +1384,7 @@ async function startRecording() {
     voice.stream = stream;
     state.listening = true;
     setAvatarState("listening");
-    $("#mic-btn").classList.add("listening");
+    setMicListening(true);
     pushActivity("mic", "blue", "<b>Listening</b> - speak, then click the mic again");
   } catch (err) {
     toast("Microphone unavailable: " + err.message, true);
@@ -1506,7 +1396,7 @@ function stopRecording() {
   const recorder = voice.recorder;
   state.listening = false;
   if (avatar.state === "listening") setAvatarState("idle");
-  $("#mic-btn").classList.remove("listening");
+  setMicListening(false);
   if (!recorder) return;
 
   try {
@@ -1538,7 +1428,11 @@ function stopRecording() {
 }
 
 async function transcribeAndSend(pcm, sampleRate) {
-  setAgentSteps(["Transcribing", "Sending to the STT engine", "Waiting for text"]);
+  setAgentSteps([
+    { text: "Transcribing", status: "active" },
+    { text: "Sending to the STT engine", status: "pending" },
+    { text: "Waiting for text", status: "pending" },
+  ]);
   try {
     const data = await api("/api/voice/transcribe", {
       method: "POST",
@@ -1549,7 +1443,12 @@ async function transcribeAndSend(pcm, sampleRate) {
     sendPrompt(data.text);
   } catch (err) {
     toast(err.message, true);
-    setAgentSteps(["Transcription failed", err.message.slice(0, 40), "Type instead", "Ready to help!"]);
+    setAgentSteps([
+      { text: "Transcription failed", status: "failed" },
+      { text: err.message.slice(0, 40), status: "failed" },
+      { text: "Type instead", status: "pending" },
+      { text: "Ready to help!", status: "pending" },
+    ]);
   }
 }
 
@@ -1560,7 +1459,7 @@ function startWebSpeech() {
     return;
   }
   state.listening = true;
-  $("#mic-btn").classList.add("listening");
+  setMicListening(true);
   recognition = new SpeechRecognition();
   recognition.lang = "en-US";
   recognition.interimResults = false;
@@ -1568,12 +1467,12 @@ function startWebSpeech() {
     const text = event.results[0][0].transcript;
     $("#prompt").value = text;
     state.listening = false;
-    $("#mic-btn").classList.remove("listening");
+    setMicListening(false);
     sendPrompt(text);
   };
   recognition.onerror = () => {
     state.listening = false;
-    $("#mic-btn").classList.remove("listening");
+    setMicListening(false);
   };
   recognition.start();
 }
@@ -2696,7 +2595,6 @@ $("#add-connectors")?.addEventListener("click", () => openConnectors());
    ------------------------------------------------------------ */
 
 function frame() {
-  drawAvatar();
   drawAgentWave();
   drawBubbleWave();
   drawMeter();

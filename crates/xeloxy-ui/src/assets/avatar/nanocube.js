@@ -87,22 +87,50 @@ const EMO = {
    Factory
    ------------------------------------------------------------ */
 
+/* A handle with the same shape as the 3D avatar, for the times the 3D
+   path cannot run. The face is never silently missing: the reason
+   travels with the handle and is logged, because a swallowed WebGL
+   failure is exactly what left the stage blank. */
+export function createFallbackAvatar(reason = "the 3D avatar is unavailable") {
+  console.warn("[xeloxy]", reason);
+  return {
+    mode: "fallback",
+    error: reason,
+    setState() {},
+    setMouth() {},
+    blink() {},
+    gaze() {},
+    pulse() {},
+    stats: () => ({
+      ready: false,
+      error: reason,
+      cubes: 0,
+      total: 0,
+      fps: 0,
+      state: "idle",
+      dpr: 1,
+      reduced: false,
+    }),
+    dispose() {},
+  };
+}
+
 export function createNanoCubeAvatar(options = {}) {
   const canvas = options.canvas;
   const container = options.container || canvas?.parentElement;
-  if (!canvas || !container) return null;
+  if (!canvas || !container) return createFallbackAvatar("the avatar canvas is missing");
 
   /* The hardware layer owns the cube budget. */
   const N0 = resolveCubeBudget(options.cubeBudget);
-  if (N0 <= 0) return null;
+  if (N0 <= 0) return createFallbackAvatar("the hardware layer allows no cubes on this machine");
 
   let renderer;
   try {
     renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
   } catch (err) {
-    return null;
+    return createFallbackAvatar(`WebGL could not start: ${err?.message || err}`);
   }
-  if (!renderer.getContext()) return null;
+  if (!renderer.getContext()) return createFallbackAvatar("WebGL started without a drawing context");
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, isMobile ? 1.5 : 2));
 
   const scene = new THREE.Scene();
@@ -743,7 +771,6 @@ void main(){
       r.rotation.z = t * 0.15 * (i % 2 ? -1 : 1);
       r.material.opacity = 0.55 + 0.35 * Math.sin(t * 1.6 - i * 0.8);
     });
-    planet.rotation.y = t * 0.02;
     dust.rotation.y = t * 0.01;
     dust.position.y = Math.sin(t * 0.2) * 0.1;
     fdata.forEach((f, i) => {
@@ -825,6 +852,7 @@ void main(){
     });
 
   return {
+    mode: "webgl",
     setState,
     setMouth,
     blink: forceBlink,
