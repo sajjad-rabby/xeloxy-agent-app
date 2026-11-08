@@ -311,3 +311,87 @@ directory — it holds their real projects (`ayucare`, `portfolio`, `symcora-aio
    consumer before it is worth keeping.
 
 The tree is untouched pending the user's choice.
+
+## 9. Phase 1b-min, 2a and the conversation panel (2026-11-08)
+
+Branch `wip/phase0-2026-11-07`. Four commits, each one building and passing on its own.
+
+| Commit | What it carries |
+|---|---|
+| `cbbab15` | `fix(desktop)`: the WebView2 profile now lives in the cache folder beside the profile, not in the local application data on C:. |
+| `598201d` | `feat(ui)`: the conversation panel, the nano-cube face, the agent steps, and the removal of the generic two-dimensional face. |
+| `e429aa2` | `feat(router)`: the model picker, the gateway model discovery, and the reasoning-effort control. |
+| `1939644` | `feat(ui)`: conversations bound to a workspace, with the transcript kept in the profile. |
+
+### 9.1 The blank stage — root cause and fix
+
+The stage was blank because `nanocube.js` referred to `planet.rotation.y` in a line that
+survived the removal of the planet. The reference threw `ReferenceError: planet is not
+defined` during module evaluation, so the face was never built. The line is gone and the
+face renders: WebGL 2.0 on `ANGLE (Intel, Intel(R) Arc(TM) A380 Graphics, D3D11)`, the
+canvas 504 × 555 and visible, zero exceptions.
+
+The generic two-dimensional face is gone entirely — the `<canvas id="avatar-canvas">`
+element, `drawAvatar()` (153 lines), the particle seeding and the 2D resize handler were
+removed. When the GPU cannot run the nano-cube, the stage says so
+(`#avatar-unavailable` + `#avatar-unavailable-reason`) instead of putting a different face
+on screen. The likeness source is `assets/avatar/portrait.jpg`, the female face.
+
+### 9.2 The layout
+
+Auto-placement moved the right column into the wide middle track the moment the avatar
+left the flow to become a corner bubble, and dropped the conversation panel into a new
+row. Every panel is now pinned to its own track (`.sidebar` 1, `.column-left` 2, `.stage`
+3, `.column-right` 4, `.chat-panel` 3). The dock and the conversation panel are mutually
+exclusive, so the app never shows two composers at once, and the avatar bubble is
+anchored to the stage's own right edge with a measured offset.
+
+### 9.3 The model picker
+
+`GET /api/models` lists the models of the connected providers, grouped by provider in the
+interface. A provider that is not in the curated catalogue is asked once which models it
+serves (`crates/xeloxy-router/src/gateway.rs`), so a gateway is not an empty list:
+`opencode-zen` reports 81 models with their context window, their vision flag and their
+reasoning levels. `POST /api/models/select` keeps the choice in
+`profile/config/xeloxy.json` as `routing_mode`, `preferred_provider`, `preferred_model`
+and `preferred_effort`.
+
+A manual choice is a preference, not a lock: the chosen model goes first and the
+automatic order stays behind it as failover (`execute_preferred`).
+
+The effort control only appears for a model that reports levels, and the levels are the
+provider's own — `opencode-zen/gpt-5.4` offers `none, low, medium, high, xhigh`. The
+level is only sent when the chosen model accepts it, and it is written in the shape the
+provider expects: `reasoning_effort` for the OpenAI-compatible family, `effort` for
+Anthropic, `generationConfig.thinkingConfig.thinkingLevel` for Gemini.
+
+### 9.4 Conversations and workspaces
+
+A new conversation asks which folder it works in. The folder has to exist on this
+machine, so a conversation never points at nothing, and the profile folder is always
+offered. The transcript is kept in `profile/config/sessions.json`, so a conversation
+survives a restart. The model and the effort can be set for one conversation alone,
+without changing the default for the app.
+
+### 9.5 Verification
+
+- `cargo fmt --all` clean, `cargo clippy --workspace --all-targets` clean.
+- `cargo test --workspace`: **607 passed, 0 failed, 0 ignored** across 33 binaries
+  (baseline was 591; the new tests are the gateway discovery and the session store).
+- Live probe over CDP against the release build: the new-conversation dialog opens with
+  the title, the workspace picker, the model picker and the effort control; a
+  conversation is created and the header shows its title and workspace; **0 exceptions,
+  0 console errors**. The avatar probe confirms WebGL 2.0, a visible 504 × 555 canvas,
+  no 2D canvas and 0 exceptions.
+
+### 9.6 Still open
+
+- The installer defaults still point at `E:\Xeloxy Agent` instead of
+  `E:\XELOXY-Rust\app` / `E:\XELOXY-Rust\profile` (§6, Phase 1b).
+- The engine readiness ladder still reports `ModelReady` without a successful minimal
+  prompt (R9), and `server_version` / API compatibility still come from `/doc` rather
+  than being read from it.
+- The Ctrl+Alt+Space hotkey conflict with the legacy Python bridge, and the separate
+  OpenCode sidecar port, credentials and workdir, are not yet written down.
+- `BUILD_STATUS.md` still needs the five-status rewrite with evidence.
+
