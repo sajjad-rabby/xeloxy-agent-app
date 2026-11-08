@@ -29,6 +29,19 @@ fn main() -> anyhow::Result<()> {
     tauri::Builder::default()
         .setup(|app| {
             let handle = app.handle().clone();
+            let paths = root_paths();
+
+            // The webview keeps its own profile. Without an explicit
+            // folder it lands in the user's local application data on the
+            // system drive, which puts part of an installed program back
+            // on C:.
+            let webview_data = paths.webview_data_dir();
+            std::fs::create_dir_all(&webview_data)?;
+            tracing::info!(
+                target: "xeloxy::desktop",
+                "the webview keeps its data in {}",
+                webview_data.display()
+            );
 
             // Bind first, so the window knows the address before it opens.
             // Port zero asks the operating system for a free port.
@@ -40,7 +53,7 @@ fn main() -> anyhow::Result<()> {
 
             // The server runs beside the window for the life of the app.
             tauri::async_runtime::spawn(async move {
-                if let Err(err) = run_server(listener).await {
+                if let Err(err) = run_server(listener, paths).await {
                     tracing::error!(target: "xeloxy::desktop", "the UI server stopped: {err}");
                 }
             });
@@ -50,6 +63,7 @@ fn main() -> anyhow::Result<()> {
                 .inner_size(1280.0, 820.0)
                 .min_inner_size(900.0, 600.0)
                 .resizable(true)
+                .data_directory(webview_data)
                 .build()?;
             Ok(())
         })
@@ -58,8 +72,7 @@ fn main() -> anyhow::Result<()> {
 }
 
 /// Boot the shared state and serve the UI until the window closes.
-async fn run_server(listener: tokio::net::TcpListener) -> anyhow::Result<()> {
-    let paths = root_paths();
+async fn run_server(listener: tokio::net::TcpListener, paths: XeloxyPaths) -> anyhow::Result<()> {
     paths.ensure()?;
     let config = AppConfig::load(&paths)?;
 

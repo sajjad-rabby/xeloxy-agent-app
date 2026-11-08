@@ -85,6 +85,28 @@ impl XeloxyPaths {
         for dir in [
             self.config_dir(),
             self.memory_dir(),
+    /// The cache directory.
+    ///
+    /// The cache sits beside the profile rather than inside it, so a
+    /// profile can be copied or backed up without carrying a browser
+    /// cache with it. For an installed program the profile is
+    /// `E:\XELOXY-Rust\profile`, so the cache is `E:\XELOXY-Rust\cache`.
+    pub fn cache_dir(&self) -> PathBuf {
+        match self.root.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent.join("cache"),
+            _ => self.root.join("cache"),
+        }
+    }
+
+    /// The WebView2 user data folder.
+    ///
+    /// Without this the webview writes its profile into the user's local
+    /// application data on the system drive, which puts part of an
+    /// installed program back on C:.
+    pub fn webview_data_dir(&self) -> PathBuf {
+        self.cache_dir().join("webview2")
+    }
+
             self.wiki_dir(),
             self.skills_dir(),
             self.plugins_dir(),
