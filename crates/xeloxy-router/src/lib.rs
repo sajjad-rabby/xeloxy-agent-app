@@ -19,6 +19,7 @@ pub mod classify;
 pub mod client;
 pub mod execute;
 pub mod failover;
+pub mod gateway;
 pub mod health;
 pub mod local;
 pub mod registry;
@@ -34,6 +35,7 @@ pub use classify::{
 pub use client::{ProviderClient, ProviderError, ProviderObservation};
 pub use execute::{execute, AttemptRecord, RoutedCall};
 pub use failover::{allows_failover_status, build_failover_plan, is_retryable_status};
+pub use gateway::register_gateway_models;
 pub use health::HealthChecker;
 pub use local::{
     discover_ollama_models, infer_capabilities, native_root, parse_ollama_tags,

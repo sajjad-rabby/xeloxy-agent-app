@@ -40,6 +40,7 @@ fn model(id: &str, provider_id: &str, ttft_ms: u32, cost: CostTier) -> ModelDefi
         cost_tier: cost,
         ttft_ms,
         capabilities: vec![TaskClass::VoiceConversation, TaskClass::FastToolCall],
+        effort_levels: Vec::new(),
         voice_capable: true,
         tts_capable: false,
         stt_capable: false,

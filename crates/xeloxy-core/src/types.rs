@@ -260,6 +260,13 @@ pub struct ModelDefinition {
     pub ttft_ms: u32,
     /// Task classes this model is a good fit for.
     pub capabilities: Vec<TaskClass>,
+    /// The reasoning effort levels this model accepts, e.g.
+    /// `["low", "medium", "high"]`.
+    ///
+    /// Empty when the model has no effort control. The levels come from the
+    /// provider, so the vocabulary is the provider's own.
+    #[serde(default)]
+    pub effort_levels: Vec<String>,
     pub voice_capable: bool,
     pub tts_capable: bool,
     pub stt_capable: bool,
@@ -269,6 +276,16 @@ pub struct ModelDefinition {
 impl ModelDefinition {
     pub fn supports(&self, task: TaskClass) -> bool {
         self.capabilities.contains(&task)
+    }
+
+    /// True when the model accepts a reasoning effort level.
+    pub fn supports_effort(&self) -> bool {
+        !self.effort_levels.is_empty()
+    }
+
+    /// True when the model accepts the given effort level.
+    pub fn accepts_effort(&self, effort: &str) -> bool {
+        self.effort_levels.iter().any(|level| level == effort)
     }
 }
 

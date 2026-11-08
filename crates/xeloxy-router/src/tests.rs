@@ -51,6 +51,7 @@ fn model(
         cost_tier: tier,
         ttft_ms,
         capabilities: vec![TaskClass::DeepCoding, TaskClass::FastToolCall],
+        effort_levels: Vec::new(),
         voice_capable: false,
         tts_capable: false,
         stt_capable: false,

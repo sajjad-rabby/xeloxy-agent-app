@@ -750,6 +750,25 @@ button:focus-visible, input:focus-visible { outline: 1px solid var(--cyan); outl
 }
 .chat-title { display: flex; flex-direction: column; gap: 2px; }
 .chat-title strong { font-size: 13px; letter-spacing: .4px; }
+
+/* The model picker. It sits under the header so the choice is visible
+   while the conversation is being read, not hidden in a menu. */
+.chat-model-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+  background: rgba(8, 10, 24, 0.35);
+}
+.chat-model-field {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
 .chat-log {
   flex: 1;
   min-height: 0;

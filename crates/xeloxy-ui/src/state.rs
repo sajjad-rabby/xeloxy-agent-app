@@ -31,6 +31,11 @@ pub struct AppState {
     pub board: BoardStore,
     /// Camera and screen capture sessions. Off until the user starts one.
     pub capture: RwLock<CaptureRegistry>,
+    /// Providers whose model list has already been asked for.
+    ///
+    /// A provider that is not in the curated catalogue is asked once which
+    /// models it serves, so the manual picker can offer them.
+    pub discovered: RwLock<std::collections::HashSet<String>>,
     pub started_at: Instant,
     /// Where the usage ledger is persisted.
     pub usage_path: std::path::PathBuf,
@@ -78,6 +83,7 @@ impl AppState {
             migration,
             board,
             capture: RwLock::new(CaptureRegistry::new()),
+            discovered: RwLock::new(std::collections::HashSet::new()),
             started_at: Instant::now(),
             usage_path,
         })

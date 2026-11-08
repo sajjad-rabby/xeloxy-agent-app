@@ -33,6 +33,11 @@ const state = {
   hal: null,
   providers: [],
   models: [],
+  /* The models a manual selection can offer, and the one in force. */
+  modelOptions: [],
+  selectedModel: null,
+  selectedEffort: null,
+  routingMode: "auto_route",
   voices: [],
   selection: null,
   listening: false,
@@ -95,6 +100,46 @@ async function refreshProviders() {
     renderModelChip();
   } catch (err) {
     console.warn("providers failed", err);
+  }
+}
+
+/* The models that can be chosen by hand: only the ones whose provider is
+   connected, because choosing anything else would fail on the first
+   message. */
+async function refreshModels() {
+  try {
+    const data = await api("/api/models");
+    state.modelOptions = data.models || [];
+    state.selectedModel = data.selected || null;
+    state.routingMode = data.routing_mode || "auto_route";
+    state.selectedEffort = data.effort || null;
+    renderModelSelect();
+    renderModelChip();
+  } catch (err) {
+    console.warn("models failed", err);
+  }
+}
+
+/* Save the manual model choice. The server keeps it, so the dock and the
+   conversation panel always use the same model. */
+async function selectModel(modelId, effort) {
+  try {
+    const data = await api("/api/models/select", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: modelId || null,
+        effort: effort === undefined ? state.selectedEffort : effort || null,
+      }),
+    });
+    state.selectedModel = data.selected || null;
+    state.routingMode = data.routing_mode || "auto_route";
+    state.selectedEffort = data.effort || null;
+    renderModelSelect();
+    renderModelChip();
+  } catch (err) {
+    toast(err.message || "the model choice could not be saved", true);
+    renderModelSelect();
   }
 }
 
@@ -200,7 +245,12 @@ function renderHal() {
 function renderModelChip() {
   const connected = state.providers.filter((p) => p.connected);
   const label = $("#model-selector-label");
-  if (connected.length === 0) {
+  if (state.selectedModel) {
+    /* A model was chosen by hand: say which one, so the top bar agrees
+       with the conversation panel. */
+    const chosen = state.modelOptions.find((m) => m.id === state.selectedModel);
+    label.textContent = chosen ? chosen.display_name : state.selectedModel;
+  } else if (connected.length === 0) {
     label.textContent = "Any LLM via API";
   } else if (connected.length === 1) {
     label.textContent = connected[0].definition.name;
@@ -208,6 +258,100 @@ function renderModelChip() {
     label.textContent = `Auto-Route (${connected.length} connected)`;
   }
   renderStatus();
+}
+
+/* The model picker in the conversation panel.
+   The models are grouped by provider, because a model name alone does not
+   say where it runs. */
+function renderModelSelect() {
+  const select = $("#chat-model");
+  if (!select) return;
+
+  select.innerHTML = "";
+
+  if (state.modelOptions.length === 0) {
+    /* Nothing to choose yet. The picker says so and opens the provider
+       directory, because that is where a model comes from. */
+    const empty = document.createElement("option");
+    empty.value = "auto";
+    empty.textContent = "No provider connected";
+    select.appendChild(empty);
+    select.value = "auto";
+    select.disabled = true;
+    select.title = "Connect a provider to choose a model";
+    return;
+  }
+
+  const auto = document.createElement("option");
+  auto.value = "auto";
+  auto.textContent = "Auto (best model)";
+  select.appendChild(auto);
+
+  const groups = new Map();
+  for (const model of state.modelOptions) {
+    const key = model.provider_name || model.provider_id;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(model);
+  }
+
+  for (const [provider, models] of groups) {
+    const group = document.createElement("optgroup");
+    group.label = provider;
+    for (const model of models) {
+      const option = document.createElement("option");
+      option.value = model.id;
+      option.textContent = model.display_name || model.model;
+      group.appendChild(option);
+    }
+    select.appendChild(group);
+  }
+
+  select.value = state.selectedModel || "auto";
+  if (select.value !== (state.selectedModel || "auto")) {
+    /* The saved model is gone (its provider was disconnected). Fall back
+       to automatic routing rather than showing a choice that cannot work. */
+    select.value = "auto";
+  }
+  select.disabled = false;
+  select.title = "Choose the model for this conversation";
+
+  renderEffortSelect();
+}
+
+/* The effort control only appears for a model that has one.
+   The levels are the provider's own, so the vocabulary matches what the
+   model actually accepts. */
+function renderEffortSelect() {
+  const field = $("#chat-effort-field");
+  const select = $("#chat-effort");
+  if (!field || !select) return;
+
+  const model = state.modelOptions.find((m) => m.id === state.selectedModel);
+  const levels = (model && model.effort_levels) || [];
+
+  if (levels.length === 0) {
+    field.hidden = true;
+    return;
+  }
+
+  field.hidden = false;
+  select.innerHTML = "";
+  const automatic = document.createElement("option");
+  automatic.value = "";
+  automatic.textContent = "Default";
+  select.appendChild(automatic);
+  for (const level of levels) {
+    const option = document.createElement("option");
+    option.value = level;
+    option.textContent = level.charAt(0).toUpperCase() + level.slice(1);
+    select.appendChild(option);
+  }
+  select.value = state.selectedEffort || "";
+  if (select.value !== (state.selectedEffort || "")) {
+    /* The saved level is not one this model accepts. */
+    select.value = "";
+  }
+  select.title = "Reasoning effort";
 }
 
 function renderVoiceLabel() {
@@ -270,6 +414,7 @@ document.addEventListener("keydown", (e) => {
 
 async function openProviderDirectory(filter = "") {
   await refreshProviders();
+  await refreshModels();
   const needle = filter.trim().toLowerCase();
   const providers = state.providers.filter((p) => {
     if (!needle) return true;
@@ -327,6 +472,7 @@ async function openProviderDirectory(filter = "") {
         }
         openProviderDirectory($("#modal-search").value);
         refreshProviders();
+        refreshModels();
       } catch (err) {
         toast(err.message, true);
       }
@@ -335,6 +481,18 @@ async function openProviderDirectory(filter = "") {
 }
 
 $("#model-selector").addEventListener("click", () => openProviderDirectory());
+
+/* ------------------------- model picker ------------------------- */
+
+$("#chat-model")?.addEventListener("change", (event) => {
+  const value = event.target.value;
+  /* A new model has its own levels, so the old effort does not carry over. */
+  selectModel(value === "auto" ? null : value, null);
+});
+
+$("#chat-effort")?.addEventListener("change", (event) => {
+  selectModel(state.selectedModel, event.target.value || null);
+});
 $("#modal-search").addEventListener("input", (e) => {
   const needle = e.target.value.trim().toLowerCase();
   $$("#modal-body .provider-card").forEach((card) => {
@@ -1029,7 +1187,10 @@ function connectEvents() {
         toast(`Engine: ${data.state}`);
         if (data.state === "error" || data.state === "offline") setAvatarState("error");
       }
-      if (data.type === "provider_health") refreshProviders();
+      if (data.type === "provider_health") {
+        refreshProviders();
+        refreshModels();
+      }
       if (data.type === "skill_created") pushActivity("✦", "blue", `<b>Skill created:</b> ${escapeHtml(data.name)}`);
       if (data.type === "memory_write") pushActivity("◉", "purple", `<b>Remembered:</b> ${escapeHtml(data.title)}`);
       /* The backend decides the avatar state. Nothing cycles at random. */
@@ -2609,6 +2770,7 @@ async function boot() {
   frame();
   refreshStatus();
   refreshProviders();
+  refreshModels();
   refreshVoices();
   connectEvents();
   setInterval(refreshStatus, 8000);

@@ -42,6 +42,12 @@ pub struct AppConfig {
     pub preferred_provider: Option<String>,
     /// Preferred model id for manual routing.
     pub preferred_model: Option<String>,
+    /// Preferred reasoning effort level, e.g. `high`.
+    ///
+    /// The levels belong to the model, so this is only used when the
+    /// selected model accepts it.
+    #[serde(default)]
+    pub preferred_effort: Option<String>,
     /// Preferred TTS voice id for manual voice mode.
     pub preferred_voice: Option<String>,
     /// Maximum VRAM the local model runtime may use, in megabytes.
@@ -69,6 +75,7 @@ impl Default for AppConfig {
             voice_mode: VoiceMode::default(),
             preferred_provider: None,
             preferred_model: None,
+            preferred_effort: None,
             preferred_voice: None,
             local_vram_budget_mb: 4400,
             avatar_vram_budget_mb: 950,

@@ -44,6 +44,7 @@ fn model(id: &str, provider_id: &str, vision: bool, local: bool) -> ModelDefinit
         } else {
             vec![TaskClass::FastToolCall]
         },
+        effort_levels: Vec::new(),
         voice_capable: false,
         tts_capable: false,
         stt_capable: false,

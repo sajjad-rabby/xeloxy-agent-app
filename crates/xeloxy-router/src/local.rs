@@ -209,6 +209,7 @@ pub fn to_model_definition(provider_id: &str, model: &LocalModel) -> ModelDefini
         cost_tier: CostTier::Free,
         ttft_ms: 0,
         capabilities: model.capabilities.clone(),
+        effort_levels: Vec::new(),
         voice_capable: model.capabilities.contains(&TaskClass::VoiceConversation),
         tts_capable: false,
         stt_capable: false,

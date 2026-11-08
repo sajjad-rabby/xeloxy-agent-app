@@ -89,6 +89,35 @@ impl Router {
         })
     }
 
+    /// Route to one specific connected model, for a manual selection.
+    ///
+    /// A saved choice can go stale when its provider is disconnected or the
+    /// model disappears, so the model is checked against the connected
+    /// catalogue instead of being trusted blindly.
+    pub fn route_to(&self, prompt: &str, model_id: &str) -> Result<RouteDecision> {
+        let model = self
+            .registry
+            .connected_models()
+            .into_iter()
+            .find(|model| model.id == model_id)
+            .ok_or_else(|| {
+                XeloxyError::Engine(format!(
+                    "the selected model `{model_id}` is not available. Connect its provider or choose another model."
+                ))
+            })?;
+
+        let task = classify(prompt);
+        let rationale = format!("Manual selection: {}", model.display_name);
+
+        Ok(RouteDecision {
+            task,
+            model,
+            score: 1.0,
+            alternatives: Vec::new(),
+            rationale,
+        })
+    }
+
     /// All connected models for a task, ranked by descending score.
     pub fn candidates(&self, task: TaskClass) -> Vec<(xeloxy_core::ModelDefinition, f64)> {
         let mut scored: Vec<(xeloxy_core::ModelDefinition, f64)> = self

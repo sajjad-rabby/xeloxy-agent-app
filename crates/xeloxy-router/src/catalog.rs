@@ -1056,6 +1056,7 @@ fn m(
         cost_tier: limits.cost_tier,
         ttft_ms: limits.ttft_ms,
         capabilities: capabilities.to_vec(),
+        effort_levels: Vec::new(),
         voice_capable: flags.voice_capable,
         tts_capable: false,
         stt_capable: false,

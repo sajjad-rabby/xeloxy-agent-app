@@ -69,6 +69,88 @@ impl From<ProviderError> for XeloxyError {
     }
 }
 
+/// A model a provider reported in its `/models` list.
+///
+/// The provider is the authority for its own models, so what it says is
+/// kept: the display name, the context window, the reasoning effort levels
+/// and whether images are accepted. A provider that reports only an id
+/// still yields a usable entry.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct DiscoveredModel {
+    /// The id sent to the API.
+    pub id: String,
+    /// The name the provider shows, when it reports one.
+    pub display_name: Option<String>,
+    /// The context window the provider reports.
+    pub context_window: Option<u32>,
+    /// The reasoning effort levels the model accepts.
+    pub effort_levels: Vec<String>,
+    /// True when the model accepts image input.
+    pub vision: bool,
+}
+
+impl DiscoveredModel {
+    /// Read one entry of a `/models` response.
+    ///
+    /// The shape is the OpenAI-compatible one, with the extra fields the
+    /// richer providers add. Anything missing is simply absent, so a
+    /// provider that reports only an id still works.
+    pub fn from_value(value: &Value) -> Self {
+        let id = value
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or_default()
+            .to_string();
+
+        let display_name = value
+            .get("name")
+            .and_then(|v| v.as_str())
+            .filter(|name| !name.is_empty())
+            .map(str::to_string);
+
+        let context_window = value
+            .get("limit")
+            .and_then(|limit| limit.get("context"))
+            .and_then(|v| v.as_u64())
+            .map(|v| v.min(u32::MAX as u64) as u32);
+
+        let reasoning = value.get("capabilities").and_then(|c| c.get("reasoning"));
+        let effort_levels = reasoning
+            .and_then(|r| r.get("effort"))
+            .and_then(|v| v.as_array())
+            .map(|levels| {
+                levels
+                    .iter()
+                    .filter_map(|level| level.as_str())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let vision = value
+            .get("modalities")
+            .and_then(|m| m.get("input"))
+            .and_then(|v| v.as_array())
+            .map(|inputs| {
+                inputs.iter().any(|input| {
+                    input
+                        .as_str()
+                        .map(|kind| kind.starts_with("image/"))
+                        .unwrap_or(false)
+                })
+            })
+            .unwrap_or(false);
+
+        Self {
+            id,
+            display_name,
+            context_window,
+            effort_levels,
+            vision,
+        }
+    }
+}
+
 /// A stateless HTTP client for one provider endpoint.
 pub struct ProviderClient {
     http: reqwest::Client,
@@ -99,22 +181,27 @@ impl ProviderClient {
         temperature: f32,
         max_tokens: u32,
     ) -> Result<String> {
-        self.chat_observed(model, messages, temperature, max_tokens)
+        self.chat_observed(model, messages, temperature, max_tokens, None)
             .await
             .map(|(text, _)| text)
             .map_err(XeloxyError::from)
     }
 
     /// One-shot chat completion that also reports what the call cost.
+    ///
+    /// `effort` is the reasoning effort level, when the model has one. It
+    /// is sent in the shape the provider expects, and it is left out
+    /// entirely when the caller did not choose one.
     pub async fn chat_observed(
         &self,
         model: &str,
         messages: &[ChatMessage],
         temperature: f32,
         max_tokens: u32,
+        effort: Option<&str>,
     ) -> std::result::Result<(String, ProviderObservation), ProviderError> {
         let started = Instant::now();
-        let body = self.chat_body(model, messages, temperature, max_tokens, false);
+        let body = self.chat_body(model, messages, temperature, max_tokens, false, effort);
         let response = self.post(self.completions_path(), &body).await?;
         let value: Value = response.json().await.map_err(|e| {
             ProviderError::transport(format!("provider returned invalid JSON: {e}"))
@@ -159,7 +246,7 @@ impl ProviderClient {
         max_tokens: u32,
     ) -> std::result::Result<(String, ProviderObservation), ProviderError> {
         let started = Instant::now();
-        let body = self.chat_body(model, messages, temperature, max_tokens, true);
+        let body = self.chat_body(model, messages, temperature, max_tokens, true, None);
         let response = self.post(self.completions_path(), &body).await?;
 
         let mut ttft_ms: Option<u64> = None;
@@ -185,6 +272,22 @@ impl ProviderClient {
 
     /// `GET {base}/models` returning the model id list.
     pub async fn list_models(&self) -> Result<Vec<String>> {
+        Ok(self
+            .list_model_details()
+            .await?
+            .into_iter()
+            .map(|model| model.id)
+            .collect())
+    }
+
+    /// `GET {base}/models` returning what the provider says about each
+    /// model.
+    ///
+    /// The provider is the authority for its own models, so the details it
+    /// reports are kept: the display name, the context window, the
+    /// reasoning effort levels and whether images are accepted. A provider
+    /// that reports only an id still yields a usable entry.
+    pub async fn list_model_details(&self) -> Result<Vec<DiscoveredModel>> {
         let url = format!("{}/models", self.base_url);
         let mut request = self.http.get(&url);
         if let Some(key) = &self.api_key {
@@ -199,17 +302,12 @@ impl ProviderClient {
             .json()
             .await
             .map_err(|e| XeloxyError::Engine(format!("list_models returned invalid JSON: {e}")))?;
-        let ids = value
+        let items = value
             .get("data")
             .and_then(|d| d.as_array())
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(|item| item.get("id").and_then(|v| v.as_str()).map(String::from))
-                    .collect()
-            })
+            .cloned()
             .unwrap_or_default();
-        Ok(ids)
+        Ok(items.iter().map(DiscoveredModel::from_value).collect())
     }
 
     /// One-shot chat completion that carries image input.
@@ -412,41 +510,54 @@ impl ProviderClient {
         temperature: f32,
         max_tokens: u32,
         stream: bool,
+        effort: Option<&str>,
     ) -> Value {
         match self.style {
-            ApiStyle::Anthropic => json!({
-                "model": model,
-                "messages": messages.iter()
-                    .filter(|m| m.role != "system")
-                    .map(|m| json!({"role": m.role, "content": m.content}))
-                    .collect::<Vec<_>>(),
-                "system": messages.iter()
-                    .find(|m| m.role == "system")
-                    .map(|m| m.content.clone())
-                    .unwrap_or_default(),
-                "max_tokens": max_tokens,
-                "temperature": temperature,
-                "stream": stream,
-            }),
-            ApiStyle::Gemini => json!({
-                "contents": messages.iter()
-                    .filter(|m| m.role != "system")
-                    .map(|m| json!({"role": if m.role == "assistant" {"model"} else {"user"}, "parts": [{"text": m.content}]}))
-                    .collect::<Vec<_>>(),
-                "generationConfig": {
+            ApiStyle::Anthropic => {
+                let mut body = json!({
+                    "model": model,
+                    "messages": messages.iter()
+                        .filter(|m| m.role != "system")
+                        .map(|m| json!({"role": m.role, "content": m.content}))
+                        .collect::<Vec<_>>(),
+                    "system": messages.iter()
+                        .find(|m| m.role == "system")
+                        .map(|m| m.content.clone())
+                        .unwrap_or_default(),
+                    "max_tokens": max_tokens,
                     "temperature": temperature,
-                    "maxOutputTokens": max_tokens,
-                },
-            }),
-            _ => json!({
-                "model": model,
-                "messages": messages.iter()
-                    .map(|m| json!({"role": m.role, "content": m.content}))
-                    .collect::<Vec<_>>(),
-                "temperature": temperature,
-                "max_tokens": max_tokens,
-                "stream": stream,
-            }),
+                    "stream": stream,
+                });
+                apply_effort(&mut body, self.style, effort);
+                body
+            }
+            ApiStyle::Gemini => {
+                let mut body = json!({
+                    "contents": messages.iter()
+                        .filter(|m| m.role != "system")
+                        .map(|m| json!({"role": if m.role == "assistant" {"model"} else {"user"}, "parts": [{"text": m.content}]}))
+                        .collect::<Vec<_>>(),
+                    "generationConfig": {
+                        "temperature": temperature,
+                        "maxOutputTokens": max_tokens,
+                    },
+                });
+                apply_effort(&mut body, self.style, effort);
+                body
+            }
+            _ => {
+                let mut body = json!({
+                    "model": model,
+                    "messages": messages.iter()
+                        .map(|m| json!({"role": m.role, "content": m.content}))
+                        .collect::<Vec<_>>(),
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                    "stream": stream,
+                });
+                apply_effort(&mut body, self.style, effort);
+                body
+            }
         }
     }
 
@@ -492,6 +603,36 @@ impl ProviderClient {
             .map_err(|e| ProviderError::transport(format!("provider request failed: {e}")))?;
         ensure_status(response.status())?;
         Ok(response)
+    }
+}
+
+/// Put the reasoning effort into a request body, in the shape the provider
+/// expects.
+///
+/// The effort is only sent when the caller chose one, so a model without an
+/// effort control never sees the field. The level itself comes from the
+/// provider's own list, so it is the provider's vocabulary.
+fn apply_effort(body: &mut Value, style: ApiStyle, effort: Option<&str>) {
+    let Some(effort) = effort.map(str::trim).filter(|level| !level.is_empty()) else {
+        return;
+    };
+
+    match style {
+        // Anthropic names the parameter `effort`.
+        ApiStyle::Anthropic => body["effort"] = json!(effort),
+        // Gemini puts the thinking level inside the generation config.
+        ApiStyle::Gemini => {
+            let level = match effort {
+                "none" => "NONE",
+                "low" => "LOW",
+                "medium" => "MEDIUM",
+                "high" => "HIGH",
+                other => other,
+            };
+            body["generationConfig"]["thinkingConfig"] = json!({ "thinkingLevel": level });
+        }
+        // The OpenAI-compatible family names it `reasoning_effort`.
+        _ => body["reasoning_effort"] = json!(effort),
     }
 }
 

@@ -187,6 +187,24 @@
         </div>
         <button class="icon-btn" id="chat-close" title="Close the chat panel" aria-label="Close the chat panel">×</button>
       </header>
+      <div class="chat-model-bar">
+        <label class="chat-model-field">
+          <span class="chat-model-label">Model</span>
+          <select id="chat-model" class="chat-model-select" title="Choose the model for this conversation">
+            <option value="auto">Auto (best model)</option>
+          </select>
+        </label>
+        <label class="chat-model-field" id="chat-effort-field" hidden>
+          <span class="chat-model-label">Effort</span>
+          <select id="chat-effort" class="chat-model-select" title="Reasoning effort">
+            <option value="">Default</option>
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+          </select>
+        </label>
+      </div>
+
       <div class="chat-log" id="chat-log">
         <p class="chat-empty">Ask XELOXY to plan, build or explain something. The transcript stays on this machine.</p>
       </div>

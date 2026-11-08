@@ -61,6 +61,8 @@ pub struct CallRequest {
     pub messages: Vec<ChatMessage>,
     pub temperature: f32,
     pub max_tokens: u32,
+    /// The reasoning effort level, when the caller chose one.
+    pub effort: Option<String>,
 }
 
 /// Run a prompt against the best available provider.
@@ -72,6 +74,30 @@ pub async fn execute<F, Fut>(
     prompt: &str,
     temperature: f32,
     max_tokens: u32,
+    call: F,
+) -> Result<RoutedCall>
+where
+    F: FnMut(CallRequest) -> Fut,
+    Fut: Future<Output = std::result::Result<(String, ProviderObservation), ProviderError>>,
+{
+    execute_preferred(router, prompt, None, None, temperature, max_tokens, call).await
+}
+
+/// Run a prompt, trying one chosen model first.
+///
+/// A manual selection is a preference, not a promise: when the chosen model
+/// cannot answer, the remaining candidates still take the call so the user
+/// is not left with a dead composer. The attempts list records what happened.
+///
+/// `effort` is the reasoning effort level. It is only used for the chosen
+/// model, because the levels belong to that model.
+pub async fn execute_preferred<F, Fut>(
+    router: &mut Router,
+    prompt: &str,
+    preferred: Option<&xeloxy_core::ModelDefinition>,
+    effort: Option<&str>,
+    temperature: f32,
+    max_tokens: u32,
     mut call: F,
 ) -> Result<RoutedCall>
 where
@@ -81,7 +107,14 @@ where
     let task = crate::classify::classify(prompt);
     let now = xeloxy_core::now_ms();
 
-    let candidates = router.available_candidates(task, now);
+    let mut candidates = router.available_candidates(task, now);
+    if let Some(model) = preferred {
+        // Put the chosen model first and keep the automatic order behind it
+        // as failover. It is attempted even when its circuit is open, so the
+        // user's explicit choice is what the attempts list starts with.
+        candidates.retain(|(candidate, _)| candidate.id != model.id);
+        candidates.insert(0, (model.clone(), 1.0));
+    }
     if candidates.is_empty() {
         return Err(XeloxyError::NoModelForTask(task));
     }
@@ -118,6 +151,7 @@ where
                 messages: messages.clone(),
                 temperature,
                 max_tokens,
+                effort: effort.map(str::to_string),
             };
             let outcome = call(request).await;
             match outcome {

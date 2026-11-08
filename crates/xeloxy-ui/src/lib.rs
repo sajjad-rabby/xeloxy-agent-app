@@ -95,6 +95,8 @@ pub fn router(state: SharedState) -> Router {
         .route("/api/status", get(status))
         .route("/api/hal", get(hal))
         .route("/api/providers", get(providers))
+        .route("/api/models", get(models))
+        .route("/api/models/select", post(select_model))
         .route("/api/providers/connect", post(connect_provider))
         .route("/api/providers/disconnect", post(disconnect_provider))
         .route("/api/providers/discover", post(discover_local))
@@ -339,13 +341,221 @@ async fn providers(State(state): State<SharedState>) -> Json<Value> {
     }))
 }
 
+/// The models a manual selection can offer.
+///
+/// Only models of connected providers are listed: choosing anything else
+/// would fail the moment it was used. The saved choice is returned with the
+/// list so the interface can show what is in force.
+async fn models(State(state): State<SharedState>) -> Json<Value> {
+    // A provider that is not in the curated catalogue is asked which models
+    // it serves, so the picker is not empty for a gateway.
+    ensure_models_discovered(&state).await;
+
+    let config = state.config.read().await.clone();
+    let router = state.router.read().await;
+
+    let entries: Vec<Value> = router
+        .registry()
+        .connected_models()
+        .into_iter()
+        .map(|model| {
+            let provider_name = router
+                .registry()
+                .provider(&model.provider_id)
+                .map(|definition| definition.name.clone())
+                .unwrap_or_else(|| model.provider_id.clone());
+            json!({
+                "id": model.id,
+                "provider_id": model.provider_id,
+                "provider_name": provider_name,
+                "model": model.model,
+                "display_name": model.display_name,
+                "context_window": model.context_window,
+                "local": model.local,
+                "effort_levels": model.effort_levels,
+            })
+        })
+        .collect();
+
+    Json(json!({
+        "models": entries,
+        "routing_mode": config.routing_mode,
+        "selected": config.preferred_model,
+        "effort": config.preferred_effort,
+    }))
+}
+
+/// Ask the connected providers that are not in the curated catalogue which
+/// models they serve.
+///
+/// The catalogue stays the authority for the providers it knows. A provider
+/// it does not know is asked once, and its answer is registered so the
+/// manual picker can offer those models. A provider that cannot be reached
+/// is not an error: the catalogue keeps what it had.
+async fn ensure_models_discovered(state: &SharedState) {
+    let candidates: Vec<xeloxy_core::ProviderDefinition> = {
+        let router = state.router.read().await;
+        router
+            .registry()
+            .connected()
+            .into_iter()
+            .filter(|provider| {
+                !router
+                    .registry()
+                    .models()
+                    .iter()
+                    .any(|model| model.provider_id == provider.definition.id)
+            })
+            .map(|provider| provider.definition)
+            .collect()
+    };
+
+    for definition in candidates {
+        {
+            let mut discovered = state.discovered.write().await;
+            if !discovered.insert(definition.id.clone()) {
+                continue;
+            }
+        }
+
+        let key = {
+            let router = state.router.read().await;
+            router.registry().api_key(&definition.id)
+        };
+        let client = xeloxy_router::ProviderClient::new(&definition, key);
+        let models = match client.list_model_details().await {
+            Ok(models) => models,
+            Err(err) => {
+                tracing::info!(
+                    target: "xeloxy",
+                    "model discovery for `{}` did not work: {err}",
+                    definition.id
+                );
+                continue;
+            }
+        };
+
+        let mut router = state.router.write().await;
+        let registered =
+            xeloxy_router::register_gateway_models(router.registry_mut(), &definition.id, &models);
+        tracing::info!(
+            target: "xeloxy",
+            "discovered {registered} models for `{}`",
+            definition.id
+        );
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct ModelSelectRequest {
+    /// The model id (`provider/model`), or `null`/`"auto"` to go back to
+    /// automatic routing.
+    #[serde(default)]
+    model: Option<String>,
+    /// The reasoning effort level, or `null` for the model's own default.
+    #[serde(default)]
+    effort: Option<String>,
+}
+
+/// Save the manual model choice.
+///
+/// The choice is checked against the connected catalogue before it is
+/// written, so a stale id is refused here instead of failing on the next
+/// message. It is stored in `config/xeloxy.json`, so it survives a restart.
+async fn select_model(
+    State(state): State<SharedState>,
+    Json(request): Json<ModelSelectRequest>,
+) -> Response {
+    let choice = request
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|model| !model.is_empty() && *model != "auto")
+        .map(str::to_string);
+
+    // The chosen model, so the effort can be checked against the levels
+    // that model actually accepts.
+    let chosen = match &choice {
+        Some(model_id) => {
+            let router = state.router.read().await;
+            match router
+                .registry()
+                .connected_models()
+                .into_iter()
+                .find(|model| &model.id == model_id)
+            {
+                Some(model) => Some(model),
+                None => {
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({
+                            "ok": false,
+                            "error": "that model is not connected. Connect its provider or choose another model."
+                        })),
+                    )
+                        .into_response()
+                }
+            }
+        }
+        None => None,
+    };
+
+    // The effort belongs to the model, so a level the model does not
+    // accept is refused here rather than failing on the next message.
+    let effort = request
+        .effort
+        .as_deref()
+        .map(str::trim)
+        .filter(|level| !level.is_empty())
+        .map(str::to_string);
+    if let (Some(model), Some(level)) = (&chosen, &effort) {
+        if !model.accepts_effort(level) {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "ok": false,
+                    "error": format!(
+                        "`{}` does not accept the effort level `{}`.",
+                        model.display_name, level
+                    ),
+                })),
+            )
+                .into_response();
+        }
+    }
+
+    let saved = {
+        let mut config = state.config.write().await;
+        config.routing_mode = if choice.is_some() {
+            RoutingMode::Manual
+        } else {
+            RoutingMode::AutoRoute
+        };
+        config.preferred_model = choice.clone();
+        config.preferred_provider = chosen.as_ref().map(|model| model.provider_id.clone());
+        config.preferred_effort = effort.clone();
+        config.clone()
+    };
+
+    if let Err(err) = saved.save(&state.paths) {
+        tracing::warn!(target: "xeloxy::ui", "saving the model choice failed: {err}");
+    }
+
+    Json(json!({
+        "ok": true,
+        "routing_mode": saved.routing_mode,
+        "selected": saved.preferred_model,
+        "effort": saved.preferred_effort,
+    }))
+    .into_response()
+}
+
 #[derive(Debug, Deserialize)]
 struct ConnectRequest {
     id: String,
     #[serde(default)]
     key: Option<String>,
 }
-
 async fn connect_provider(
     State(state): State<SharedState>,
     Json(request): Json<ConnectRequest>,
@@ -369,12 +579,43 @@ async fn connect_provider(
                 Vec::new()
             };
 
+            // A provider that is not in the curated catalogue is asked which
+            // models it serves, so the manual picker can offer them.
+            let gateway_models = if !provider.definition.is_local()
+                && !router
+                    .registry()
+                    .models()
+                    .iter()
+                    .any(|model| model.provider_id == provider.definition.id)
+            {
+                let key = router.registry().api_key(&provider.definition.id);
+                let client = xeloxy_router::ProviderClient::new(&provider.definition, key.clone());
+                match client.list_model_details().await {
+                    Ok(models) => xeloxy_router::register_gateway_models(
+                        router.registry_mut(),
+                        &provider.definition.id,
+                        &models,
+                    ),
+                    Err(err) => {
+                        tracing::info!(
+                            target: "xeloxy",
+                            "model discovery for `{}` did not work: {err}",
+                            provider.definition.id
+                        );
+                        0
+                    }
+                }
+            } else {
+                0
+            };
+
             (
                 StatusCode::OK,
                 Json(json!({
                     "ok": true,
                     "provider": provider,
                     "discovered_models": discovered,
+                    "gateway_models": gateway_models,
                 })),
             )
                 .into_response()
@@ -818,6 +1059,12 @@ async fn migration_apply(
 #[derive(Debug, Deserialize)]
 struct ChatRequest {
     message: String,
+    /// A manual model id (`provider/model`) for this message only.
+    ///
+    /// The saved choice in `config/xeloxy.json` is used when this is absent,
+    /// and automatic routing when neither is set.
+    #[serde(default)]
+    model: Option<String>,
 }
 
 async fn chat(State(state): State<SharedState>, Json(request): Json<ChatRequest>) -> Response {
@@ -830,8 +1077,34 @@ async fn chat(State(state): State<SharedState>, Json(request): Json<ChatRequest>
             .into_response();
     }
 
+    // The message's own choice wins, then the saved manual choice, then
+    // automatic routing. The config guard is dropped before the router lock
+    // is taken so the two locks are never held in opposite orders.
+    let (saved_model, saved_effort) = {
+        let config = state.config.read().await;
+        if config.routing_mode == RoutingMode::Manual {
+            (
+                config.preferred_model.clone(),
+                config.preferred_effort.clone(),
+            )
+        } else {
+            (None, None)
+        }
+    };
+    let chosen = request
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|model| !model.is_empty() && *model != "auto")
+        .map(str::to_string)
+        .or(saved_model);
+
     let mut router = state.router.write().await;
-    let decision = match router.route(&prompt) {
+    let decision = match chosen.as_deref() {
+        Some(model_id) => router.route_to(&prompt, model_id),
+        None => router.route(&prompt),
+    };
+    let decision = match decision {
         Ok(decision) => decision,
         Err(err) => {
             state.bus.publish(AppEvent::AvatarState {
@@ -848,6 +1121,10 @@ async fn chat(State(state): State<SharedState>, Json(request): Json<ChatRequest>
     let provider = decision.model.provider_id.clone();
     let key = router.registry().api_key(&provider);
     let definition = router.registry().provider(&provider).cloned();
+
+    // The effort belongs to the model, so it is only used when the model
+    // that was chosen accepts that level.
+    let effort = saved_effort.filter(|level| decision.model.accepts_effort(level));
 
     state.bus.publish(AppEvent::AvatarState {
         state: xeloxy_core::AvatarState::Thinking,
@@ -875,12 +1152,25 @@ async fn chat(State(state): State<SharedState>, Json(request): Json<ChatRequest>
                     &messages,
                     request.temperature,
                     request.max_tokens,
+                    request.effort.as_deref(),
                 )
                 .await
         }
     };
 
-    let outcome = xeloxy_router::execute::execute(&mut router, &prompt, 0.4, 2048, call).await;
+    // A manual choice is a preference: the chosen model goes first and the
+    // automatic order stays behind it as failover.
+    let preferred = chosen.as_ref().map(|_| &decision.model);
+    let outcome = xeloxy_router::execute::execute_preferred(
+        &mut router,
+        &prompt,
+        preferred,
+        effort.as_deref(),
+        0.4,
+        2048,
+        call,
+    )
+    .await;
 
     // Persist the ledger so the numbers survive a restart.
     if let Err(err) = router.usage().save(&state.usage_path) {
