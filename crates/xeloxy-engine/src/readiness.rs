@@ -14,6 +14,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::openapi::ApiCompat;
+
 /// The readiness of the supervised OpenCode engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -97,6 +99,9 @@ pub struct ReadinessReport {
     pub prompt_transport: String,
     /// Why the prompt transport is what it is.
     pub prompt_transport_reason: String,
+    /// What the server's own OpenAPI document says about the surface the
+    /// client calls, when the document could be retrieved and validated.
+    pub api_compat: Option<ApiCompat>,
     /// Whether a provider is connected and usable.
     pub provider_connected: bool,
     /// The provider/model that would serve a request.
@@ -116,6 +121,7 @@ impl ReadinessReport {
             pid: None,
             prompt_transport: "unknown".to_string(),
             prompt_transport_reason: String::new(),
+            api_compat: None,
             provider_connected: false,
             active_model: None,
             detail: None,

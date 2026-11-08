@@ -295,6 +295,7 @@ async fn status(State(state): State<SharedState>) -> Json<Value> {
             "binary": report.binary,
             "prompt_transport": report.prompt_transport,
             "prompt_transport_reason": report.prompt_transport_reason,
+            "api_compat": report.api_compat.as_ref().map(|c| c.summary()),
             "provider_connected": report.provider_connected,
             "active_model": report.active_model,
             "detail": report.detail,

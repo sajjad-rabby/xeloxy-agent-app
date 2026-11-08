@@ -152,3 +152,262 @@ fn reply_extraction_handles_multiple_shapes() {
     let d = serde_json::json!({"nothing":true});
     assert!(extract_reply(&d).is_none());
 }
+
+// --- The readiness ladder against a canned server -------------------------
+
+use std::collections::HashMap;
+
+use xeloxy_security::CredentialVault;
+
+use crate::openapi::EXPECTED_ENDPOINTS;
+use crate::supervisor::MINIMAL_PROMPT;
+
+/// A canned OpenCode server: it answers the documented paths with fixed
+/// bodies, so the readiness ladder can be walked without a real engine.
+///
+/// A route key ending in `*` matches by prefix, which is how the
+/// session-scoped paths (`/api/session/{id}/prompt`) are served.
+async fn spawn_canned_server(routes: HashMap<String, (u16, String)>) -> u16 {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("bind the canned server");
+    let port = listener.local_addr().expect("addr").port();
+
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                continue;
+            };
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            // Read the request head, then the body its Content-Length
+            // promises, so reqwest never sees a truncated request.
+            let head_end = loop {
+                let n = tokio::io::AsyncReadExt::read(&mut stream, &mut chunk)
+                    .await
+                    .unwrap_or(0);
+                if n == 0 {
+                    break buf.len();
+                }
+                buf.extend_from_slice(&chunk[..n]);
+                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break pos + 4;
+                }
+            };
+            let head = String::from_utf8_lossy(&buf[..head_end]).to_string();
+            let path = head
+                .split_whitespace()
+                .nth(1)
+                .unwrap_or("/")
+                .split('?')
+                .next()
+                .unwrap_or("/")
+                .to_string();
+            let content_length = head
+                .to_ascii_lowercase()
+                .lines()
+                .find_map(|line| {
+                    line.strip_prefix("content-length:")
+                        .and_then(|v| v.trim().parse::<usize>().ok())
+                })
+                .unwrap_or(0);
+            while buf.len() < head_end + content_length {
+                let n = tokio::io::AsyncReadExt::read(&mut stream, &mut chunk)
+                    .await
+                    .unwrap_or(0);
+                if n == 0 {
+                    break;
+                }
+                buf.extend_from_slice(&chunk[..n]);
+            }
+
+            let served = routes
+                .iter()
+                .find(|(pattern, _)| match pattern.strip_suffix('*') {
+                    Some(prefix) => path.starts_with(prefix),
+                    None => path == pattern.as_str(),
+                });
+            let (status, body) = served
+                .map(|(_, (status, body))| (*status, body.clone()))
+                .unwrap_or((404, "{\"error\":\"not found\"}".to_string()));
+            let reason = match status {
+                200 => "OK",
+                500 => "Internal Server Error",
+                _ => "Error",
+            };
+            let response = format!(
+                "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\n\
+                 Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            use tokio::io::AsyncWriteExt;
+            let _ = stream.write_all(response.as_bytes()).await;
+            let _ = stream.shutdown().await;
+        }
+    });
+
+    port
+}
+
+/// The `/doc` body a well-documented engine serves: every endpoint the
+/// client calls is present.
+fn openapi_document() -> String {
+    let mut paths = serde_json::Map::new();
+    for endpoint in EXPECTED_ENDPOINTS {
+        paths.insert(endpoint.to_string(), serde_json::json!({}));
+    }
+    serde_json::json!({
+        "openapi": "3.1.0",
+        "info": { "title": "opencode", "version": "1.0.0" },
+        "paths": paths,
+    })
+    .to_string()
+}
+
+/// A supervisor pointed at a canned server, with a vault that touches
+/// neither the real profile nor the real credential names.
+fn supervisor_on(port: u16) -> EngineSupervisor {
+    let index_dir = std::env::temp_dir().join(format!("xeloxy-engine-test-{port}"));
+    let vault = CredentialVault::with_prefix_and_index_dir("XELOXY-TEST/engine/", index_dir);
+    EngineSupervisor::new(
+        EngineConfig {
+            port,
+            hostname: "127.0.0.1".into(),
+            startup_timeout_ms: 5_000,
+            ..Default::default()
+        },
+        EventBus::new(16),
+    )
+    .with_vault(vault)
+}
+
+/// The session a canned engine hands out: no model field, exactly like the
+/// pinned build, which omits it even when a provider answers.
+fn session_created() -> String {
+    serde_json::json!({ "data": { "id": "ses_test", "title": "canned" } }).to_string()
+}
+
+#[tokio::test]
+async fn a_session_without_a_working_model_is_not_model_ready() {
+    let mut routes = HashMap::new();
+    routes.insert(
+        "/global/health".to_string(),
+        (
+            200,
+            "{\"healthy\":true,\"version\":\"1.18.30\"}".to_string(),
+        ),
+    );
+    // The v2 health endpoint reports no version on the pinned build.
+    routes.insert(
+        "/api/health".to_string(),
+        (200, "{\"healthy\":true}".into()),
+    );
+    routes.insert("/doc".to_string(), (200, openapi_document()));
+    routes.insert("/api/session".to_string(), (200, session_created()));
+    // The v2 prompt route is broken on the pinned build...
+    routes.insert(
+        "/api/session/ses_test/prompt*".to_string(),
+        (500, "{}".to_string()),
+    );
+    // ...and the legacy surface has no provider behind it either.
+    routes.insert(
+        "/session/ses_test/message*".to_string(),
+        (500, "{\"error\":\"no provider is connected\"}".to_string()),
+    );
+
+    let port = spawn_canned_server(routes).await;
+    let supervisor = supervisor_on(port);
+    supervisor
+        .wait_ready(Duration::from_secs(5))
+        .await
+        .expect("the ladder walks");
+
+    let report = supervisor.report().await;
+    assert_eq!(
+        report.state,
+        Readiness::ApiAuthenticated,
+        "a session without an answering model must not be reported as model-ready"
+    );
+    let detail = report.detail.expect("an honest reason");
+    assert!(
+        detail.contains("minimal model request failed"),
+        "the reason must say what failed: {detail}"
+    );
+    assert!(!report.provider_connected);
+    assert_eq!(report.active_model, None);
+    // The version comes from the legacy health endpoint, not "unknown".
+    assert_eq!(report.server_version.as_deref(), Some("1.18.30"));
+    // The document was validated and recorded.
+    let compat = report.api_compat.expect("api compat recorded");
+    assert!(compat.missing.is_empty());
+    // No transport was claimed, because no prompt was carried.
+    assert_eq!(report.prompt_transport, "unknown");
+}
+
+#[tokio::test]
+async fn an_answering_model_is_reported_model_ready_with_the_transport_it_used() {
+    let mut routes = HashMap::new();
+    routes.insert(
+        "/global/health".to_string(),
+        (
+            200,
+            "{\"healthy\":true,\"version\":\"1.18.30\"}".to_string(),
+        ),
+    );
+    routes.insert(
+        "/api/health".to_string(),
+        (200, "{\"healthy\":true}".into()),
+    );
+    routes.insert("/doc".to_string(), (200, openapi_document()));
+    routes.insert("/api/session".to_string(), (200, session_created()));
+    routes.insert(
+        "/api/session/ses_test/prompt*".to_string(),
+        (500, "{}".to_string()),
+    );
+    // The legacy surface answers with a real model behind it.
+    routes.insert(
+        "/session/ses_test/message*".to_string(),
+        (
+            200,
+            serde_json::json!({
+                "info": {
+                    "providerID": "opencode",
+                    "modelID": "deepseek-v4.1-flash-free",
+                },
+                "parts": [{ "type": "text", "text": "ready" }],
+            })
+            .to_string(),
+        ),
+    );
+
+    let port = spawn_canned_server(routes).await;
+    let supervisor = supervisor_on(port);
+    supervisor
+        .wait_ready(Duration::from_secs(5))
+        .await
+        .expect("the ladder walks");
+
+    let report = supervisor.report().await;
+    assert_eq!(report.state, Readiness::ModelReady);
+    assert!(report.state.is_usable());
+    assert!(report.provider_connected);
+    assert_eq!(
+        report.active_model.as_deref(),
+        Some("opencode/deepseek-v4.1-flash-free"),
+        "the model that answered is the one reported"
+    );
+    // The v2 prompt failed, so the transport that actually carried the
+    // prompt is recorded, not the one that was wished for.
+    assert_eq!(report.prompt_transport, "legacy_compat");
+    assert!(
+        report.prompt_transport_reason.contains("legacy"),
+        "the reason must name the fallback: {}",
+        report.prompt_transport_reason
+    );
+}
+
+#[test]
+fn the_minimal_prompt_is_answerable_without_tools() {
+    assert!(MINIMAL_PROMPT.contains("ready"));
+    assert!(MINIMAL_PROMPT.len() < 80);
+}

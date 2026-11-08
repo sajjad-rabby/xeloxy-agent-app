@@ -258,6 +258,14 @@ impl EngineClient {
         self.get_json("/global/health").await
     }
 
+    /// `GET /doc` — the server's own OpenAPI document.
+    ///
+    /// Used to validate that the server documents the surface the client
+    /// calls, instead of assuming it does.
+    pub async fn fetch_openapi(&self) -> Result<Value> {
+        self.get_json("/doc").await
+    }
+
     /// `true` when the server answers with ANY http status.
     ///
     /// A `401` proves a process is listening; it does not prove the API is

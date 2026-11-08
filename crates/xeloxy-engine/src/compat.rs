@@ -73,6 +73,10 @@ pub struct PromptOutcome {
     pub transport: PromptTransport,
     /// The session the prompt was sent to.
     pub session_id: String,
+    /// The model that answered, as `providerID/modelID`, when the reply
+    /// reports one.
+    #[serde(default)]
+    pub model: Option<String>,
 }
 
 /// Sends prompts, preferring the v2 contract and falling back to the isolated
@@ -124,6 +128,7 @@ impl PromptDispatcher {
                     reply: None,
                     transport: PromptTransport::V2,
                     session_id: session_id.to_string(),
+                    model: None,
                 }),
                 Err(err) => {
                     // The v2 prompt endpoint is broken on the pinned build.
@@ -166,10 +171,21 @@ impl PromptDispatcher {
             .post_legacy_json(&format!("/session/{session_id}/message"), &body)
             .await?;
 
+        // The legacy reply reports the model that answered under `info`.
+        // That is the only reliable evidence of which model served the
+        // request, because the v2 session create omits its model field
+        // even when a provider answers.
+        let model = value.get("info").and_then(|info| {
+            let provider = info.get("providerID").and_then(Value::as_str)?;
+            let id = info.get("modelID").and_then(Value::as_str)?;
+            Some(format!("{provider}/{id}"))
+        });
+
         Ok(PromptOutcome {
             reply: extract_reply(&value),
             transport: PromptTransport::LegacyCompat,
             session_id: session_id.to_string(),
+            model,
         })
     }
 }

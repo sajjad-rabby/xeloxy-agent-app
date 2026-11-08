@@ -19,6 +19,7 @@ pub mod client;
 pub mod compat;
 pub mod config;
 pub mod events;
+pub mod openapi;
 pub mod readiness;
 pub mod supervisor;
 
@@ -26,9 +27,10 @@ pub use client::{EngineClient, ModelRef, ServerAuth, Session};
 pub use compat::{PromptDispatcher, PromptOutcome, PromptTransport};
 pub use config::EngineConfig;
 pub use events::{parse_sse_block, parse_sse_line, EventCursor, ServerEvent, SseEvent};
+pub use openapi::ApiCompat;
 pub use readiness::{Readiness, ReadinessReport};
 pub use supervisor::{
-    backoff_delays, dispatcher_for, EngineSupervisor, DEFAULT_SERVER_USERNAME,
+    backoff_delays, dispatcher_for, EngineSupervisor, DEFAULT_SERVER_USERNAME, MINIMAL_PROMPT,
     SERVER_PASSWORD_CREDENTIAL, SERVER_USERNAME_CREDENTIAL,
 };
 

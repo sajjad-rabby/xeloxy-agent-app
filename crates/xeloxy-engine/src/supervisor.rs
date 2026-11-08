@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicU16, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use serde_json::Value;
 use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
 use xeloxy_core::{AppEvent, EventBus, HideConsole, Result, XeloxyError};
@@ -33,6 +34,15 @@ pub const SERVER_PASSWORD_CREDENTIAL: &str = "opencode.server.password";
 pub const SERVER_USERNAME_CREDENTIAL: &str = "opencode.server.username";
 /// Default username presented to the OpenCode server.
 pub const DEFAULT_SERVER_USERNAME: &str = "xeloxy";
+
+/// The request that proves a model is behind the session.
+///
+/// It must be answerable without tools and without thought, so the proof
+/// costs the smallest round-trip the agent allows. The agent's own system
+/// prompt still applies, so on a paid provider this is not free — that is
+/// the price of reporting `model_ready` only when a model actually
+/// answered.
+pub const MINIMAL_PROMPT: &str = "Reply with the single word: ready.";
 
 /// Exponential backoff schedule: 500ms, 1s, 2s, 4s ... capped at 30s.
 pub fn backoff_delays(max_restarts: u32) -> Vec<Duration> {
@@ -343,7 +353,11 @@ impl EngineSupervisor {
     ///
     /// * `HttpReachable` — the port answers *any* HTTP status;
     /// * `ApiAuthenticated` — `/api/health` answers 200 with credentials;
-    /// * `ModelReady` — a session can be created against the v2 contract.
+    /// * `ModelReady` — a session exists **and** a minimal model request
+    ///   was answered. A session alone proves nothing about the model:
+    ///   the pinned build creates sessions happily with no provider
+    ///   behind them, and omits the session's model field even when a
+    ///   provider answers, so only the request itself decides.
     pub async fn wait_ready(&self, timeout: Duration) -> Result<()> {
         let deadline = std::time::Instant::now() + timeout;
         let auth = self.server_auth()?;
@@ -369,7 +383,7 @@ impl EngineSupervisor {
 
         // Rung 3: the API is authenticated and healthy.
         let client = EngineClient::with_auth(self.base_url(), auth);
-        let version;
+        let mut version;
         loop {
             if std::time::Instant::now() >= deadline {
                 return Err(XeloxyError::Engine(
@@ -390,13 +404,51 @@ impl EngineSupervisor {
                 }
             }
         }
+        // The v2 health endpoint does not report a version on the pinned
+        // build; the legacy health endpoint does. An honest report carries
+        // the real version, not the string "unknown".
+        if version == "unknown" || version.is_empty() {
+            if let Ok(global) = client.global_health().await {
+                if let Some(real) = global.get("version").and_then(Value::as_str) {
+                    version = real.to_string();
+                }
+            }
+        }
         self.set_readiness(Readiness::ApiAuthenticated, None).await;
         {
             let mut inner = self.inner.lock().await;
-            inner.report.server_version = Some(version.clone());
+            inner.report.server_version = Some(version);
         }
 
-        // Rung 4: a real session can be created.
+        // The directive requires the live OpenAPI document to be retrieved
+        // and validated, with the detected compatibility recorded. A server
+        // that does not serve the document, or serves one that does not
+        // document the client surface, is recorded as such — it is not a
+        // reason to refuse an otherwise healthy engine.
+        match client.fetch_openapi().await {
+            Ok(spec) => match crate::openapi::validate(&spec) {
+                Ok(compat) => {
+                    if !compat.missing.is_empty() {
+                        tracing::warn!(
+                            target: "xeloxy::engine",
+                            "the engine's OpenAPI document omits {} client endpoints: {}",
+                            compat.missing.len(),
+                            compat.missing.join(", ")
+                        );
+                    }
+                    let mut inner = self.inner.lock().await;
+                    inner.report.api_compat = Some(compat);
+                }
+                Err(err) => {
+                    tracing::warn!(target: "xeloxy::engine", "the engine's /doc is not a usable OpenAPI document: {err}");
+                }
+            },
+            Err(err) => {
+                tracing::warn!(target: "xeloxy::engine", "the engine's /doc could not be retrieved: {err}");
+            }
+        }
+
+        // Rung 4: a real session, then a real model request behind it.
         loop {
             if std::time::Instant::now() >= deadline {
                 return Err(XeloxyError::Engine(
@@ -410,18 +462,49 @@ impl EngineSupervisor {
                 .map(|p| p.to_string_lossy().to_string());
             match client.create_session(None, None, workdir.as_deref()).await {
                 Ok(session) => {
-                    let mut inner = self.inner.lock().await;
-                    inner.report.active_model = session
-                        .model
-                        .as_ref()
-                        .map(|m| format!("{}/{}", m.provider_id, m.id));
-                    inner.report.provider_connected = session.model.is_some();
-                    inner.report.prompt_transport = PromptTransport::V2.as_str().to_string();
-                    inner.report.prompt_transport_reason =
-                        PromptTransport::V2.explain().to_string();
-                    drop(inner);
-                    self.set_readiness(Readiness::ModelReady, None).await;
-                    return Ok(());
+                    {
+                        let mut inner = self.inner.lock().await;
+                        inner.report.active_model = session
+                            .model
+                            .as_ref()
+                            .map(|m| format!("{}/{}", m.provider_id, m.id));
+                        inner.report.provider_connected = session.model.is_some();
+                    }
+
+                    // The session's model field is not evidence: the pinned
+                    // build omits it even when a provider answers. The proof
+                    // is a minimal request, which also records which
+                    // transport actually carried it.
+                    let mut dispatcher = PromptDispatcher::new(client.clone());
+                    match dispatcher.send(&session.id, MINIMAL_PROMPT, None).await {
+                        Ok(outcome) => {
+                            let mut inner = self.inner.lock().await;
+                            if let Some(model) = outcome.model {
+                                inner.report.active_model = Some(model);
+                            }
+                            inner.report.provider_connected = true;
+                            inner.report.prompt_transport = outcome.transport.as_str().to_string();
+                            inner.report.prompt_transport_reason = dispatcher.reason().to_string();
+                            drop(inner);
+                            self.set_readiness(Readiness::ModelReady, None).await;
+                            return Ok(());
+                        }
+                        Err(err) => {
+                            // The engine is up and authenticated; what
+                            // failed is the model behind it. That is an
+                            // honest `ApiAuthenticated` with the reason,
+                            // not a crash.
+                            self.set_readiness(
+                                Readiness::ApiAuthenticated,
+                                Some(format!(
+                                    "the engine is authenticated, but a minimal model request \
+                                     failed: {err}"
+                                )),
+                            )
+                            .await;
+                            return Ok(());
+                        }
+                    }
                 }
                 Err(_) => {
                     tokio::time::sleep(Duration::from_millis(250)).await;
