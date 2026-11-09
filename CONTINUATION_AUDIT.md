@@ -875,3 +875,104 @@ isolated, cancellable, resource-limited, must not inherit secrets):
 changed no test counts.
 
 
+## 16. Phase 3: the REA analysis
+
+The directive asks for a REA analysis of the installed Hermes and OpenWork
+applications. The earlier attempt was recorded as blocked for both: the
+OpenWork NSIS installer PE returned `unsupported_target`, and the Hermes
+full-bundle graph timed out at 300 s with `provider_timeout`.
+
+### 16.1 What was wrong with the earlier attempt
+
+The command was the problem, not the targets. `analyze-javascript-application`
+is the command for an Electron application: it takes an ASAR or an extracted
+application directory and returns a `JavaScriptApplicationGraph` with typed
+nodes, SHA-256 digests and per-observation provenance. The full-bundle graph
+was the wrong unit of work for an Electron app, and the NSIS installer is not
+an application at all.
+
+REA's own doctor was run first. Ghidra 12.1.4 is healthy with JDK 21 and the
+native decompiler matches the host. The failures it reports are Hopper, which
+is a macOS engine, IDA, which is not configured, and the agent registrations,
+which are not needed when the CLI is used directly.
+
+### 16.2 The two runs
+
+| Target | Input | Evidence id | Nodes | Graph |
+|---|---|---|---|---|
+| Hermes | `resources/app.asar`, 8.8 MB, sha256 `ee2217011e79985a45d01eedfd8dc941803b172da1092dc2a9f420ad12a20120` | `ev_f16f1af5dd5d498f5cc129cb560e7a4c0a5ff3c346e5fa3bf34404830b8f31f4` | 11,456 | 245 MB |
+| OpenWork | `resources/app-dist`, sha256 `e8dbf50896148eec6d57c9353a208329bd0ef8b19a6dc4a80e98c8ecbd025190` | `ev_8cb71c37a23164dadc6b8ef320d8f185fa092386507a09aa8b24916f9c2cad17` | 1,520 | 383 MB |
+
+Both runs exited 0 and reported zero integrity contradictions. The output
+went to `research/hermes-openwork/`, which the directive names as the place
+for it. The graphs are large, so `.gitignore` now excludes them and only the
+summaries are committed.
+
+### 16.3 What Hermes shows
+
+The installed shell is one ASAR with 1,031 files and 48 MB. The graph holds
+7,283 JavaScript modules, 1,006 assets, 641 chunks, 19 source maps, 11
+browser windows, 4 native addons and 3 packages.
+
+The desktop surface is the finding. The renderer is given one context bridge
+API, `hermesDesktop`, with 320 members, and the main process answers 278 IPC
+channels named `hermes:<domain>:<action>`, with the handlers in
+`dist/electron-main.mjs` and the renderer side in `dist/electron-preload.js`.
+
+Three parts of that surface are worth adopting, and the reasoning is in
+`REFERENCE_ANALYSIS.md`:
+
+- The connection model: a list of connections, one primary, the last used
+  one, a launch mode per connection, update all, update managed, and OAuth
+  login and logout. XELOXY's registry has a connected flag and a key.
+- The bootstrap surface: progress, cancel, continue locally, repair and
+  reset. XELOXY's readiness ladder reports a state but cannot repair.
+- The window model: 11 browser windows, five with dynamic options, including
+  separate preview and popout windows.
+
+The native side is `node-pty` 1.1.0 with the ConPTY prebuilds and
+`get-windows` 9.3.0. XELOXY's terminal is Rust, so there is nothing to port.
+
+### 16.4 What OpenWork shows
+
+The installed renderer is an extracted directory with 1,041 JavaScript
+modules, 374 assets and one `electron-renderer` entrypoint that resolves
+`index.html` to itself. The largest file is `assets/app-wParlLfH.js` at
+5.7 MB.
+
+The route table is complete in the evidence: `/`, `/welcome`, `/onboarding`,
+`/signin`, `/dashboard`, `/dashboard/apps/:appId`, `/apps`, `/apps/:appId`,
+`/activity`, `/automations`, `/calendar`, `/session`, `/session/:sessionId`,
+`/extensions/*`, `/settings/*`, `/settings/ai`, and the workspace-scoped
+forms `/workspace/:workspaceId/session`,
+`/workspace/:workspaceId/session/:sessionId`,
+`/workspace/:workspaceId/extensions/*` and
+`/workspace/:workspaceId/settings/*`. That confirms the workspace-scoped
+routing the directive names, and XELOXY's UI has no workspace-scoped route.
+
+The preference surface is 16 `localStorage` keys under the `openwork.`
+prefix. The server connection is four of them: `openwork.server.active`,
+`openwork.server.list`, `openwork.server.token` and
+`openwork.server.urlOverride`. The list and the active marker are worth
+adopting; the token stays in the vault.
+
+### 16.5 What is still not covered
+
+The OpenWork installer PE is still not a supported REA target. The directive
+says not to spend unlimited time on it when the installed renderer is
+available, and the renderer is the application the person runs. The Hermes
+Python side is not covered by the graph, because the graph covers the
+Electron shell; the source tree covers that part, and XELOXY leaves the
+Python core alone.
+
+The evidence is static. Every observation carries the limitation that static
+syntax does not prove a relationship runs at runtime, and the AST coverage is
+partial, so an absent fact is not proof of absence.
+
+### 16.6 The gate
+
+No source changed in this phase, so the gate is the one from phase 2c:
+`cargo fmt --all` clean, `cargo clippy --workspace --all-targets` clean,
+`cargo test --workspace`: **660 passed, 0 failed**.
+
+
