@@ -190,6 +190,16 @@ runs in its own process with its own permissions, but no product capability
 depends on it. The legacy Python tree at `E:\Xeloxy` is a separate voice
 assistant stack and is not part of this application.
 
+The phase 2c audit confirmed the rule holds. Every Python reference in the
+workspace is one of four kinds: the optional extension runtime (`xeloxy-py`),
+two first-party voice helpers that have no Rust replacement yet (the Windows
+SAPI voice through `pyttsx3` and the local `whisper` transcriber), a
+diagnostic (`find_uv` in the doctor report), and detection-only installer
+stages. No Python process sits in the control plane: the router, the MCP
+supervisor, the task scheduler, the memory engine, the UI server and the
+installer are all Rust. The audit also removed the one accidental dependency
+it found: `xeloxy-ui` declared `xeloxy-py` without using it.
+
 ## The Kiri boundary
 
 Kiri is an optional external container runtime. The installer detects it and

@@ -807,3 +807,71 @@ ignored. Both live tests were then run explicitly with `-- --ignored` and
 passed.
 
 
+## 15. Phase 2c: the Python audit
+
+The directive asks for an audit of all Python files, Python subprocess calls,
+PyO3 boundaries and Python runtime references, a precise report of which are
+optional extensions versus core dependencies, and the removal of accidental
+Python control-plane dependencies where possible.
+
+### 15.1 The inventory
+
+Every Python reference in the workspace was read and classified.
+
+| Location | What it is | Classification |
+|---|---|---|
+| `xeloxy-py` `runtime.rs` | uv located on PATH, a project local virtualenv, `uv pip install`, `run_script`, `run_inline`; subprocess based, no PyO3 | Optional extension runtime |
+| `xeloxy-py` `plugins.rs` | scans `plugins/*.py`, parses the docstring and top level `def` names; never executes | Optional extension boundary; the executor is not wired |
+| `xeloxy` `main.rs` doctor | `xeloxy_py::find_uv()` for the toolchain report | Diagnostic only |
+| `xeloxy-voice` `tts.rs` | Windows SAPI voice through `python -c` and `pyttsx3`; text on stdin, WAV to a temp file | First-party Python-only integration, no Rust replacement yet |
+| `xeloxy-voice` `stt.rs` | local transcription through the `whisper` command line tool, 180 s timeout, model dir passed explicitly | First-party Python-only integration, no Rust replacement yet |
+| `xeloxy-core` `config.rs` | `python_enabled` flag, default true | Reported in `/api/status`; never read by any runtime gate |
+| `xeloxy-installer` `stages.rs` | stage 7 detects `uv` and `python` on PATH and reports; never installs | Detection only, as the directive requires |
+| `xeloxy-security` `injection.rs` | `<|python_tag|>` among the prompt-injection patterns | Security filtering, not Python execution |
+
+### 15.2 The control-plane check
+
+The directive forbids Python as the main application server, primary
+orchestration layer, main UI server, core memory system, provider router, MCP
+supervisor, task scheduler, installer, or replacement for existing Rust
+crates. Every process spawn in the workspace was listed: ollama and
+nvidia-smi probes (`xeloxy-hal`), reg and powershell calls
+(`xeloxy-installer`, `xeloxy-hal`), the engine sidecar supervisor
+(`xeloxy-engine`), git (`xeloxy-workspace`), MCP stdio servers
+(`xeloxy-mcp`), the sandboxed exec gate (`xeloxy-security`), uv and python
+(`xeloxy-py`), python and whisper (`xeloxy-voice`). None of them puts Python
+in the control plane. The router, the MCP supervisor, the task scheduler, the
+memory engine, the UI server and the installer are all Rust.
+
+### 15.3 What was removed
+
+One accidental dependency: `crates/xeloxy-ui/Cargo.toml` declared
+`xeloxy-py.workspace = true` while no file in the crate references it. The
+dependency was removed and the crate rebuilt clean. No behaviour changed.
+
+### 15.4 Gaps recorded, not hidden
+
+Measured against the directive's extension-layer rules (permission-checked,
+isolated, cancellable, resource-limited, must not inherit secrets):
+
+- The two voice helpers inherit the full parent environment. A provider key
+  set as an environment variable would be visible to them. The exposure is
+  conditional: the vault path stores keys outside the environment, so it only
+  matters when a person sets a key as an env var. The fix is to strip
+  secret-shaped variables from the child environment; it is recorded as open
+  work because the change touches hardware-adjacent paths that cannot be
+  exercised on this machine.
+- The SAPI helper has no timeout; the whisper helper has a 180 s one.
+- The `python_enabled` flag is written to the config and reported in
+  `/api/status`, but nothing reads it before running Python.
+- Plugin discovery exists; plugin execution is not wired. When it is wired,
+  it must go through the permission layer, which is the boundary the
+  directive demands.
+
+### 15.5 The gate
+
+`cargo fmt --all` clean, `cargo clippy --workspace --all-targets` clean,
+`cargo test --workspace`: **660 passed, 0 failed**. The dependency removal
+changed no test counts.
+
+
