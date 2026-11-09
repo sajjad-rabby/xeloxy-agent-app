@@ -29,6 +29,49 @@ pub enum VoiceMode {
     OfflineOnly,
 }
 
+/// Which engine runs a task.
+///
+/// OpenCode stays the primary engine. `Rig` is an explicit, opt-in second
+/// path, and `Auto` never switches a running task away from the engine that
+/// started it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EngineChoice {
+    /// Use the engine the task asks for, and OpenCode when the task is silent.
+    #[default]
+    Auto,
+    /// Always use the supervised OpenCode server.
+    OpenCode,
+    /// Always use the in-process Rig agent.
+    Rig,
+}
+
+impl EngineChoice {
+    /// Stable identifier used in the API and the telemetry.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            EngineChoice::Auto => "auto",
+            EngineChoice::OpenCode => "opencode",
+            EngineChoice::Rig => "rig",
+        }
+    }
+
+    /// Parse an engine identifier.
+    pub fn parse(value: &str) -> Option<Self> {
+        Some(match value {
+            "auto" => EngineChoice::Auto,
+            "opencode" => EngineChoice::OpenCode,
+            "rig" => EngineChoice::Rig,
+            _ => return None,
+        })
+    }
+
+    /// Whether the choice names one engine outright.
+    pub fn is_explicit(&self) -> bool {
+        !matches!(self, EngineChoice::Auto)
+    }
+}
+
 /// Top level configuration file (`config/xeloxy.json`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppConfig {
@@ -58,6 +101,9 @@ pub struct AppConfig {
     pub worker_threads: usize,
     /// Enable the OpenCode engine supervisor.
     pub engine_enabled: bool,
+    /// Which engine runs a task.
+    #[serde(default)]
+    pub engine_choice: EngineChoice,
     /// Enable the MCP hub.
     pub mcp_enabled: bool,
     /// Enable the memory engine.
@@ -81,6 +127,7 @@ impl Default for AppConfig {
             avatar_vram_budget_mb: 950,
             worker_threads: 4,
             engine_enabled: true,
+            engine_choice: EngineChoice::default(),
             mcp_enabled: true,
             memory_enabled: true,
             python_enabled: true,
@@ -106,5 +153,51 @@ impl AppConfig {
         let file = paths.config_file();
         let raw = serde_json::to_string_pretty(self)?;
         std::fs::write(&file, raw).map_err(|e| XeloxyError::io(&file, e))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_engine_choice_round_trips_through_strings() {
+        for choice in [
+            EngineChoice::Auto,
+            EngineChoice::OpenCode,
+            EngineChoice::Rig,
+        ] {
+            assert_eq!(EngineChoice::parse(choice.as_str()), Some(choice));
+        }
+        assert_eq!(EngineChoice::parse("nope"), None);
+    }
+
+    #[test]
+    fn only_auto_is_implicit() {
+        assert!(!EngineChoice::Auto.is_explicit());
+        assert!(EngineChoice::OpenCode.is_explicit());
+        assert!(EngineChoice::Rig.is_explicit());
+    }
+
+    #[test]
+    fn a_config_without_an_engine_choice_still_loads() {
+        let raw = r#"{
+            "ui_port": 4173,
+            "engine_port": 4096,
+            "routing_mode": "auto_route",
+            "voice_mode": "auto_best",
+            "preferred_provider": null,
+            "preferred_model": null,
+            "preferred_voice": null,
+            "local_vram_budget_mb": 4400,
+            "avatar_vram_budget_mb": 950,
+            "worker_threads": 4,
+            "engine_enabled": true,
+            "mcp_enabled": true,
+            "memory_enabled": true,
+            "python_enabled": true
+        }"#;
+        let config: AppConfig = serde_json::from_str(raw).expect("the config loads");
+        assert_eq!(config.engine_choice, EngineChoice::Auto);
     }
 }

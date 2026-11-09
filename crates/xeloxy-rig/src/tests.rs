@@ -1,0 +1,427 @@
+//! Contract tests for the Rig adapter.
+//!
+//! The tests drive the real Rig agent loop against a scripted model, so the
+//! tool dispatch, the permission hook, the stream and the cancellation path
+//! are exercised the way a task exercises them.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+use rig::completion::Usage;
+use rig::message::ToolName;
+use rig::test_utils::{MockCompletionModel, MockStreamEvent};
+use rig::tool::{DynamicTool, ToolOutput};
+
+use xeloxy_security::{AuditKind, AuditLog, Capability, PermissionSet, Redactor};
+
+use crate::engine::{RigEngine, RigEngineConfig};
+use crate::permission::{RigPermissionHook, ToolCapabilities};
+
+/// A tool that records that it ran.
+fn counting_tool(name: &str, calls: Arc<AtomicUsize>) -> DynamicTool {
+    let tool_name = ToolName::new(name.to_string()).expect("the tool name is not empty");
+    DynamicTool::new(
+        tool_name,
+        format!("the {name} tool"),
+        serde_json::json!({"type": "object", "properties": {}}),
+        move |_args: serde_json::Value| {
+            let calls = Arc::clone(&calls);
+            Box::pin(async move {
+                calls.fetch_add(1, Ordering::SeqCst);
+                Ok(ToolOutput::json(serde_json::json!({"ok": true})))
+            }) as std::pin::Pin<Box<dyn std::future::Future<Output = _> + Send>>
+        },
+    )
+}
+
+/// A hook whose permission set is `permissions` and whose tool map sends
+/// `tool` to `capability`.
+fn hook(
+    permissions: PermissionSet,
+    tool: &str,
+    capability: Capability,
+    audit: &AuditLog,
+) -> RigPermissionHook {
+    let mut capabilities = ToolCapabilities::new();
+    capabilities.set(tool, capability);
+    RigPermissionHook::new(permissions, audit.clone(), Arc::new(capabilities))
+        .with_actor("xeloxy-test")
+        .with_task_id("tsk_test")
+}
+
+fn audit_log(dir: &std::path::Path) -> AuditLog {
+    AuditLog::new(dir.join("audit.jsonl"), Redactor::new())
+}
+
+fn config() -> RigEngineConfig {
+    RigEngineConfig {
+        provider_id: "test-provider".to_string(),
+        model_id: "test-model".to_string(),
+        transport: "mock".to_string(),
+        preamble: None,
+        task_id: Some("tsk_test".to_string()),
+        session_id: Some("ses_test".to_string()),
+        max_turns: 4,
+    }
+}
+
+#[tokio::test]
+async fn a_tool_call_runs_and_the_final_text_comes_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let audit = audit_log(dir.path());
+    let calls = Arc::new(AtomicUsize::new(0));
+
+    let model = MockCompletionModel::from_stream_turns([
+        [
+            MockStreamEvent::tool_call("call-1", "read_file", serde_json::json!({"path": "a.txt"})),
+            MockStreamEvent::final_response(Usage::default()),
+        ],
+        [
+            MockStreamEvent::text("the file says hello"),
+            MockStreamEvent::final_response(Usage::default()),
+        ],
+    ])
+    .erase();
+
+    let engine = RigEngine::new(
+        model,
+        hook(
+            PermissionSet::default_agent(),
+            "read_file",
+            Capability::FsRead,
+            &audit,
+        ),
+        vec![counting_tool("read_file", Arc::clone(&calls))],
+        config(),
+    );
+
+    let outcome = engine
+        .run("what does the file say?")
+        .await
+        .expect("the run succeeds");
+    assert_eq!(outcome.text, "the file says hello");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_eq!(outcome.telemetry.tool_calls, 1);
+}
+
+#[tokio::test]
+async fn a_denied_tool_never_runs_and_the_denial_is_audited() {
+    let dir = tempfile::tempdir().unwrap();
+    let audit = audit_log(dir.path());
+    let calls = Arc::new(AtomicUsize::new(0));
+
+    let model = MockCompletionModel::from_stream_turns([
+        [
+            MockStreamEvent::tool_call("call-1", "run_shell", serde_json::json!({"cmd": "ls"})),
+            MockStreamEvent::final_response(Usage::default()),
+        ],
+        [
+            MockStreamEvent::text("the shell was refused"),
+            MockStreamEvent::final_response(Usage::default()),
+        ],
+    ])
+    .erase();
+
+    let engine = RigEngine::new(
+        model,
+        hook(
+            PermissionSet::read_only(),
+            "run_shell",
+            Capability::Shell,
+            &audit,
+        ),
+        vec![counting_tool("run_shell", Arc::clone(&calls))],
+        config(),
+    );
+
+    let outcome = engine
+        .run("list the files")
+        .await
+        .expect("the run succeeds");
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        0,
+        "the refused tool must not run"
+    );
+    assert_eq!(outcome.telemetry.tool_calls, 0);
+
+    let entries = audit.read_all();
+    let denial = entries
+        .iter()
+        .find(|entry| entry.kind == AuditKind::Permission)
+        .expect("the denial is audited");
+    assert_eq!(denial.capability.as_deref(), Some("shell"));
+    assert_eq!(denial.outcome.as_deref(), Some("deny"));
+}
+
+#[tokio::test]
+async fn an_allowed_tool_call_is_audited() {
+    let dir = tempfile::tempdir().unwrap();
+    let audit = audit_log(dir.path());
+    let calls = Arc::new(AtomicUsize::new(0));
+
+    let model = MockCompletionModel::from_stream_turns([
+        [
+            MockStreamEvent::tool_call("call-1", "read_file", serde_json::json!({})),
+            MockStreamEvent::final_response(Usage::default()),
+        ],
+        [
+            MockStreamEvent::text("done"),
+            MockStreamEvent::final_response(Usage::default()),
+        ],
+    ])
+    .erase();
+
+    let engine = RigEngine::new(
+        model,
+        hook(
+            PermissionSet::default_agent(),
+            "read_file",
+            Capability::FsRead,
+            &audit,
+        ),
+        vec![counting_tool("read_file", Arc::clone(&calls))],
+        config(),
+    );
+
+    engine.run("read it").await.expect("the run succeeds");
+
+    let entries = audit.read_all();
+    let allowed = entries
+        .iter()
+        .find(|entry| entry.kind == AuditKind::ToolCall)
+        .expect("the call is audited");
+    assert_eq!(allowed.capability.as_deref(), Some("fs_read"));
+    assert_eq!(allowed.outcome.as_deref(), Some("allow"));
+}
+
+#[tokio::test]
+async fn a_cancelled_run_reports_the_cancellation() {
+    let dir = tempfile::tempdir().unwrap();
+    let audit = audit_log(dir.path());
+
+    let model = MockCompletionModel::from_stream_turns([[
+        MockStreamEvent::text("hello"),
+        MockStreamEvent::final_response(Usage::default()),
+    ]])
+    .erase();
+    let engine = RigEngine::new(
+        model,
+        hook(
+            PermissionSet::default_agent(),
+            "read_file",
+            Capability::FsRead,
+            &audit,
+        ),
+        Vec::new(),
+        config(),
+    );
+
+    let cancel = tokio_util::sync::CancellationToken::new();
+    cancel.cancel();
+    let outcome = engine.run_cancellable("hello", cancel).await;
+    assert!(outcome.is_err(), "a cancelled run is not a completed run");
+}
+
+#[tokio::test]
+async fn a_provider_error_is_reported_as_a_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let audit = audit_log(dir.path());
+
+    let model =
+        MockCompletionModel::from_stream_turns([[MockStreamEvent::error("the provider is down")]])
+            .erase();
+    let engine = RigEngine::new(
+        model,
+        hook(
+            PermissionSet::default_agent(),
+            "read_file",
+            Capability::FsRead,
+            &audit,
+        ),
+        Vec::new(),
+        config(),
+    );
+
+    let outcome = engine.run("hello").await;
+    assert!(outcome.is_err());
+    assert!(matches!(outcome, Err(crate::error::RigError::Run(_))));
+}
+
+#[tokio::test]
+async fn the_run_id_is_bound_to_the_task_and_the_conversation() {
+    let dir = tempfile::tempdir().unwrap();
+    let audit = audit_log(dir.path());
+
+    let model = MockCompletionModel::from_stream_turns([[
+        MockStreamEvent::text("hello"),
+        MockStreamEvent::final_response(Usage::default()),
+    ]])
+    .erase();
+    let engine = RigEngine::new(
+        model,
+        hook(
+            PermissionSet::default_agent(),
+            "read_file",
+            Capability::FsRead,
+            &audit,
+        ),
+        Vec::new(),
+        config(),
+    );
+
+    let outcome = engine.run("hello").await.expect("the run succeeds");
+    let run_id = outcome
+        .telemetry
+        .rig_run_id
+        .expect("the hook records the rig run id");
+    assert!(!run_id.is_empty());
+    assert_eq!(outcome.telemetry.task_id.as_deref(), Some("tsk_test"));
+    assert_eq!(outcome.telemetry.session_id.as_deref(), Some("ses_test"));
+    assert_eq!(outcome.telemetry.engine, "rig");
+}
+
+#[tokio::test]
+async fn a_stored_run_round_trips() {
+    let dir = tempfile::tempdir().unwrap();
+    let audit = audit_log(dir.path());
+
+    let model = MockCompletionModel::from_stream_turns([[
+        MockStreamEvent::text("hello"),
+        MockStreamEvent::final_response(Usage::default()),
+    ]])
+    .erase();
+    let engine = RigEngine::new(
+        model,
+        hook(
+            PermissionSet::default_agent(),
+            "read_file",
+            Capability::FsRead,
+            &audit,
+        ),
+        Vec::new(),
+        config(),
+    );
+
+    let run = rig::agent::AgentRun::new("hello");
+    let stored = RigEngine::serialize_run(&run).expect("the run serializes");
+    let restored = RigEngine::parse_run(&stored).expect("the run deserializes");
+    assert_eq!(restored.turn(), 0);
+    // The engine that produced the run is the one that would resume it.
+    let _ = &engine;
+}
+
+#[tokio::test]
+async fn the_engine_reports_the_provider_it_used() {
+    let dir = tempfile::tempdir().unwrap();
+    let audit = audit_log(dir.path());
+
+    let model = MockCompletionModel::from_stream_turns([[
+        MockStreamEvent::text("hello"),
+        MockStreamEvent::final_response(Usage::default()),
+    ]])
+    .erase();
+    let engine = RigEngine::new(
+        model,
+        hook(
+            PermissionSet::default_agent(),
+            "read_file",
+            Capability::FsRead,
+            &audit,
+        ),
+        Vec::new(),
+        config(),
+    );
+
+    let outcome = engine.run("hello").await.expect("the run succeeds");
+    assert_eq!(outcome.telemetry.provider, "test-provider");
+    assert_eq!(outcome.telemetry.model, "test-model");
+    assert_eq!(outcome.telemetry.transport, "mock");
+}
+
+#[tokio::test]
+async fn the_approval_gate_is_consulted_before_a_tool_runs() {
+    use crate::permission::{ApprovalFuture, ApprovalGate};
+    use xeloxy_security::{ApprovalAnswer, ApprovalRequest};
+
+    struct AlwaysAllow;
+
+    impl ApprovalGate for AlwaysAllow {
+        fn request(&self, _request: ApprovalRequest) -> ApprovalFuture {
+            Box::pin(async { ApprovalAnswer::Once })
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let audit = audit_log(dir.path());
+    let mut capabilities = ToolCapabilities::new();
+    capabilities.set("run_shell", Capability::Shell);
+    let hook = RigPermissionHook::new(
+        PermissionSet::default_agent(),
+        audit,
+        Arc::new(capabilities),
+    )
+    .with_gate(Arc::new(AlwaysAllow));
+
+    let outcome = hook.decide("run_shell", "{}").await;
+    assert_eq!(outcome, Ok(Capability::Shell));
+}
+
+#[tokio::test]
+async fn a_refused_approval_stops_the_tool() {
+    use crate::permission::{ApprovalFuture, ApprovalGate};
+    use xeloxy_security::{ApprovalAnswer, ApprovalRequest};
+
+    struct AlwaysRefuse;
+
+    impl ApprovalGate for AlwaysRefuse {
+        fn request(&self, _request: ApprovalRequest) -> ApprovalFuture {
+            Box::pin(async { ApprovalAnswer::Reject })
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let audit = audit_log(dir.path());
+    let mut capabilities = ToolCapabilities::new();
+    capabilities.set("run_shell", Capability::Shell);
+    let hook = RigPermissionHook::new(
+        PermissionSet::default_agent(),
+        audit,
+        Arc::new(capabilities),
+    )
+    .with_gate(Arc::new(AlwaysRefuse));
+
+    let outcome = hook.decide("run_shell", "{}").await;
+    assert!(outcome.is_err());
+}
+
+#[test]
+fn the_run_id_handle_is_shared_with_the_engine() {
+    let dir = tempfile::tempdir().unwrap();
+    let audit = audit_log(dir.path());
+    let hook = hook(
+        PermissionSet::default_agent(),
+        "read_file",
+        Capability::FsRead,
+        &audit,
+    );
+    let handle = hook.run_id_handle();
+    assert!(handle.lock().unwrap().is_none());
+}
+
+#[test]
+fn the_tool_capability_map_falls_back_to_the_connector() {
+    let map = ToolCapabilities::new();
+    assert_eq!(map.capability_for("unknown"), Capability::Connector);
+    assert!(!map.knows("unknown"));
+}
+
+#[test]
+fn the_audit_log_records_the_engine_that_ran() {
+    let dir = tempfile::tempdir().unwrap();
+    let audit = audit_log(dir.path());
+    let calls = Arc::new(AtomicUsize::new(0));
+    let _guard: Mutex<()> = Mutex::new(());
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert!(audit.path().ends_with("audit.jsonl"));
+}

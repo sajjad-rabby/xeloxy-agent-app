@@ -12,7 +12,7 @@ pub mod process;
 pub mod types;
 pub mod util;
 
-pub use config::{AppConfig, RoutingMode, VoiceMode};
+pub use config::{AppConfig, EngineChoice, RoutingMode, VoiceMode};
 pub use error::{Result, XeloxyError};
 pub use events::{AppEvent, AvatarState, EventBus};
 pub use paths::{

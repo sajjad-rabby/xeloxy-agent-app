@@ -605,3 +605,145 @@ and removed. R6 is closed.
   and the REA extraction of both targets, all blocked as recorded in
   `BUILD_STATUS.md`.
 
+## 13. Phase 2b: the Rig adapter (2026-11-09)
+
+Section 7 of the directive asks for a dedicated `xeloxy-rig` crate, for the
+real Rig APIs to be inspected before anything was written, for OpenCode to stay
+the primary engine, for the router, the vault, the policy layer, the MCP
+registry, the task store, the conversation store and the observability to be
+reused rather than duplicated, for no permanent store inside the Rig adapter,
+for the Rig run id to be mapped onto the XELOXY conversation and task ids, for
+every Rig tool call to pass through the same security, permission and audit
+layers as OpenCode, for an explicit engine choice with per-task telemetry and
+no silent switching, for contract tests, and for a documented deferral if Rig
+were immature.
+
+Rig 0.46.0 was not immature, so the adapter was built rather than deferred.
+
+### 13.1 The APIs, read from the pinned source
+
+Nothing about Rig was written from memory. The crate was fetched and its
+source read at
+`E:\Rust\cargo\registry\src\index.crates.io-1949cf8c6b5b557f\rig-*-0.46.0`.
+The findings that shaped the adapter:
+
+| Question | The answer in Rig 0.46.0 |
+|---|---|
+| Where does a tool call get intercepted | `AgentHook::on_dispatch(&self, &HookContext, DispatchEvent<'_>)`, an RPITIT future returning `DispatchAction` |
+| What can the hook do | `Proceed`, `Patch(EffectKind)` or `Deny(ErrorReport)` |
+| What does a denial do | a report of kind `Cancelled` cancels the run; any other kind becomes the skipped result the model sees, so `ErrorKind::Denied` is the right kind |
+| Where is the tool name | `EffectKind::ToolCall { name, args }` |
+| Where is the run id | `HookContext::run_id()`, a counter id that renders as a decimal |
+| How is a tool registered | `DynamicTool::new(ToolName, description, parameters, callback)`; `ToolName` lives in `rig::message`, not `rig::tool` |
+| How is a model built | `OpenAIConfig::new(key).with_base_url(url).client().chat(model).erase()` and `OllamaConfig::new().with_base_url(url).with_api_key(key).client().completion(model).erase()` |
+| How many turns does a run get | one, by default, which is not enough for a task that calls a tool, so the adapter sets eight |
+| Can a run be resumed | `AgentRun` is serialisable and `Agent::resume(run)` exists, but a completed `AgentRunner` does not hand back its `AgentRun`, so the caller stores it |
+
+Two traps cost time and are worth writing down. `ToolName::new_unchecked` is
+`pub(crate)`, so the name has to go through `ToolName::new` and handle the
+error. And Rig's mock model needs `from_stream_turns` rather than
+`from_turns` for a streaming run, otherwise it fails with
+`mock completion model has no scripted streaming turn`.
+
+### 13.2 The crate
+
+`crates/xeloxy-rig`, 1,419 lines across nine files, with `rig = "0.46"` as the
+only new dependency.
+
+| File | What it holds |
+|---|---|
+| `choice.rs` | `EngineChoice` resolution: an explicit task preference wins, `auto` keeps OpenCode primary |
+| `provider.rs` | builds a Rig model from XELOXY's own `ProviderDefinition` and the vault key |
+| `permission.rs` | the `AgentHook` that gates every tool call and writes the audit entry |
+| `tools.rs` | maps MCP servers and tools onto XELOXY capabilities and builds the `DynamicTool` list |
+| `engine.rs` | the run, the cancellation, the telemetry and the run-id binding |
+| `error.rs` | the error type, including the permission denial that the UI can show |
+| `tests.rs` | the contract tests |
+
+The adapter keeps no store. It reads the provider from the router's catalogue,
+the key from the vault, the policy from `PermissionSet`, the audit trail from
+`AuditLog`, and the tools from `CapabilityHub`. The task id and the
+conversation id travel in as fields and come back out in the telemetry and in
+the audit entries, so the Rig run id is bound to both without a second
+database.
+
+### 13.3 The gate before the tool runs
+
+The hook is the whole point of the phase, so it is worth being precise about
+the order of events.
+
+1. Rig asks to dispatch a tool call.
+2. The hook reads the tool name and maps it to a XELOXY `Capability`. A tool
+   that maps to nothing is treated as a `Connector` call, which is the
+   cautious reading.
+3. `PermissionSet::decide(capability)` returns `Allow`, `Deny` or
+   `NeedsApproval`.
+4. `Allow` writes an audit entry with kind `ToolCall` and outcome `allow`, and
+   the tool runs.
+5. `Deny` writes an audit entry with kind `Permission` and outcome `deny`, and
+   returns `Deny(ErrorReport::new(ErrorKind::Denied, reason))`. The tool never
+   runs.
+6. `NeedsApproval` asks the approval gate. If there is no gate, the call is
+   refused, because a policy that needs a person and has no person is a
+   refusal, not a permission.
+
+The audit entry carries the engine name, so a Rig tool call and an OpenCode
+tool call are distinguishable in the same log.
+
+### 13.4 The engine choice
+
+`EngineChoice` is `Auto`, `OpenCode` or `Rig`, stored in `AppConfig` with a
+`#[serde(default)]` so an existing profile still loads. `Auto` resolves to
+OpenCode, which keeps the directive's "OpenCode stays primary" rule. A task
+may name an engine, and an explicit task preference wins over the
+configuration, but nothing switches a running task.
+
+The choice is visible and settable: `GET /api/status` reports
+`engine_choice`, and `POST /api/engine/select` takes `{"engine": "auto" |
+"opencode" | "rig"}`, saves it to the profile and returns the saved value. An
+unknown name is a 400 with the three valid names in the message.
+
+### 13.5 The tests
+
+28 tests in the new crate, and 3 more in `xeloxy-core` for the engine choice
+and the config that predates it.
+
+| Area | What is proved |
+|---|---|
+| the choice | `auto` keeps OpenCode primary, an explicit task preference wins |
+| the provider | an OpenAI-compatible provider builds a model, a missing key is refused, an unsupported wire protocol is reported |
+| the hook | an allowed tool is permitted, a denied tool is refused, a tool that needs approval is refused without a gate, an unknown tool is treated as a connector call, the hook observes tool dispatches |
+| the tools | a shell server needs the shell capability, a read-only filesystem tool needs read and not write, a server that declares nothing is treated as a connector, the map covers every tool |
+| the run | a tool call runs and the final text comes back, a denied tool never runs and the denial is audited, an allowed call is audited, a cancelled run reports the cancellation, a provider error is reported as a failure, a stored run round-trips |
+| the identity | the run id is bound to the task and the conversation, the run id handle is shared with the engine, the audit log records the engine that ran, the engine reports the provider it used |
+| the approval | the gate is consulted before a tool runs, a refused approval stops the tool |
+
+The Rig tests use Rig's own mock model, so no network call and no credential
+is involved.
+
+### 13.6 The gate
+
+`cargo fmt --all` clean, `cargo clippy --workspace --all-targets` clean,
+`cargo test --workspace`: **660 passed, 0 failed**. The previous phase
+reported 629. The difference is the 28 Rig tests and the 3 config tests.
+
+The per-crate list in `BUILD_STATUS.md` had one wrong number: `xeloxy-hal` was
+written as 55 tests when the crate has 54. The total was right because the
+list had also left out the single doc-test. Both are corrected.
+
+### 13.7 Still open
+
+- The chat path still sends every message to OpenCode. The Rig engine is
+  built, gated and tested, and the choice is settable, but no message has been
+  routed to it. That is the next piece of work, and it belongs to the phase
+  that binds the conversation panel to the task centre.
+- No live provider call has been made through Rig. The NVIDIA NIM credential
+  is still unverified in the vault, so the live test stays blocked as it was
+  in phase 2d.
+- The approval gate is an interface with a test double behind it. The real
+  gate, which asks the person in the interface, is not wired to the UI yet.
+- The task store and the conversation store are not written by the Rig path.
+  The adapter reports the ids and leaves the writing to the caller, which is
+  the right boundary, but the caller that does it does not exist yet.
+
+

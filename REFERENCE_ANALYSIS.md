@@ -145,6 +145,28 @@ toolchain, the remote sandbox providers (Daytona, Freestyle, Differently),
 which are hosted services XELOXY has no account with, and everything under
 `/ee`.
 
+## Rig
+
+Rig is not a reference installation. It is a dependency, and it is the
+framework under the second engine.
+
+| | |
+|---|---|
+| What it is | a Rust framework for building agents, with providers, tools, hooks and a serialisable run |
+| Version | 0.46.0 |
+| Licence | MIT, `Copyright (c) 2024 Playgrounds Analytics Inc.` |
+| Where it came from | `https://github.com/0xPlaygrounds/rig` |
+
+The source was read before anything was written, because the directive asks
+for the real APIs to be inspected first. Four findings shaped the adapter.
+
+| Finding | What it changed |
+|---|---|
+| `AgentHook::on_dispatch` sees every tool call before it runs | the permission gate is a hook, not a wrapper around each tool |
+| a denial of kind `Cancelled` cancels the run, any other kind becomes the result the model sees | the denial uses `ErrorKind::Denied`, so the model is told the tool was refused |
+| a run gets one turn by default | the adapter asks for eight, because a task that calls a tool needs more than one |
+| a completed run does not hand back its `AgentRun` | the caller stores the run, and the adapter never keeps a store of its own |
+
 ## The adoption decisions
 
 | Reference | Decision | Reason |

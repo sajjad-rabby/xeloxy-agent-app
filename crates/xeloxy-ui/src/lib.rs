@@ -22,7 +22,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tower_http::services::ServeDir;
-use xeloxy_core::{AppEvent, RoutingMode, VoiceMode};
+use xeloxy_core::{AppEvent, EngineChoice, RoutingMode, VoiceMode};
 use xeloxy_engine::Readiness;
 
 use crate::state::SharedState;
@@ -98,6 +98,7 @@ pub fn router(state: SharedState) -> Router {
         .route("/api/providers", get(providers))
         .route("/api/models", get(models))
         .route("/api/models/select", post(select_model))
+        .route("/api/engine/select", post(select_engine))
         .route("/api/sessions", get(list_sessions))
         .route("/api/sessions", post(create_session))
         .route("/api/sessions/{id}", get(get_session))
@@ -308,6 +309,7 @@ async fn status(State(state): State<SharedState>) -> Json<Value> {
         },
         "routing_mode": config.routing_mode,
         "voice_mode": config.voice_mode,
+        "engine_choice": config.engine_choice,
         "providers_total": providers.len(),
         "providers_connected": connected,
         "mcp_servers": state.mcp.running_servers().len(),
@@ -463,6 +465,55 @@ struct ModelSelectRequest {
     /// The reasoning effort level, or `null` for the model's own default.
     #[serde(default)]
     effort: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct EngineSelectRequest {
+    /// The engine to run tasks on: `auto`, `opencode` or `rig`.
+    #[serde(default)]
+    engine: Option<String>,
+}
+
+/// Save the engine choice.
+///
+/// The choice is explicit. `auto` means OpenCode unless a task names another
+/// engine, and a task that is already running is never moved.
+async fn select_engine(
+    State(state): State<SharedState>,
+    Json(request): Json<EngineSelectRequest>,
+) -> Response {
+    let raw = request
+        .engine
+        .as_deref()
+        .unwrap_or("auto")
+        .trim()
+        .to_lowercase();
+    let Some(choice) = EngineChoice::parse(&raw) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "ok": false,
+                "error": format!("`{raw}` is not an engine. Use `auto`, `opencode` or `rig`.")
+            })),
+        )
+            .into_response();
+    };
+
+    let saved = {
+        let mut config = state.config.write().await;
+        config.engine_choice = choice;
+        config.clone()
+    };
+
+    if let Err(err) = saved.save(&state.paths) {
+        tracing::warn!(target: "xeloxy::ui", "saving the engine choice failed: {err}");
+    }
+
+    Json(json!({
+        "ok": true,
+        "engine_choice": saved.engine_choice,
+    }))
+    .into_response()
 }
 
 /// Save the manual model choice.

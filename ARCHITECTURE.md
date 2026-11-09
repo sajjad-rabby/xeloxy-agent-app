@@ -29,9 +29,10 @@ memory.
 
 | Crate | Responsibility | Tests |
 |---|---|---|
-| `xeloxy-core` | shared vocabulary, configuration, event bus, path resolution | 6 |
+| `xeloxy-core` | shared vocabulary, configuration, event bus, path resolution | 9 |
 | `xeloxy-security` | credential vault, redaction, permission model, safe exec, audit log | 49 |
 | `xeloxy-engine` | supervisor and client for the headless OpenCode server | 34 |
+| `xeloxy-rig` | the Rig engine adapter: model, tool gating, telemetry, run ids | 28 |
 | `xeloxy-router` | provider directory, autonomous router, usage ledger, budgets | 84 |
 | `xeloxy-workspace` | projects, file tree, diffs, sandboxed file operations, terminal, git | 54 |
 | `xeloxy-tasks` | durable task engine, checkpoints, crash recovery, task centre | 30 |
@@ -39,7 +40,7 @@ memory.
 | `xeloxy-connectors` | Slack OAuth connector, scopes, approval gates | 41 |
 | `xeloxy-memory` | BM25 and JSON graph store, wiki, governance | 25 |
 | `xeloxy-migrate` | importers for Dot, OpenWork and Laya/LAI setups | 34 |
-| `xeloxy-hal` | hardware detection, governor, budgets, tier | 55 |
+| `xeloxy-hal` | hardware detection, governor, budgets, tier | 54 |
 | `xeloxy-vision` | image validation, metadata-driven routing, privacy-aware capture | 31 |
 | `xeloxy-voice` | TTS and STT pipeline, visemes, real-time session layer | 77 |
 | `xeloxy-ui` | the local HTTP server, the browser UI, the API surface | 23 |
@@ -48,7 +49,7 @@ memory.
 | `xeloxy-installer` | the nine-stage installer, registry entry, uninstaller | 28 |
 | `xeloxy` | the CLI (`xeloxy.exe`) | 0 |
 
-629 tests pass across the workspace at `ed7e8a1`.
+660 tests pass across the workspace at the phase 2b commit.
 
 ## The engine adapter
 
@@ -124,6 +125,35 @@ the summary is reported as `OpenAPI 3.1.0, all 13 client endpoints documented`.
 A missing endpoint is a warning, not a failure, because the document can
 change under a newer sidecar.
 
+## The second engine
+
+`xeloxy-rig` is a second engine, not a second product. It runs the same
+tasks, through the same policy, with the same data, and it keeps no store of
+its own.
+
+| Concern | Where it comes from |
+|---|---|
+| the model | the router's provider catalogue and the vault's key |
+| the tools | the MCP registry, through `CapabilityHub` |
+| the permission | `PermissionSet` from `xeloxy-security` |
+| the audit trail | `AuditLog` from `xeloxy-security` |
+| the task and conversation ids | passed in, and reported back in the telemetry |
+
+The gate is a Rig `AgentHook`. Rig asks to dispatch a tool, the hook maps the
+tool to a XELOXY capability, asks `PermissionSet` what to do, writes the audit
+entry, and either lets the tool run or refuses it. A tool that needs a person
+and has no approval gate attached is refused, because a policy that needs a
+person and has no person is a refusal.
+
+The engine choice is explicit. `auto` keeps OpenCode primary, `opencode` and
+`rig` name one, and a task may name its own engine. Nothing switches a running
+task, and the telemetry records which engine ran, with which provider, model
+and transport, and how long it took.
+
+The Rig run id is bound to the XELOXY task id and conversation id in the
+telemetry and in the audit entries, so a Rig run can be found from either side
+without a second database.
+
 ## The profile and who owns the data
 
 One profile directory holds everything the person owns. It is resolved in this
@@ -198,7 +228,8 @@ person asks for it.
 
 ## What is not built yet
 
-The Rig adapter, the NVIDIA NIM live test, the REA analysis of Hermes and
-OpenWork, and the Python audit are not part of this document because they are
-not implemented. `BUILD_STATUS.md` carries their status and the evidence for
-it.
+The Rig adapter is built and tested, but no message reaches it yet: the chat
+path still sends everything to OpenCode. The NVIDIA NIM live test, the REA
+analysis of Hermes and OpenWork, and the Python audit are not part of this
+document because they are not implemented. `BUILD_STATUS.md` carries their
+status and the evidence for it.

@@ -34,6 +34,7 @@ cache.
 | once_cell | 1.21.4 | MIT OR Apache-2.0 |
 | redb | 2.6.4 | MIT OR Apache-2.0 |
 | reqwest | 0.13.5, 0.12.28 | MIT OR Apache-2.0 |
+| rig | 0.46.0 | MIT |
 | rustfft | 6.4.1 | MIT OR Apache-2.0 |
 | serde | 1.0.229 | MIT OR Apache-2.0 |
 | serde_json | 1.0.154 | MIT OR Apache-2.0 |
@@ -53,9 +54,13 @@ cache.
 | uuid | 1.29.0 | Apache-2.0 OR MIT |
 | windows-sys | 0.61.2, 0.45.0 | MIT OR Apache-2.0 |
 
+Rig is the second engine's framework. It is MIT licensed,
+`Copyright (c) 2024 Playgrounds Analytics Inc.`, from
+`https://github.com/0xPlaygrounds/rig`. The `rig`, `rig-core` and `rig-agent`
+crates are all under that licence.
+
 The transitive dependencies are pinned in `Cargo.lock` and carry their own
 licences. The complete set can be regenerated at any time:
-
 ```powershell
 cargo metadata --format-version 1 | ConvertFrom-Json |
   ForEach-Object { $_.packages } |

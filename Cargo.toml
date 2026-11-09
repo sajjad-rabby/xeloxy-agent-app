@@ -19,6 +19,7 @@ members = [
     "crates/xeloxy",
     "crates/xeloxy-desktop",
     "crates/xeloxy-installer",
+    "crates/xeloxy-rig",
 ]
 
 [workspace.package]
