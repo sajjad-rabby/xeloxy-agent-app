@@ -16,7 +16,6 @@ xeloxy-engine.workspace = true
 xeloxy-mcp.workspace = true
 xeloxy-connectors.workspace = true
 xeloxy-memory.workspace = true
-xeloxy-py.workspace = true
 xeloxy-migrate.workspace = true
 xeloxy-tasks.workspace = true
 serde.workspace = true

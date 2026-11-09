@@ -10194,7 +10194,6 @@ dependencies = [
  "xeloxy-mcp",
  "xeloxy-memory",
  "xeloxy-migrate",
- "xeloxy-py",
  "xeloxy-router",
  "xeloxy-tasks",
  "xeloxy-vision",
