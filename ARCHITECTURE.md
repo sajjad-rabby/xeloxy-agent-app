@@ -229,7 +229,8 @@ person asks for it.
 ## What is not built yet
 
 The Rig adapter is built and tested, but no message reaches it yet: the chat
-path still sends everything to OpenCode. The NVIDIA NIM live test, the REA
-analysis of Hermes and OpenWork, and the Python audit are not part of this
-document because they are not implemented. `BUILD_STATUS.md` carries their
-status and the evidence for it.
+path still sends everything to OpenCode. The REA analysis of Hermes and
+OpenWork, and the Python audit are not part of this document because they are
+not implemented. The NVIDIA NIM live test is done: the vault credential was
+verified against the live endpoint, and a real prompt ran through the Rig
+engine. `BUILD_STATUS.md` carries the status and the evidence for it.

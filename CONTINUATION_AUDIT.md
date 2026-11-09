@@ -739,13 +739,71 @@ list had also left out the single doc-test. Both are corrected.
   built, gated and tested, and the choice is settable, but no message has been
   routed to it. That is the next piece of work, and it belongs to the phase
   that binds the conversation panel to the task centre.
-- No live provider call has been made through Rig. The NVIDIA NIM credential
-  is still unverified in the vault, so the live test stays blocked as it was
-  in phase 2d.
 - The approval gate is an interface with a test double behind it. The real
   gate, which asks the person in the interface, is not wired to the UI yet.
 - The task store and the conversation store are not written by the Rig path.
   The adapter reports the ids and leaves the writing to the caller, which is
   the right boundary, but the caller that does it does not exist yet.
+
+
+## 14. Phase 2d: the NVIDIA NIM live test
+
+The credential arrived during this session: a temporary NVIDIA NIM key with a
+few weeks of validity, given for testing. It was stored in the vault under the
+migrate convention `provider/NVIDIA_API_KEY`, which makes the Windows
+credential target `XELOXY/provider/NVIDIA_API_KEY`. The write and a read-back
+were verified with a PowerShell P/Invoke round trip; the value was echoed only
+in masked form (`nvapi-Tx...pD7U`) and never written to any file.
+
+### 14.1 What was built
+
+Two `#[ignore]`d live tests, one per crate. Both read the credential from the
+vault through `CredentialVault::load` and skip cleanly when it is absent, so
+the default `cargo test --workspace` run stays offline and green.
+
+- `crates/xeloxy-router/src/tests.rs`:
+  `live_nvidia_nim_answers_a_real_prompt`. It picks `nvidia-nim` from
+  `default_catalog()`, probes it with `HealthChecker::probe`, then completes a
+  real chat with `ProviderClient::chat_observed` on
+  `nvidia/nemotron-3.5-lightning-30b-a3b`.
+- `crates/xeloxy-rig/src/tests.rs`:
+  `live_nvidia_nim_runs_a_real_prompt_through_rig`. It builds the model with
+  `build_model` from the catalog definition and the vault key, wraps it in
+  `RigEngine` with the permission hook and an audit log in a temp directory,
+  and runs a real prompt.
+
+`xeloxy-security` was added as a dev-dependency of `xeloxy-router` so the test
+reads the credential the way the product does.
+
+### 14.2 What the live runs showed
+
+- Router probe: `Healthy` in 236 ms, detail `HTTP 200`.
+- Router chat: 722 ms, 24 prompt, 16 completion, 40 total tokens. The reply
+  was non-empty (the 16-token cap truncated a reasoning-style answer, which
+  the assertion does not care about).
+- Rig run: `engine=rig`, `provider=nvidia-nim`,
+  `model=nvidia-nim/nemotron-3.5-lightning`, `transport=https`, 3417 ms,
+  `tool_calls=0`, run id `Some("1")`, reply `ready`.
+
+The Rig run went through the permission hook and the audit log like every
+other run; with no tools registered there was nothing to gate, and the
+completion dispatches are observed, not denied.
+
+### 14.3 What was found
+
+The vault keys that migrate writes under `provider/{env_key}` are not read
+back into the router registry at startup. The registry resolves keys from
+explicit per-process entries (`POST /api/providers/connect`) or from the
+provider's environment variable. The live tests read the vault directly, so
+the credential is proven, but the startup path that would make a vault-stored
+key usable by the running app does not exist yet. That is recorded as open
+work, not as a defect in the tests.
+
+### 14.4 The gate
+
+`cargo fmt --all` clean, `cargo clippy --workspace --all-targets` clean,
+`cargo test --workspace`: **660 passed, 0 failed**, with the two live tests
+ignored. Both live tests were then run explicitly with `-- --ignored` and
+passed.
 
 
