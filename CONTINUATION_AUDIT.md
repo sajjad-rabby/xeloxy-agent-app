@@ -607,6 +607,8 @@ and removed. R6 is closed.
 
 ## 13. Phase 2b: the Rig adapter (2026-11-09)
 
+Commit `4924ae1`.
+
 Section 7 of the directive asks for a dedicated `xeloxy-rig` crate, for the
 real Rig APIs to be inspected before anything was written, for OpenCode to stay
 the primary engine, for the router, the vault, the policy layer, the MCP

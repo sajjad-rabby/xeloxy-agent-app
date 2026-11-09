@@ -49,7 +49,7 @@ memory.
 | `xeloxy-installer` | the nine-stage installer, registry entry, uninstaller | 28 |
 | `xeloxy` | the CLI (`xeloxy.exe`) | 0 |
 
-660 tests pass across the workspace at the phase 2b commit.
+660 tests pass across the workspace at `4924ae1`.
 
 ## The engine adapter
 
