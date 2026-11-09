@@ -12,3 +12,8 @@ probe-profile/
 !.env.example
 /.backups
 /dist
+# The REA evidence graphs are large and are regenerated from the installed
+# reference applications. The summaries next to them are committed.
+/research/**/*.json
+/research/**/*.err.txt
+/research/**/peek*.mjs
