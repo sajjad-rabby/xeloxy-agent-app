@@ -327,3 +327,66 @@ fn connected_models_only_lists_connected_providers() {
     assert_eq!(connected.len(), 1);
     assert_eq!(connected[0].provider_id, "a");
 }
+
+// --- Live NVIDIA NIM test ------------------------------------------------
+//
+// Ignored by default: it needs the `provider/NVIDIA_API_KEY` credential in
+// the vault and a network connection. Run it explicitly with:
+//
+//   cargo test -p xeloxy-router -- --ignored --nocapture
+//
+// The credential is read from the vault and is never printed.
+
+#[tokio::test]
+#[ignore = "live: needs the NVIDIA_API_KEY credential in the vault and network access"]
+async fn live_nvidia_nim_answers_a_real_prompt() {
+    use xeloxy_core::ChatMessage;
+    use xeloxy_security::vault::CredentialVault;
+
+    let Ok(secret) = CredentialVault::new().load("provider/NVIDIA_API_KEY") else {
+        println!("skipped: no `provider/NVIDIA_API_KEY` credential in the vault");
+        return;
+    };
+    let key = secret.expose().to_string();
+
+    let def = default_catalog()
+        .into_iter()
+        .find(|def| def.id == "nvidia-nim")
+        .expect("the catalog holds nvidia-nim");
+
+    let health = crate::health::HealthChecker::new()
+        .probe(&def, Some(&key))
+        .await;
+    println!(
+        "probe: {:?} in {:?} ms, detail {:?}",
+        health.state, health.latency_ms, health.detail
+    );
+    assert_eq!(
+        health.state,
+        HealthState::Healthy,
+        "the live probe failed: {:?}",
+        health.detail
+    );
+
+    let client = crate::client::ProviderClient::new(&def, Some(key));
+    let (text, observation) = client
+        .chat_observed(
+            "nvidia/nemotron-3.5-lightning-30b-a3b",
+            &[ChatMessage::user("Reply with the single word: ready.")],
+            0.2,
+            16,
+            None,
+        )
+        .await
+        .expect("the live chat call failed");
+
+    println!(
+        "chat: {} ms, tokens prompt={} completion={} total={}",
+        observation.latency_ms,
+        observation.prompt_tokens,
+        observation.completion_tokens,
+        observation.total_tokens
+    );
+    assert!(!text.trim().is_empty(), "the provider returned no text");
+    println!("reply: {}", text.trim());
+}

@@ -425,3 +425,90 @@ fn the_audit_log_records_the_engine_that_ran() {
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     assert!(audit.path().ends_with("audit.jsonl"));
 }
+
+// --- Live NVIDIA NIM test ------------------------------------------------
+//
+// Ignored by default: it needs the `provider/NVIDIA_API_KEY` credential in
+// the vault and a network connection. Run it explicitly with:
+//
+//   cargo test -p xeloxy-rig -- --ignored --nocapture
+//
+// The credential is read from the vault and is never printed.
+
+#[tokio::test]
+#[ignore = "live: needs the NVIDIA_API_KEY credential in the vault and network access"]
+async fn live_nvidia_nim_runs_a_real_prompt_through_rig() {
+    use xeloxy_core::{CostTier, ModelDefinition};
+
+    let Ok(secret) = xeloxy_security::vault::CredentialVault::new().load("provider/NVIDIA_API_KEY")
+    else {
+        println!("skipped: no `provider/NVIDIA_API_KEY` credential in the vault");
+        return;
+    };
+    let key = secret.expose().to_string();
+
+    let provider = xeloxy_router::catalog::default_catalog()
+        .into_iter()
+        .find(|def| def.id == "nvidia-nim")
+        .expect("the catalog holds nvidia-nim");
+    let model_def = ModelDefinition {
+        id: "nvidia-nim/nemotron-3.5-lightning".to_string(),
+        provider_id: "nvidia-nim".to_string(),
+        model: "nvidia/nemotron-3.5-lightning-30b-a3b".to_string(),
+        display_name: "Nemotron 3.5 Lightning 30B (NIM)".to_string(),
+        context_window: 128_000,
+        cost_tier: CostTier::Low,
+        ttft_ms: 180,
+        capabilities: Vec::new(),
+        effort_levels: Vec::new(),
+        voice_capable: true,
+        tts_capable: false,
+        stt_capable: false,
+        local: false,
+    };
+
+    let model = crate::provider::build_model(&provider, &model_def, Some(&key))
+        .expect("the nvidia-nim model builds");
+    let dir = tempfile::tempdir().unwrap();
+    let audit = AuditLog::new(dir.path().join("audit.jsonl"), Redactor::new());
+    let hook = RigPermissionHook::new(
+        PermissionSet::default_agent(),
+        audit,
+        Arc::new(ToolCapabilities::new()),
+    )
+    .with_actor("xeloxy-live-test")
+    .with_task_id("tsk_live_nim");
+
+    let engine = RigEngine::new(
+        model,
+        hook,
+        Vec::new(),
+        RigEngineConfig {
+            provider_id: "nvidia-nim".to_string(),
+            model_id: "nvidia-nim/nemotron-3.5-lightning".to_string(),
+            transport: "https".to_string(),
+            preamble: None,
+            task_id: Some("tsk_live_nim".to_string()),
+            session_id: Some("ses_live_nim".to_string()),
+            max_turns: 2,
+        },
+    );
+
+    let outcome = engine
+        .run("Reply with the single word: ready.")
+        .await
+        .expect("the live run failed");
+
+    println!(
+        "run: engine={} provider={} model={} transport={} duration_ms={} tool_calls={} run_id={:?}",
+        outcome.telemetry.engine,
+        outcome.telemetry.provider,
+        outcome.telemetry.model,
+        outcome.telemetry.transport,
+        outcome.telemetry.duration_ms,
+        outcome.telemetry.tool_calls,
+        engine.run_id()
+    );
+    assert!(!outcome.text.trim().is_empty(), "the run produced no text");
+    println!("reply: {}", outcome.text.trim());
+}
