@@ -25,9 +25,11 @@ pub mod provider;
 pub mod tools;
 
 pub use choice::{resolve, ResolvedEngine};
-pub use engine::{RigEngine, RigEngineConfig, RigOutcome, RigTelemetry};
+pub use engine::{
+    effort_params, RigEngine, RigEngineConfig, RigOutcome, RigTelemetry, DEFAULT_MAX_TURNS,
+};
 pub use error::RigError;
-pub use permission::{ApprovalFuture, ApprovalGate, RigPermissionHook, ToolCapabilities};
+pub use permission::{RigPermissionHook, ToolCapabilities};
 pub use provider::{build_model, supports};
 pub use tools::{build_tools, capabilities_for_server, capability_for_permissions};
 

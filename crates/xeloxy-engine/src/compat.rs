@@ -109,6 +109,13 @@ impl PromptDispatcher {
         &self.reason
     }
 
+    /// The client the dispatcher talks to.
+    ///
+    /// The caller needs it to create the session the prompt goes into.
+    pub fn client(&self) -> &EngineClient {
+        &self.client
+    }
+
     /// Force a specific transport (used by tests and the diagnostics panel).
     pub fn set_transport(&mut self, transport: PromptTransport, reason: impl Into<String>) {
         self.transport = transport;

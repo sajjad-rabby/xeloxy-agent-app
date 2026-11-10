@@ -10,7 +10,9 @@ use xeloxy_mcp::{McpRegistry, McpSupervisor};
 use xeloxy_memory::MemoryStore;
 use xeloxy_migrate::MigrationEngine;
 use xeloxy_router::Router;
+use xeloxy_security::{ApprovalHub, AuditLog, CredentialVault, Redactor};
 use xeloxy_tasks::board::BoardStore;
+use xeloxy_tasks::store::TaskStore;
 use xeloxy_vision::CaptureRegistry;
 use xeloxy_voice::{SttEngine, TtsEngine, VoiceDiscovery};
 
@@ -43,11 +45,35 @@ pub struct AppState {
     pub started_at: Instant,
     /// Where the usage ledger is persisted.
     pub usage_path: std::path::PathBuf,
+    /// The credential store. Provider keys live here, never in the config
+    /// file and never in the browser.
+    pub vault: CredentialVault,
+    /// The secret-free audit log.
+    pub audit: AuditLog,
+    /// The shared approval gate. Both engines ask it before a tool runs.
+    pub approvals: Arc<ApprovalHub>,
+    /// The bridge that carries the sidecar's permission queue into the
+    /// shared gate.
+    pub approval_bridge: Arc<crate::approval_bridge::OpenCodeApprovalBridge>,
+    /// The canonical store. Tasks, conversations, runs and events live here
+    /// so both engines write to the same place.
+    pub store: TaskStore,
 }
 
 impl AppState {
     /// Build the state from the configuration on disk.
     pub async fn bootstrap(paths: XeloxyPaths) -> anyhow::Result<Self> {
+        Self::bootstrap_with_vault(paths, CredentialVault::new()).await
+    }
+
+    /// Build the state with a specific credential vault.
+    ///
+    /// Tests use this so that no credential name ever reaches the real
+    /// profile or the real credential manager.
+    pub async fn bootstrap_with_vault(
+        paths: XeloxyPaths,
+        vault: CredentialVault,
+    ) -> anyhow::Result<Self> {
         paths.ensure()?;
         let config = AppConfig::load(&paths)?;
         let bus = EventBus::default();
@@ -57,6 +83,17 @@ impl AppState {
         let usage_path = paths.config_dir().join("usage.json");
         if let Ok(ledger) = xeloxy_router::UsageLedger::load(&usage_path) {
             *router.usage_mut() = ledger;
+        }
+        // Provider keys are read from the vault at startup, so a provider the
+        // user connected earlier is connected again without being asked.
+        let resolved = router
+            .registry_mut()
+            .resolve_credentials(|entry| vault.load(entry).ok().map(|secret| secret.into_value()));
+        if resolved > 0 {
+            tracing::info!(
+                target: "xeloxy::ui",
+                "restored {resolved} provider credential(s) from the vault"
+            );
         }
         let engine = Arc::new(EngineSupervisor::new(
             EngineConfig {
@@ -72,7 +109,28 @@ impl AppState {
         let memory = MemoryStore::new(&paths);
         let migration = MigrationEngine::discover(paths.clone());
         let board = BoardStore::open(paths.config_dir().join("board.redb"))?;
-        let sessions = SessionStore::load(&paths.sessions_file());
+        let store = TaskStore::open(paths.config_dir().join("tasks.redb"))?;
+        // The session view reads the canonical store, so the UI and the
+        // engines share one transcript.
+        let sessions = SessionStore::new(store.clone(), paths.root());
+        // The conversations from the old JSON file are brought over once, so
+        // the user does not lose the history they already had.
+        match sessions.import_legacy(&paths.sessions_file()) {
+            Ok(0) => {}
+            Ok(count) => tracing::info!(
+                target: "xeloxy::ui",
+                "brought {count} conversation(s) over from the old session file"
+            ),
+            Err(err) => tracing::warn!(
+                target: "xeloxy::ui",
+                "the old session file could not be read: {err}"
+            ),
+        }
+        let audit = AuditLog::new(paths.config_dir().join("audit.jsonl"), Redactor::new());
+        let approvals = ApprovalHub::new(audit.clone(), bus.clone());
+        let approval_bridge = Arc::new(crate::approval_bridge::OpenCodeApprovalBridge::new(
+            Arc::clone(&approvals),
+        ));
 
         Ok(Self {
             paths,
@@ -92,12 +150,37 @@ impl AppState {
             discovered: RwLock::new(std::collections::HashSet::new()),
             started_at: Instant::now(),
             usage_path,
+            vault,
+            audit,
+            approvals,
+            approval_bridge,
+            store,
         })
     }
 
     /// Seconds since the server started.
     pub fn uptime_seconds(&self) -> u64 {
         self.started_at.elapsed().as_secs()
+    }
+
+    /// Watch the sidecar's permission queue.
+    ///
+    /// The sidecar keeps its own queue, so this task carries each request
+    /// into the shared gate and sends the answer back. The Rig engine asks
+    /// the same gate directly, so the user sees one kind of approval card
+    /// whichever engine is running.
+    pub fn spawn_approval_poller(self: &Arc<Self>) {
+        let state = Arc::clone(self);
+        tokio::spawn(async move {
+            loop {
+                if let Ok(dispatcher) = xeloxy_engine::dispatcher_for(&state.engine) {
+                    let client = dispatcher.client();
+                    let project = state.paths.root().to_string_lossy().to_string();
+                    state.approval_bridge.poll_once(client, &project).await;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(750)).await;
+            }
+        });
     }
 }
 

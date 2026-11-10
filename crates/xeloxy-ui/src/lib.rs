@@ -4,13 +4,20 @@
 //! directory, the voice stack, the memory engine, the migration engine and
 //! live telemetry over Server-Sent Events.
 
+pub mod approval_bridge;
 pub mod board_api;
+pub mod chat;
 pub mod connectors_api;
+pub mod engine_router;
 pub mod mcp_api;
+pub mod readiness;
 pub mod sessions;
 pub mod state;
 pub mod vision_api;
 pub mod voice_api;
+
+#[cfg(test)]
+mod tests;
 
 use std::net::SocketAddr;
 
@@ -121,6 +128,10 @@ pub fn router(state: SharedState) -> Router {
         .route("/api/mcp/servers/update", post(mcp_api::update))
         .route("/api/mcp/servers/remove", post(mcp_api::remove))
         .route("/api/mcp/permissions", get(mcp_api::permissions))
+        .route("/api/approvals", get(list_approvals))
+        .route("/api/approvals/{id}", post(answer_approval))
+        .route("/api/approvals/grants", get(list_grants))
+        .route("/api/approvals/revoke", post(revoke_grant))
         .route("/api/board", get(board_api::board))
         .route("/api/board/cards", post(board_api::create_card))
         .route("/api/board/cards/update", post(board_api::update_card))
@@ -282,11 +293,29 @@ async fn status(State(state): State<SharedState>) -> Json<Value> {
     // the UI never claims more than has been proven.
     let report = state.engine.report().await;
 
+    // The app's own readiness combines the engine ladder with the provider
+    // registry, because the status chip has to answer one question: can a
+    // message be sent right now?
+    let selected_model = if config.routing_mode == RoutingMode::Manual {
+        config.preferred_model.as_deref()
+    } else {
+        None
+    };
+    let app = crate::readiness::assess(&report, connected, selected_model, config.engine_choice);
+
     Json(json!({
         "product": xeloxy_core::PRODUCT_NAME,
         "tagline": xeloxy_core::PRODUCT_TAGLINE,
         "version": xeloxy_core::VERSION,
         "uptime_seconds": state.uptime_seconds(),
+        "app": {
+            "state": app.state.as_str(),
+            "label": app.label,
+            "reason": app.reason,
+            "action": app.action,
+            "ready": app.ready,
+            "path": app.path.map(|path| path.as_str()),
+        },
         "engine": {
             "state": report.state.as_str(),
             "label": report.label,
@@ -624,16 +653,17 @@ async fn list_sessions(State(state): State<SharedState>) -> Json<Value> {
                 "workspace": session.workspace,
                 "model": session.model,
                 "effort": session.effort,
+                "engine": session.engine,
                 "created_at_ms": session.created_at_ms,
                 "updated_at_ms": session.updated_at_ms,
-                "message_count": session.messages.len(),
+                "message_count": session.message_count,
             })
         })
         .collect();
 
     Json(json!({
         "sessions": sessions,
-        "workspaces": store.workspace_list(state.paths.root()),
+        "workspaces": store.workspace_list(),
     }))
 }
 
@@ -665,17 +695,22 @@ async fn create_session(
     }
 
     let session = {
-        let mut store = state.sessions.write().await;
-        let session = store.create(
+        let store = state.sessions.read().await;
+        match store.create(
             request.title.as_deref().unwrap_or_default(),
             &workspace,
             request.model.clone(),
             request.effort.clone(),
-        );
-        if let Err(err) = store.save(&state.paths.sessions_file()) {
-            tracing::warn!(target: "xeloxy::ui", "saving the session failed: {err}");
+        ) {
+            Ok(session) => session,
+            Err(err) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "ok": false, "error": err.to_string() })),
+                )
+                    .into_response()
+            }
         }
-        session
     };
 
     (
@@ -715,7 +750,7 @@ async fn append_session_message(
     Path(id): Path<String>,
     Json(request): Json<SessionMessageRequest>,
 ) -> Response {
-    let mut store = state.sessions.write().await;
+    let store = state.sessions.read().await;
     if let Err(err) = store.append_message(&id, &request.role, &request.content) {
         return (
             StatusCode::NOT_FOUND,
@@ -723,21 +758,13 @@ async fn append_session_message(
         )
             .into_response();
     }
-    if let Err(err) = store.save(&state.paths.sessions_file()) {
-        tracing::warn!(target: "xeloxy::ui", "saving the session failed: {err}");
-    }
     Json(json!({ "ok": true })).into_response()
 }
 
 /// Remove a conversation.
 async fn remove_session(State(state): State<SharedState>, Path(id): Path<String>) -> Response {
-    let mut store = state.sessions.write().await;
+    let store = state.sessions.read().await;
     let removed = store.remove(&id);
-    if removed {
-        if let Err(err) = store.save(&state.paths.sessions_file()) {
-            tracing::warn!(target: "xeloxy::ui", "saving the session failed: {err}");
-        }
-    }
     Json(json!({ "ok": removed })).into_response()
 }
 
@@ -754,14 +781,9 @@ async fn add_workspace(
     State(state): State<SharedState>,
     Json(request): Json<WorkspaceRequest>,
 ) -> Response {
-    let mut store = state.sessions.write().await;
+    let store = state.sessions.read().await;
     match store.add_workspace(&request.path) {
-        Ok(path) => {
-            if let Err(err) = store.save(&state.paths.sessions_file()) {
-                tracing::warn!(target: "xeloxy::ui", "saving the workspace failed: {err}");
-            }
-            Json(json!({ "ok": true, "path": path })).into_response()
-        }
+        Ok(path) => Json(json!({ "ok": true, "path": path })).into_response(),
         Err(err) => (
             StatusCode::BAD_REQUEST,
             Json(json!({ "ok": false, "error": err.to_string() })),
@@ -780,6 +802,59 @@ async fn connect_provider(
     State(state): State<SharedState>,
     Json(request): Json<ConnectRequest>,
 ) -> Response {
+    // The key is written to the vault first, so it survives a restart and is
+    // never held in the browser or in the config file.
+    let mut stored = false;
+    if let Some(key) = request.key.as_ref().filter(|key| !key.trim().is_empty()) {
+        let entry = {
+            let router = state.router.read().await;
+            router.registry().credential_name(&request.id)
+        };
+        match entry {
+            Some(entry) => {
+                match state.vault.store(
+                    &entry,
+                    key,
+                    xeloxy_security::CredentialKind::ProviderApiKey,
+                ) {
+                    Ok(info) => {
+                        stored = true;
+                        state.audit.record(
+                            xeloxy_security::AuditKind::Credential,
+                            format!("credential stored for `{}`", request.id),
+                            None,
+                            None,
+                            Some("stored"),
+                            serde_json::json!({
+                                "provider": request.id,
+                                "entry": info.name,
+                            }),
+                        );
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            target: "xeloxy::ui",
+                            "storing the credential for `{}` failed: {err}",
+                            request.id
+                        );
+                        return (
+                            StatusCode::BAD_REQUEST,
+                            Json(json!({
+                                "ok": false,
+                                "error": "the credential could not be stored, so the provider was not connected",
+                            })),
+                        )
+                            .into_response();
+                    }
+                }
+            }
+            None => {
+                // A provider without an API key (a local runtime) needs no
+                // credential.
+            }
+        }
+    }
+
     let mut router = state.router.write().await;
     match router.registry_mut().connect(&request.id, request.key) {
         Ok(provider) => {
@@ -836,6 +911,7 @@ async fn connect_provider(
                     "provider": provider,
                     "discovered_models": discovered,
                     "gateway_models": gateway_models,
+                    "credential_stored": stored,
                 })),
             )
                 .into_response()
@@ -931,13 +1007,148 @@ async fn disconnect_provider(
     State(state): State<SharedState>,
     Json(request): Json<DisconnectRequest>,
 ) -> Response {
+    // The stored credential goes with the connection, so a disconnected
+    // provider does not come back on the next start.
+    let entry = {
+        let router = state.router.read().await;
+        router.registry().credential_name(&request.id)
+    };
+    let mut credential_removed = false;
+    if let Some(entry) = entry {
+        match state.vault.delete(&entry) {
+            Ok(removed) => {
+                credential_removed = removed;
+                if removed {
+                    state.audit.record(
+                        xeloxy_security::AuditKind::Credential,
+                        format!("credential removed for `{}`", request.id),
+                        None,
+                        None,
+                        Some("removed"),
+                        serde_json::json!({ "provider": request.id }),
+                    );
+                }
+            }
+            Err(err) => {
+                tracing::warn!(
+                    target: "xeloxy::ui",
+                    "removing the credential for `{}` failed: {err}",
+                    request.id
+                );
+            }
+        }
+    }
+
     let mut router = state.router.write().await;
     router.registry_mut().disconnect(&request.id);
     router.breakers_mut().reset(&request.id);
     state.bus.publish(AppEvent::Status {
         message: format!("Provider `{}` disconnected", request.id),
     });
-    (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "credential_removed": credential_removed })),
+    )
+        .into_response()
+}
+
+/// The approval requests waiting for an answer.
+async fn list_approvals(State(state): State<SharedState>) -> Json<Value> {
+    Json(json!({
+        "pending": crate::approval_bridge::pending(&state.approvals),
+        "count": state.approvals.pending_count(),
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+struct ApprovalAnswerRequest {
+    /// `once`, `always` or `reject`.
+    answer: String,
+}
+
+/// Answer one approval request.
+async fn answer_approval(
+    State(state): State<SharedState>,
+    Path(id): Path<String>,
+    Json(request): Json<ApprovalAnswerRequest>,
+) -> Response {
+    let answer = match request.answer.trim().to_ascii_lowercase().as_str() {
+        "once" => xeloxy_security::ApprovalAnswer::Once,
+        "always" => xeloxy_security::ApprovalAnswer::Always,
+        "reject" | "deny" => xeloxy_security::ApprovalAnswer::Reject,
+        other => return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "ok": false,
+                "error": format!("`{other}` is not an answer. Use `once`, `always` or `reject`."),
+            })),
+        )
+            .into_response(),
+    };
+
+    if state.approvals.answer(&id, answer) {
+        (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+    } else {
+        (
+            StatusCode::NOT_FOUND,
+            Json(json!({
+                "ok": false,
+                "error": "that request is no longer waiting for an answer",
+            })),
+        )
+            .into_response()
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct GrantQuery {
+    /// The project the grants belong to.
+    #[serde(default)]
+    project: Option<String>,
+}
+
+/// The capabilities allowed for a project.
+async fn list_grants(
+    State(state): State<SharedState>,
+    Query(query): Query<GrantQuery>,
+) -> Json<Value> {
+    let project = query
+        .project
+        .unwrap_or_else(|| state.paths.root().to_string_lossy().to_string());
+    Json(json!({
+        "project": project,
+        "grants": crate::approval_bridge::grants(&state.approvals, &project),
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+struct RevokeRequest {
+    /// The project the grant belongs to.
+    project: String,
+    /// The capability to withdraw.
+    capability: String,
+}
+
+/// Withdraw a grant.
+async fn revoke_grant(
+    State(state): State<SharedState>,
+    Json(request): Json<RevokeRequest>,
+) -> Response {
+    let capability = match xeloxy_security::Capability::parse(request.capability.trim()) {
+        Some(capability) => capability,
+        None => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "ok": false,
+                    "error": format!("`{}` is not a capability.", request.capability),
+                })),
+            )
+                .into_response()
+        }
+    };
+    let removed = state.approvals.revoke(&request.project, capability);
+    (StatusCode::OK, Json(json!({ "ok": removed }))).into_response()
 }
 
 async fn voices(State(state): State<SharedState>) -> Json<Value> {
@@ -1277,168 +1488,49 @@ async fn migration_apply(
 }
 
 #[derive(Debug, Deserialize)]
-struct ChatRequest {
+struct ChatBody {
+    /// What the user typed.
     message: String,
-    /// A manual model id (`provider/model`) for this message only.
-    ///
-    /// The saved choice in `config/xeloxy.json` is used when this is absent,
-    /// and automatic routing when neither is set.
+    /// The conversation the message belongs to.
+    #[serde(default)]
+    conversation: Option<String>,
+    /// A model id (`provider/model`) for this message only.
     #[serde(default)]
     model: Option<String>,
+    /// A reasoning effort for this message only.
+    #[serde(default)]
+    effort: Option<String>,
 }
 
-async fn chat(State(state): State<SharedState>, Json(request): Json<ChatRequest>) -> Response {
-    let prompt = request.message.trim().to_string();
-    if prompt.is_empty() {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": "empty message" })),
-        )
-            .into_response();
-    }
-
-    // The message's own choice wins, then the saved manual choice, then
-    // automatic routing. The config guard is dropped before the router lock
-    // is taken so the two locks are never held in opposite orders.
-    let (saved_model, saved_effort) = {
-        let config = state.config.read().await;
-        if config.routing_mode == RoutingMode::Manual {
-            (
-                config.preferred_model.clone(),
-                config.preferred_effort.clone(),
-            )
-        } else {
-            (None, None)
-        }
-    };
-    let chosen = request
-        .model
-        .as_deref()
-        .map(str::trim)
-        .filter(|model| !model.is_empty() && *model != "auto")
-        .map(str::to_string)
-        .or(saved_model);
-
-    let mut router = state.router.write().await;
-    let decision = match chosen.as_deref() {
-        Some(model_id) => router.route_to(&prompt, model_id),
-        None => router.route(&prompt),
-    };
-    let decision = match decision {
-        Ok(decision) => decision,
-        Err(err) => {
-            state.bus.publish(AppEvent::AvatarState {
-                state: xeloxy_core::AvatarState::Error,
-            });
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({ "ok": false, "error": err.to_string() })),
-            )
-                .into_response();
-        }
+/// Send a message and get the answer.
+///
+/// The engine that answered is part of the answer, so the user can see
+/// which engine served the message and why.
+async fn chat(State(state): State<SharedState>, Json(request): Json<ChatBody>) -> Response {
+    let request = crate::chat::ChatRequest {
+        message: request.message,
+        conversation: request.conversation,
+        model: request.model,
+        effort: request.effort,
     };
 
-    let provider = decision.model.provider_id.clone();
-    let key = router.registry().api_key(&provider);
-    let definition = router.registry().provider(&provider).cloned();
-
-    // The effort belongs to the model, so it is only used when the model
-    // that was chosen accepts that level.
-    let effort = saved_effort.filter(|level| decision.model.accepts_effort(level));
-
-    state.bus.publish(AppEvent::AvatarState {
-        state: xeloxy_core::AvatarState::Thinking,
-    });
-
-    // The routed call records the usage, honours the budgets and keeps the
-    // circuit breakers up to date.
-    let call = |request: xeloxy_router::execute::CallRequest| {
-        let definition = definition.clone();
-        let key = key.clone();
-        async move {
-            let Some(definition) = definition else {
-                return Err(xeloxy_router::ProviderError::transport(
-                    "the provider is not connected".to_string(),
-                ));
-            };
-            let mut messages = vec![xeloxy_core::ChatMessage::system(
-                "You are XELOXY, a precise and friendly personal assistant.",
-            )];
-            messages.extend_from_slice(&request.messages);
-            let client = xeloxy_router::ProviderClient::new(&definition, key);
-            client
-                .chat_observed(
-                    &request.model_id,
-                    &messages,
-                    request.temperature,
-                    request.max_tokens,
-                    request.effort.as_deref(),
-                )
-                .await
-        }
-    };
-
-    // A manual choice is a preference: the chosen model goes first and the
-    // automatic order stays behind it as failover.
-    let preferred = chosen.as_ref().map(|_| &decision.model);
-    let outcome = xeloxy_router::execute::execute_preferred(
-        &mut router,
-        &prompt,
-        preferred,
-        effort.as_deref(),
-        0.4,
-        2048,
-        call,
-    )
-    .await;
-
-    // Persist the ledger so the numbers survive a restart.
-    if let Err(err) = router.usage().save(&state.usage_path) {
-        tracing::warn!(target: "xeloxy::ui", "saving the usage ledger failed: {err}");
-    }
-
-    match outcome {
-        Ok(call) => {
-            state.bus.publish(AppEvent::Status {
-                message: format!("Routed to {}", decision.model.display_name),
-            });
+    match crate::chat::handle(&state, request).await {
+        Ok(reply) => {
             state.bus.publish(AppEvent::AvatarState {
                 state: xeloxy_core::AvatarState::Success,
             });
-            (
-                StatusCode::OK,
-                Json(json!({
-                    "ok": true,
-                    "reply": call.text,
-                    "task": decision.task,
-                    "model": decision.model,
-                    "score": decision.score,
-                    "rationale": decision.rationale,
-                    "provider": call.provider_id,
-                    "attempts": call.attempts,
-                    "usage": {
-                        "prompt_tokens": call.observation.prompt_tokens,
-                        "completion_tokens": call.observation.completion_tokens,
-                        "total_tokens": call.observation.total_tokens,
-                        "latency_ms": call.observation.latency_ms,
-                        "ttft_ms": call.observation.ttft_ms,
-                    },
-                })),
-            )
-                .into_response()
+            (StatusCode::OK, Json(json!({ "ok": true, "reply": reply }))).into_response()
         }
         Err(err) => {
-            state.bus.publish(AppEvent::AvatarState {
-                state: xeloxy_core::AvatarState::Error,
-            });
+            let status = match err {
+                crate::chat::ChatError::Empty => StatusCode::BAD_REQUEST,
+                crate::chat::ChatError::NoModel(_) => StatusCode::SERVICE_UNAVAILABLE,
+                crate::chat::ChatError::Engine(_) => StatusCode::BAD_GATEWAY,
+                crate::chat::ChatError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            };
             (
-                StatusCode::BAD_GATEWAY,
-                Json(json!({
-                    "ok": false,
-                    "error": err.to_string(),
-                    "task": decision.task,
-                    "model": decision.model,
-                })),
+                status,
+                Json(json!({ "ok": false, "error": err.to_string() })),
             )
                 .into_response()
         }

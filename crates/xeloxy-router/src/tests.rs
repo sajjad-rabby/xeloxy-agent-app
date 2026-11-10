@@ -315,6 +315,77 @@ fn registry_connect_unknown_provider_fails() {
 }
 
 #[test]
+fn a_provider_key_is_resolved_from_its_vault_entry() {
+    let mut registry = ProviderRegistry::new();
+    // Two catalogue providers share the NVIDIA key, so both are resolved.
+    let expected = registry
+        .catalog()
+        .iter()
+        .filter(|def| def.env_key.as_deref() == Some("NVIDIA_API_KEY"))
+        .count();
+    assert!(expected >= 1, "the catalogue has no NVIDIA provider");
+
+    let resolved = registry.resolve_credentials(|entry| {
+        if entry == "provider/NVIDIA_API_KEY" {
+            Some("nvapi-secret-value".to_string())
+        } else {
+            None
+        }
+    });
+
+    assert_eq!(resolved, expected);
+    assert!(registry.is_connected("nvidia-nim"));
+    assert_eq!(
+        registry.api_key("nvidia-nim").as_deref(),
+        Some("nvapi-secret-value")
+    );
+
+    // The key is only ever shown masked.
+    let view = registry
+        .providers()
+        .into_iter()
+        .find(|p| p.definition.id == "nvidia-nim")
+        .expect("the provider view");
+    let masked = view.masked_key.expect("a masked key");
+    assert!(!masked.contains("nvapi-secret-value"), "got {masked}");
+}
+
+#[test]
+fn a_provider_without_a_stored_key_is_left_alone() {
+    let mut registry = ProviderRegistry::new();
+    let mut definition = provider("nvidia-nim", 1, false, false);
+    definition.env_key = Some("NVIDIA_API_KEY".to_string());
+    registry.register_provider(definition);
+
+    let resolved = registry.resolve_credentials(|_| None);
+
+    assert_eq!(resolved, 0);
+    assert!(!registry.is_connected("nvidia-nim"));
+    assert!(registry.api_key("nvidia-nim").is_none());
+}
+
+#[test]
+fn an_empty_stored_key_is_not_treated_as_a_credential() {
+    let mut registry = ProviderRegistry::new();
+    let mut definition = provider("nvidia-nim", 1, false, false);
+    definition.env_key = Some("NVIDIA_API_KEY".to_string());
+    registry.register_provider(definition);
+
+    let resolved = registry.resolve_credentials(|_| Some("   ".to_string()));
+
+    assert_eq!(resolved, 0);
+    assert!(!registry.is_connected("nvidia-nim"));
+}
+
+#[test]
+fn the_credential_name_follows_the_migration_convention() {
+    assert_eq!(
+        crate::registry::credential_name("NVIDIA_API_KEY"),
+        "provider/NVIDIA_API_KEY"
+    );
+}
+
+#[test]
 fn connected_models_only_lists_connected_providers() {
     let mut registry = ProviderRegistry::new();
     registry.register_provider(provider("a", 1, false, false));

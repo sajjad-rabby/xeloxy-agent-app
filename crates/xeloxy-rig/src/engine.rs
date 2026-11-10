@@ -43,6 +43,12 @@ pub struct RigEngineConfig {
     /// for a task that uses a tool: the tool call and the answer that
     /// follows it are two calls.
     pub max_turns: usize,
+    /// The reasoning effort the run uses.
+    ///
+    /// The effort belongs to the model, so it is only sent when the model
+    /// accepts that level. It travels as the provider's own
+    /// `reasoning_effort` parameter.
+    pub effort: Option<String>,
 }
 
 impl Default for RigEngineConfig {
@@ -55,12 +61,51 @@ impl Default for RigEngineConfig {
             task_id: None,
             session_id: None,
             max_turns: DEFAULT_MAX_TURNS,
+            effort: None,
         }
     }
 }
 
 /// How many model calls a run may make unless the caller says otherwise.
 pub const DEFAULT_MAX_TURNS: usize = 8;
+
+/// The provider parameters that carry the reasoning effort.
+///
+/// The effort is written in the shape the provider expects: the
+/// OpenAI-compatible family names it `reasoning_effort`, Anthropic names it
+/// `effort`, and Gemini puts the thinking level inside the generation
+/// config.
+pub fn effort_params(transport: &str, effort: &str) -> serde_json::Map<String, serde_json::Value> {
+    let mut params = serde_json::Map::new();
+    match transport {
+        "anthropic" => {
+            params.insert(
+                "effort".to_string(),
+                serde_json::Value::String(effort.to_string()),
+            );
+        }
+        "gemini" => {
+            let level = match effort {
+                "none" => "NONE",
+                "low" => "LOW",
+                "medium" => "MEDIUM",
+                "high" => "HIGH",
+                other => other,
+            };
+            params.insert(
+                "generationConfig".to_string(),
+                serde_json::json!({ "thinkingConfig": { "thinkingLevel": level } }),
+            );
+        }
+        _ => {
+            params.insert(
+                "reasoning_effort".to_string(),
+                serde_json::Value::String(effort.to_string()),
+            );
+        }
+    }
+    params
+}
 
 /// What one Rig run did.
 ///
@@ -201,11 +246,12 @@ impl RigEngine {
         cancel: Option<CancellationToken>,
     ) -> Result<RigOutcome, RigError> {
         let started = Instant::now();
-        let mut stream = self
-            .agent
-            .prompt(prompt)
-            .max_turns(self.config.max_turns)
-            .stream();
+        let mut builder = self.agent.prompt(prompt).max_turns(self.config.max_turns);
+        if let Some(effort) = self.config.effort.as_deref().filter(|e| !e.is_empty()) {
+            builder =
+                builder.merge_additional_params(effort_params(&self.config.transport, effort));
+        }
+        let mut stream = builder.stream();
         let outcome = self.collect(&mut stream, cancel).await?;
         Ok(self.finish(outcome, started))
     }

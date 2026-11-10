@@ -15,12 +15,17 @@ use std::sync::Arc;
 use redb::{Database, ReadableTable, TableDefinition};
 use xeloxy_core::{Result, XeloxyError};
 
+use crate::conversation::{Conversation, ConversationMessage, RunBinding};
 use crate::state::{Checkpoint, Task, TaskEvent, TaskState};
 
 const TASKS: TableDefinition<&str, &[u8]> = TableDefinition::new("tasks");
 const CHECKPOINTS: TableDefinition<&str, &[u8]> = TableDefinition::new("checkpoints");
 const EVENTS: TableDefinition<&str, &[u8]> = TableDefinition::new("task_events");
 const IDEMPOTENCY: TableDefinition<&str, &str> = TableDefinition::new("idempotency");
+const CONVERSATIONS: TableDefinition<&str, &[u8]> = TableDefinition::new("conversations");
+const MESSAGES: TableDefinition<&str, &[u8]> = TableDefinition::new("messages");
+const RUNS: TableDefinition<&str, &[u8]> = TableDefinition::new("runs");
+const WORKSPACES: TableDefinition<&str, &str> = TableDefinition::new("workspaces");
 
 /// Key for a checkpoint row: `<task_id>#<seq>`.
 fn checkpoint_key(task_id: &str, seq: u64) -> String {
@@ -30,6 +35,11 @@ fn checkpoint_key(task_id: &str, seq: u64) -> String {
 /// Key for an event row: `<task_id>#<seq>#<millis>` so rows sort by time.
 fn event_key(task_id: &str, seq: u64, at_ms: i64) -> String {
     format!("{task_id}#{seq:020}#{at_ms}")
+}
+
+/// Key for a message row: `<conversation_id>#<seq>`.
+fn message_key(conversation_id: &str, seq: u64) -> String {
+    format!("{conversation_id}#{seq:020}")
 }
 
 /// A durable, transactional task store.
@@ -70,6 +80,10 @@ impl TaskStore {
             write.open_table(CHECKPOINTS).map_err(db_error)?;
             write.open_table(EVENTS).map_err(db_error)?;
             write.open_table(IDEMPOTENCY).map_err(db_error)?;
+            write.open_table(CONVERSATIONS).map_err(db_error)?;
+            write.open_table(MESSAGES).map_err(db_error)?;
+            write.open_table(RUNS).map_err(db_error)?;
+            write.open_table(WORKSPACES).map_err(db_error)?;
         }
         write.commit().map_err(db_error)?;
         Ok(Self {
@@ -368,6 +382,272 @@ impl TaskStore {
         write.commit().map_err(db_error)?;
         Ok(removed)
     }
+
+    // -- conversations ----------------------------------------------------
+
+    /// Insert or replace a conversation.
+    pub fn put_conversation(&self, conversation: &Conversation) -> Result<()> {
+        let bytes = serde_json::to_vec(conversation).map_err(serde_error)?;
+        let write = self.db.begin_write().map_err(db_error)?;
+        {
+            let mut table = write.open_table(CONVERSATIONS).map_err(db_error)?;
+            table
+                .insert(conversation.id.as_str(), bytes.as_slice())
+                .map_err(db_error)?;
+        }
+        write.commit().map_err(db_error)?;
+        Ok(())
+    }
+
+    /// Read one conversation.
+    pub fn get_conversation(&self, id: &str) -> Result<Option<Conversation>> {
+        let read = self.db.begin_read().map_err(db_error)?;
+        let table = read.open_table(CONVERSATIONS).map_err(db_error)?;
+        match table.get(id).map_err(db_error)? {
+            Some(guard) => {
+                let bytes = guard.value();
+                let conversation = serde_json::from_slice(bytes).map_err(serde_error)?;
+                Ok(Some(conversation))
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// Every conversation, newest first.
+    pub fn list_conversations(&self) -> Result<Vec<Conversation>> {
+        let read = self.db.begin_read().map_err(db_error)?;
+        let table = read.open_table(CONVERSATIONS).map_err(db_error)?;
+        let mut conversations = Vec::new();
+        for entry in table.iter().map_err(db_error)? {
+            let (_, value) = entry.map_err(db_error)?;
+            let conversation: Conversation =
+                serde_json::from_slice(value.value()).map_err(serde_error)?;
+            conversations.push(conversation);
+        }
+        conversations.sort_by(|a, b| b.updated_at_ms.cmp(&a.updated_at_ms).then(a.id.cmp(&b.id)));
+        Ok(conversations)
+    }
+
+    /// Patch the mutable parts of a conversation transactionally.
+    pub fn update_conversation<F>(&self, id: &str, mutate: F) -> Result<Conversation>
+    where
+        F: FnOnce(&mut Conversation),
+    {
+        let write = self.db.begin_write().map_err(db_error)?;
+        let updated = {
+            let mut table = write.open_table(CONVERSATIONS).map_err(db_error)?;
+            let mut conversation: Conversation = match table.get(id).map_err(db_error)? {
+                Some(guard) => serde_json::from_slice(guard.value()).map_err(serde_error)?,
+                None => {
+                    return Err(XeloxyError::NotFound(format!("conversation {id}")));
+                }
+            };
+            mutate(&mut conversation);
+            conversation.updated_at_ms = xeloxy_core::now_ms();
+            let bytes = serde_json::to_vec(&conversation).map_err(serde_error)?;
+            table.insert(id, bytes.as_slice()).map_err(db_error)?;
+            conversation
+        };
+        write.commit().map_err(db_error)?;
+        Ok(updated)
+    }
+
+    /// Remove a conversation and its transcript.
+    pub fn remove_conversation(&self, id: &str) -> Result<bool> {
+        let write = self.db.begin_write().map_err(db_error)?;
+        let removed = {
+            let mut conversations = write.open_table(CONVERSATIONS).map_err(db_error)?;
+            let existed = conversations.remove(id).map_err(db_error)?.is_some();
+            let mut messages = write.open_table(MESSAGES).map_err(db_error)?;
+            let prefix = format!("{id}#");
+            let keys: Vec<String> = messages
+                .iter()
+                .map_err(db_error)?
+                .filter_map(|entry| entry.ok())
+                .map(|(key, _)| key.value().to_string())
+                .filter(|key| key.starts_with(&prefix))
+                .collect();
+            for key in keys {
+                messages.remove(key.as_str()).map_err(db_error)?;
+            }
+            existed
+        };
+        write.commit().map_err(db_error)?;
+        Ok(removed)
+    }
+
+    /// Append a message to a conversation.
+    ///
+    /// The message and the conversation's update stamp land in one
+    /// transaction, so a transcript never shows a message the conversation
+    /// does not know about.
+    pub fn append_message(
+        &self,
+        conversation_id: &str,
+        role: &str,
+        content: &str,
+    ) -> Result<ConversationMessage> {
+        let write = self.db.begin_write().map_err(db_error)?;
+        let message = {
+            let mut conversations = write.open_table(CONVERSATIONS).map_err(db_error)?;
+            let mut conversation: Conversation =
+                match conversations.get(conversation_id).map_err(db_error)? {
+                    Some(guard) => serde_json::from_slice(guard.value()).map_err(serde_error)?,
+                    None => {
+                        return Err(XeloxyError::NotFound(format!(
+                            "conversation {conversation_id}"
+                        )));
+                    }
+                };
+
+            let mut messages = write.open_table(MESSAGES).map_err(db_error)?;
+            let prefix = format!("{conversation_id}#");
+            let seq = messages
+                .iter()
+                .map_err(db_error)?
+                .filter_map(|entry| entry.ok())
+                .filter(|(key, _)| key.value().starts_with(&prefix))
+                .count() as u64;
+
+            let message = ConversationMessage {
+                role: role.to_string(),
+                content: content.to_string(),
+                at_ms: xeloxy_core::now_ms(),
+            };
+            let bytes = serde_json::to_vec(&message).map_err(serde_error)?;
+            messages
+                .insert(message_key(conversation_id, seq).as_str(), bytes.as_slice())
+                .map_err(db_error)?;
+
+            conversation.updated_at_ms = message.at_ms;
+            let conversation_bytes = serde_json::to_vec(&conversation).map_err(serde_error)?;
+            conversations
+                .insert(conversation_id, conversation_bytes.as_slice())
+                .map_err(db_error)?;
+            message
+        };
+        write.commit().map_err(db_error)?;
+        Ok(message)
+    }
+
+    /// The transcript of a conversation, oldest first.
+    pub fn messages(&self, conversation_id: &str) -> Result<Vec<ConversationMessage>> {
+        let read = self.db.begin_read().map_err(db_error)?;
+        let table = read.open_table(MESSAGES).map_err(db_error)?;
+        let prefix = format!("{conversation_id}#");
+        let mut found = Vec::new();
+        for entry in table.iter().map_err(db_error)? {
+            let (key, value) = entry.map_err(db_error)?;
+            if key.value().starts_with(&prefix) {
+                let message: ConversationMessage =
+                    serde_json::from_slice(value.value()).map_err(serde_error)?;
+                found.push(message);
+            }
+        }
+        found.sort_by_key(|message| message.at_ms);
+        Ok(found)
+    }
+
+    /// How many messages a conversation holds.
+    pub fn message_count(&self, conversation_id: &str) -> Result<usize> {
+        Ok(self.messages(conversation_id)?.len())
+    }
+
+    // -- run bindings -----------------------------------------------------
+
+    /// Bind an engine run to XELOXY's own task and conversation records.
+    pub fn bind_run(&self, binding: &RunBinding) -> Result<()> {
+        let bytes = serde_json::to_vec(binding).map_err(serde_error)?;
+        let write = self.db.begin_write().map_err(db_error)?;
+        {
+            let mut table = write.open_table(RUNS).map_err(db_error)?;
+            table
+                .insert(binding.run_id.as_str(), bytes.as_slice())
+                .map_err(db_error)?;
+        }
+        write.commit().map_err(db_error)?;
+        Ok(())
+    }
+
+    /// The binding of one engine run.
+    pub fn run_binding(&self, run_id: &str) -> Result<Option<RunBinding>> {
+        let read = self.db.begin_read().map_err(db_error)?;
+        let table = read.open_table(RUNS).map_err(db_error)?;
+        match table.get(run_id).map_err(db_error)? {
+            Some(guard) => {
+                let bytes = guard.value();
+                let binding = serde_json::from_slice(bytes).map_err(serde_error)?;
+                Ok(Some(binding))
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// Every run bound to a conversation.
+    pub fn runs_for_conversation(&self, conversation_id: &str) -> Result<Vec<RunBinding>> {
+        let read = self.db.begin_read().map_err(db_error)?;
+        let table = read.open_table(RUNS).map_err(db_error)?;
+        let mut found = Vec::new();
+        for entry in table.iter().map_err(db_error)? {
+            let (_, value) = entry.map_err(db_error)?;
+            let binding: RunBinding = serde_json::from_slice(value.value()).map_err(serde_error)?;
+            if binding.conversation_id.as_deref() == Some(conversation_id) {
+                found.push(binding);
+            }
+        }
+        found.sort_by_key(|binding| binding.started_at_ms);
+        Ok(found)
+    }
+
+    // -- workspaces -------------------------------------------------------
+
+    /// Add a workspace folder.
+    ///
+    /// The folder has to exist: a conversation bound to a folder that is not
+    /// there would point at nothing.
+    pub fn add_workspace(&self, path: &str) -> Result<String> {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            return Err(XeloxyError::Config(
+                "the workspace path is empty".to_string(),
+            ));
+        }
+        let folder = std::path::PathBuf::from(trimmed);
+        if !folder.is_dir() {
+            return Err(XeloxyError::Config(format!(
+                "`{trimmed}` is not a folder on this machine."
+            )));
+        }
+        let canonical = folder
+            .canonicalize()
+            .unwrap_or(folder)
+            .to_string_lossy()
+            .to_string();
+        let canonical = crate::conversation::plain_path(&canonical);
+
+        let write = self.db.begin_write().map_err(db_error)?;
+        {
+            let mut table = write.open_table(WORKSPACES).map_err(db_error)?;
+            table
+                .insert(canonical.as_str(), canonical.as_str())
+                .map_err(db_error)?;
+        }
+        write.commit().map_err(db_error)?;
+        Ok(canonical)
+    }
+
+    /// The known workspace folders.
+    pub fn workspaces(&self) -> Result<Vec<String>> {
+        let read = self.db.begin_read().map_err(db_error)?;
+        let table = read.open_table(WORKSPACES).map_err(db_error)?;
+        let mut found = Vec::new();
+        for entry in table.iter().map_err(db_error)? {
+            let (_, value) = entry.map_err(db_error)?;
+            found.push(value.value().to_string());
+        }
+        found.sort();
+        Ok(found)
+    }
 }
 
 fn db_error<E: std::fmt::Display>(error: E) -> XeloxyError {
@@ -518,5 +798,126 @@ mod tests {
         let for_a = store.list_tasks_for_project("proj-a").unwrap();
         assert_eq!(for_a.len(), 1);
         assert_eq!(for_a[0].project_id, "proj-a");
+    }
+
+    #[test]
+    fn a_conversation_and_its_transcript_round_trip() {
+        let (_dir, store) = store();
+        let conversation = Conversation::new(
+            "Fix the parser",
+            "C:\\work",
+            Some("nvidia-nim/m".into()),
+            Some("high".into()),
+            xeloxy_core::EngineChoice::Rig,
+        );
+        store.put_conversation(&conversation).unwrap();
+
+        store
+            .append_message(&conversation.id, "user", "hello")
+            .unwrap();
+        store
+            .append_message(&conversation.id, "assistant", "hi")
+            .unwrap();
+
+        let loaded = store.get_conversation(&conversation.id).unwrap().unwrap();
+        assert_eq!(loaded.title, "Fix the parser");
+        assert_eq!(loaded.engine, xeloxy_core::EngineChoice::Rig);
+        assert_eq!(loaded.effort.as_deref(), Some("high"));
+
+        let messages = store.messages(&conversation.id).unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].content, "hello");
+        assert_eq!(messages[1].role, "assistant");
+        assert_eq!(store.message_count(&conversation.id).unwrap(), 2);
+    }
+
+    #[test]
+    fn a_message_for_an_unknown_conversation_is_refused() {
+        let (_dir, store) = store();
+        assert!(store
+            .append_message("cnv_missing", "user", "hello")
+            .is_err());
+    }
+
+    #[test]
+    fn removing_a_conversation_removes_its_transcript() {
+        let (_dir, store) = store();
+        let conversation = Conversation::new("Talk", "C:\\work", None, None, Default::default());
+        store.put_conversation(&conversation).unwrap();
+        store
+            .append_message(&conversation.id, "user", "hello")
+            .unwrap();
+
+        assert!(store.remove_conversation(&conversation.id).unwrap());
+        assert!(store.get_conversation(&conversation.id).unwrap().is_none());
+        assert!(store.messages(&conversation.id).unwrap().is_empty());
+        assert!(!store.remove_conversation(&conversation.id).unwrap());
+    }
+
+    #[test]
+    fn conversations_are_listed_newest_first() {
+        let (_dir, store) = store();
+        let first = Conversation::new("First", "C:\\work", None, None, Default::default());
+        let second = Conversation::new("Second", "C:\\work", None, None, Default::default());
+        store.put_conversation(&first).unwrap();
+        store.put_conversation(&second).unwrap();
+        store
+            .update_conversation(&first.id, |c| c.updated_at_ms = 10)
+            .unwrap();
+        store
+            .update_conversation(&second.id, |c| c.updated_at_ms = 20)
+            .unwrap();
+
+        let listed = store.list_conversations().unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].id, second.id);
+    }
+
+    #[test]
+    fn a_run_is_bound_to_its_task_and_conversation() {
+        let (_dir, store) = store();
+        let conversation = Conversation::new("Talk", "C:\\work", None, None, Default::default());
+        store.put_conversation(&conversation).unwrap();
+
+        let binding = RunBinding {
+            run_id: "run-1".to_string(),
+            task_id: Some("tsk-1".to_string()),
+            conversation_id: Some(conversation.id.clone()),
+            engine: "rig".to_string(),
+            provider: Some("nvidia-nim".to_string()),
+            model: Some("nvidia-nim/m".to_string()),
+            effort: Some("high".to_string()),
+            engine_session: Some("ses_engine_1".to_string()),
+            started_at_ms: 42,
+        };
+        store.bind_run(&binding).unwrap();
+
+        let loaded = store.run_binding("run-1").unwrap().expect("the binding");
+        assert_eq!(loaded.task_id.as_deref(), Some("tsk-1"));
+        assert_eq!(loaded.effort.as_deref(), Some("high"));
+        // The engine's own session id is kept as adapter metadata, so a run
+        // can be traced back to the engine session that served it.
+        assert_eq!(loaded.engine_session.as_deref(), Some("ses_engine_1"));
+
+        let runs = store.runs_for_conversation(&conversation.id).unwrap();
+        assert_eq!(runs.len(), 1);
+        assert_eq!(runs[0].run_id, "run-1");
+    }
+
+    #[test]
+    fn a_workspace_must_be_a_folder_that_exists() {
+        let (_dir, store) = store();
+        assert!(store.add_workspace("C:\\definitely\\not\\here").is_err());
+        assert!(store.add_workspace("   ").is_err());
+    }
+
+    #[test]
+    fn a_workspace_is_remembered_without_the_extended_prefix() {
+        let (_dir, store) = store();
+        let temp = std::env::temp_dir();
+        let added = store.add_workspace(&temp.to_string_lossy()).expect("add");
+
+        assert!(!added.starts_with(r"\\?\"), "got {added}");
+        assert!(store.workspaces().unwrap().contains(&added));
     }
 }

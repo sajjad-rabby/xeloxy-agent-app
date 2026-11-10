@@ -12,10 +12,46 @@ use rig::message::ToolName;
 use rig::test_utils::{MockCompletionModel, MockStreamEvent};
 use rig::tool::{DynamicTool, ToolOutput};
 
-use xeloxy_security::{AuditKind, AuditLog, Capability, PermissionSet, Redactor};
+use xeloxy_security::{ApprovalAnswer, AuditKind, AuditLog, Capability, PermissionSet, Redactor};
 
-use crate::engine::{RigEngine, RigEngineConfig};
+use crate::engine::{effort_params, RigEngine, RigEngineConfig};
 use crate::permission::{RigPermissionHook, ToolCapabilities};
+
+#[test]
+fn the_effort_travels_in_the_shape_the_provider_expects() {
+    // The OpenAI-compatible family names it `reasoning_effort`.
+    let openai = effort_params("openai-compatible", "high");
+    assert_eq!(
+        openai
+            .get("reasoning_effort")
+            .and_then(|value| value.as_str()),
+        Some("high")
+    );
+    // Anthropic names it `effort`.
+    let anthropic = effort_params("anthropic", "medium");
+    assert_eq!(
+        anthropic.get("effort").and_then(|value| value.as_str()),
+        Some("medium")
+    );
+    // Gemini puts the thinking level inside the generation config.
+    let gemini = effort_params("gemini", "low");
+    assert_eq!(
+        gemini
+            .get("generationConfig")
+            .and_then(|config| config.get("thinkingConfig"))
+            .and_then(|config| config.get("thinkingLevel"))
+            .and_then(|value| value.as_str()),
+        Some("LOW")
+    );
+    // An unknown transport falls back to the OpenAI-compatible name.
+    let unknown = effort_params("something-new", "high");
+    assert_eq!(
+        unknown
+            .get("reasoning_effort")
+            .and_then(|value| value.as_str()),
+        Some("high")
+    );
+}
 
 /// A tool that records that it ran.
 fn counting_tool(name: &str, calls: Arc<AtomicUsize>) -> DynamicTool {
@@ -62,6 +98,7 @@ fn config() -> RigEngineConfig {
         task_id: Some("tsk_test".to_string()),
         session_id: Some("ses_test".to_string()),
         max_turns: 4,
+        effort: None,
     }
 }
 
@@ -341,13 +378,12 @@ async fn the_engine_reports_the_provider_it_used() {
 
 #[tokio::test]
 async fn the_approval_gate_is_consulted_before_a_tool_runs() {
-    use crate::permission::{ApprovalFuture, ApprovalGate};
-    use xeloxy_security::{ApprovalAnswer, ApprovalRequest};
+    use xeloxy_security::{ApprovalFuture, ApprovalGate, ApprovalPrompt};
 
     struct AlwaysAllow;
 
     impl ApprovalGate for AlwaysAllow {
-        fn request(&self, _request: ApprovalRequest) -> ApprovalFuture {
+        fn request(&self, _prompt: ApprovalPrompt) -> ApprovalFuture {
             Box::pin(async { ApprovalAnswer::Once })
         }
     }
@@ -369,13 +405,12 @@ async fn the_approval_gate_is_consulted_before_a_tool_runs() {
 
 #[tokio::test]
 async fn a_refused_approval_stops_the_tool() {
-    use crate::permission::{ApprovalFuture, ApprovalGate};
-    use xeloxy_security::{ApprovalAnswer, ApprovalRequest};
+    use xeloxy_security::{ApprovalFuture, ApprovalGate, ApprovalPrompt};
 
     struct AlwaysRefuse;
 
     impl ApprovalGate for AlwaysRefuse {
-        fn request(&self, _request: ApprovalRequest) -> ApprovalFuture {
+        fn request(&self, _prompt: ApprovalPrompt) -> ApprovalFuture {
             Box::pin(async { ApprovalAnswer::Reject })
         }
     }
@@ -393,6 +428,42 @@ async fn a_refused_approval_stops_the_tool() {
 
     let outcome = hook.decide("run_shell", "{}").await;
     assert!(outcome.is_err());
+}
+
+#[tokio::test]
+async fn the_approval_prompt_carries_the_project_and_the_engine() {
+    use xeloxy_security::{ApprovalFuture, ApprovalGate, ApprovalPrompt};
+
+    struct Capture(Arc<Mutex<Option<ApprovalPrompt>>>);
+
+    impl ApprovalGate for Capture {
+        fn request(&self, prompt: ApprovalPrompt) -> ApprovalFuture {
+            *self.0.lock().unwrap() = Some(prompt);
+            Box::pin(async { ApprovalAnswer::Once })
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let audit = audit_log(dir.path());
+    let mut capabilities = ToolCapabilities::new();
+    capabilities.set("run_shell", Capability::Shell);
+    let seen = Arc::new(Mutex::new(None));
+    let hook = RigPermissionHook::new(
+        PermissionSet::default_agent(),
+        audit,
+        Arc::new(capabilities),
+    )
+    .with_gate(Arc::new(Capture(Arc::clone(&seen))))
+    .with_project("E:\\work");
+
+    hook.decide("run_shell", "{}")
+        .await
+        .expect("the tool is allowed");
+
+    let prompt = seen.lock().unwrap().clone().expect("the gate was asked");
+    assert_eq!(prompt.project, "E:\\work");
+    assert_eq!(prompt.engine, "rig");
+    assert_eq!(prompt.request.capability, Capability::Shell);
 }
 
 #[test]
@@ -491,6 +562,7 @@ async fn live_nvidia_nim_runs_a_real_prompt_through_rig() {
             task_id: Some("tsk_live_nim".to_string()),
             session_id: Some("ses_live_nim".to_string()),
             max_turns: 2,
+            effort: None,
         },
     );
 

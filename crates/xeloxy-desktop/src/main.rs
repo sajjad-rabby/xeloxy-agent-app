@@ -84,6 +84,9 @@ async fn run_server(listener: tokio::net::TcpListener, paths: XeloxyPaths) -> an
     if config.engine_enabled {
         let engine = shared.engine.clone();
         let bus = shared.bus.clone();
+        // The sidecar's permission queue is carried into the shared gate, so
+        // the user sees one kind of approval card whichever engine is running.
+        shared.spawn_approval_poller();
         tokio::spawn(async move {
             match engine.start().await {
                 Ok(()) => {

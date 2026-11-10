@@ -1,0 +1,64 @@
+# XELOXY UI SPEC
+
+Goal: a standard, uncluttered, user-friendly desktop AI app where every visible control works or is hidden, with the avatar as the differentiator. No fake data anywhere. The mockup (if attached) is a layout and style target, not a pixel spec; its content is sample content, not data.
+
+1. LAYOUT
+- Left nav rail, 224 px, collapsible to icons: brand, Chat, Projects, Board, Tools & MCP, Settings, then a Recent sessions list. A nav item appears ONLY when its screen works (Agents, Skills, Plugins, Workflows, Knowledge, History stay hidden until backed by real functions). Nothing is deleted from the code.
+- Top bar: project breadcrumb; ONE status chip bound to the readiness ladder (stopped, process_started, http_reachable, api_authenticated, model_ready, degraded, failed) that opens plain-language details (engine, provider, model, effort, voice, vision, usage); a Tasks button with a count badge that opens a right drawer (closed by default).
+- Main area: avatar stage pane (about 320 to 340 px) + conversation + composer. The stage minimizes to a fixed-size dock with safe margins, anchored above the composer, with an always-visible restore button, never clipped, never collapsing the layout.
+- Composer: text input, attach, mic, provider-and-model chip (opens the picker), effort chip (section 10), engine chip (Auto / OpenCode / Rig), send (becomes Stop while generating). All chips must fit at 1000 px width; wrap or collapse gracefully below that.
+- Bottom status bar: provider state and profile path, from real data.
+- Ctrl+K command palette (navigate, search sessions, actions). Ctrl+N new chat. Bind shortcuts only where there is no conflict; note the legacy Ctrl+Alt+Space hotkey.
+
+2. CHAT
+- Streamed replies, cancel, restart recovery. Approvals appear inline as a card from the REAL approval gate: Allow once / Always for this project / Deny. Errors are one plain-language message with an action. Never show internal identifiers (for example FastToolCall), and never show a failure as a ticked step.
+
+3. TOOLS & MCP SCREEN
+- Table: Name, Type, Status, action. Statuses come from the supervisor: Connected, Needs sign-in, Starting, Failed plus a short reason. Add-server side sheet: name, Remote/Local toggle, only the fields for the chosen type, OAuth and Permissions & network collapsed with safe defaults (no shell, no file writes), allowed origin auto-filled from the URL, Test connection, Add and Cancel visible without scrolling. Skills and Plugins tabs stay hidden until real.
+
+4. SETTINGS
+- Groups: Providers & models, Engines, Permissions, Voice & avatar, Appearance, Advanced. Provider cards show real state. Default model: provider first, then a model list loaded for that provider only, with capability chips and Verified live vs Catalog (unverified). Changing provider clears the model. A manual choice is authoritative; an unavailable model shows a visible error and is never silently substituted. Engine mode Auto / OpenCode / Rig (experimental); the chosen engine and the reason appear on every task. No silent fallback. Default reasoning effort row (section 10). Ollama models too large for 6 GB VRAM are flagged.
+
+5. VISUAL
+- Dark theme default. Neutral surfaces plus one teal accent (#5ad1c8). Status colors (green, amber, red) are ALWAYS paired with a text label. Inter or system UI font; body at least 14 px, secondary text at least 12 px with at least 4.5:1 contrast. One scroll region per view. 8 px spacing grid, radii 8 and 12. Real buttons with labels or aria-labels, keyboard navigable, visible focus.
+- Responsive: 1100 px and up full layout; 800 to 1100 the stage becomes a dock; under 800 the nav is icons only.
+
+6. AVATAR
+- Keep the existing nano-cube avatar. Init never returns null. If WebGL fails, show the portrait image. The stage shows real states (Idle, Listening, Thinking, Speaking) driven by real events.
+
+7. DO NOT
+- Copy Hermes or OpenWork code, assets, strings or pixel layout. Use marketing-style card grids. Show always-green indicators, seeded activity or sample data. Store tokens in localStorage. Show nav for unfinished features. Redesign the avatar.
+
+8. ACCEPTANCE FOR EVERY UI PACKAGE
+- Screenshots from the real Tauri WebView2 at 1280x720, 1000x700 and 800x600; minimize and restore; empty states; an error state; the approval card; the MCP sheet; the model picker; the effort menu open; a model with no effort control. No console errors. Without screenshots the package is not done.
+
+9. REFERENCE
+- The mockup shows Home, Tools & MCP, and Providers & models. Match its structure, spacing and visual language.
+
+10. REASONING EFFORT
+- A composer chip "Effort: <level> ▾" opens a menu of the levels the SELECTED MODEL reports (for example Low / Medium / High / Max). Levels come from provider/model metadata (live where the provider exposes it, otherwise the cached catalog marked unverified). If the model reports no levels, hide the control entirely; never show a dead one.
+- The default effort lives in Settings -> Providers & models (per provider/model). The composer chip overrides it per conversation; persist the override per conversation/task and restore it on restart.
+- Changing the model re-validates the effort: if the new model does not support the current level, reset to that model's default and show a short notice.
+- Engine adapters (OpenCode and Rig) receive effort as a parameter and map it to their native option. If an engine cannot honor it, show a visible notice in the UI and telemetry; never ignore it silently.
+- The status chip details and task telemetry show the effort actually used.
+- Tests: levels shown only when reported, hidden otherwise, default vs override, reset on model change, per-conversation persistence across restart, unsupported-engine notice.
+
+11. USER-FRIENDLINESS MANDATE (your design latitude)
+You know the full mechanism: engines, router, vault, approvals, MCP, board, voice, memory. Within the mockup's layout and visual language, you may and should add what a normal user needs to use this app without help. Every addition must: (a) be backed by real working functionality; (b) use the same visual language; (c) have a test or screenshot; (d) be logged in docs/UI_DECISIONS.md with why and evidence; (e) NOT delay the current package's acceptance. If unsure between two options, choose the one with fewer controls and more honest state.
+
+P0, do inside the relevant UI package:
+- First-run setup: Welcome -> connect a provider (stored in the vault) -> pick model and effort -> live test prompt -> ready. Skippable, and reopenable from Settings.
+- Empty states with one clear action (for example "No provider connected" with a Connect provider button).
+- Plain-language errors with a Fix or Retry action; loading states; a banner when a provider is unreachable.
+- Message actions: Stop, Retry, Copy. Draft text persists per conversation.
+- Sessions: new, rename, pin, delete (with confirmation), search.
+- Remember window size and position, the minimized-stage state, and the last project.
+- Confirmation for destructive actions; tooltips on icon-only buttons; non-blocking toasts for finished or failed background actions.
+- Approvals: pending count in the Tasks badge; "Always for this project" grants are listed and revocable in Settings -> Permissions.
+
+P1, do if cheap, otherwise queue for after the release package:
+- Command palette entries for every screen and action; drag-and-drop attachments; conversation export (Markdown); "Copy diagnostics" with secrets redacted; Settings search; real usage display (calls and tokens); light theme option; RAM and VRAM in the status details from the HAL; version and update info; a Help screen with the shortcut list.
+
+P2, backlog only (after the release package): density options, extra themes, guided tour.
+
+Never add: nav for unfinished features, dummy data, network calls or telemetry without my consent, displayed secrets (always masked), changes to the security rules or requirements above.

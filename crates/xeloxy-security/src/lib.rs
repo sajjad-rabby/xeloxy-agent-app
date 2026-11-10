@@ -11,6 +11,7 @@
 //! * [`audit`] — secret-free append-only audit log.
 //! * [`injection`] — prompt-injection defenses for untrusted content.
 
+pub mod approval;
 pub mod audit;
 pub mod exec;
 pub mod fsguard;
@@ -22,6 +23,7 @@ pub mod vault;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
+pub use approval::{ApprovalFuture, ApprovalGate, ApprovalHub, ApprovalPrompt, PendingApproval};
 pub use audit::{AuditEntry, AuditKind, AuditLog};
 pub use exec::{ApprovedCommand, CommandOutcome, CommandPolicy, PolicyViolation};
 pub use fsguard::{PathViolation, WorkspaceGuard};

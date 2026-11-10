@@ -9,6 +9,15 @@ use xeloxy_core::{
 
 use crate::catalog::{default_catalog, default_models};
 
+/// The vault entry a provider's API key is stored under.
+///
+/// The convention is `provider/{ENV_KEY}`, the same one the migration engine
+/// uses when it imports a provider key, so a key written by the migration and
+/// a key written by the UI land on the same entry.
+pub fn credential_name(env_key: &str) -> String {
+    format!("provider/{env_key}")
+}
+
 /// Holds the default catalog, per-provider connection state, API keys and
 /// the latest health reports.
 #[derive(Debug, Default)]
@@ -172,6 +181,56 @@ impl ProviderRegistry {
         self.provider(provider_id)
             .and_then(|def| def.env_key.as_deref())
             .and_then(xeloxy_core::env_var)
+    }
+
+    /// The vault entry a provider's key is stored under.
+    ///
+    /// `None` for a provider that does not use an API key.
+    pub fn credential_name(&self, provider_id: &str) -> Option<String> {
+        self.provider(provider_id)
+            .and_then(|def| def.env_key.as_deref())
+            .map(credential_name)
+    }
+
+    /// Resolve provider keys from a credential source and apply them.
+    ///
+    /// `lookup` is called with the vault entry name (`provider/{ENV_KEY}`)
+    /// and returns the stored secret. A provider whose key is found becomes
+    /// connected with that key; a provider whose key is missing is left
+    /// exactly as it was.
+    ///
+    /// The key itself never leaves this function: it goes straight into the
+    /// registry's private state and is only ever shown masked.
+    ///
+    /// Returns the number of providers that received a key.
+    pub fn resolve_credentials<F>(&mut self, mut lookup: F) -> usize
+    where
+        F: FnMut(&str) -> Option<String>,
+    {
+        // The pairs are collected first so the registry is not borrowed while
+        // the lookup runs.
+        let wanted: Vec<(String, String)> = self
+            .catalog
+            .iter()
+            .filter_map(|def| {
+                let env_key = def.env_key.as_deref()?;
+                Some((def.id.clone(), credential_name(env_key)))
+            })
+            .collect();
+
+        let mut resolved = 0;
+        for (provider_id, entry) in wanted {
+            let Some(key) = lookup(&entry) else {
+                continue;
+            };
+            if key.trim().is_empty() {
+                continue;
+            }
+            if self.connect(&provider_id, Some(key)).is_ok() {
+                resolved += 1;
+            }
+        }
+        resolved
     }
 
     pub fn set_health(&mut self, report: HealthReport) {

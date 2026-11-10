@@ -1,16 +1,19 @@
 //! Chat sessions and the workspaces they belong to.
 //!
 //! A session is a conversation bound to a workspace folder, the way a
-//! coding agent is bound to the project it works on. The transcript is
-//! kept on disk, so it survives a restart.
+//! coding agent is bound to the project it works on.
 //!
-//! The store is one JSON file in the profile. It is small, it is read at
-//! boot and written when something changes, and it never holds a secret.
+//! The conversations live in XELOXY's canonical store, so the Rig engine,
+//! the OpenCode path and the UI all write to the same place and a
+//! transcript survives a restart. This module is the view the UI uses over
+//! that store; it holds no state of its own.
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use xeloxy_core::{now_ms, Result, XeloxyError};
+use xeloxy_core::{EngineChoice, Result, XeloxyError};
+use xeloxy_tasks::store::TaskStore;
+use xeloxy_tasks::Conversation;
 
 /// One message in a conversation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -34,55 +37,58 @@ pub struct ChatSession {
     /// The reasoning effort chosen for this session.
     #[serde(default)]
     pub effort: Option<String>,
+    /// The engine chosen for this session.
+    #[serde(default)]
+    pub engine: EngineChoice,
     pub created_at_ms: u64,
     pub updated_at_ms: u64,
+    /// How many messages the transcript holds.
+    ///
+    /// The list view needs the count without reading every transcript.
+    #[serde(default)]
+    pub message_count: usize,
+    /// The transcript. Only the detail view fills this in.
     #[serde(default)]
     pub messages: Vec<SessionMessage>,
 }
 
-/// The sessions and the workspaces, kept in one file.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+/// The sessions and the workspaces, seen through the canonical store.
+#[derive(Debug, Clone)]
 pub struct SessionStore {
-    #[serde(default)]
-    pub sessions: Vec<ChatSession>,
-    /// The folders a session can be bound to.
-    #[serde(default)]
-    pub workspaces: Vec<String>,
+    store: TaskStore,
+    /// The profile folder, always offered as a workspace.
+    profile: PathBuf,
 }
 
 impl SessionStore {
-    /// Read the store from disk.
-    ///
-    /// A file that cannot be read is not an error: the store starts empty
-    /// rather than stopping the app.
-    pub fn load(path: &Path) -> Self {
-        let Ok(raw) = std::fs::read_to_string(path) else {
-            return Self::default();
-        };
-        serde_json::from_str(&raw).unwrap_or_default()
+    /// Build the view over the canonical store.
+    pub fn new(store: TaskStore, profile: impl Into<PathBuf>) -> Self {
+        Self {
+            store,
+            profile: profile.into(),
+        }
     }
 
-    /// Write the store to disk.
-    pub fn save(&self, path: &Path) -> Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| XeloxyError::io(parent, e))?;
-        }
-        let raw = serde_json::to_string_pretty(self).map_err(|e| {
-            XeloxyError::Engine(format!("the session store could not be written: {e}"))
-        })?;
-        std::fs::write(path, raw).map_err(|e| XeloxyError::io(path, e))
+    /// The canonical store behind the view.
+    pub fn store(&self) -> &TaskStore {
+        &self.store
     }
 
     /// The sessions, newest first.
-    pub fn list(&self) -> Vec<&ChatSession> {
-        let mut sessions: Vec<&ChatSession> = self.sessions.iter().collect();
-        sessions.sort_by_key(|session| std::cmp::Reverse(session.updated_at_ms));
-        sessions
+    pub fn list(&self) -> Vec<ChatSession> {
+        let Ok(conversations) = self.store.list_conversations() else {
+            return Vec::new();
+        };
+        conversations
+            .into_iter()
+            .map(|conversation| self.view(conversation, false))
+            .collect()
     }
 
-    /// One session by id.
-    pub fn get(&self, id: &str) -> Option<&ChatSession> {
-        self.sessions.iter().find(|session| session.id == id)
+    /// One session by id, with its transcript.
+    pub fn get(&self, id: &str) -> Option<ChatSession> {
+        let conversation = self.store.get_conversation(id).ok().flatten()?;
+        Some(self.view(conversation, true))
     }
 
     /// Start a new session in a workspace.
@@ -90,108 +96,132 @@ impl SessionStore {
     /// The title is what the user typed; an empty title gets the workspace
     /// name, so a session is never nameless.
     pub fn create(
-        &mut self,
+        &self,
         title: &str,
         workspace: &str,
         model: Option<String>,
         effort: Option<String>,
-    ) -> ChatSession {
-        let now = now_ms();
-        let title = if title.trim().is_empty() {
-            workspace_name(workspace)
-        } else {
-            title.trim().to_string()
-        };
-
-        let session = ChatSession {
-            id: next_id(&self.sessions, now),
-            title,
-            workspace: workspace.to_string(),
-            model,
-            effort,
-            created_at_ms: now,
-            updated_at_ms: now,
-            messages: Vec::new(),
-        };
-        self.sessions.push(session.clone());
-        session
+    ) -> Result<ChatSession> {
+        let conversation = Conversation::new(title, workspace, model, effort, EngineChoice::Auto);
+        self.store.put_conversation(&conversation)?;
+        Ok(self.view(conversation, false))
     }
 
     /// Add a message to a session.
-    pub fn append_message(&mut self, id: &str, role: &str, content: &str) -> Result<()> {
-        let session = self
-            .sessions
-            .iter_mut()
-            .find(|session| session.id == id)
-            .ok_or_else(|| XeloxyError::NotFound(format!("session `{id}`")))?;
-        session.messages.push(SessionMessage {
-            role: role.to_string(),
-            content: content.to_string(),
-            at_ms: now_ms(),
-        });
-        session.updated_at_ms = now_ms();
-        Ok(())
+    pub fn append_message(&self, id: &str, role: &str, content: &str) -> Result<()> {
+        self.store.append_message(id, role, content).map(|_| ())
     }
 
     /// Remove a session.
-    pub fn remove(&mut self, id: &str) -> bool {
-        let before = self.sessions.len();
-        self.sessions.retain(|session| session.id != id);
-        self.sessions.len() != before
+    pub fn remove(&self, id: &str) -> bool {
+        self.store.remove_conversation(id).unwrap_or(false)
     }
 
     /// Add a workspace folder.
     ///
     /// The folder has to exist: a session bound to a folder that is not
     /// there would point at nothing.
-    pub fn add_workspace(&mut self, path: &str) -> Result<String> {
-        let trimmed = path.trim();
-        if trimmed.is_empty() {
-            return Err(XeloxyError::Engine(
-                "the workspace path is empty".to_string(),
-            ));
-        }
-
-        let folder = PathBuf::from(trimmed);
-        if !folder.is_dir() {
-            return Err(XeloxyError::Engine(format!(
-                "`{trimmed}` is not a folder on this machine."
-            )));
-        }
-
-        let canonical = folder
-            .canonicalize()
-            .unwrap_or(folder)
-            .to_string_lossy()
-            .to_string();
-        let canonical = plain_path(&canonical);
-
-        if !self.workspaces.iter().any(|known| known == &canonical) {
-            self.workspaces.push(canonical.clone());
-        }
-        Ok(canonical)
+    pub fn add_workspace(&self, path: &str) -> Result<String> {
+        self.store.add_workspace(path)
     }
 
     /// The workspaces, with the profile folder first.
     ///
     /// The profile folder is always offered, so a session can always be
     /// started somewhere.
-    pub fn workspace_list(&self, profile: &Path) -> Vec<String> {
-        let profile = profile
+    pub fn workspace_list(&self) -> Vec<String> {
+        let profile = self
+            .profile
             .canonicalize()
-            .unwrap_or_else(|_| profile.to_path_buf())
+            .unwrap_or_else(|_| self.profile.clone())
             .to_string_lossy()
             .to_string();
         let profile = plain_path(&profile);
 
         let mut list = vec![profile];
-        for workspace in &self.workspaces {
-            let workspace = plain_path(workspace);
+        for workspace in self.store.workspaces().unwrap_or_default() {
+            let workspace = plain_path(&workspace);
             if !list.iter().any(|known| known == &workspace) {
                 list.push(workspace);
             }
         }
         list
+    }
+
+    /// Bring the conversations from the old JSON file into the canonical
+    /// store.
+    ///
+    /// The old file is read once, when the canonical store has nothing in
+    /// it. The file is left where it is: it is the user's data, and this
+    /// code does not delete anything.
+    ///
+    /// Returns how many conversations were brought over.
+    pub fn import_legacy(&self, path: &Path) -> Result<usize> {
+        if !self.store.list_conversations()?.is_empty() {
+            // The canonical store already has conversations, so this is not a
+            // first start and nothing is imported.
+            return Ok(0);
+        }
+        let legacy = LegacyStore::load(path);
+        if legacy.sessions.is_empty() && legacy.workspaces.is_empty() {
+            return Ok(0);
+        }
+
+        let mut imported = 0usize;
+        for session in &legacy.sessions {
+            let conversation = Conversation::new(
+                &session.title,
+                &session.workspace,
+                session.model.clone(),
+                session.effort.clone(),
+                session.engine,
+            );
+            self.store.put_conversation(&conversation)?;
+            for message in &session.messages {
+                self.store
+                    .append_message(&conversation.id, &message.role, &message.content)?;
+            }
+            imported += 1;
+        }
+        for workspace in &legacy.workspaces {
+            // A workspace that is not on this machine any more is skipped
+            // rather than added as a broken entry.
+            if Path::new(workspace).is_dir() {
+                let _ = self.store.add_workspace(workspace);
+            }
+        }
+        Ok(imported)
+    }
+
+    /// Turn a stored conversation into the view the UI uses.
+    fn view(&self, conversation: Conversation, with_messages: bool) -> ChatSession {
+        let messages = if with_messages {
+            self.store
+                .messages(&conversation.id)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|message| SessionMessage {
+                    role: message.role,
+                    content: message.content,
+                    at_ms: message.at_ms,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let message_count = self.store.message_count(&conversation.id).unwrap_or(0);
+        ChatSession {
+            id: conversation.id,
+            title: conversation.title,
+            workspace: conversation.workspace,
+            model: conversation.model,
+            effort: conversation.effort,
+            engine: conversation.engine,
+            created_at_ms: conversation.created_at_ms,
+            updated_at_ms: conversation.updated_at_ms,
+            message_count,
+            messages,
+        }
     }
 }
 
@@ -203,57 +233,92 @@ fn plain_path(path: &str) -> String {
     path.strip_prefix(r"\\?\").unwrap_or(path).to_string()
 }
 
-/// The name of a folder, used as a title when the user gave none.
-fn workspace_name(workspace: &str) -> String {
-    Path::new(workspace)
-        .file_name()
-        .map(|name| name.to_string_lossy().to_string())
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| "New conversation".to_string())
+/// The conversations as the old JSON file held them.
+///
+/// This is only read, never written. It exists so the conversations a user
+/// already had are not lost when the canonical store takes over.
+#[derive(Debug, Clone, Default, Deserialize)]
+struct LegacyStore {
+    #[serde(default)]
+    sessions: Vec<LegacySession>,
+    #[serde(default)]
+    workspaces: Vec<String>,
 }
 
-/// An id that is not already taken.
-fn next_id(sessions: &[ChatSession], now: u64) -> String {
-    let mut id = format!("s-{now}");
-    let mut counter = 1;
-    while sessions.iter().any(|session| session.id == id) {
-        id = format!("s-{now}-{counter}");
-        counter += 1;
+/// One conversation as the old JSON file held it.
+#[derive(Debug, Clone, Deserialize)]
+struct LegacySession {
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    workspace: String,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    effort: Option<String>,
+    #[serde(default)]
+    engine: EngineChoice,
+    #[serde(default)]
+    messages: Vec<SessionMessage>,
+}
+
+impl LegacyStore {
+    /// Read the old file. A file that cannot be read is not an error.
+    fn load(path: &Path) -> Self {
+        let Ok(raw) = std::fs::read_to_string(path) else {
+            return Self::default();
+        };
+        serde_json::from_str(&raw).unwrap_or_default()
     }
-    id
+}
+
+/// The error a missing conversation produces.
+pub fn missing_session(id: &str) -> XeloxyError {
+    XeloxyError::NotFound(format!("session `{id}`"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
-    fn store() -> SessionStore {
-        SessionStore::default()
+    fn store(dir: &Path) -> SessionStore {
+        let tasks = TaskStore::open(dir.join("tasks.redb")).expect("the store opens");
+        SessionStore::new(tasks, dir.join("profile"))
     }
 
     #[test]
     fn a_session_is_created_in_its_workspace() {
-        let mut store = store();
-        let session = store.create("Fix the parser", "C:\\work\\parser", None, None);
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        let session = store
+            .create("Fix the parser", "C:\\work\\parser", None, None)
+            .expect("the session is created");
 
         assert_eq!(session.title, "Fix the parser");
         assert_eq!(session.workspace, "C:\\work\\parser");
-        assert!(session.messages.is_empty());
+        assert_eq!(session.message_count, 0);
         assert_eq!(store.list().len(), 1);
     }
 
     #[test]
     fn an_empty_title_falls_back_to_the_workspace_name() {
-        let mut store = store();
-        let session = store.create("  ", "C:\\work\\parser", None, None);
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        let session = store
+            .create("  ", "C:\\work\\parser", None, None)
+            .expect("the session is created");
 
         assert_eq!(session.title, "parser");
     }
 
     #[test]
     fn messages_are_kept_in_order() {
-        let mut store = store();
-        let session = store.create("Talk", "C:\\work", None, None);
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        let session = store
+            .create("Talk", "C:\\work", None, None)
+            .expect("create");
 
         store
             .append_message(&session.id, "user", "hello")
@@ -266,18 +331,23 @@ mod tests {
         assert_eq!(stored.messages.len(), 2);
         assert_eq!(stored.messages[0].content, "hello");
         assert_eq!(stored.messages[1].role, "assistant");
+        assert_eq!(stored.message_count, 2);
     }
 
     #[test]
     fn a_message_for_an_unknown_session_is_refused() {
-        let mut store = store();
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
         assert!(store.append_message("nope", "user", "hello").is_err());
     }
 
     #[test]
     fn a_session_can_be_removed() {
-        let mut store = store();
-        let session = store.create("Talk", "C:\\work", None, None);
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        let session = store
+            .create("Talk", "C:\\work", None, None)
+            .expect("create");
 
         assert!(store.remove(&session.id));
         assert!(!store.remove(&session.id));
@@ -286,7 +356,8 @@ mod tests {
 
     #[test]
     fn a_workspace_must_be_a_folder_that_exists() {
-        let mut store = store();
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
         let missing = store.add_workspace("C:\\definitely\\not\\here");
         assert!(missing.is_err());
 
@@ -296,16 +367,18 @@ mod tests {
 
     #[test]
     fn the_profile_folder_is_always_offered() {
-        let store = store();
-        let list = store.workspace_list(Path::new("C:\\profile"));
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        let list = store.workspace_list();
 
         assert_eq!(list.len(), 1);
-        assert_eq!(list[0], "C:\\profile");
+        assert!(list[0].ends_with("profile"));
     }
 
     #[test]
     fn a_workspace_path_has_no_windows_extended_prefix() {
-        let mut store = store();
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
         let temp = std::env::temp_dir();
         let added = store.add_workspace(&temp.to_string_lossy()).expect("add");
 
@@ -315,48 +388,110 @@ mod tests {
 
     #[test]
     fn an_old_workspace_path_is_shown_without_the_extended_prefix() {
-        let mut store = store();
-        store.workspaces.push(r"\\?\E:\work\parser".to_string());
+        // The canonical store normalises the path when it is written, and
+        // the view normalises it again when it is read, so a path that came
+        // from an older version is never shown with the prefix.
+        assert_eq!(plain_path(r"\\?\E:\work\parser"), r"E:\work\parser");
+    }
 
-        let list = store.workspace_list(Path::new("C:\\profile"));
-        assert!(
-            list.contains(&r"E:\work\parser".to_string()),
-            "got {list:?}"
-        );
+    #[test]
+    fn the_old_json_file_is_brought_into_the_canonical_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy_path = dir.path().join("sessions.json");
+        let legacy = serde_json::json!({
+            "sessions": [{
+                "id": "s-1",
+                "title": "Old talk",
+                "workspace": "C:\\work",
+                "model": "openai/gpt",
+                "effort": "high",
+                "created_at_ms": 1,
+                "updated_at_ms": 2,
+                "messages": [
+                    { "role": "user", "content": "hello", "at_ms": 1 },
+                    { "role": "assistant", "content": "hi", "at_ms": 2 }
+                ]
+            }],
+            "workspaces": []
+        });
+        std::fs::write(&legacy_path, legacy.to_string()).expect("the old file is written");
+
+        let store = store(dir.path());
+        let imported = store.import_legacy(&legacy_path).expect("the import works");
+        assert_eq!(imported, 1);
+
+        let sessions = store.list();
+        assert_eq!(sessions.len(), 1);
+        assert_eq!(sessions[0].title, "Old talk");
+        assert_eq!(sessions[0].model.as_deref(), Some("openai/gpt"));
+        assert_eq!(sessions[0].effort.as_deref(), Some("high"));
+        assert_eq!(sessions[0].message_count, 2);
+    }
+
+    #[test]
+    fn the_old_json_file_is_not_imported_twice() {
+        let dir = tempfile::tempdir().unwrap();
+        let legacy_path = dir.path().join("sessions.json");
+        let legacy = serde_json::json!({
+            "sessions": [{
+                "id": "s-1",
+                "title": "Old talk",
+                "workspace": "C:\\work",
+                "created_at_ms": 1,
+                "updated_at_ms": 2,
+                "messages": []
+            }],
+            "workspaces": []
+        });
+        std::fs::write(&legacy_path, legacy.to_string()).expect("the old file is written");
+
+        let store = store(dir.path());
+        assert_eq!(store.import_legacy(&legacy_path).expect("first import"), 1);
+        assert_eq!(store.import_legacy(&legacy_path).expect("second import"), 0);
+        assert_eq!(store.list().len(), 1);
     }
 
     #[test]
     fn sessions_are_listed_newest_first() {
-        let mut store = store();
-        let first = store.create("First", "C:\\work", None, None);
-        let second = store.create("Second", "C:\\work", None, None);
-        store.sessions[0].updated_at_ms = 1;
-        store.sessions[1].updated_at_ms = 2;
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        let first = store
+            .create("First", "C:\\work", None, None)
+            .expect("create");
+        let second = store
+            .create("Second", "C:\\work", None, None)
+            .expect("create");
 
+        // The second conversation is newer because it was created later.
         let listed = store.list();
         assert_eq!(listed[0].id, second.id);
         assert_eq!(listed[1].id, first.id);
     }
 
     #[test]
-    fn the_store_survives_a_round_trip() {
-        let dir = std::env::temp_dir().join(format!("xeloxy-sessions-{}", now_ms()));
-        let path = dir.join("sessions.json");
+    fn the_store_survives_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let session_id = {
+            let store = store(dir.path());
+            let session = store
+                .create(
+                    "Talk",
+                    "C:\\work",
+                    Some("openai/gpt".to_string()),
+                    Some("high".to_string()),
+                )
+                .expect("create");
+            store
+                .append_message(&session.id, "user", "hello")
+                .expect("append");
+            session.id
+        };
 
-        let mut store = store();
-        store.create(
-            "Talk",
-            "C:\\work",
-            Some("openai/gpt".to_string()),
-            Some("high".to_string()),
-        );
-        store.save(&path).expect("save");
-
-        let loaded = SessionStore::load(&path);
-        assert_eq!(loaded.sessions.len(), 1);
-        assert_eq!(loaded.sessions[0].model.as_deref(), Some("openai/gpt"));
-        assert_eq!(loaded.sessions[0].effort.as_deref(), Some("high"));
-
-        let _ = std::fs::remove_dir_all(&dir);
+        // A second view over the same file sees the conversation.
+        let store = store(dir.path());
+        let session = store.get(&session_id).expect("the session is there");
+        assert_eq!(session.model.as_deref(), Some("openai/gpt"));
+        assert_eq!(session.effort.as_deref(), Some("high"));
+        assert_eq!(session.messages.len(), 1);
     }
 }

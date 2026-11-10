@@ -1,0 +1,382 @@
+//! The chat path.
+//!
+//! One message goes in, one answer comes out, and everything that happened
+//! is written to XELOXY's own store. The engine that answered is recorded
+//! with the run, so the user can always see which engine served a message.
+//!
+//! The rules this path follows:
+//!
+//! * XELOXY owns the conversation. The engine's own session id is adapter
+//!   metadata and is stored beside the conversation, never instead of it.
+//! * The engine is chosen once, before the message is sent, and the choice
+//!   is recorded. A fallback is visible.
+//! * A tool that needs approval asks the shared gate. The gate is the only
+//!   thing that can allow it.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use serde::{Deserialize, Serialize};
+use xeloxy_core::{AppEvent, AvatarState, RoutingMode};
+use xeloxy_engine::Readiness;
+use xeloxy_rig::{build_model, RigEngine, RigEngineConfig, RigPermissionHook, ToolCapabilities};
+use xeloxy_security::{ApprovalGate, PermissionSet};
+use xeloxy_tasks::RunBinding;
+
+use crate::engine_router;
+use crate::readiness::EnginePath;
+use crate::state::SharedState;
+
+/// A message the user sent.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ChatRequest {
+    /// What the user typed.
+    pub message: String,
+    /// The conversation the message belongs to.
+    ///
+    /// A message without one starts a new conversation in the profile
+    /// folder.
+    #[serde(default)]
+    pub conversation: Option<String>,
+    /// A model id (`provider/model`) for this message only.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// A reasoning effort for this message only.
+    #[serde(default)]
+    pub effort: Option<String>,
+}
+
+/// What the chat path did.
+#[derive(Debug, Clone, Serialize)]
+pub struct ChatReply {
+    /// The XELOXY conversation the message belongs to.
+    pub conversation: String,
+    /// The answer.
+    pub reply: String,
+    /// The engine that answered.
+    pub engine: String,
+    /// Why that engine was chosen.
+    pub engine_reason: String,
+    /// Whether the choice moved away from the preferred engine.
+    pub fallback: bool,
+    /// The model that answered, when it is known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The transport the answer came over.
+    pub transport: String,
+    /// How long the answer took.
+    pub duration_ms: u64,
+    /// The engine's own session id, kept as adapter metadata.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engine_session: Option<String>,
+}
+
+/// Why a message could not be answered.
+#[derive(Debug, thiserror::Error)]
+pub enum ChatError {
+    #[error("the message is empty")]
+    Empty,
+    #[error("no model is available: {0}")]
+    NoModel(String),
+    #[error("the engine could not serve the message: {0}")]
+    Engine(String),
+    #[error("the conversation could not be stored: {0}")]
+    Store(String),
+}
+
+/// Run one message.
+pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatReply, ChatError> {
+    let prompt = request.message.trim().to_string();
+    if prompt.is_empty() {
+        return Err(ChatError::Empty);
+    }
+
+    let started = Instant::now();
+
+    // The message's own choice wins, then the saved manual choice, then
+    // automatic routing.
+    let (saved_model, saved_effort, engine_choice, routing_mode) = {
+        let config = state.config.read().await;
+        let saved = if config.routing_mode == RoutingMode::Manual {
+            (
+                config.preferred_model.clone(),
+                config.preferred_effort.clone(),
+            )
+        } else {
+            (None, None)
+        };
+        (saved.0, saved.1, config.engine_choice, config.routing_mode)
+    };
+    let _ = routing_mode;
+
+    let chosen = request
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|model| !model.is_empty() && *model != "auto")
+        .map(str::to_string)
+        .or(saved_model);
+    let effort = request
+        .effort
+        .as_deref()
+        .map(str::trim)
+        .filter(|effort| !effort.is_empty())
+        .map(str::to_string)
+        .or(saved_effort);
+
+    // The effort belongs to the model. A level the model does not accept is
+    // refused here rather than failing on the provider, and a model without
+    // an effort control never sees one.
+    let effort = match (&chosen, &effort) {
+        (Some(model_id), Some(level)) => {
+            let router = state.router.read().await;
+            match router.registry().model(model_id) {
+                Some(model) if model.accepts_effort(level) => Some(level.clone()),
+                Some(model) => {
+                    return Err(ChatError::NoModel(format!(
+                        "`{}` does not accept the effort level `{}`.",
+                        model.display_name, level
+                    )))
+                }
+                None => None,
+            }
+        }
+        _ => None,
+    };
+
+    // The conversation is XELOXY's own. It is created before the message is
+    // sent, so a failed run still leaves the user's words in the history.
+    let conversation_id = match request.conversation.as_deref() {
+        Some(id) if !id.trim().is_empty() => id.trim().to_string(),
+        _ => {
+            let workspace = state.paths.root().to_string_lossy().to_string();
+            let store = state.sessions.read().await;
+            let session = store
+                .create(&prompt, &workspace, chosen.clone(), effort.clone())
+                .map_err(|err| ChatError::Store(err.to_string()))?;
+            session.id
+        }
+    };
+
+    // The engine is chosen once, before anything runs.
+    let engine_state = state.engine.readiness();
+    let rig_ready = rig_is_ready(state, chosen.as_deref()).await;
+    let selection = engine_router::select(engine_choice, engine_state, rig_ready);
+
+    state.bus.publish(AppEvent::AvatarState {
+        state: AvatarState::Thinking,
+    });
+
+    let outcome = match selection.engine {
+        EnginePath::OpenCode => run_on_opencode(state, &prompt, chosen.as_deref()).await,
+        EnginePath::Rig => run_on_rig(state, &prompt, chosen.as_deref(), effort.as_deref()).await,
+    };
+
+    let outcome = match outcome {
+        Ok(outcome) => outcome,
+        Err(err) => {
+            state.bus.publish(AppEvent::AvatarState {
+                state: AvatarState::Error,
+            });
+            return Err(err);
+        }
+    };
+
+    // The transcript is XELOXY's own.
+    {
+        let store = state.sessions.read().await;
+        store
+            .append_message(&conversation_id, "user", &prompt)
+            .map_err(|err| ChatError::Store(err.to_string()))?;
+        store
+            .append_message(&conversation_id, "assistant", &outcome.reply)
+            .map_err(|err| ChatError::Store(err.to_string()))?;
+    }
+
+    // The run is bound to the conversation, so a run can be found again after
+    // a restart.
+    let run_id = format!("run_{}", uuid::Uuid::new_v4().simple());
+    let binding = RunBinding {
+        run_id: run_id.clone(),
+        task_id: None,
+        conversation_id: Some(conversation_id.clone()),
+        engine: selection.engine.as_str().to_string(),
+        provider: outcome.provider.clone(),
+        model: outcome.model.clone(),
+        effort: effort.clone(),
+        engine_session: outcome.engine_session.clone(),
+        started_at_ms: xeloxy_core::now_ms(),
+    };
+    if let Err(err) = state.store.bind_run(&binding) {
+        tracing::warn!(target: "xeloxy::ui", "the run binding could not be stored: {err}");
+    }
+
+    state.bus.publish(AppEvent::AvatarState {
+        state: AvatarState::Idle,
+    });
+
+    Ok(ChatReply {
+        conversation: conversation_id,
+        reply: outcome.reply,
+        engine: selection.engine.as_str().to_string(),
+        engine_reason: selection.reason,
+        fallback: selection.fallback,
+        model: outcome.model,
+        transport: outcome.transport,
+        duration_ms: started.elapsed().as_millis() as u64,
+        engine_session: outcome.engine_session,
+    })
+}
+
+/// What one run produced.
+struct RunOutcome {
+    reply: String,
+    model: Option<String>,
+    provider: Option<String>,
+    transport: String,
+    engine_session: Option<String>,
+}
+
+/// Whether the in-process engine can serve.
+async fn rig_is_ready(state: &SharedState, chosen_model: Option<&str>) -> bool {
+    let router = state.router.read().await;
+    let connected = router
+        .registry()
+        .providers()
+        .iter()
+        .filter(|provider| provider.connected)
+        .count();
+    if connected == 0 {
+        return false;
+    }
+    match chosen_model {
+        Some(model_id) => router.registry().model(model_id).is_some(),
+        None => !router.registry().connected_models().is_empty(),
+    }
+}
+
+/// Run the message on the OpenCode sidecar.
+async fn run_on_opencode(
+    state: &SharedState,
+    prompt: &str,
+    chosen_model: Option<&str>,
+) -> Result<RunOutcome, ChatError> {
+    let mut dispatcher = xeloxy_engine::dispatcher_for(&state.engine)
+        .map_err(|err| ChatError::Engine(err.to_string()))?;
+
+    // The model is passed as `provider/model`, which is what the sidecar
+    // expects.
+    let model_ref = chosen_model.and_then(|model_id| {
+        let (provider, model) = model_id.split_once('/')?;
+        Some(xeloxy_engine::client::ModelRef {
+            id: model.to_string(),
+            provider_id: provider.to_string(),
+            variant: None,
+        })
+    });
+
+    let workdir = state.paths.root().to_string_lossy().to_string();
+    let session = dispatcher
+        .client()
+        .create_session(None, model_ref.as_ref(), Some(&workdir))
+        .await
+        .map_err(|err| ChatError::Engine(err.to_string()))?;
+
+    let outcome = dispatcher
+        .send(
+            &session.id,
+            prompt,
+            model_ref
+                .as_ref()
+                .map(|model| (model.provider_id.as_str(), model.id.as_str())),
+        )
+        .await
+        .map_err(|err| ChatError::Engine(err.to_string()))?;
+
+    let reply = outcome.reply.clone().ok_or_else(|| {
+        ChatError::Engine(
+            "the engine accepted the message but did not return an answer".to_string(),
+        )
+    })?;
+
+    Ok(RunOutcome {
+        reply,
+        model: outcome.model.clone(),
+        provider: outcome
+            .model
+            .as_ref()
+            .and_then(|model| model.split_once('/'))
+            .map(|(provider, _)| provider.to_string()),
+        transport: outcome.transport.as_str().to_string(),
+        engine_session: Some(session.id),
+    })
+}
+
+/// Run the message on the in-process engine.
+async fn run_on_rig(
+    state: &SharedState,
+    prompt: &str,
+    chosen_model: Option<&str>,
+    effort: Option<&str>,
+) -> Result<RunOutcome, ChatError> {
+    let (definition, model_definition, key) = {
+        let router = state.router.read().await;
+        let decision = match chosen_model {
+            Some(model_id) => router.route_to(prompt, model_id),
+            None => router.route(prompt),
+        };
+        let decision = decision.map_err(|err| ChatError::NoModel(err.to_string()))?;
+        let provider_id = decision.model.provider_id.clone();
+        let provider = router
+            .registry()
+            .provider(&provider_id)
+            .cloned()
+            .ok_or_else(|| ChatError::NoModel(format!("provider `{provider_id}` is not known")))?;
+        let key = router.registry().api_key(&provider_id);
+        (provider, decision.model, key)
+    };
+
+    let model = build_model(&definition, &model_definition, key.as_deref())
+        .map_err(|err| ChatError::Engine(err.to_string()))?;
+
+    // The hook asks the shared gate before a tool runs. The gate is the only
+    // thing that can allow it.
+    let capabilities = ToolCapabilities::new();
+    let hook = RigPermissionHook::new(
+        PermissionSet::default_agent(),
+        state.audit.clone(),
+        Arc::new(capabilities),
+    )
+    .with_gate(Arc::clone(&state.approvals) as Arc<dyn ApprovalGate>)
+    .with_project(state.paths.root().to_string_lossy().to_string());
+
+    let config = RigEngineConfig {
+        provider_id: definition.id.clone(),
+        model_id: model_definition.id.clone(),
+        transport: definition.api_style.as_str().to_string(),
+        preamble: Some("You are XELOXY, a precise and friendly personal assistant.".to_string()),
+        task_id: None,
+        session_id: None,
+        max_turns: xeloxy_rig::DEFAULT_MAX_TURNS,
+        effort: effort.map(str::to_string),
+    };
+
+    let engine = RigEngine::new(model, hook, Vec::new(), config);
+    let outcome = engine
+        .run(prompt)
+        .await
+        .map_err(|err| ChatError::Engine(err.to_string()))?;
+
+    Ok(RunOutcome {
+        reply: outcome.text,
+        model: Some(outcome.telemetry.model.clone()),
+        provider: Some(outcome.telemetry.provider.clone()),
+        transport: outcome.telemetry.transport.clone(),
+        engine_session: outcome.telemetry.rig_run_id.clone(),
+    })
+}
+
+/// The readiness the chat path needs before it starts.
+pub fn readiness(state: &SharedState) -> Readiness {
+    state.engine.readiness()
+}

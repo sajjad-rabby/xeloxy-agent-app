@@ -48,6 +48,7 @@ xeloxy-workspace = { path = "crates/xeloxy-workspace" }
 xeloxy-ui = { path = "crates/xeloxy-ui" }
 xeloxy-desktop = { path = "crates/xeloxy-desktop" }
 xeloxy-installer = { path = "crates/xeloxy-installer" }
+xeloxy-rig = { path = "crates/xeloxy-rig" }
 
 # runtime
 anyhow = "1"

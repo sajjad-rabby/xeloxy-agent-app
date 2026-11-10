@@ -7,8 +7,6 @@
 //! allowed: the adapter fails closed.
 
 use std::collections::BTreeMap;
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use rig::agent::hook::{AgentHook, DispatchAction, DispatchEvent, HookContext, StepEventKind};
@@ -16,20 +14,9 @@ use rig::effect::EffectKind;
 use rig::error::{ErrorKind, ErrorReport};
 
 use xeloxy_security::{
-    ApprovalAnswer, ApprovalRequest, AuditKind, AuditLog, Capability, Decision, PermissionSet,
+    ApprovalAnswer, ApprovalGate, ApprovalPrompt, ApprovalRequest, AuditKind, AuditLog, Capability,
+    Decision, PermissionSet,
 };
-
-/// A future that answers an approval request.
-pub type ApprovalFuture = Pin<Box<dyn Future<Output = ApprovalAnswer> + Send>>;
-
-/// The UI's answer to an approval request.
-///
-/// The adapter does not own the approval flow. It asks, and it waits for the
-/// answer the UI produces.
-pub trait ApprovalGate: Send + Sync {
-    /// Ask the user whether `request` may proceed.
-    fn request(&self, request: ApprovalRequest) -> ApprovalFuture;
-}
 
 /// Which XELOXY capability a tool needs.
 ///
@@ -68,6 +55,11 @@ pub struct RigPermissionHook {
     audit: AuditLog,
     actor: Option<String>,
     task_id: Option<String>,
+    /// The project the calls belong to.
+    ///
+    /// An "always" answer is scoped to this project, so the same grant does
+    /// not carry over to another folder.
+    project: Option<String>,
     capabilities: Arc<ToolCapabilities>,
     gate: Option<Arc<dyn ApprovalGate>>,
     /// The Rig run id, captured the first time the hook sees the run.
@@ -86,6 +78,7 @@ impl RigPermissionHook {
             audit,
             actor: None,
             task_id: None,
+            project: None,
             capabilities,
             gate: None,
             run_id: Arc::new(Mutex::new(None)),
@@ -101,6 +94,12 @@ impl RigPermissionHook {
     /// Name the XELOXY task the calls belong to.
     pub fn with_task_id(mut self, task_id: impl Into<String>) -> Self {
         self.task_id = Some(task_id.into());
+        self
+    }
+
+    /// Name the project the calls belong to.
+    pub fn with_project(mut self, project: impl Into<String>) -> Self {
+        self.project = Some(project.into());
         self
     }
 
@@ -141,15 +140,19 @@ impl RigPermissionHook {
                         ),
                     ));
                 };
-                let request = ApprovalRequest {
-                    id: format!("rig-{}", rig::id::generate()),
-                    capability,
-                    summary: format!("rig tool `{tool}`"),
-                    detail: Some(args.to_string()),
-                    created: chrono::Utc::now(),
-                    task_id: self.task_id.clone(),
+                let prompt = ApprovalPrompt {
+                    request: ApprovalRequest {
+                        id: format!("rig-{}", rig::id::generate()),
+                        capability,
+                        summary: format!("rig tool `{tool}`"),
+                        detail: Some(args.to_string()),
+                        created: chrono::Utc::now(),
+                        task_id: self.task_id.clone(),
+                    },
+                    project: self.project.clone().unwrap_or_default(),
+                    engine: "rig".to_string(),
                 };
-                match gate.request(request).await {
+                match gate.request(prompt).await {
                     ApprovalAnswer::Once | ApprovalAnswer::Always => Ok(capability),
                     ApprovalAnswer::Reject => {
                         Err((capability, "the user refused the request".into()))
