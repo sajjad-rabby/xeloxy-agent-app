@@ -1,0 +1,41 @@
+{
+  "source": "XELOXY UI target (home, capabilities, providers).html",
+  "pages": [
+    {
+      "title": "Home",
+      "file": "E:\\Xeloxy Agent APP\\docs\\ui-mockup\\home.html",
+      "bytes": 411165
+    },
+    {
+      "title": "Tools and MCP",
+      "file": "E:\\Xeloxy Agent APP\\docs\\ui-mockup\\tools-and-mcp.html",
+      "bytes": 410116
+    },
+    {
+      "title": "Providers and models",
+      "file": "E:\\Xeloxy Agent APP\\docs\\ui-mockup\\providers-and-models.html",
+      "bytes": 410331
+    },
+    {
+      "title": "New chat",
+      "file": "E:\\Xeloxy Agent APP\\docs\\ui-mockup\\new-chat.html",
+      "bytes": 410806
+    },
+    {
+      "title": "Connect a provider",
+      "file": "E:\\Xeloxy Agent APP\\docs\\ui-mockup\\connect-a-provider.html",
+      "bytes": 410518
+    },
+    {
+      "title": "Local models",
+      "file": "E:\\Xeloxy Agent APP\\docs\\ui-mockup\\local-models.html",
+      "bytes": 410094
+    },
+    {
+      "title": "Permissions",
+      "file": "E:\\Xeloxy Agent APP\\docs\\ui-mockup\\permissions.html",
+      "bytes": 409501
+    }
+  ],
+  "otherAssets": []
+}
