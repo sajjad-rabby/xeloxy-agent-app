@@ -33,7 +33,7 @@ Goal: a standard, uncluttered, user-friendly desktop AI app where every visible 
 - Screenshots from the real Tauri WebView2 at 1280x720, 1000x700 and 800x600; minimize and restore; empty states; an error state; the approval card; the MCP sheet; the model picker; the effort menu open; a model with no effort control. No console errors. Without screenshots the package is not done.
 
 9. REFERENCE
-- The mockup shows Home, Tools & MCP, and Providers & models. Match its structure, spacing and visual language.
+- The mockup shows seven screens, see sections 13 and 14. Match its structure, spacing and visual language.
 
 10. REASONING EFFORT
 - A composer chip "Effort: <level> ▾" opens a menu of the levels the SELECTED MODEL reports (for example Low / Medium / High / Max). Levels come from provider/model metadata (live where the provider exposes it, otherwise the cached catalog marked unverified). If the model reports no levels, hide the control entirely; never show a dead one.
@@ -62,3 +62,26 @@ P1, do if cheap, otherwise queue for after the release package:
 P2, backlog only (after the release package): density options, extra themes, guided tour.
 
 Never add: nav for unfinished features, dummy data, network calls or telemetry without my consent, displayed secrets (always masked), changes to the security rules or requirements above.
+
+12. DESIGN TOKENS (use the mockup's exact values; if the mockup files are absent, use these)
+- Colors: app background #0e1116; nav rail and side sheets #12161d; card surface #151a22; raised, hover and selected #1b222c; divider #232a35; control outline #2a3340; text #e6e9ef; muted text #9aa4b2; accent teal #5ad1c8 with text on accent #062320; ok #4cc38a; warning #f2b24c; danger #f0706b.
+- Dimensions: nav 224 px; top bar 52 px; status bar 28 px; stage pane 320 px; radii 8 (controls) and 12 (cards); chips are pills with 13 px text and 6x10 padding; body 14 px, secondary 12 px; weights 400, 500, 600; 8 px grid.
+- Fonts: bundle Inter locally (woff2 plus its license file) or fall back to system-ui. NEVER load fonts, scripts, images or anything else from a CDN or remote host; the app is offline-first and makes no network calls without consent. The mockup's Google Fonts link must NOT be copied.
+- The mockup HTML uses a design-tool format (x-dc, support.js). Use PNG/PDF/HTML only as visual reference; do not import it.
+
+13. ADDITIONAL SCREENS AND PARTS (from the approved mockup; all subject to the data rule)
+- The nav rail also has a New chat button, a Pinned list, a Projects list with a color dot per project (the dot is decoration; the name is the label) and a profile footer.
+- New chat empty state: small avatar, heading "What do you need done?", project chip, centered composer, four starter cards (Plan a project, Write or fix code, Draft a document, Summarize a file) that only fill the composer. Starter cards are allowed; the section 7 ban covers marketing or fake-capability grids only.
+- Settings groups add "Local models": Ollama installed models with size, estimated fit for this machine's VRAM from the HAL, embedding-only models marked not for chat, the selected model marked In use.
+- Connect a provider: centered modal with a filter, a Connect action per provider; keys go to the vault, are shown masked, and never appear in chat or config files.
+- Permissions: authorized folders with a Project root badge and Remove; "Always allowed for this project" grants with Revoke; default for new tool requests (Ask every time / Ask for writes and shell / Read-only); shell and network off until allowed.
+
+14. MOCKUP PARITY ACCEPTANCE (WP-B4)
+- Mockup files live in docs/ui-mockup/. For each of the seven screens (Home, New chat, Tools & MCP, Providers & models, Connect a provider, Local models, Permissions) capture the real WebView2 at 1280x720 (and 1000x700 for Home, New chat, Tools & MCP), put it next to the mockup, fix visible differences, and log remaining deviations in docs/UI_DECISIONS.md with the reason. WP-B is not done without B4.
+- Mockup text, names, paths, models and numbers are sample content; never ship them.
+
+15. HONESTY ITEMS CARRIED FROM WP-A (fix inside WP-B or WP-D, with tests)
+- Effort with OpenCode: the sidecar contract does not carry effort. When OpenCode is the engine and an effort is selected, show a visible notice on the effort chip and in task telemetry ("OpenCode does not apply effort in this version"), or hide the control for that engine. Never imply it was applied.
+- Changing the model resets an unsupported effort to that model's default with a short notice. The send-time refusal stays as a backstop and gets its own error kind (not NoModel) with a Fix action.
+- Pending approvals survive restart: on startup, list pending sidecar permissions and re-present them; show the count in the Tasks badge; an expired or abandoned request is shown as such.
+- Revocation truth: prove with a test that revoking a grant makes the NEXT matching request ask again, including grants given through the sidecar's "always" reply. If the sidecar keeps its own approval memory, revoke must clear it, or the UI must say it cannot.

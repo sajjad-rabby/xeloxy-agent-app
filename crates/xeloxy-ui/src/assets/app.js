@@ -50,6 +50,13 @@ const state = {
   activity: [],
   usage: null,
   breakers: [],
+  /* The model that actually answered the last message, as the engine
+     reported it. It is kept apart from the chosen model so the two can be
+     compared instead of assumed to be the same. */
+  lastUsedModel: null,
+  lastUsedEngine: null,
+  /* The screen the rail is showing. */
+  view: "chat",
 };
 
 /* ------------------------------------------------------------
@@ -245,6 +252,70 @@ function renderStatus() {
     summaryRow.classList.toggle("bad", app.state === "engine_failed");
     summaryRow.classList.toggle("warn", !app.ready && app.state !== "engine_failed");
   }
+
+  renderStatusDetails();
+  renderStatusBar();
+}
+
+/* The details behind the one status chip.
+
+   The model the user chose and the model that actually answered are two
+   different facts. When they differ, the difference is written down
+   instead of being smoothed over. */
+function renderStatusDetails() {
+  const chosen = $("#status-model-chosen");
+  if (chosen) {
+    if (state.selectedModel) {
+      const model = state.modelOptions.find((m) => m.id === state.selectedModel);
+      chosen.textContent = model ? model.display_name : state.selectedModel;
+    } else {
+      chosen.textContent = "Auto (the engine chooses)";
+    }
+  }
+
+  const used = $("#status-model-used");
+  if (used) {
+    if (state.lastUsedModel) {
+      used.textContent = state.lastUsedModel;
+      /* A mismatch is worth saying out loud: the person asked for one
+         model and the engine answered with another. */
+      const mismatch =
+        state.selectedModel &&
+        state.lastUsedModel !== state.selectedModel &&
+        !state.lastUsedModel.endsWith(state.selectedModel);
+      used.parentElement.classList.toggle("warn", mismatch);
+      used.parentElement.title = mismatch
+        ? `The engine answered with ${state.lastUsedModel}, not the model that was chosen.`
+        : "";
+    } else {
+      used.textContent = "No reply yet";
+      used.parentElement.classList.remove("warn");
+      used.parentElement.title = "";
+    }
+  }
+}
+
+/* The bottom bar says where the app is and what it is connected to. */
+function renderStatusBar() {
+  const s = state.status;
+  const provider = $("#statusbar-provider");
+  if (provider) {
+    if (!s) {
+      provider.textContent = "Provider: checking…";
+    } else {
+      const connected = s.providers_connected || 0;
+      const total = s.providers_total || 0;
+      const routing = s.routing_mode === "manual" ? "manual" : "auto";
+      provider.textContent = `Provider: ${connected}/${total} connected · routing ${routing}`;
+    }
+  }
+
+  const profile = $("#statusbar-profile");
+  if (profile) {
+    const workspace = state.session?.workspace || "";
+    profile.textContent = workspace ? `Profile: ${workspace}` : "Profile: this machine";
+    profile.title = workspace;
+  }
 }
 
 function renderHal() {
@@ -270,17 +341,19 @@ function renderHal() {
 function renderModelChip() {
   const connected = state.providers.filter((p) => p.connected);
   const label = $("#model-selector-label");
-  if (state.selectedModel) {
-    /* A model was chosen by hand: say which one, so the top bar agrees
-       with the conversation panel. */
-    const chosen = state.modelOptions.find((m) => m.id === state.selectedModel);
-    label.textContent = chosen ? chosen.display_name : state.selectedModel;
-  } else if (connected.length === 0) {
-    label.textContent = "Any LLM via API";
-  } else if (connected.length === 1) {
-    label.textContent = connected[0].definition.name;
-  } else {
-    label.textContent = `Auto-Route (${connected.length} connected)`;
+  if (label) {
+    if (state.selectedModel) {
+      /* A model was chosen by hand: say which one, so the status details
+         agree with the composer. */
+      const chosen = state.modelOptions.find((m) => m.id === state.selectedModel);
+      label.textContent = chosen ? chosen.display_name : state.selectedModel;
+    } else if (connected.length === 0) {
+      label.textContent = "Any LLM via API";
+    } else if (connected.length === 1) {
+      label.textContent = connected[0].definition.name;
+    } else {
+      label.textContent = `Auto-Route (${connected.length} connected)`;
+    }
   }
   renderStatus();
 }
@@ -387,6 +460,7 @@ async function refreshSessions() {
     const data = await api("/api/sessions");
     state.sessions = data.sessions || [];
     state.workspaces = data.workspaces || [];
+    renderRailSessions();
   } catch (err) {
     console.warn("sessions failed", err);
   }
@@ -888,10 +962,18 @@ $("#migrate-btn").addEventListener("click", () => openMigration());
    conversation panel go through here, so the avatar, the activity
    feed and the transcript always agree about what happened. */
 async function askAgent(prompt, spoken = false) {
+  /* The model and the effort the user chose travel with the message, so
+     the engine serves the model the interface says it serves. The reply
+     carries back the model that actually answered, and the two are shown
+     side by side in the status details. */
+  const body = { message: prompt };
+  if (state.selectedModel) body.model = state.selectedModel;
+  if (state.selectedEffort) body.effort = state.selectedEffort;
+
   const data = await api("/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ message: prompt }),
+    body: JSON.stringify(body),
   });
   // The server answers with the whole reply record. The text is the part
   // a person reads; the rest says which engine and model produced it.
@@ -899,13 +981,18 @@ async function askAgent(prompt, spoken = false) {
   const text = typeof answer === "string" ? answer : answer.reply || "(no reply)";
   setBubbleReply(text);
   $("#task-chip").textContent = answer.engine || "Done";
-  pushActivity("✓", "green", `<b>Replied via</b> ${escapeHtml(answer.model || answer.engine || "the engine")}`);
+  pushActivity("�", "green", `<b>Replied via</b> ${escapeHtml(answer.model || answer.engine || "the engine")}`);
   setAgentSteps([
     `Engine: ${answer.engine || "unknown"}`,
     `Model: ${answer.model || "unknown"}`,
     `Transport: ${answer.transport || "unknown"}`,
     { text: "Ready to help!", status: "done" },
   ]);
+  /* What the engine says it used. This is the engine's own report, not the
+     choice the interface made, so the status panel can show both. */
+  state.lastUsedModel = answer.model || null;
+  state.lastUsedEngine = answer.engine || null;
+  renderStatusDetails();
   // The reply is spoken only when the user woke the agent with the mic.
   // A message typed in the chat stays in the chat.
   if (spoken && state.selection && state.selection.tts) {
@@ -914,10 +1001,12 @@ async function askAgent(prompt, spoken = false) {
   return { ...data, reply: answer, text };
 }
 
-async function sendPrompt(text, spoken = false) {
-  const prompt = (text ?? $("#prompt").value).trim();
+/* The composer sends through the session-backed chat path, so the
+   transcript and the run binding always agree with what was said. */
+async function sendChatMessage(text, spoken = false) {
+  const prompt = (text ?? $("#chat-input")?.value ?? "").trim();
   if (!prompt) return;
-  $("#prompt").value = "";
+  if ($("#chat-input")) $("#chat-input").value = "";
   setAgentSteps([
     { text: `Routing: "${prompt.slice(0, 34)}…"`, status: "active" },
     { text: "Selecting best model…", status: "pending" },
@@ -925,26 +1014,31 @@ async function sendPrompt(text, spoken = false) {
   ]);
   state.speaking = true;
 
+  await ensureSession();
+  appendChat("user", prompt);
+  saveSessionMessage("user", prompt);
+
+  const pending = document.createElement("div");
+  pending.className = "chat-msg agent pending";
+  pending.textContent = "Thinking…";
+  chatLog.appendChild(pending);
+  chatLog.scrollTop = chatLog.scrollHeight;
+
   try {
-    await askAgent(prompt, spoken);
+    const data = await askAgent(prompt, spoken);
+    pending.remove();
+    const reply = data.text || "(no reply)";
+    appendChat("agent", reply);
+    saveSessionMessage("assistant", reply);
   } catch (err) {
+    pending.remove();
+    appendChat("agent", `The request failed: ${err.message}`);
     toast(err.message, true);
-    setAgentSteps([
-      { text: "Routing failed", status: "failed" },
-      { text: err.message.slice(0, 40), status: "failed" },
-      { text: "Connect a provider", status: "pending" },
-      { text: "Ready to help!", status: "pending" },
-    ]);
   } finally {
     // Do not clear the flag while the reply is still being spoken.
     if (!voice.playing) state.speaking = false;
   }
 }
-
-$("#send-btn").addEventListener("click", () => sendPrompt());
-$("#prompt").addEventListener("keydown", (e) => {
-  if (e.key === "Enter") sendPrompt();
-});
 
 /* ------------------------------------------------------------
    Avatar: minimise, expand, and the conversation panel
@@ -959,18 +1053,9 @@ const chatLog = $("#chat-log");
    shutdown: the same avatar keeps running and can be brought back. */
 function setAvatarMinimized(minimized) {
   if (!stage) return;
-  if (minimized) {
-    /* The bubble belongs to the stage, so it is anchored to the right
-       edge of the stage's own track. Anchoring it to the window corner
-       would drop it on top of the right-hand column. The tracks are
-       fluid, so the offset is measured rather than hard-coded. */
-    const rect = stage.getBoundingClientRect();
-    const offset = Math.max(18, Math.round(window.innerWidth - rect.right + 18));
-    stage.style.setProperty("--bubble-right", `${offset}px`);
-  } else {
-    stage.style.removeProperty("--bubble-right");
-  }
   stage.classList.toggle("avatar-minimized", minimized);
+  /* The stage track collapses so the conversation takes the whole width. */
+  $("#view-chat")?.classList.toggle("avatar-docked", minimized);
   /* The bubble floats over the bottom-right of the conversation panel,
      so the composer keeps that corner clear. */
   if (chatPanel) chatPanel.classList.toggle("avatar-bubble", minimized);
@@ -991,37 +1076,15 @@ function toggleAvatarMinimized() {
   setAvatarMinimized(!stage.classList.contains("avatar-minimized"));
 }
 
-/* The conversation takes the middle track, so the avatar has to step
-   aside for it. The avatar only comes back if the chat was what sent
-   it away: a bubble the user chose stays a bubble. */
-let chatMinimizedAvatar = false;
-
-/* The dock and the conversation panel are two ways to talk to the same
-   agent. Only one of them is on screen, so the app never shows two
-   composers at once. */
+/* The conversation and the avatar share the chat view, so the conversation
+   is always on screen there. The avatar still shrinks to a dock so the
+   conversation can take the whole width. */
 function openChat() {
   if (!chatPanel) return;
   chatPanel.hidden = false;
-  const dock = $(".dock");
-  if (dock) dock.hidden = true;
-  if (stage && !stage.classList.contains("avatar-minimized")) {
-    setAvatarMinimized(true);
-    chatMinimizedAvatar = true;
-  }
   renderSessionHeader();
   const input = $("#chat-input");
   if (input) input.focus();
-}
-
-function closeChat() {
-  if (!chatPanel) return;
-  chatPanel.hidden = true;
-  const dock = $(".dock");
-  if (dock) dock.hidden = false;
-  if (chatMinimizedAvatar) {
-    setAvatarMinimized(false);
-    chatMinimizedAvatar = false;
-  }
 }
 
 /* One line in the transcript. The text is inserted as text, never as
@@ -1048,39 +1111,7 @@ function appendChat(role, text) {
   chatLog.scrollTop = chatLog.scrollHeight;
 }
 
-async function sendChatMessage(text) {
-  const prompt = (text ?? $("#chat-input")?.value ?? "").trim();
-  if (!prompt) return;
-  if ($("#chat-input")) $("#chat-input").value = "";
-  await ensureSession();
-  appendChat("user", prompt);
-  saveSessionMessage("user", prompt);
-
-  const pending = document.createElement("div");
-  pending.className = "chat-msg agent pending";
-  pending.textContent = "Thinking…";
-  chatLog.appendChild(pending);
-  chatLog.scrollTop = chatLog.scrollHeight;
-
-  try {
-    const data = await askAgent(prompt, false);
-    pending.remove();
-    const reply = data.text || "(no reply)";
-    appendChat("agent", reply);
-    saveSessionMessage("assistant", reply);
-  } catch (err) {
-    pending.remove();
-    appendChat("agent", `The request failed: ${err.message}`);
-    toast(err.message, true);
-  }
-}
-
 $("#avatar-minimize")?.addEventListener("click", toggleAvatarMinimized);
-$("#avatar-chat-toggle")?.addEventListener("click", () => {
-  if (chatPanel?.hidden) openChat();
-  else closeChat();
-});
-$("#chat-close")?.addEventListener("click", closeChat);
 $("#chat-new")?.addEventListener("click", async () => {
   await refreshSessions();
   openNewChatModal();
@@ -1364,24 +1395,9 @@ function toggleListening() {
   startWebSpeech();
 }
 
-$("#mic-btn").addEventListener("click", toggleListening);
 $("#chat-mic-btn")?.addEventListener("click", toggleListening);
-$("#mic-header").addEventListener("click", toggleListening);
 
 /* ------------------------- misc buttons ------------------------- */
-
-$$(".nav-item").forEach((item) => {
-  item.addEventListener("click", () => {
-    $$(".nav-item").forEach((i) => i.classList.remove("active"));
-    item.classList.add("active");
-    const view = item.dataset.view;
-    if (view === "settings") openProviderDirectory();
-    if (view === "mcp") openMcpManager();
-    if (view === "skills") openSkills();
-    if (view === "knowledge") openKnowledge();
-    if (view === "kanban") openBoard();
-  });
-});
 
 async function openSkills() {
   try {
@@ -1407,27 +1423,396 @@ async function openKnowledge() {
   }
 }
 
-$$(".quick").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    const action = btn.dataset.action;
-    if (action === "More") {
-      openProviderDirectory();
+/* ------------------------------------------------------------
+   The shell: the rail, the views, the drawer and the palette
+   ------------------------------------------------------------ */
+
+/* The screens the rail can show. Every one of them is backed by a real
+   route, so there is no item that only looks clickable. */
+const VIEW_TITLES = {
+  chat: "Chat",
+  projects: "Projects",
+  board: "Board",
+  mcp: "Tools & MCP",
+  settings: "Settings",
+};
+
+function showView(view) {
+  if (!VIEW_TITLES[view]) return;
+  state.view = view;
+
+  $$(".view").forEach((section) => {
+    section.hidden = section.id !== `view-${view}`;
+    section.classList.toggle("active", section.id === `view-${view}`);
+  });
+  $$(".nav-item").forEach((item) => {
+    item.classList.toggle("active", item.dataset.view === view);
+  });
+
+  const crumb = $("#crumb-view");
+  if (crumb) crumb.textContent = VIEW_TITLES[view];
+
+  /* Each screen loads its own data when it is opened, so what is on screen
+     is what the store holds right now. */
+  if (view === "projects") openProjects();
+  if (view === "board") openBoard();
+  if (view === "mcp") openMcpManager();
+  if (view === "settings") openSettings();
+}
+
+$$(".nav-item").forEach((item) => {
+  item.addEventListener("click", () => showView(item.dataset.view));
+});
+
+/* The rail can be folded away so the conversation gets the whole width. */
+$("#rail-collapse")?.addEventListener("click", () => {
+  const app = $("#app");
+  const collapsed = app.classList.toggle("rail-collapsed");
+  const button = $("#rail-collapse");
+  if (button) {
+    button.textContent = collapsed ? "»" : "«";
+    button.title = collapsed ? "Expand the rail" : "Collapse the rail";
+    button.setAttribute("aria-label", button.title);
+  }
+});
+
+/* The status chip opens the details. One chip, one panel. */
+function toggleStatusDetails(force) {
+  const panel = $("#status-details");
+  if (!panel) return;
+  const open = force === undefined ? panel.hidden : force;
+  panel.hidden = !open;
+}
+
+$("#engine-pill")?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  toggleStatusDetails();
+});
+
+document.addEventListener("click", (event) => {
+  const panel = $("#status-details");
+  if (!panel || panel.hidden) return;
+  if (panel.contains(event.target)) return;
+  if (event.target.closest("#engine-pill")) return;
+  toggleStatusDetails(false);
+});
+
+/* The tasks drawer holds the activity feed and the pending approvals. */
+function toggleTasks(force) {
+  const drawer = $("#tasks-drawer");
+  if (!drawer) return;
+  const open = force === undefined ? drawer.hidden : force;
+  drawer.hidden = !open;
+  $("#tasks-btn")?.classList.toggle("active", open);
+}
+
+$("#tasks-btn")?.addEventListener("click", () => toggleTasks());
+$("#tasks-close")?.addEventListener("click", () => toggleTasks(false));
+
+/* The recent sessions in the rail come from the session store. */
+function renderRailSessions() {
+  const list = $("#rail-sessions");
+  if (!list) return;
+  list.innerHTML = "";
+
+  if (!state.sessions.length) {
+    const empty = document.createElement("li");
+    empty.className = "rail-session-empty";
+    empty.textContent = "No conversations yet";
+    list.appendChild(empty);
+    return;
+  }
+
+  for (const session of state.sessions.slice(0, 12)) {
+    const row = document.createElement("li");
+    row.className = "rail-session";
+
+    const open = document.createElement("button");
+    open.className = "rail-session-open";
+    open.textContent = session.title || "Conversation";
+    open.title = session.workspace || "";
+    open.addEventListener("click", () => openSession(session.id));
+    row.appendChild(open);
+
+    const remove = document.createElement("button");
+    remove.className = "rail-session-remove";
+    remove.textContent = "×";
+    remove.title = "Delete this conversation";
+    remove.setAttribute("aria-label", `Delete ${session.title || "conversation"}`);
+    remove.addEventListener("click", async () => {
+      try {
+        await api(`/api/sessions/${encodeURIComponent(session.id)}`, { method: "DELETE" });
+        await refreshSessions();
+        renderRailSessions();
+        if (state.session && state.session.id === session.id) {
+          state.session = null;
+          clearChatLog();
+          renderSessionHeader();
+        }
+      } catch (err) {
+        toast(err.message || "the conversation could not be deleted", true);
+      }
+    });
+    row.appendChild(remove);
+
+    list.appendChild(row);
+  }
+}
+
+/* Open a stored conversation and show its transcript. */
+async function openSession(id) {
+  try {
+    const data = await api(`/api/sessions/${encodeURIComponent(id)}`);
+    const session = data.session;
+    if (!session) return;
+    state.session = session;
+    renderSessionHeader();
+    clearChatLog();
+    for (const message of session.messages || []) {
+      appendChat(message.role === "user" ? "user" : "agent", message.content);
+    }
+    showView("chat");
+  } catch (err) {
+    toast(err.message || "that conversation could not be opened", true);
+  }
+}
+
+/* The projects screen: the folders conversations can be bound to. */
+async function openProjects() {
+  const body = $("#projects-body");
+  if (!body) return;
+  await refreshSessions();
+
+  const workspaces = state.workspaces.length
+    ? state.workspaces
+    : ["No folder added yet"];
+
+  const rows = workspaces
+    .map((path) => {
+      const sessions = state.sessions.filter((s) => s.workspace === path);
+      const list = sessions.length
+        ? sessions
+            .map(
+              (s) =>
+                `<button class="project-session" data-id="${escapeHtml(s.id)}">${escapeHtml(s.title || "Conversation")}</button>`,
+            )
+            .join("")
+        : '<p class="section-note">No conversations in this folder yet.</p>';
+      return `<section class="project">
+        <header class="project-head">
+          <strong>${escapeHtml(path.split(/[\\/]/).filter(Boolean).pop() || path)}</strong>
+          <span class="project-path">${escapeHtml(path)}</span>
+        </header>
+        ${list}
+      </section>`;
+    })
+    .join("");
+
+  body.innerHTML = `
+    <header class="view-head">
+      <h2>Projects</h2>
+      <p class="section-note">Every conversation is bound to a folder on this machine. Pick one to reopen it.</p>
+    </header>
+    <div class="project-list">${rows}</div>`;
+
+  $$(".project-session", body).forEach((button) => {
+    button.addEventListener("click", () => openSession(button.dataset.id));
+  });
+}
+
+/* The settings screen: the providers and the engines, both real. */
+async function openSettings() {
+  const body = $("#settings-body");
+  if (!body) return;
+  await Promise.all([refreshProviders(), refreshModels()]);
+
+  const connected = state.providers.filter((p) => p.connected);
+  const providerRows = state.providers.length
+    ? state.providers
+        .map((p) => {
+          const d = p.definition;
+          const state_ = p.connected ? "Connected" : "Not connected";
+          return `<div class="settings-row">
+            <div class="settings-row-main">
+              <strong>${escapeHtml(d.name)}</strong>
+              <span class="settings-row-sub">${escapeHtml(d.base_url)}</span>
+            </div>
+            <span class="settings-row-state ${p.connected ? "on" : "off"}">${state_}</span>
+          </div>`;
+        })
+        .join("")
+    : '<p class="section-note">No providers are known yet.</p>';
+
+  const engine = state.status?.engine_choice || "auto";
+  const engineRows = ["auto", "opencode", "rig"]
+    .map(
+      (choice) => `<button class="engine-choice ${engine === choice ? "active" : ""}" data-engine="${choice}">
+        ${choice === "auto" ? "Auto" : choice === "opencode" ? "OpenCode" : "Rig"}
+      </button>`,
+    )
+    .join("");
+
+  body.innerHTML = `
+    <header class="view-head">
+      <h2>Settings</h2>
+      <p class="section-note">Providers, engines and permissions. Everything here is stored in your profile on this machine.</p>
+    </header>
+
+    <section class="settings-group">
+      <h3>Providers & models</h3>
+      <div class="settings-list">${providerRows}</div>
+      <p class="section-note">${connected.length} of ${state.providers.length} providers connected.</p>
+      <button class="connect-btn" id="settings-manage-providers">Manage providers</button>
+    </section>
+
+    <section class="settings-group">
+      <h3>Engines</h3>
+      <div class="engine-choices">${engineRows}</div>
+      <p class="section-note">Auto uses OpenCode first and falls back to the in-process engine. The fallback is always shown in the status details.</p>
+    </section>
+
+    <section class="settings-group">
+      <h3>Permissions</h3>
+      <div id="settings-grants" class="settings-list"><p class="section-note">Loading grants…</p></div>
+    </section>`;
+
+  $("#settings-manage-providers")?.addEventListener("click", () => openProviderDirectory());
+
+  $$(".engine-choice", body).forEach((button) => {
+    button.addEventListener("click", async () => {
+      try {
+        await api("/api/engine/select", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ engine: button.dataset.engine }),
+        });
+        await refreshStatus();
+        openSettings();
+      } catch (err) {
+        toast(err.message || "the engine could not be changed", true);
+      }
+    });
+  });
+
+  try {
+    const grants = await api("/api/approvals/grants");
+    const list = grants.grants || [];
+    const target = $("#settings-grants");
+    if (target) {
+      target.innerHTML = list.length
+        ? list
+            .map(
+              (grant) => `<div class="settings-row">
+                <div class="settings-row-main"><strong>${escapeHtml(grant.capability || grant.action || "grant")}</strong></div>
+                <button class="connect-btn" data-revoke="${escapeHtml(grant.capability || grant.action || "")}">Revoke</button>
+              </div>`,
+            )
+            .join("")
+        : '<p class="section-note">No standing grants. Every action asks first.</p>';
+      $$("[data-revoke]", target).forEach((button) => {
+        button.addEventListener("click", async () => {
+          try {
+            await api("/api/approvals/revoke", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                project: grants.project,
+                capability: button.dataset.revoke,
+              }),
+            });
+            openSettings();
+          } catch (err) {
+            toast(err.message || "the grant could not be revoked", true);
+          }
+        });
+      });
+    }
+  } catch (err) {
+    const target = $("#settings-grants");
+    if (target) target.innerHTML = `<p class="section-note">${escapeHtml(err.message)}</p>`;
+  }
+}
+
+/* The command palette. Ctrl+K opens it, Ctrl+N starts a conversation. */
+const PALETTE_ACTIONS = [
+  { label: "New conversation", hint: "Ctrl+N", run: () => openNewChatModal() },
+  { label: "Projects", run: () => showView("projects") },
+  { label: "Board", run: () => showView("board") },
+  { label: "Tools & MCP", run: () => showView("mcp") },
+  { label: "Settings", run: () => showView("settings") },
+  { label: "Choose a model", run: () => openProviderDirectory() },
+  { label: "Voice settings", run: () => openVoicePicker() },
+  { label: "Vision and capture", run: () => openVision() },
+  { label: "Usage and budgets", run: () => openUsage() },
+  { label: "Skills", run: () => openSkills() },
+  { label: "Knowledge", run: () => openKnowledge() },
+  { label: "Migrate an existing setup", run: () => openMigration() },
+];
+
+function openPalette() {
+  modal.open(
+    "Go to",
+    `<div class="palette">
+      <input id="palette-search" class="palette-search" type="text" placeholder="Type a command…" autocomplete="off" />
+      <ul id="palette-list" class="palette-list"></ul>
+    </div>`,
+    { hideSearch: true },
+  );
+
+  const search = $("#palette-search");
+  const list = $("#palette-list");
+
+  const render = () => {
+    const needle = search.value.trim().toLowerCase();
+    const matches = PALETTE_ACTIONS.filter((action) =>
+      action.label.toLowerCase().includes(needle),
+    );
+    list.innerHTML = "";
+    if (!matches.length) {
+      const empty = document.createElement("li");
+      empty.className = "palette-empty";
+      empty.textContent = "Nothing matches that.";
+      list.appendChild(empty);
       return;
     }
-    $("#prompt").value = `${action}: `;
-    $("#prompt").focus();
+    matches.forEach((action, index) => {
+      const row = document.createElement("li");
+      const button = document.createElement("button");
+      button.className = "palette-item" + (index === 0 ? " active" : "");
+      button.innerHTML = `<span>${escapeHtml(action.label)}</span>${action.hint ? `<span class="palette-hint">${escapeHtml(action.hint)}</span>` : ""}`;
+      button.addEventListener("click", () => {
+        modal.close();
+        action.run();
+      });
+      row.appendChild(button);
+      list.appendChild(row);
+    });
+  };
+
+  search.addEventListener("input", render);
+  search.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      const first = list.querySelector(".palette-item");
+      if (first) first.click();
+    }
   });
+  render();
+  search.focus();
+}
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "k" && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    openPalette();
+  }
+  if (event.key === "n" && (event.ctrlKey || event.metaKey)) {
+    event.preventDefault();
+    refreshSessions().then(openNewChatModal);
+  }
 });
 
-$$(".cap").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    const cap = btn.dataset.cap;
-    if (cap === "Voice") toggleListening();
-    else if (cap === "Chat") $("#prompt").focus();
-    else toast(`${cap} — coming online`);
-  });
-});
-
+/* The quick actions and the capability buttons are gone from the shell, so
+   the old handlers for them are removed with them. */
 $$(".pill-action").forEach((btn) => {
   btn.addEventListener("click", () => {
     if (btn.dataset.pill === "Take Screenshot") {
@@ -1438,14 +1823,7 @@ $$(".pill-action").forEach((btn) => {
   });
 });
 
-$$(".cap").forEach((btn) => {
-  if (btn.dataset.cap === "Analyze") {
-    btn.addEventListener("click", () => openVision());
-  }
-});
-
-$("#see-all").addEventListener("click", () => openProviderDirectory());
-$("#usage-selector").addEventListener("click", () => openUsage());
+$("#usage-selector")?.addEventListener("click", () => openUsage());
 
 /* ------------------------------------------------------------
    SSE telemetry
@@ -1866,8 +2244,8 @@ async function transcribeAndSend(pcm, sampleRate) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ pcm_base64: int16ToBase64(pcm), sample_rate: sampleRate }),
     });
-    pushActivity("mic", "green", `<b>Heard:</b> ${escapeHtml(String(data.text).slice(0, 60))}`);
-    sendPrompt(data.text, true);
+      pushActivity("mic", "green", `<b>Heard:</b> ${escapeHtml(String(data.text).slice(0, 60))}`);
+      sendChatMessage(data.text, true);
   } catch (err) {
     toast(err.message, true);
     setAgentSteps([
@@ -1892,10 +2270,11 @@ function startWebSpeech() {
   recognition.interimResults = false;
   recognition.onresult = (event) => {
     const text = event.results[0][0].transcript;
-    $("#prompt").value = text;
+    const input = $("#chat-input");
+    if (input) input.value = text;
     state.listening = false;
     setMicListening(false);
-    sendPrompt(text, true);
+    sendChatMessage(text, true);
   };
   recognition.onerror = () => {
     state.listening = false;
@@ -2426,6 +2805,14 @@ function mcpFormHtml() {
   </section>`;
 }
 
+/* A screen renders into its own view, not into a dialog. The dialogs are
+   for the short tasks: a picker, a confirmation, a card editor. */
+function renderView(view, html) {
+  const body = $(`#view-${view}-body`) || $(`#${view}-body`);
+  if (!body) return;
+  body.innerHTML = html;
+}
+
 async function openMcpManager() {
   await Promise.all([refreshMcpServers(), refreshMcpPermissions()]);
 
@@ -2433,9 +2820,12 @@ async function openMcpManager() {
     ? mcp.servers.map(mcpServerRow).join("")
     : '<p class="section-note">No MCP servers are configured yet.</p>';
 
-  modal.open(
-    "MCP servers",
-    `<p class="section-note">These are the servers XELOXY talks to. A local server runs as a process on this machine; a cloud server is a remote endpoint. Both are stored in your profile, and both are started only when you enable them.</p>
+  renderView(
+    "mcp",
+    `<header class="view-head">
+       <h2>Tools & MCP</h2>
+       <p class="section-note">These are the servers XELOXY talks to. A local server runs as a process on this machine; a cloud server is a remote endpoint. Both are stored in your profile, and both are started only when you enable them.</p>
+     </header>
      <div class="vision-grid">
        <section class="vision-block">
          <h3>Configured servers</h3>
@@ -2611,9 +3001,12 @@ async function openBoard() {
     .map(boardColumnHtml)
     .join("");
 
-  modal.open(
-    "Board",
-    `<p class="section-note">Cards are stored on this machine and survive a restart. Drag a card to another column to move it.</p>
+  renderView(
+    "board",
+    `<header class="view-head">
+       <h2>Board</h2>
+       <p class="section-note">Cards are stored on this machine and survive a restart. Drag a card to another column to move it.</p>
+     </header>
      <div class="board" id="board">${columns}</div>
      <div class="vision-actions">
        <input id="board-new-column" class="vision-select" type="text" placeholder="New column name" />
@@ -2752,7 +3145,11 @@ function openCardEditor(id, column) {
     </div>`,
   );
 
-  $("#card-cancel").addEventListener("click", () => openBoard());
+  /* Cancelling closes the dialog and puts the board back as it was. */
+  $("#card-cancel").addEventListener("click", () => {
+    modal.close();
+    openBoard();
+  });
 
   $("#card-save").addEventListener("click", async () => {
     const note = $("#card-note");
@@ -2788,6 +3185,7 @@ function openCardEditor(id, column) {
           body: JSON.stringify(body),
         });
       }
+      modal.close();
       await openBoard();
     } catch (err) {
       if (note) note.textContent = err.message;
@@ -2804,6 +3202,7 @@ function openCardEditor(id, column) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ id: card.id }),
         });
+        modal.close();
         await openBoard();
       } catch (err) {
         toast(err.message, true);
@@ -3024,19 +3423,6 @@ async function openConnectors(focus) {
   }
 }
 
-$$(".tool[data-tool]").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    const name = btn.dataset.tool;
-    if (name === "Slack") {
-      openConnectors("slack");
-      return;
-    }
-    toast(`${name} is not implemented yet — see BUILD_STATUS.md`);
-  });
-});
-
-$("#add-connectors")?.addEventListener("click", () => openConnectors());
-
 /* ------------------------------------------------------------
    Main loop
    ------------------------------------------------------------ */
@@ -3065,6 +3451,9 @@ async function boot() {
   setInterval(refreshHal, 15000);
   setInterval(refreshMcpServers, 15000);
   pushActivity("⚡", "blue", "<b>XELOXY online</b> - the app is running");
+
+  /* The chat view is the one the app opens on. */
+  showView("chat");
 
   /* The hardware layer decides how many cubes the avatar may draw, so the
      profile is read before the 3D face is built. */

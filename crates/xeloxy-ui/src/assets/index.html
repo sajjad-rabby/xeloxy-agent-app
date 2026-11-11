@@ -4,294 +4,217 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>XELOXY — Dream • Plan • Execute</title>
+<!-- The icon is inline so the app never asks the network for one. -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e1116'/%3E%3Cpath d='M16 6l8 10-8 10-8-10z' fill='%235ad1c8'/%3E%3C/svg%3E" />
 <link rel="stylesheet" href="/assets/styles.css" />
 </head>
 <body>
 <div id="app">
 
-  <!-- ================= HEADER ================= -->
-  <header class="topbar">
-    <div class="brand">
-      <div class="brand-mark" aria-hidden="true">
-        <span class="diamond"></span>
-      </div>
-      <div class="brand-text">
-        <h1>XELOXY</h1>
-        <p>Dream • Plan • Execute</p>
-      </div>
+  <!-- ================= NAV RAIL ================= -->
+  <!-- Only screens that actually work get a nav item. Recent sessions
+       come from the session store on this machine, never a mock. -->
+  <nav class="rail" id="rail" aria-label="Main navigation">
+    <div class="rail-brand">
+      <div class="brand-mark" aria-hidden="true"><span class="diamond"></span></div>
+      <span class="rail-brand-name">XELOXY</span>
+      <button class="rail-collapse" id="rail-collapse" title="Collapse the rail" aria-label="Collapse the rail">«</button>
     </div>
 
-    <div class="topbar-right">
-      <div class="pill pill-power" id="engine-pill" title="XELOXY Agent Engine status">
-        <span class="bolt">⚡</span>
-        <span id="engine-pill-label">XELOXY Agent Engine</span>
-        <span class="dot" id="engine-dot"></span>
+    <ul class="rail-nav">
+      <li><button class="nav-item active" data-view="chat"><span class="ico">⌘</span><span class="nav-label">Chat</span></button></li>
+      <li><button class="nav-item" data-view="projects"><span class="ico">▤</span><span class="nav-label">Projects</span></button></li>
+      <li><button class="nav-item" data-view="board"><span class="ico">▦</span><span class="nav-label">Board</span></button></li>
+      <li><button class="nav-item" data-view="mcp"><span class="ico">⌥</span><span class="nav-label">Tools &amp; MCP</span></button></li>
+      <li><button class="nav-item" data-view="settings"><span class="ico">⚙</span><span class="nav-label">Settings</span></button></li>
+    </ul>
+
+    <div class="rail-sessions">
+      <span class="rail-label">Recent sessions</span>
+      <ul id="rail-sessions"></ul>
+    </div>
+  </nav>
+
+  <!-- ================= SHELL ================= -->
+  <div class="shell">
+
+    <!-- ---------- TOP BAR ---------- -->
+    <header class="topbar">
+      <div class="crumb">
+        <span id="crumb-project">XELOXY</span>
+        <span class="crumb-sep">/</span>
+        <span id="crumb-view">Chat</span>
       </div>
 
-      <button class="pill pill-select" id="model-selector" title="Choose the model router">
-        <span id="model-selector-label">Any LLM via API</span>
-        <span class="chevron">▾</span>
-      </button>
+      <div class="topbar-right">
+        <!-- The one status chip. It is bound to the readiness ladder and
+             opens the plain-language details. -->
+        <button class="status-chip" id="engine-pill" title="XELOXY Agent Engine status">
+          <span class="dot" id="engine-dot"></span>
+          <span id="engine-pill-label">XELOXY Agent Engine</span>
+          <span class="chevron">▾</span>
+        </button>
 
-      <button class="pill pill-select" id="voice-selector" title="Choose the voice stack">
-        <span id="voice-selector-label">Auto-Best Voice LLM + TTS</span>
-        <span class="chevron">▾</span>
-      </button>
+        <button class="tasks-btn" id="tasks-btn" title="Tasks and activity">
+          Tasks
+          <span class="tasks-badge" id="tasks-badge" hidden>0</span>
+        </button>
+      </div>
+    </header>
 
-      <button class="pill pill-select" id="vision-selector" title="Vision models, camera and screen capture">
-        <span id="vision-selector-label">Vision</span>
-        <span class="chevron">▾</span>
-      </button>
+    <!-- ---------- VIEWS ---------- -->
+    <div class="views">
 
-      <button class="pill pill-select" id="usage-selector" title="Provider usage, budgets and circuit breakers">
-        <span id="usage-selector-label">Usage</span>
-        <span class="chevron">▾</span>
-      </button>
+      <!-- Chat: the avatar stage and the conversation share the view. -->
+      <section class="view view-chat active" id="view-chat">
+        <main class="stage" id="stage">
+          <canvas id="avatar-webgl" class="avatar-canvas" hidden></canvas>
 
-      <button class="icon-btn" id="mic-header" title="Voice mode">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8">
-          <rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>
-        </svg>
-      </button>
-      <button class="icon-btn" id="bell" title="Notifications">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8">
-          <path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>
-        </svg>
-      </button>
-      <div class="user-orb" title="Sajjad"><span>SA</span></div>
-    </div>
-  </header>
-
-  <!-- ================= BODY ================= -->
-  <div class="layout">
-
-    <!-- ---------- LEFT SIDEBAR ---------- -->
-    <nav class="sidebar">
-      <ul class="nav-list">
-        <li><button class="nav-item active" data-view="home"><span class="ico">⌂</span>Home</button></li>
-        <li><button class="nav-item" data-view="agents"><span class="ico">◈</span>Agents</button></li>
-        <li><button class="nav-item" data-view="skills"><span class="ico">✦</span>Skills</button></li>
-        <li><button class="nav-item" data-view="kanban"><span class="ico">▦</span>Board</button></li>
-        <li><button class="nav-item" data-view="plugins"><span class="ico">◧</span>Plugins</button></li>
-        <li><button class="nav-item" data-view="mcp"><span class="ico">⌘</span>MCP</button></li>
-        <li><button class="nav-item" data-view="workflows"><span class="ico">⛭</span>Workflows</button></li>
-        <li><button class="nav-item" data-view="projects"><span class="ico">▤</span>Projects</button></li>
-        <li><button class="nav-item" data-view="knowledge"><span class="ico">◉</span>Knowledge</button></li>
-        <li><button class="nav-item" data-view="history"><span class="ico">◷</span>History</button></li>
-        <li><button class="nav-item" data-view="settings"><span class="ico">⚙</span>Settings</button></li>
-      </ul>
-    </nav>
-
-    <!-- ---------- LEFT COLUMN ---------- -->
-    <aside class="column column-left">
-
-      <section class="card agent-card">
-        <header class="card-head">
-          <span class="card-title"><span class="live-dot"></span>Active Agent</span>
-          <button class="card-close" title="Collapse">×</button>
-        </header>
-        <div class="agent-body">
-          <div class="agent-row">
-            <div class="agent-avatar">✦</div>
-            <div class="agent-meta">
-              <strong>XELOXY Agent</strong>
-              <span>AI-Powered Personal Assistant</span>
-            </div>
-            <span class="chevron">›</span>
+          <!-- The face is the nano-cube avatar and nothing else. If the GPU
+               cannot run it, the stage says so instead of putting a different,
+               generic face on screen. -->
+          <div class="avatar-unavailable" id="avatar-unavailable" hidden>
+            <strong>The nano-cube face needs WebGL.</strong>
+            <span id="avatar-unavailable-reason"></span>
           </div>
-          <ul class="agent-steps" id="agent-steps">
-            <li><span class="tick">✓</span>Planning your tasks…</li>
-            <li><span class="tick">✓</span>Analyzing context…</li>
-            <li><span class="tick">✓</span>Connecting tools…</li>
-            <li><span class="tick">✓</span>Ready to help!</li>
-          </ul>
-          <canvas class="agent-wave" id="agent-wave" width="220" height="34"></canvas>
-        </div>
+
+          <!-- Avatar controls. The avatar can shrink itself to a dock above
+               the composer so the conversation takes the stage, and it can
+               come back. -->
+          <div class="avatar-controls" id="avatar-controls">
+            <button class="avatar-ctl" id="avatar-minimize" title="Minimise the avatar" aria-label="Minimise the avatar">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M5 12h14"/>
+              </svg>
+            </button>
+          </div>
+
+          <!-- Reply bubble: hidden until the agent actually says something,
+               so the avatar face stays unobstructed. -->
+          <div class="bubble" id="bubble" hidden>
+            <p class="bubble-text" id="bubble-text"></p>
+            <canvas class="bubble-wave" id="bubble-wave" width="260" height="26"></canvas>
+          </div>
+
+          <div class="stage-caption">
+            <span class="chip" id="task-chip">Idle</span>
+            <span class="chip ghost" id="model-chip">No model connected</span>
+          </div>
+        </main>
+
+        <aside class="chat-panel" id="chat-panel" aria-label="Conversation">
+          <header class="chat-head">
+            <div class="chat-title">
+              <strong id="chat-title-text">Conversation</strong>
+              <span class="v-sub" id="chat-subtitle">XELOXY Agent</span>
+            </div>
+            <button class="icon-btn" id="chat-new" title="Start a new conversation" aria-label="Start a new conversation">+</button>
+          </header>
+
+          <!-- What the engine actually did, in the engine's own words. -->
+          <ul class="agent-steps" id="agent-steps" hidden></ul>
+          <canvas class="agent-wave" id="agent-wave" width="220" height="26" hidden></canvas>
+
+          <div class="chat-log" id="chat-log">
+            <p class="chat-empty">Ask XELOXY to plan, build or explain something. The transcript stays on this machine.</p>
+          </div>
+
+          <form class="chat-compose" id="chat-form">
+            <button class="mic-btn mic-btn-small" id="chat-mic-btn" type="button" title="Toggle voice input">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8">
+                <rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>
+              </svg>
+              <span class="mic-ring"></span>
+            </button>
+            <textarea id="chat-input" class="chat-input" rows="2" placeholder="Message XELOXY…" autocomplete="off"></textarea>
+            <select id="chat-model" class="chip-select" title="Choose the model for this conversation">
+              <option value="auto">Auto (best model)</option>
+            </select>
+            <label class="chip-select" id="chat-effort-field" hidden>
+              <span class="chat-model-label">Effort</span>
+              <select id="chat-effort" title="Reasoning effort">
+                <option value="">Default</option>
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+              </select>
+            </label>
+            <button class="send-btn" id="chat-send" type="submit" title="Send">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M12 19V5"/><path d="M5 12l7-7 7 7"/>
+              </svg>
+            </button>
+          </form>
+        </aside>
       </section>
 
-      <section class="card caps-card">
-        <header class="card-head">
-          <span class="card-title"><span class="live-dot"></span>Live Capabilities</span>
-        </header>
-        <div class="caps-grid">
-          <button class="cap" data-cap="Chat"><span class="cap-ico">▤</span>Chat</button>
-          <button class="cap" data-cap="Voice"><span class="cap-ico">◉</span>Voice</button>
-          <button class="cap" data-cap="Upload"><span class="cap-ico">⇧</span>Upload</button>
-          <button class="cap" data-cap="Web Search"><span class="cap-ico">◌</span>Web Search</button>
-          <button class="cap" data-cap="Code"><span class="cap-ico">‹/›</span>Code</button>
-          <button class="cap" data-cap="Analyze"><span class="cap-ico">◭</span>Analyze</button>
-          <button class="cap" data-cap="Automate"><span class="cap-ico">⚙</span>Automate</button>
-          <button class="cap" data-cap="More"><span class="cap-ico">•••</span>More</button>
-        </div>
+      <!-- Projects: real workspaces from the session store. -->
+      <section class="view" id="view-projects" hidden>
+        <div class="view-body" id="projects-body"></div>
       </section>
 
-      <section class="card status-card">
-        <header class="card-head">
-          <span class="card-title"><span class="live-dot"></span>System Status</span>
-        </header>
-        <div class="status-rows">
-          <div class="status-row ok" id="system-status-row"><span class="badge-ico" id="system-status-ico">✓</span><span id="system-status-text">Checking the system…</span></div>
-          <div class="status-row"><span class="badge-ico purple">◈</span><span>Local Agent: <b id="engine-state">Starting…</b></span></div>
-          <div class="status-row"><span class="badge-ico cyan">▣</span><span id="gpu-badge">Detecting GPU…</span></div>
-        </div>
-        <canvas class="meter" id="meter" width="220" height="46"></canvas>
-      </section>
-    </aside>
-
-    <!-- ---------- CENTER STAGE ---------- -->
-    <main class="stage" id="stage">
-      <canvas id="avatar-webgl" class="avatar-canvas" hidden></canvas>
-
-      <!-- The face is the nano-cube avatar and nothing else. If the GPU
-           cannot run it, the stage says so instead of putting a different,
-           generic face on screen. -->
-      <div class="avatar-unavailable" id="avatar-unavailable" hidden>
-        <strong>The nano-cube face needs WebGL.</strong>
-        <span id="avatar-unavailable-reason"></span>
-      </div>
-
-      <!-- Avatar controls. The avatar can shrink itself to a corner bubble so
-           the workspace or chat takes the stage, and it can come back. -->
-      <div class="avatar-controls" id="avatar-controls">
-        <button class="avatar-ctl" id="avatar-chat-toggle" title="Open the chat panel" aria-label="Open the chat panel">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8">
-            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
-          </svg>
-        </button>
-        <button class="avatar-ctl" id="avatar-minimize" title="Minimise the avatar" aria-label="Minimise the avatar">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8">
-            <path d="M5 12h14"/>
-          </svg>
-        </button>
-      </div>
-
-      <!-- Reply bubble: hidden until the agent actually says something,
-           so the avatar face stays unobstructed. -->
-      <div class="bubble" id="bubble" hidden>
-        <p class="bubble-text" id="bubble-text"></p>
-        <canvas class="bubble-wave" id="bubble-wave" width="260" height="26"></canvas>
-      </div>
-
-      <div class="stage-caption">
-        <span class="chip" id="task-chip">Idle</span>
-        <span class="chip ghost" id="model-chip">No model connected</span>
-      </div>
-    </main>
-
-    <!-- ---------- CHAT PANEL ---------- -->
-    <aside class="chat-panel" id="chat-panel" hidden aria-label="Conversation">
-      <header class="chat-head">
-        <div class="chat-title">
-          <strong id="chat-title-text">Conversation</strong>
-          <span class="v-sub" id="chat-subtitle">XELOXY Agent</span>
-        </div>
-        <button class="icon-btn" id="chat-new" title="Start a new conversation" aria-label="Start a new conversation">+</button>
-        <button class="icon-btn" id="chat-close" title="Close the chat panel" aria-label="Close the chat panel">A-</button>
-      </header>
-      <div class="chat-model-bar">
-        <label class="chat-model-field">
-          <span class="chat-model-label">Model</span>
-          <select id="chat-model" class="chat-model-select" title="Choose the model for this conversation">
-            <option value="auto">Auto (best model)</option>
-          </select>
-        </label>
-        <label class="chat-model-field" id="chat-effort-field" hidden>
-          <span class="chat-model-label">Effort</span>
-          <select id="chat-effort" class="chat-model-select" title="Reasoning effort">
-            <option value="">Default</option>
-            <option value="low">Low</option>
-            <option value="medium">Medium</option>
-            <option value="high">High</option>
-          </select>
-        </label>
-      </div>
-
-      <div class="chat-log" id="chat-log">
-        <p class="chat-empty">Ask XELOXY to plan, build or explain something. The transcript stays on this machine.</p>
-      </div>
-      <form class="chat-compose" id="chat-form">
-        <button class="mic-btn mic-btn-small" id="chat-mic-btn" type="button" title="Toggle voice input">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8">
-            <rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>
-          </svg>
-          <span class="mic-ring"></span>
-        </button>
-        <textarea id="chat-input" class="chat-input" rows="2" placeholder="Message XELOXY…" autocomplete="off"></textarea>
-        <button class="send-btn" id="chat-send" type="submit" title="Send">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M12 19V5"/><path d="M5 12l7-7 7 7"/>
-          </svg>
-        </button>
-      </form>
-    </aside>
-
-    <!-- ---------- RIGHT COLUMN ---------- -->
-    <aside class="column column-right">
-
-      <section class="card quick-card">
-        <header class="card-head">
-          <span class="card-title">Quick Actions</span>
-          <button class="link-btn" id="see-all">See All →</button>
-        </header>
-        <div class="quick-grid">
-          <button class="quick" data-action="Plan Project"><span class="q-ico">▣</span>Plan<br />Project</button>
-          <button class="quick" data-action="Write Code"><span class="q-ico">✎</span>Write<br />Code</button>
-          <button class="quick" data-action="Create Content"><span class="q-ico">◈</span>Create<br />Content</button>
-          <button class="quick" data-action="Automate Task"><span class="q-ico">⚙</span>Automate<br />Task</button>
-          <button class="quick" data-action="More"><span class="q-ico">•••</span>More</button>
-        </div>
+      <!-- Board: the kanban board, rendered in place. -->
+      <section class="view" id="view-board" hidden>
+        <div class="view-body" id="board-body"></div>
       </section>
 
-      <section class="card tools-card">
-        <header class="card-head">
-          <span class="card-title">Tools & MCP</span>
-          <span class="active-tag" id="mcp-active">Active</span>
-        </header>
-        <div class="tool-grid">
-          <button class="tool" data-tool="Google Drive"><span class="tool-ico drive">▲</span>Google<br />Drive</button>
-          <button class="tool" data-tool="Notion"><span class="tool-ico notion">N</span>Notion</button>
-          <button class="tool" data-tool="Slack"><span class="tool-ico slack">✣</span>Slack</button>
-          <button class="tool" data-tool="GitHub"><span class="tool-ico gh">◍</span>GitHub</button>
-          <button class="tool" data-tool="Zapier"><span class="tool-ico zap">✳</span>Zapier</button>
-        </div>
-        <button class="add-more" id="add-connectors">＋ Add More Connectors</button>
-        <button class="migrate-btn" id="migrate-btn">⇄ Migrate Existing Setup</button>
+      <!-- Tools & MCP: real servers from the profile. -->
+      <section class="view" id="view-mcp" hidden>
+        <div class="view-body" id="mcp-body"></div>
       </section>
 
-      <section class="card activity-card">
-        <header class="card-head">
-          <span class="card-title">Recent Activity</span>
-          <button class="link-btn">View All →</button>
-        </header>
-        <ul class="activity" id="activity">
-          <li class="activity-empty" id="activity-empty">Nothing has happened yet. Real replies and real tool calls show up here.</li>
-        </ul>
+      <!-- Settings: providers, engines, migration. -->
+      <section class="view" id="view-settings" hidden>
+        <div class="view-body" id="settings-body"></div>
       </section>
-    </aside>
+    </div>
+
+    <!-- ---------- STATUS BAR ---------- -->
+    <footer class="statusbar">
+      <span id="statusbar-provider">Provider: checking…</span>
+      <span class="statusbar-sep"></span>
+      <span id="statusbar-profile"></span>
+    </footer>
   </div>
 
-  <!-- ================= COMMAND DOCK ================= -->
-  <footer class="dock">
-    <button class="mic-btn" id="mic-btn" title="Toggle voice input">
-      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8">
-        <rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>
-      </svg>
-      <span class="mic-ring"></span>
+  <!-- ---------- TASKS DRAWER ---------- -->
+  <aside class="tasks-drawer" id="tasks-drawer" hidden aria-label="Tasks and activity">
+    <header class="drawer-head">
+      <strong>Tasks &amp; activity</strong>
+      <button class="icon-btn" id="tasks-close" title="Close the drawer" aria-label="Close the drawer">×</button>
+    </header>
+    <canvas class="meter" id="meter" width="220" height="46"></canvas>
+    <ul class="activity" id="activity">
+      <li class="activity-empty" id="activity-empty">Nothing has happened yet. Real replies and real tool calls show up here.</li>
+    </ul>
+  </aside>
+
+  <!-- ---------- STATUS DETAILS ---------- -->
+  <!-- Opens from the status chip. Every line comes from real state. -->
+  <div class="status-details" id="status-details" hidden>
+    <div class="status-row ok" id="system-status-row"><span class="badge-ico" id="system-status-ico">✓</span><span id="system-status-text">Checking the system…</span></div>
+    <div class="status-row"><span class="badge-ico purple">◈</span><span>Local Agent: <b id="engine-state">Starting…</b></span></div>
+    <div class="status-row"><span class="badge-ico cyan">▣</span><span id="gpu-badge">Detecting GPU…</span></div>
+    <!-- The model the user chose, and the model that actually answered.
+         When they differ, the difference is shown rather than hidden. -->
+    <div class="status-row"><span class="badge-ico">◈</span><span>Model chosen: <b id="status-model-chosen">Auto</b></span></div>
+    <div class="status-row"><span class="badge-ico green">✓</span><span>Model used: <b id="status-model-used">No reply yet</b></span></div>
+    <button class="detail-row" id="model-selector" type="button" title="Connect a provider and choose a model">
+      <span class="badge-ico">◈</span><span id="model-selector-label">Any LLM via API</span><span class="chevron">›</span>
     </button>
-    <input id="prompt" class="prompt-input" type="text" placeholder="Talk or type your message..." autocomplete="off" />
-    <button class="attach-btn" id="attach-btn" title="Attach file">⌕</button>
-    <button class="send-btn" id="send-btn" title="Send">
-      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
-        <path d="M12 19V5"/><path d="M5 12l7-7 7 7"/>
-      </svg>
+    <button class="detail-row" id="voice-selector" type="button" title="Choose the voice stack">
+      <span class="badge-ico">◉</span><span id="voice-selector-label">Auto-Best Voice LLM + TTS</span><span class="chevron">›</span>
     </button>
-    <div class="dock-pills">
-      <button class="pill-action" data-pill="Upload File">⇧ Upload File</button>
-      <button class="pill-action" data-pill="Take Screenshot">▣ Take Screenshot</button>
-      <button class="pill-action" data-pill="Use Tools">⌘ Use Tools</button>
-      <button class="pill-action" data-pill="Set Task">☑ Set Task</button>
-    </div>
-  </footer>
+    <button class="detail-row" id="vision-selector" type="button" title="Vision models, camera and screen capture">
+      <span class="badge-ico cyan">▣</span><span id="vision-selector-label">Vision</span><span class="chevron">›</span>
+    </button>
+    <button class="detail-row" id="usage-selector" type="button" title="Provider usage, budgets and circuit breakers">
+      <span class="badge-ico green">Σ</span><span id="usage-selector-label">Usage</span><span class="chevron">›</span>
+    </button>
+    <button class="detail-row" id="migrate-btn" type="button" title="Bring an existing setup into XELOXY">
+      <span class="badge-ico purple">⇄</span><span>Migrate existing setup</span><span class="chevron">›</span>
+    </button>
+  </div>
 
   <!-- Unmistakable indicator while the camera or screen is being captured -->
   <div class="camera-indicator" id="camera-indicator" hidden>
