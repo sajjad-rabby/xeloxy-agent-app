@@ -15,26 +15,30 @@ use xeloxy_security::{
     ApprovalAnswer, ApprovalGate, ApprovalHub, ApprovalPrompt, ApprovalRequest, Capability,
 };
 
-/// The capability an OpenCode action needs.
+/// The capability an OpenCode permission needs.
 ///
-/// An action that is not known needs [`Capability::Connector`], so an
-/// unknown action is never treated as harmless.
-pub fn capability_for_action(action: &str) -> Capability {
-    let action = action.to_ascii_lowercase();
-    if action.contains("bash") || action.contains("shell") || action.contains("command") {
+/// A permission that is not known needs [`Capability::Connector`], so an
+/// unknown permission is never treated as harmless.
+pub fn capability_for_permission(permission: &str) -> Capability {
+    let permission = permission.to_ascii_lowercase();
+    if permission.contains("bash") || permission.contains("shell") || permission.contains("command")
+    {
         Capability::Shell
-    } else if action.contains("edit")
-        || action.contains("write")
-        || action.contains("patch")
-        || action.contains("delete")
+    } else if permission.contains("edit")
+        || permission.contains("write")
+        || permission.contains("patch")
+        || permission.contains("delete")
     {
         Capability::FsWrite
-    } else if action.contains("read") || action.contains("glob") || action.contains("grep") {
+    } else if permission.contains("read")
+        || permission.contains("glob")
+        || permission.contains("grep")
+    {
         Capability::FsRead
-    } else if action.contains("webfetch")
-        || action.contains("websearch")
-        || action.contains("network")
-        || action.contains("fetch")
+    } else if permission.contains("webfetch")
+        || permission.contains("websearch")
+        || permission.contains("network")
+        || permission.contains("fetch")
     {
         Capability::Network
     } else {
@@ -123,7 +127,7 @@ impl OpenCodeApprovalBridge {
         client: &xeloxy_engine::client::EngineClient,
         project: &str,
     ) -> usize {
-        let Ok(requests) = client.permission_requests().await else {
+        let Ok(requests) = client.permission_requests(project).await else {
             return 0;
         };
         let mut asked = 0usize;
@@ -132,11 +136,11 @@ impl OpenCodeApprovalBridge {
                 continue;
             }
             asked += 1;
-            let session_id = request.session_id.clone().unwrap_or_default();
             let request_id = request.id.clone();
             let client = client.clone();
             let hub = Arc::clone(&self.hub);
             let project = project.to_string();
+            let directory = project.clone();
 
             // The request is asked in the background: the sidecar keeps
             // waiting while the user decides.
@@ -144,12 +148,12 @@ impl OpenCodeApprovalBridge {
                 let prompt = ApprovalPrompt {
                     request: ApprovalRequest {
                         id: request_id.clone(),
-                        capability: capability_for_action(&request.action),
-                        summary: format!("the agent wants to {}", request.action),
-                        detail: if request.resources.is_empty() {
+                        capability: capability_for_permission(&request.permission),
+                        summary: format!("the agent wants to {}", request.permission),
+                        detail: if request.patterns.is_empty() {
                             None
                         } else {
-                            Some(request.resources.join(", "))
+                            Some(request.patterns.join(", "))
                         },
                         created: chrono::Utc::now(),
                         task_id: None,
@@ -159,7 +163,7 @@ impl OpenCodeApprovalBridge {
                 };
                 let answer = hub.ask(prompt).await;
                 let _ = client
-                    .reply_permission(&session_id, &request_id, reply_for(answer), None)
+                    .reply_permission(&request_id, reply_for(answer), None, &directory)
                     .await;
             });
         }
@@ -186,31 +190,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_shell_action_needs_the_shell_capability() {
-        assert_eq!(capability_for_action("bash"), Capability::Shell);
-        assert_eq!(capability_for_action("Bash"), Capability::Shell);
+    fn a_shell_permission_needs_the_shell_capability() {
+        assert_eq!(capability_for_permission("bash"), Capability::Shell);
+        assert_eq!(capability_for_permission("Bash"), Capability::Shell);
     }
 
     #[test]
-    fn an_edit_action_needs_the_write_capability() {
-        assert_eq!(capability_for_action("edit"), Capability::FsWrite);
-        assert_eq!(capability_for_action("write"), Capability::FsWrite);
+    fn an_edit_permission_needs_the_write_capability() {
+        assert_eq!(capability_for_permission("edit"), Capability::FsWrite);
+        assert_eq!(capability_for_permission("write"), Capability::FsWrite);
     }
 
     #[test]
-    fn a_read_action_needs_the_read_capability() {
-        assert_eq!(capability_for_action("read"), Capability::FsRead);
+    fn a_read_permission_needs_the_read_capability() {
+        assert_eq!(capability_for_permission("read"), Capability::FsRead);
     }
 
     #[test]
-    fn a_network_action_needs_the_network_capability() {
-        assert_eq!(capability_for_action("webfetch"), Capability::Network);
+    fn a_network_permission_needs_the_network_capability() {
+        assert_eq!(capability_for_permission("webfetch"), Capability::Network);
     }
 
     #[test]
-    fn an_unknown_action_is_never_treated_as_harmless() {
+    fn an_unknown_permission_is_never_treated_as_harmless() {
         assert_eq!(
-            capability_for_action("something-new"),
+            capability_for_permission("something-new"),
             Capability::Connector
         );
     }

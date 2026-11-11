@@ -10,6 +10,12 @@ pub struct EngineConfig {
     pub port: u16,
     pub hostname: String,
     pub workdir: Option<PathBuf>,
+    /// The OpenCode configuration file the sidecar is given.
+    ///
+    /// The sidecar reads the file named by `OPENCODE_CONFIG`. XELOXY writes
+    /// its own, so the sidecar runs under XELOXY's rules and does not
+    /// inherit another application's configuration from the environment.
+    pub config_path: Option<PathBuf>,
     pub startup_timeout_ms: u64,
     pub max_restarts: u32,
     pub heartbeat_ms: u64,
@@ -22,7 +28,12 @@ impl Default for EngineConfig {
             port: 4096,
             hostname: "127.0.0.1".to_string(),
             workdir: None,
-            startup_timeout_ms: 20_000,
+            config_path: None,
+            // The last readiness rung sends a real model request, and a
+            // cold provider can take the better part of a minute to answer
+            // it. The timeout has to cover that request, not just the
+            // process start, or a healthy engine is reported as failed.
+            startup_timeout_ms: 90_000,
             max_restarts: 5,
             heartbeat_ms: 10_000,
         }

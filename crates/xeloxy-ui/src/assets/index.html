@@ -130,7 +130,7 @@
           <span class="card-title"><span class="live-dot"></span>System Status</span>
         </header>
         <div class="status-rows">
-          <div class="status-row ok"><span class="badge-ico">✓</span><span>All Systems Online</span></div>
+          <div class="status-row ok" id="system-status-row"><span class="badge-ico" id="system-status-ico">✓</span><span id="system-status-text">Checking the system…</span></div>
           <div class="status-row"><span class="badge-ico purple">◈</span><span>Local Agent: <b id="engine-state">Starting…</b></span></div>
           <div class="status-row"><span class="badge-ico cyan">▣</span><span id="gpu-badge">Detecting GPU…</span></div>
         </div>
@@ -244,7 +244,7 @@
 
       <section class="card tools-card">
         <header class="card-head">
-          <span class="card-title">Connected Tools & MCP</span>
+          <span class="card-title">Tools & MCP</span>
           <span class="active-tag" id="mcp-active">Active</span>
         </header>
         <div class="tool-grid">
@@ -264,9 +264,7 @@
           <button class="link-btn">View All →</button>
         </header>
         <ul class="activity" id="activity">
-          <li><span class="act-ico green">✓</span><div><b>Created project:</b> AI Automation Hub<span class="act-time">2m ago</span></div></li>
-          <li><span class="act-ico purple">◈</span><div><b>Analyzed file:</b> business_plan.pdf<span class="act-time">5m ago</span></div></li>
-          <li><span class="act-ico blue">▷</span><div><b>Ran workflow:</b> Content Pipeline<span class="act-time">8m ago</span></div></li>
+          <li class="activity-empty" id="activity-empty">Nothing has happened yet. Real replies and real tool calls show up here.</li>
         </ul>
       </section>
     </aside>

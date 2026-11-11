@@ -61,7 +61,10 @@ fn main() -> anyhow::Result<()> {
             WebviewWindowBuilder::new(&handle, "main", WebviewUrl::External(url.parse()?))
                 .title(WINDOW_TITLE)
                 .inner_size(1280.0, 820.0)
-                .min_inner_size(900.0, 600.0)
+                // The narrow layout has to be reachable, so the window is
+                // allowed to go below the width the three-column layout
+                // needs.
+                .min_inner_size(640.0, 480.0)
                 .resizable(true)
                 .data_directory(webview_data)
                 .build()?;

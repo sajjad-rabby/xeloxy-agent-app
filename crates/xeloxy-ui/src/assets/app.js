@@ -225,6 +225,26 @@ function renderStatus() {
     s.providers_connected > 0
       ? `${s.providers_connected}/${s.providers_total} providers connected`
       : "No provider connected";
+
+  /* The summary line says what is actually true. It never claims that
+     everything is online when the app cannot answer yet. */
+  const app = s.app || {};
+  const summary = $("#system-status-text");
+  if (summary) {
+    if (app.ready) {
+      summary.textContent = "Ready to answer";
+      summary.title = "";
+    } else {
+      summary.textContent = app.label || `The engine is ${label.toLowerCase()}`;
+      summary.title = app.reason || "";
+    }
+  }
+  const summaryRow = $("#system-status-row");
+  if (summaryRow) {
+    summaryRow.classList.toggle("ok", Boolean(app.ready));
+    summaryRow.classList.toggle("bad", app.state === "engine_failed");
+    summaryRow.classList.toggle("warn", !app.ready && app.state !== "engine_failed");
+  }
 }
 
 function renderHal() {
@@ -605,6 +625,8 @@ function renderUsageLabel() {
 
 function pushActivity(icon, cls, html) {
   const list = $("#activity");
+  /* The first real event replaces the empty state. */
+  $("#activity-empty")?.remove();
   const li = document.createElement("li");
   li.innerHTML = `<span class="act-ico ${cls}">${icon}</span><div>${html}<span class="act-time">just now</span></div>`;
   list.prepend(li);
@@ -865,29 +887,34 @@ $("#migrate-btn").addEventListener("click", () => openMigration());
 /* The one place a prompt is sent. Both the main composer and the
    conversation panel go through here, so the avatar, the activity
    feed and the transcript always agree about what happened. */
-async function askAgent(prompt) {
+async function askAgent(prompt, spoken = false) {
   const data = await api("/api/chat", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ message: prompt }),
   });
-  setBubbleReply(data.reply);
-  $("#task-chip").textContent = data.task?.replace(/([a-z])([A-Z])/g, "$1 $2") || "Done";
-  pushActivity("✓", "green", `<b>Replied via</b> ${escapeHtml(data.model?.display_name || "model")}`);
+  // The server answers with the whole reply record. The text is the part
+  // a person reads; the rest says which engine and model produced it.
+  const answer = data.reply || {};
+  const text = typeof answer === "string" ? answer : answer.reply || "(no reply)";
+  setBubbleReply(text);
+  $("#task-chip").textContent = answer.engine || "Done";
+  pushActivity("✓", "green", `<b>Replied via</b> ${escapeHtml(answer.model || answer.engine || "the engine")}`);
   setAgentSteps([
-    `Task: ${data.task}`,
-    `Model: ${data.model?.display_name}`,
-    `Score: ${Number(data.score).toFixed(2)}`,
+    `Engine: ${answer.engine || "unknown"}`,
+    `Model: ${answer.model || "unknown"}`,
+    `Transport: ${answer.transport || "unknown"}`,
     { text: "Ready to help!", status: "done" },
   ]);
-  // Speak the reply when a text to speech voice is connected.
-  if (state.selection && state.selection.tts) {
-    speakText(data.reply);
+  // The reply is spoken only when the user woke the agent with the mic.
+  // A message typed in the chat stays in the chat.
+  if (spoken && state.selection && state.selection.tts) {
+    speakText(text);
   }
-  return data;
+  return { ...data, reply: answer, text };
 }
 
-async function sendPrompt(text) {
+async function sendPrompt(text, spoken = false) {
   const prompt = (text ?? $("#prompt").value).trim();
   if (!prompt) return;
   $("#prompt").value = "";
@@ -899,7 +926,7 @@ async function sendPrompt(text) {
   state.speaking = true;
 
   try {
-    await askAgent(prompt);
+    await askAgent(prompt, spoken);
   } catch (err) {
     toast(err.message, true);
     setAgentSteps([
@@ -1036,9 +1063,9 @@ async function sendChatMessage(text) {
   chatLog.scrollTop = chatLog.scrollHeight;
 
   try {
-    const data = await askAgent(prompt);
+    const data = await askAgent(prompt, false);
     pending.remove();
-    const reply = data.reply || "(no reply)";
+    const reply = data.text || "(no reply)";
     appendChat("agent", reply);
     saveSessionMessage("assistant", reply);
   } catch (err) {
@@ -1840,7 +1867,7 @@ async function transcribeAndSend(pcm, sampleRate) {
       body: JSON.stringify({ pcm_base64: int16ToBase64(pcm), sample_rate: sampleRate }),
     });
     pushActivity("mic", "green", `<b>Heard:</b> ${escapeHtml(String(data.text).slice(0, 60))}`);
-    sendPrompt(data.text);
+    sendPrompt(data.text, true);
   } catch (err) {
     toast(err.message, true);
     setAgentSteps([
@@ -1868,7 +1895,7 @@ function startWebSpeech() {
     $("#prompt").value = text;
     state.listening = false;
     setMicListening(false);
-    sendPrompt(text);
+    sendPrompt(text, true);
   };
   recognition.onerror = () => {
     state.listening = false;
@@ -2257,6 +2284,26 @@ async function refreshMcpServers() {
     mcp.servers = data.servers || [];
   } catch (err) {
     mcp.servers = [];
+  }
+  renderMcpTag();
+}
+
+/* The card says how many MCP servers are running right now. It never
+   claims "Active" when nothing is connected. */
+function renderMcpTag() {
+  const tag = $("#mcp-active");
+  if (!tag) return;
+  const running = mcp.servers.filter((s) => s.running).length;
+  const configured = mcp.servers.length;
+  if (running > 0) {
+    tag.textContent = `${running} running`;
+    tag.classList.remove("idle");
+  } else if (configured > 0) {
+    tag.textContent = "None running";
+    tag.classList.add("idle");
+  } else {
+    tag.textContent = "None connected";
+    tag.classList.add("idle");
   }
 }
 
@@ -3012,10 +3059,12 @@ async function boot() {
   refreshModels();
   refreshSessions();
   refreshVoices();
+  refreshMcpServers();
   connectEvents();
   setInterval(refreshStatus, 8000);
   setInterval(refreshHal, 15000);
-  pushActivity("⚡", "blue", "<b>XELOXY online</b> — all systems nominal");
+  setInterval(refreshMcpServers, 15000);
+  pushActivity("⚡", "blue", "<b>XELOXY online</b> - the app is running");
 
   /* The hardware layer decides how many cubes the avatar may draw, so the
      profile is read before the 3D face is built. */

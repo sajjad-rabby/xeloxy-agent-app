@@ -95,13 +95,36 @@ impl AppState {
                 "restored {resolved} provider credential(s) from the vault"
             );
         }
+        // The sidecar is given XELOXY's own configuration, so it runs under
+        // XELOXY's permission rules and as XELOXY's agent instead of
+        // inheriting another application's configuration from the
+        // environment.
+        let engine_config_path = match crate::engine_config::write(&paths) {
+            Ok(path) => Some(path),
+            Err(err) => {
+                tracing::warn!(
+                    target: "xeloxy::ui",
+                    "the engine configuration could not be written: {err}"
+                );
+                None
+            }
+        };
         let engine = Arc::new(EngineSupervisor::new(
             EngineConfig {
                 port: config.engine_port,
+                config_path: engine_config_path,
                 ..Default::default()
             },
             bus.clone(),
         ));
+        // The readiness probe asks for a model the user can actually use, so
+        // `model_ready` means the model XELOXY would serve answered. The
+        // sidecar is given the provider-qualified id it serves the model
+        // under, which is not always XELOXY's own provider id.
+        if let Some(model) = router.registry().connected_models().first() {
+            let (provider_id, model_id) = model.api_model();
+            engine.set_probe_model(provider_id, model_id).await;
+        }
 
         let mcp_registry = McpRegistry::load(&paths.mcp_servers_file()).unwrap_or_default();
         let mcp = Arc::new(McpSupervisor::new(mcp_registry, bus.clone()));

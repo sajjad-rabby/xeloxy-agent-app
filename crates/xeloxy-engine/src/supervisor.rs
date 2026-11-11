@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 use tokio::process::{Child, Command};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, RwLock};
 use xeloxy_core::{AppEvent, EventBus, HideConsole, Result, XeloxyError};
 use xeloxy_security::{CredentialKind, CredentialVault};
 
@@ -107,6 +107,13 @@ pub struct EngineSupervisor {
     inner: Arc<Mutex<Inner>>,
     restarts: Arc<AtomicU32>,
     vault: CredentialVault,
+    /// The model the readiness probe asks for.
+    ///
+    /// The sidecar picks a model of its own when none is given, and that
+    /// model may be one the user cannot use. The caller sets the model the
+    /// probe should ask for, so `model_ready` means the model XELOXY would
+    /// actually use answered.
+    probe_model: Arc<RwLock<Option<(String, String)>>>,
 }
 
 impl EngineSupervisor {
@@ -123,7 +130,20 @@ impl EngineSupervisor {
             })),
             restarts: Arc::new(AtomicU32::new(0)),
             vault: CredentialVault::new(),
+            probe_model: Arc::new(RwLock::new(None)),
         }
+    }
+
+    /// The model the readiness probe asks for.
+    ///
+    /// The provider and model ids are the ones the sidecar serves the model
+    /// under, which are not always the ids XELOXY uses in its registry.
+    pub async fn set_probe_model(
+        &self,
+        provider_id: impl Into<String>,
+        model_id: impl Into<String>,
+    ) {
+        *self.probe_model.write().await = Some((provider_id.into(), model_id.into()));
     }
 
     /// Use a specific credential vault (used by the CLI and the tests).
@@ -265,6 +285,14 @@ impl EngineSupervisor {
             // A desktop application must not open a console window every
             // time it starts the agent.
             .hide_console();
+
+        // The sidecar reads the configuration file named here. XELOXY gives
+        // it its own, so the agent runs under XELOXY's rules instead of
+        // inheriting another application's configuration from the
+        // environment.
+        if let Some(config_path) = &self.config.config_path {
+            command.env("OPENCODE_CONFIG", config_path);
+        }
 
         if let Some(workdir) = &self.config.workdir {
             command.current_dir(workdir);
@@ -460,7 +488,19 @@ impl EngineSupervisor {
                 .workdir
                 .as_ref()
                 .map(|p| p.to_string_lossy().to_string());
-            match client.create_session(None, None, workdir.as_deref()).await {
+            let probe_model = self.probe_model.read().await.clone();
+            let session_model =
+                probe_model
+                    .as_ref()
+                    .map(|(provider, model)| crate::client::ModelRef {
+                        id: model.clone(),
+                        provider_id: provider.clone(),
+                        variant: None,
+                    });
+            match client
+                .create_session(None, session_model.as_ref(), workdir.as_deref())
+                .await
+            {
                 Ok(session) => {
                     {
                         let mut inner = self.inner.lock().await;
@@ -476,7 +516,10 @@ impl EngineSupervisor {
                     // is a minimal request, which also records which
                     // transport actually carried it.
                     let mut dispatcher = PromptDispatcher::new(client.clone());
-                    match dispatcher.send(&session.id, MINIMAL_PROMPT, None).await {
+                    let probe = probe_model
+                        .as_ref()
+                        .map(|(provider, model)| (provider.as_str(), model.as_str()));
+                    match dispatcher.send(&session.id, MINIMAL_PROMPT, probe).await {
                         Ok(outcome) => {
                             let mut inner = self.inner.lock().await;
                             if let Some(model) = outcome.model {

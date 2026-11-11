@@ -279,7 +279,7 @@ impl VoiceDiscovery {
         let whisper_cpp = find_on_path(&["whisper-cli", "whisper-cli.exe"]).is_some();
         let whisper_python = find_on_path(&["whisper", "whisper.exe"]).is_some();
         let sapi = sapi_available();
-        vec![
+        let mut profiles = vec![
             local_profile("kokoro", "Kokoro TTS (local)", kokoro, 75, 150),
             local_profile("piper", "Piper TTS (local)", piper, 65, 100),
             local_profile(
@@ -297,7 +297,14 @@ impl VoiceDiscovery {
                 900,
             ),
             local_profile("sapi", "Windows SAPI TTS (local)", sapi, 45, 250),
-        ]
+        ];
+        /* The SAPI helper picks a female voice, because XELOXY's avatar is
+        a young woman. The profile says so, so the UI never has to
+        guess. */
+        if let Some(profile) = profiles.iter_mut().find(|p| p.engine == "sapi") {
+            profile.gender = Some("female".to_string());
+        }
+        profiles
     }
 }
 

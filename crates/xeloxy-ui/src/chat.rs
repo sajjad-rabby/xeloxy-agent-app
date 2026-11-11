@@ -255,6 +255,26 @@ async fn rig_is_ready(state: &SharedState, chosen_model: Option<&str>) -> bool {
     }
 }
 
+/// The model reference the OpenCode sidecar expects.
+///
+/// The sidecar serves models under its own provider ids, which are not the
+/// ids XELOXY uses in its registry. The registry keeps the
+/// provider-qualified model string the API serves, so the reference is
+/// taken from there. A model the registry does not know has no reference
+/// and the sidecar is left to choose its own default.
+fn sidecar_model_ref(
+    registry: &xeloxy_router::ProviderRegistry,
+    chosen_model: Option<&str>,
+) -> Option<xeloxy_engine::client::ModelRef> {
+    let definition = registry.model(chosen_model?)?;
+    let (provider_id, id) = definition.api_model();
+    Some(xeloxy_engine::client::ModelRef {
+        id,
+        provider_id,
+        variant: None,
+    })
+}
+
 /// Run the message on the OpenCode sidecar.
 async fn run_on_opencode(
     state: &SharedState,
@@ -264,16 +284,13 @@ async fn run_on_opencode(
     let mut dispatcher = xeloxy_engine::dispatcher_for(&state.engine)
         .map_err(|err| ChatError::Engine(err.to_string()))?;
 
-    // The model is passed as `provider/model`, which is what the sidecar
-    // expects.
-    let model_ref = chosen_model.and_then(|model_id| {
-        let (provider, model) = model_id.split_once('/')?;
-        Some(xeloxy_engine::client::ModelRef {
-            id: model.to_string(),
-            provider_id: provider.to_string(),
-            variant: None,
-        })
-    });
+    // The sidecar has its own provider namespace, so XELOXY's provider id is
+    // not sent to it. The registry keeps the provider-qualified model string
+    // the API serves, and that is what the sidecar is given.
+    let model_ref = {
+        let router = state.router.read().await;
+        sidecar_model_ref(router.registry(), chosen_model)
+    };
 
     let workdir = state.paths.root().to_string_lossy().to_string();
     let session = dispatcher
@@ -379,4 +396,26 @@ async fn run_on_rig(
 /// The readiness the chat path needs before it starts.
 pub fn readiness(state: &SharedState) -> Readiness {
     state.engine.readiness()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use xeloxy_router::ProviderRegistry;
+
+    #[test]
+    fn the_sidecar_is_given_the_provider_qualified_model() {
+        let registry = ProviderRegistry::new();
+        let reference = sidecar_model_ref(&registry, Some("nvidia-nim/nemotron-3.5-lightning"))
+            .expect("the model is in the registry");
+        assert_eq!(reference.provider_id, "nvidia");
+        assert_eq!(reference.id, "nemotron-3.5-lightning-30b-a3b");
+    }
+
+    #[test]
+    fn a_model_the_registry_does_not_know_has_no_sidecar_reference() {
+        let registry = ProviderRegistry::new();
+        assert!(sidecar_model_ref(&registry, Some("nope/nothing")).is_none());
+        assert!(sidecar_model_ref(&registry, None).is_none());
+    }
 }

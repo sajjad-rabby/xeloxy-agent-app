@@ -25,6 +25,11 @@ const NVIDIA_SAMPLE_RATE: &str = "22050";
 ///
 /// The text arrives on stdin and the rendered audio is written to the WAV
 /// file named by the first argument.
+///
+/// XELOXY's avatar is a young woman, so the voice is one too. The system
+/// default is usually a man's voice, so a female voice is chosen when the
+/// machine has one. The choice falls back to the default rather than
+/// failing, because a voice that speaks is better than no voice at all.
 const SAPI_SCRIPT: &str = r#"
 import sys
 import pyttsx3
@@ -33,6 +38,23 @@ out_path = sys.argv[1]
 text = sys.stdin.read()
 engine = pyttsx3.init()
 engine.setProperty("rate", 175)
+
+FEMALE_NAMES = ("zira", "hazel", "sonia", "aria", "jenny", "samantha", "susan", "heera", "kate")
+voices = engine.getProperty("voices") or []
+chosen = None
+for voice in voices:
+    if (getattr(voice, "gender", "") or "").strip().lower() == "female":
+        chosen = voice
+        break
+if chosen is None:
+    for voice in voices:
+        name = (getattr(voice, "name", "") or "").lower()
+        if any(tag in name for tag in FEMALE_NAMES):
+            chosen = voice
+            break
+if chosen is not None:
+    engine.setProperty("voice", chosen.id)
+
 engine.save_to_file(text, out_path)
 engine.runAndWait()
 "#;

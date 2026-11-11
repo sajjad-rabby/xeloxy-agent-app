@@ -287,6 +287,33 @@ impl ModelDefinition {
     pub fn accepts_effort(&self, effort: &str) -> bool {
         self.effort_levels.iter().any(|level| level == effort)
     }
+
+    /// The provider and model id the API serves this model under.
+    ///
+    /// XELOXY's own provider id is not always the id the API and the
+    /// OpenCode sidecar know the provider by: NVIDIA NIM is `nvidia-nim`
+    /// inside XELOXY and `nvidia` at the API. The registry keeps the
+    /// provider-qualified string in `model`, so the prefix is read back
+    /// from there.
+    pub fn api_model(&self) -> (String, String) {
+        let provider = api_provider_id(&self.provider_id);
+        let model = match self.model.strip_prefix(&format!("{provider}/")) {
+            Some(rest) => rest.to_string(),
+            None => self.model.clone(),
+        };
+        (provider.to_string(), model)
+    }
+}
+
+/// The provider id the API and the OpenCode sidecar know a provider by.
+///
+/// It is the same as XELOXY's own id for every provider except NVIDIA NIM,
+/// which the API serves under `nvidia`.
+pub fn api_provider_id(provider_id: &str) -> &str {
+    match provider_id {
+        "nvidia-nim" => "nvidia",
+        other => other,
+    }
 }
 
 /// Result of a provider health probe.
@@ -409,4 +436,69 @@ pub struct VisemeFrame {
     pub energy: f32,
     /// Normalised spectrum, 0..=1 per bin.
     pub spectrum: Vec<f32>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn definition(provider_id: &str, model: &str) -> ModelDefinition {
+        ModelDefinition {
+            id: format!("{provider_id}/{model}"),
+            provider_id: provider_id.to_string(),
+            model: model.to_string(),
+            display_name: model.to_string(),
+            context_window: 1_000,
+            cost_tier: CostTier::Low,
+            ttft_ms: 100,
+            capabilities: Vec::new(),
+            effort_levels: Vec::new(),
+            voice_capable: false,
+            tts_capable: false,
+            stt_capable: false,
+            local: false,
+        }
+    }
+
+    #[test]
+    fn a_provider_qualified_model_keeps_its_own_provider() {
+        let model = definition("nvidia-nim", "nvidia/nemotron-3.5-lightning-30b-a3b");
+        assert_eq!(
+            model.api_model(),
+            (
+                "nvidia".to_string(),
+                "nemotron-3.5-lightning-30b-a3b".to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn a_bare_model_falls_back_to_the_xeloxy_provider() {
+        let model = definition("minimax", "MiniMax-M2");
+        assert_eq!(
+            model.api_model(),
+            ("minimax".to_string(), "MiniMax-M2".to_string())
+        );
+    }
+
+    #[test]
+    fn a_namespaced_model_id_is_left_alone() {
+        let model = definition("together", "meta-llama/Llama-3.3-70B-Instruct-Turbo");
+        assert_eq!(
+            model.api_model(),
+            (
+                "together".to_string(),
+                "meta-llama/Llama-3.3-70B-Instruct-Turbo".to_string()
+            )
+        );
+    }
+
+    #[test]
+    fn a_provider_that_matches_its_own_prefix_is_stripped() {
+        let model = definition("openrouter", "openrouter/auto");
+        assert_eq!(
+            model.api_model(),
+            ("openrouter".to_string(), "auto".to_string())
+        );
+    }
 }

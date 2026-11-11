@@ -118,14 +118,20 @@ pub struct Session {
 }
 
 /// A pending permission request.
+///
+/// The shape is the one the sidecar's permission queue serves: the
+/// permission it wants, and the paths or patterns it wants to touch.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct PermissionRequest {
     pub id: String,
     #[serde(rename = "sessionID", default)]
     pub session_id: Option<String>,
-    pub action: String,
+    /// The permission being asked for, e.g. `edit`, `bash` or
+    /// `external_directory`.
+    pub permission: String,
+    /// The paths or patterns the request covers.
     #[serde(default)]
-    pub resources: Vec<String>,
+    pub patterns: Vec<String>,
     #[serde(default)]
     pub metadata: Value,
 }
@@ -349,34 +355,41 @@ impl EngineClient {
         Ok(envelope.data)
     }
 
-    /// `GET /api/permission/request` — list pending permission requests.
-    pub async fn permission_requests(&self) -> Result<Vec<PermissionRequest>> {
-        let value = self.get_json("/api/permission/request").await?;
-        let envelope: Envelope<Vec<PermissionRequest>> =
-            serde_json::from_value(value).map_err(|e| {
-                XeloxyError::Engine(format!("permission list did not match contract: {e}"))
-            })?;
-        Ok(envelope.data)
+    /// `GET /permission?directory=...` — list pending permission requests.
+    ///
+    /// The queue is scoped to a directory, so the directory the sessions
+    /// were created in has to be named. The v2 `/api/permission/request`
+    /// endpoint answers with an empty list on the pinned build, so the
+    /// queue is read from the endpoint that carries it.
+    pub async fn permission_requests(&self, directory: &str) -> Result<Vec<PermissionRequest>> {
+        let value = self
+            .get_json_with_query("/permission", &[("directory", directory.to_string())])
+            .await?;
+        serde_json::from_value(value).map_err(|e| {
+            XeloxyError::Engine(format!("permission list did not match contract: {e}"))
+        })
     }
 
-    /// `POST /api/session/{sid}/permission/{rid}/reply` — answer a permission
-    /// request. `reply` is `once`, `always` or `reject`.
+    /// `POST /permission/{request_id}/reply` — answer a permission request.
+    /// `reply` is `once`, `always` or `reject`.
     pub async fn reply_permission(
         &self,
-        session_id: &str,
         request_id: &str,
         reply: &str,
         message: Option<&str>,
+        directory: &str,
     ) -> Result<()> {
         let mut body = json!({ "reply": reply });
         if let Some(message) = message {
             body["message"] = json!(message);
         }
-        self.post_empty(
-            &format!("/api/session/{session_id}/permission/{request_id}/reply"),
+        self.post_json_with_query(
+            &format!("/permission/{request_id}/reply"),
             &body,
+            &[("directory", directory.to_string())],
         )
         .await
+        .map(|_| ())
     }
 
     /// `GET /api/question/request` — list pending question requests.
@@ -469,8 +482,20 @@ impl EngineClient {
     }
 
     async fn post_json(&self, path: &str, body: &Value) -> Result<Value> {
-        let response = self
-            .request(reqwest::Method::POST, path)
+        self.post_json_with_query(path, body, &[]).await
+    }
+
+    async fn post_json_with_query(
+        &self,
+        path: &str,
+        body: &Value,
+        query: &[(&str, String)],
+    ) -> Result<Value> {
+        let mut builder = self.request(reqwest::Method::POST, path);
+        if !query.is_empty() {
+            builder = builder.query(query);
+        }
+        let response = builder
             .json(body)
             .send()
             .await
@@ -488,30 +513,28 @@ impl EngineClient {
             .await
             .map_err(|e| XeloxyError::Engine(format!("POST {path} returned invalid JSON: {e}")))
     }
-
-    async fn post_empty(&self, path: &str, body: &Value) -> Result<()> {
-        let response = self
-            .request(reqwest::Method::POST, path)
-            .json(body)
-            .send()
-            .await
-            .map_err(|e| XeloxyError::Engine(format!("POST {path} failed: {e}")))?;
-        if !response.status().is_success() {
-            let status = response.status().as_u16();
-            let text = response.text().await.unwrap_or_default();
-            return Err(XeloxyError::Engine(format!(
-                "POST {path} returned HTTP {status}: {}",
-                text.chars().take(300).collect::<String>()
-            )));
-        }
-        Ok(())
-    }
 }
 
 /// Pull assistant text out of the several shapes the server may return.
+///
+/// The assistant's turn arrives as a list of parts. A reasoning part comes
+/// before the answer, so the first part that carries text is not always the
+/// reply. Only a text part is the answer, and the reasoning is left out.
 pub fn extract_reply(value: &Value) -> Option<String> {
+    if let Some(parts) = value.get("parts").and_then(Value::as_array) {
+        for part in parts {
+            let kind = part.get("type").and_then(Value::as_str).unwrap_or("text");
+            if kind != "text" {
+                continue;
+            }
+            if let Some(text) = part.get("text").and_then(Value::as_str) {
+                if !text.is_empty() {
+                    return Some(text.to_string());
+                }
+            }
+        }
+    }
     let candidates = [
-        value.pointer("/parts/0/text"),
         value.pointer("/content/0/text"),
         value.pointer("/message/parts/0/text"),
         value.pointer("/info/parts/0/text"),
@@ -521,15 +544,6 @@ pub fn extract_reply(value: &Value) -> Option<String> {
         if let Some(text) = candidate.as_str() {
             if !text.is_empty() {
                 return Some(text.to_string());
-            }
-        }
-    }
-    if let Some(parts) = value.get("parts").and_then(|p| p.as_array()) {
-        for part in parts {
-            if let Some(text) = part.get("text").and_then(|t| t.as_str()) {
-                if !text.is_empty() {
-                    return Some(text.to_string());
-                }
             }
         }
     }
@@ -592,5 +606,34 @@ mod tests {
             ]
         });
         assert_eq!(extract_reply(&value), Some("hello".to_string()));
+    }
+
+    #[test]
+    fn extract_reply_leaves_the_reasoning_out() {
+        // The server sends the reasoning before the answer. The answer is
+        // the text part, and the reasoning is not part of the reply.
+        let value = json!({
+            "parts": [
+                { "type": "step-start" },
+                { "type": "reasoning", "text": "The user asks a question. I should answer." },
+                { "type": "text", "text": "XELOXY is a personal assistant." },
+                { "type": "step-finish" }
+            ]
+        });
+        assert_eq!(
+            extract_reply(&value).as_deref(),
+            Some("XELOXY is a personal assistant.")
+        );
+    }
+
+    #[test]
+    fn extract_reply_is_none_when_there_is_only_reasoning() {
+        let value = json!({
+            "parts": [
+                { "type": "step-start" },
+                { "type": "reasoning", "text": "thinking" }
+            ]
+        });
+        assert!(extract_reply(&value).is_none());
     }
 }

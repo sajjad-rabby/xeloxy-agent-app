@@ -8,6 +8,7 @@ pub mod approval_bridge;
 pub mod board_api;
 pub mod chat;
 pub mod connectors_api;
+pub mod engine_config;
 pub mod engine_router;
 pub mod mcp_api;
 pub mod readiness;
