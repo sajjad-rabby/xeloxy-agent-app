@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
+use serde::Serialize;
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 use xeloxy_core::{AppEvent, EventBus, Result, XeloxyError};
@@ -30,6 +31,120 @@ struct ServerActor {
     tools: Vec<McpTool>,
 }
 
+/// What the supervisor knows about one server right now.
+///
+/// The interface shows a state and a short reason, so the states here are
+/// the ones a person can act on. A state that is not in this list is not
+/// shown as a guess.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpServerState {
+    /// The server has not been started yet.
+    Idle,
+    /// The server is being started right now.
+    Starting,
+    /// The handshake finished and the tools are listed.
+    Connected,
+    /// The server refused the connection or could not be reached.
+    Failed,
+    /// The server wants a sign-in before it will talk.
+    NeedsSignIn,
+}
+
+impl McpServerState {
+    /// Stable identifier used in the API and in the interface.
+    pub fn id(&self) -> &'static str {
+        match self {
+            McpServerState::Idle => "idle",
+            McpServerState::Starting => "starting",
+            McpServerState::Connected => "connected",
+            McpServerState::Failed => "failed",
+            McpServerState::NeedsSignIn => "needs_sign_in",
+        }
+    }
+
+    /// The label the person reads.
+    pub fn label(&self) -> &'static str {
+        match self {
+            McpServerState::Idle => "Not started",
+            McpServerState::Starting => "Starting",
+            McpServerState::Connected => "Connected",
+            McpServerState::Failed => "Failed",
+            McpServerState::NeedsSignIn => "Needs sign-in",
+        }
+    }
+}
+
+/// One server's state and the reason behind it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct McpServerStatus {
+    /// The state itself.
+    pub state: McpServerState,
+    /// The short reason, the way the interface reads it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The full reason, for the details.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// Classify a start failure.
+///
+/// A server that answers with an authentication challenge is not broken: it
+/// wants the person to sign in. A server on a private address is not broken
+/// either: it is waiting for the person to allow that address. Everything
+/// else is a plain failure.
+///
+/// The reason is short enough to read in a table cell; the full text stays
+/// in the detail.
+pub fn classify_start_failure(error: &XeloxyError) -> (McpServerState, &'static str) {
+    let text = error.to_string().to_ascii_lowercase();
+    if text.contains("401")
+        || text.contains("403")
+        || text.contains("unauthorized")
+        || text.contains("forbidden")
+        || text.contains("sign in")
+        || text.contains("sign-in")
+    {
+        return (McpServerState::NeedsSignIn, "the server wants a sign-in");
+    }
+    if text.contains("private address") || text.contains("loopback name") {
+        return (
+            McpServerState::Failed,
+            "this address is on a private network",
+        );
+    }
+    if text.contains("not in the allow list") {
+        return (
+            McpServerState::Failed,
+            "the address is not the allowed host",
+        );
+    }
+    if text.contains("outbound network access is disabled") {
+        return (
+            McpServerState::Failed,
+            "the server may not reach the network",
+        );
+    }
+    if text.contains("request failed")
+        || text.contains("failed to spawn")
+        || text.contains("write failed")
+        || text.contains("read failed")
+        || text.contains("body failed")
+        || text.contains("refused")
+    {
+        return (McpServerState::Failed, "unable to connect");
+    }
+    (McpServerState::Failed, "the server did not answer")
+}
+
+/// A way to get the credential a server needs.
+///
+/// The MCP crate does not know where credentials live. The application that
+/// owns the supervisor passes a resolver, and the secret is handed over only
+/// when a request is about to be made.
+pub type CredentialResolver = Arc<dyn Fn(&McpServerConfig) -> Option<String> + Send + Sync>;
+
 /// Supervises every configured MCP server.
 #[derive(Clone)]
 pub struct McpSupervisor {
@@ -38,6 +153,10 @@ pub struct McpSupervisor {
     registry: Arc<RwLock<McpRegistry>>,
     bus: EventBus,
     actors: Arc<Mutex<HashMap<String, ServerActor>>>,
+    /// What each server is doing right now, and why.
+    statuses: Arc<RwLock<HashMap<String, McpServerStatus>>>,
+    /// Where the access token of a server comes from.
+    credentials: Option<CredentialResolver>,
 }
 
 impl McpSupervisor {
@@ -46,7 +165,26 @@ impl McpSupervisor {
             registry: Arc::new(RwLock::new(registry)),
             bus,
             actors: Arc::new(Mutex::new(HashMap::new())),
+            statuses: Arc::new(RwLock::new(HashMap::new())),
+            credentials: None,
         }
+    }
+
+    /// A supervisor that can ask for the access token of a server.
+    pub fn with_credentials(
+        registry: McpRegistry,
+        bus: EventBus,
+        credentials: CredentialResolver,
+    ) -> Self {
+        let mut supervisor = Self::new(registry, bus);
+        supervisor.credentials = Some(credentials);
+        supervisor
+    }
+
+    /// The access token of a server, when it has one.
+    fn access_token(&self, config: &McpServerConfig) -> Option<String> {
+        let resolver = self.credentials.as_ref()?;
+        resolver(config)
     }
 
     /// A snapshot of the registry.
@@ -89,6 +227,8 @@ impl McpSupervisor {
                     if let Some(actor) = actors.remove(&id) {
                         let _ = actor.transport.close().await;
                     }
+                    /* A server that was stopped is not connected any more. */
+                    self.set_status(&id, McpServerState::Idle, None, None);
                 }
             }
         }
@@ -98,7 +238,15 @@ impl McpSupervisor {
             if running.contains(&config.id) {
                 continue;
             }
+            self.set_status(&config.id, McpServerState::Starting, None, None);
             if let Err(err) = self.start_server(config).await {
+                let (state, reason) = classify_start_failure(&err);
+                self.set_status(
+                    &config.id,
+                    state,
+                    Some(reason.to_string()),
+                    Some(err.to_string()),
+                );
                 self.bus.publish(AppEvent::Status {
                     message: format!("MCP server `{}` failed to start: {err}", config.id),
                 });
@@ -143,18 +291,29 @@ impl McpSupervisor {
     /// the user reviewing it, is refused before any process is spawned.
     pub async fn start_server(&self, config: &McpServerConfig) -> Result<()> {
         if let Err(err) = config.validate() {
-            return Err(XeloxyError::Mcp(format!(
-                "MCP server `{}` was refused: {err}",
-                config.id
-            )));
+            /* A refused configuration is a failure the person has to see,
+            so the reason is recorded rather than only returned. */
+            let message = format!("MCP server `{}` was refused: {err}", config.id);
+            self.set_status(
+                &config.id,
+                McpServerState::Failed,
+                Some("the configuration was refused".to_string()),
+                Some(message.clone()),
+            );
+            return Err(XeloxyError::Mcp(message));
         }
 
+        let token = self.access_token(config);
         let transport = match &config.transport {
             TransportKind::Stdio { command, args, env } => McpTransport::Stdio(
                 StdioTransport::new(command.clone(), args.clone(), env.clone())?,
             ),
-            TransportKind::Http { url } => McpTransport::Http(HttpTransport::new(url.clone())),
-            TransportKind::Sse { url } => McpTransport::Http(HttpTransport::new(url.clone())),
+            TransportKind::Http { url } => {
+                McpTransport::Http(HttpTransport::with_token(url.clone(), token.clone()))
+            }
+            TransportKind::Sse { url } => {
+                McpTransport::Http(HttpTransport::with_token(url.clone(), token.clone()))
+            }
         };
 
         let mut actors = self.actors.lock().await;
@@ -168,12 +327,134 @@ impl McpSupervisor {
         );
         drop(actors);
 
-        self.initialize(&config.id).await?;
-        self.refresh_tools(&config.id).await?;
+        self.set_status(&config.id, McpServerState::Starting, None, None);
+        if let Err(err) = self.initialize(&config.id).await {
+            let (state, reason) = classify_start_failure(&err);
+            self.set_status(
+                &config.id,
+                state,
+                Some(reason.to_string()),
+                Some(err.to_string()),
+            );
+            return Err(err);
+        }
+        if let Err(err) = self.refresh_tools(&config.id).await {
+            let (state, reason) = classify_start_failure(&err);
+            self.set_status(
+                &config.id,
+                state,
+                Some(reason.to_string()),
+                Some(err.to_string()),
+            );
+            return Err(err);
+        }
+        self.set_status(&config.id, McpServerState::Connected, None, None);
         self.bus.publish(AppEvent::Status {
             message: format!("MCP server `{}` connected", config.id),
         });
         Ok(())
+    }
+
+    /// Try to reach a server without adding it to the registry.
+    ///
+    /// This is what the "Test connection" action uses: the configuration is
+    /// validated and the handshake is performed against a throwaway actor, so
+    /// nothing is started, registered or left behind.
+    pub async fn probe(&self, config: &McpServerConfig) -> std::result::Result<(), XeloxyError> {
+        config.validate().map_err(|err| {
+            XeloxyError::Mcp(format!("MCP server `{}` was refused: {err}", config.id))
+        })?;
+
+        let token = self.access_token(config);
+        let transport = match &config.transport {
+            TransportKind::Stdio { command, args, env } => McpTransport::Stdio(
+                StdioTransport::new(command.clone(), args.clone(), env.clone())?,
+            ),
+            TransportKind::Http { url } => {
+                McpTransport::Http(HttpTransport::with_token(url.clone(), token.clone()))
+            }
+            TransportKind::Sse { url } => {
+                McpTransport::Http(HttpTransport::with_token(url.clone(), token.clone()))
+            }
+        };
+
+        let probe_id = format!("{}-probe", config.id);
+        {
+            let mut actors = self.actors.lock().await;
+            actors.insert(
+                probe_id.clone(),
+                ServerActor {
+                    config: config.clone(),
+                    transport,
+                    tools: Vec::new(),
+                },
+            );
+        }
+
+        let result = async {
+            self.initialize(&probe_id).await?;
+            self.refresh_tools(&probe_id).await?;
+            Ok::<(), XeloxyError>(())
+        }
+        .await;
+
+        /* The throwaway actor is closed either way: a failed test must not
+        leave a process running. */
+        if let Some(actor) = self.actors.lock().await.remove(&probe_id) {
+            let _ = actor.transport.close().await;
+        }
+
+        result
+    }
+
+    /// Record what a server is doing.
+    fn set_status(
+        &self,
+        id: &str,
+        state: McpServerState,
+        reason: Option<String>,
+        detail: Option<String>,
+    ) {
+        let mut statuses = self
+            .statuses
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        statuses.insert(
+            id.to_string(),
+            McpServerStatus {
+                state,
+                reason: reason
+                    .map(|text| text.trim().to_string())
+                    .filter(|text| !text.is_empty()),
+                detail: detail
+                    .map(|text| {
+                        /* The error kind prefix is the app's own wording; the
+                        reason itself is what the person needs. */
+                        text.trim()
+                            .strip_prefix("mcp error: ")
+                            .unwrap_or(text.trim())
+                            .to_string()
+                    })
+                    .filter(|text| !text.is_empty()),
+            },
+        );
+    }
+
+    /// What every known server is doing right now.
+    pub fn server_statuses(&self) -> HashMap<String, McpServerStatus> {
+        self.statuses
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    /// What one server is doing right now.
+    pub fn server_status(&self, id: &str) -> Option<McpServerStatus> {
+        self.statuses
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(id)
+            .cloned()
     }
 
     /// Run the MCP `initialize` handshake for one server.

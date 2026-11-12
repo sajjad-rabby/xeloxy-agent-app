@@ -50,6 +50,19 @@
    keeps the attribute meaning what it says. */
 [hidden] { display: none !important; }
 
+/* Text that a screen reader reads and nobody sees. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 html, body { height: 100%; }
 
 body {
@@ -1265,6 +1278,235 @@ select.chip-select {
 /* ------------------------------------------------------------
    Tools & MCP
    ------------------------------------------------------------ */
+/* The screen is the table and the add-server sheet, side by side, the way
+   the approved mockup shows it. */
+.mcp-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 16px;
+  align-items: stretch;
+  height: 100%;
+  min-height: 0;
+}
+.mcp-main { min-width: 0; }
+
+.mcp-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.mcp-head h2 { margin-bottom: 4px; }
+
+.mcp-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  background: var(--surface);
+  border: 1px solid var(--divider);
+  border-radius: var(--r-card);
+  overflow: hidden;
+}
+.mcp-table th {
+  text-align: left;
+  font-size: var(--fs-secondary);
+  font-weight: 500;
+  color: var(--muted);
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--divider);
+}
+.mcp-table td {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--divider);
+  font-size: var(--fs-body);
+  vertical-align: middle;
+}
+.mcp-table tr:last-child td { border-bottom: none; }
+
+/* The columns keep their width, so a long name does not push the status
+   out of line. The action column is wide enough for the two buttons the
+   states call for. */
+.mcp-table .col-name { width: 17%; }
+.mcp-table .col-type { width: 20%; }
+.mcp-table .col-status { width: 34%; }
+.mcp-table .col-action { width: 29%; text-align: right; }
+
+.mcp-name, .mcp-type {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mcp-name { font-weight: 600; }
+.mcp-name span, .mcp-type span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mcp-type { color: var(--muted); }
+.mcp-status { display: flex; align-items: center; gap: 8px; }
+.mcp-status-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcp-action { text-align: right; white-space: nowrap; }
+.mcp-action .connect-btn + .connect-btn { margin-left: 6px; }
+/* The buttons in a row are compact, so two of them fit beside the
+   status. */
+.mcp-action .connect-btn {
+  height: 28px;
+  padding: 0 10px;
+  font-size: var(--fs-secondary);
+}
+
+/* The dot sits on the first line of the reason, not in the middle of it. */
+.status-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.status-dot.ok { background: var(--ok); }
+.status-dot.warn { background: var(--warning); }
+.status-dot.bad { background: var(--danger); }
+.status-dot.idle { background: var(--muted); }
+
+.mcp-status .status-dot { flex: none; }
+
+.mcp-detail td { background: var(--raised); padding-top: 10px; padding-bottom: 14px; }
+.mcp-detail-body { display: flex; flex-direction: column; gap: 6px; }
+.mcp-detail-line { display: flex; gap: 10px; font-size: var(--fs-secondary); align-items: baseline; }
+.mcp-detail-line strong { flex: none; width: 84px; color: var(--muted); font-weight: 500; }
+.mcp-detail-line span { word-break: break-all; }
+.mcp-detail-section {
+  margin-top: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--divider);
+}
+.mcp-detail-section-head {
+  font-size: var(--fs-secondary);
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 6px;
+}
+.mcp-detail-actions { display: flex; gap: 8px; margin-top: 10px; }
+.mcp-token-row { display: flex; gap: 8px; margin: 8px 0; }
+.mcp-token-row .mcp-input { flex: 1; }
+.mcp-token-row .connect-btn { flex: none; height: 34px; }
+
+.v-badge.warn { color: var(--warning); border-color: var(--warning); }
+
+.mcp-empty {
+  background: var(--surface);
+  border: 1px solid var(--divider);
+  border-radius: var(--r-card);
+  padding: 18px;
+}
+.mcp-empty p { margin-bottom: 6px; }
+
+/* The add-server sheet */
+.mcp-sheet {
+  background: var(--rail-bg);
+  border-left: 1px solid var(--divider);
+  align-self: stretch;
+  min-height: 0;
+  display: flex;
+}
+.mcp-sheet-inner {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  width: 100%;
+  padding: 16px;
+}
+/* The title and the footer stay put; the body between them scrolls. */
+.mcp-sheet-title { flex: none; }
+.mcp-sheet h3 { font-size: 15px; font-weight: 600; margin-bottom: 12px; }
+.mcp-sheet-body { flex: 1; min-height: 0; overflow-y: auto; }
+.mcp-sheet-footer {
+  flex: none;
+  display: flex;
+  gap: 8px;
+  padding-top: 12px;
+  margin-top: 4px;
+  border-top: 1px solid var(--divider);
+}
+.mcp-sheet-footer .connect-btn {
+  flex: 1;
+  white-space: nowrap;
+  padding: 0 10px;
+}
+.mcp-sheet-note { flex: none; margin-top: 8px; }
+.mcp-sheet-note.problem { color: var(--danger); }
+
+.mcp-label {
+  display: block;
+  font-size: var(--fs-secondary);
+  color: var(--muted);
+  margin: 12px 0 5px;
+}
+.mcp-input {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  font-size: var(--fs-body);
+  background: var(--surface);
+  border: 1px solid var(--outline);
+  border-radius: var(--r-ctrl);
+  color: var(--text);
+}
+.mcp-input:focus { outline: none; border-color: var(--accent); }
+.mcp-hint { margin: 10px 0 8px; }
+
+/* The type is a segmented choice, the way the mockup shows it. */
+.segmented {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--outline);
+  border-radius: 999px;
+  background: var(--surface);
+}
+.segmented .seg {
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: var(--fs-chip);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.segmented .seg:hover { color: var(--text); }
+.segmented .seg.active {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+
+/* The one section that starts closed. */
+.mcp-collapse {
+  margin-top: 4px;
+  border: 1px solid var(--outline);
+  border-radius: var(--r-ctrl);
+  background: var(--surface);
+}
+.mcp-collapse > summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 11px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--fs-body);
+  color: var(--text);
+}
+.mcp-collapse > summary::-webkit-details-marker { display: none; }
+.mcp-collapse > summary:hover { background: var(--raised); }
+.mcp-collapse[open] > summary { border-bottom: 1px solid var(--divider); }
+.mcp-collapse .chev { color: var(--muted); font-size: 12px; }
+.mcp-collapse-body { padding: 4px 12px 12px; }
+.mcp-collapse-body .mcp-label:first-child { margin-top: 10px; }
+
+.mcp-permissions { display: flex; flex-wrap: wrap; gap: 10px; margin: 8px 0; }
+.mcp-check { display: flex; align-items: center; gap: 6px; font-size: var(--fs-chip); color: var(--muted); }
+
 .vision-grid { display: grid; grid-template-columns: 1fr 320px; gap: 16px; align-items: start; }
 
 .vision-block {
@@ -1279,7 +1521,6 @@ select.chip-select {
 .vision-select { width: 100%; height: 32px; padding: 0 10px; font-size: var(--fs-body); }
 
 .mcp-local-fields, .mcp-cloud-fields { display: flex; flex-direction: column; }
-.mcp-permissions { display: flex; flex-wrap: wrap; gap: 10px; margin: 8px 0; }
 .mcp-check { display: flex; align-items: center; gap: 6px; font-size: var(--fs-chip); color: var(--muted); }
 
 .connector-row {
@@ -1417,6 +1658,9 @@ select.chip-select {
    ------------------------------------------------------------ */
 @media (max-width: 1100px) {
   .vision-grid { grid-template-columns: 1fr; }
+  /* The sheet goes under the table when there is no room beside it. */
+  .mcp-layout { grid-template-columns: 1fr; }
+  .mcp-sheet { border-left: none; border-top: 1px solid var(--divider); }
 }
 
 @media (max-width: 1000px) {

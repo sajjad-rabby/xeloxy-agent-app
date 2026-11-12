@@ -1,0 +1,78 @@
+# XELOXY UI smoke test
+
+A smoke test that drives the **real** desktop shell — the Tauri WebView2 — over
+the Chrome DevTools Protocol. It is the check that runs before every UI commit.
+
+It exists because the failures this app has actually had are quiet ones: a
+JavaScript error stops the whole module so no button works, a renamed element
+id makes a render a silent no-op, and a control that is in the markup but has no
+handler still looks finished in the source. None of those show up in a Rust
+test.
+
+## Running it
+
+The shell has to be running with the debugging port open:
+
+```powershell
+$env:XELOXY_HOME = "E:\XELOXY-Rust\profile-smoke"
+$env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9222"
+$env:WEBVIEW2_USER_DATA_FOLDER = "E:\XELOXY-Rust\cache\webview2-smoke"
+& "E:\Xeloxy Agent APP\target\debug\xeloxy-desktop.exe"
+```
+
+Then, in another shell:
+
+```powershell
+node tools/ui-smoke/smoke.js
+```
+
+Options:
+
+| Option | Meaning |
+|---|---|
+| `--port 9222` | The debugging port. Also read from `XELOXY_CDP_PORT`. |
+| `--shots <folder>` | Save a screenshot of the final state into that folder. |
+
+The script prints one line per check and exits `0` when every check passes and
+`1` when one fails, so it can gate a commit.
+
+## What it checks
+
+- **No console errors**, exceptions or log errors, before and after the test
+  drives the interface.
+- **Every nav view** switches and renders real content, not an empty shell.
+- **The MCP sheet**: the title, the two types, that only the fields of the
+  chosen type are shown, that Test connection, Cancel and Add server are
+  visible without scrolling, and that the allowed origin is filled in from the
+  URL.
+- **The empty state**: the app opens on the new-chat shape with four visible
+  starter cards.
+- **The composer**: a starter card fills the composer and sends nothing.
+- **Chat**: a message gets a real reply from the engine, and the empty state
+  ends when the transcript starts.
+- **The model that answered**: the chosen model and the model that actually
+  answered are both shown, and the status chip names the engine and its state.
+- **The avatar dock**: the stage minimises to a dock and comes back, with the
+  icon following the state.
+- **The approval gate**: the endpoint answers and reports how many requests
+  are waiting.
+
+## Fixtures
+
+`fixtures/` holds two small servers used to produce **real** states rather than
+staged ones:
+
+| Fixture | What it is | What it proves |
+|---|---|---|
+| `mcp-echo-server.js` | A real MCP server over stdio. It answers `initialize` and `tools/list` and nothing else. | A local server reaches the **Connected** state. |
+| `mcp-unauthorized-server.js` | An HTTP server that answers 401 to everything. | A remote server reaches the **Needs sign-in** state, because the supervisor reads a 401 that way. |
+
+Neither has any dependency, so the test needs nothing installed.
+
+## Notes
+
+- The test uses the live profile, so it creates real conversations in the
+  session store. Point `XELOXY_HOME` at a throwaway profile when the history
+  matters.
+- The chat check needs an engine that can answer. Without one it fails with
+  "a message gets a reply from the engine", which is the honest result.

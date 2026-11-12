@@ -1742,6 +1742,10 @@ const VIEW_TITLES = {
 /* The crumb says where the person is. On the conversation it names the
    project the work belongs to; on the other screens it names the
    screen, because there is no project to name. */
+/* The screens that carry their own title in the header. The crumb must not
+   repeat it. */
+const VIEWS_WITH_OWN_TITLE = new Set(["mcp"]);
+
 function renderCrumb() {
   const crumb = $("#crumb");
   const crumbRoot = $("#crumb-root");
@@ -1756,10 +1760,18 @@ function renderCrumb() {
        agree with the store. */
     const emptyProject = $("#empty-project-name");
     if (emptyProject) emptyProject.textContent = currentProjectName();
+  } else if (VIEWS_WITH_OWN_TITLE.has(view)) {
+    /* The screen names itself in its own header, so the crumb must not
+       say it a second time. */
+    crumb.classList.add("plain");
+    crumbRoot.textContent = "XELOXY";
+    crumbView.textContent = "";
+    crumbView.hidden = true;
   } else {
     crumb.classList.add("plain");
     crumbRoot.textContent = "XELOXY";
     crumbView.textContent = VIEW_TITLES[view] || "";
+    crumbView.hidden = false;
   }
 }
 
@@ -3110,112 +3122,218 @@ async function refreshMcpPermissions() {
   }
 }
 
-/* One row per configured server. The row says what the server is, what
-   it may do, and whether it is running right now. */
+/* One row per configured server.
+
+   The columns are the ones the mockup shows: Name, Type, Status and the one
+   action that makes sense for that state. The status comes from the
+   supervisor, and the wording is plain: the raw error belongs in the
+   details, not in the table. */
 function mcpServerRow(server) {
-  const stateBadge = server.running
-    ? '<span class="v-badge local">running</span>'
-    : server.enabled
-      ? '<span class="v-badge">stopped</span>'
-      : '<span class="v-badge">disabled</span>';
+  const state = server.state || "idle";
+  const detail = server.state_detail || server.problem || "";
+  const reason = server.state_reason || "";
 
-  const problem = server.problem
-    ? `<span class="v-sub problem">${escapeHtml(server.problem)}</span>`
+  const dotClass = {
+    connected: "ok",
+    starting: "warn",
+    needs_sign_in: "warn",
+    failed: "bad",
+  }[state] || "idle";
+
+  const typeLabel = server.transport === "stdio" ? "Local process" : "Remote (URL)";
+
+  /* The status reads in plain words. Nothing here says "HTTP 401" or shows
+     a URL; that is what the details are for. */
+  let statusText;
+  if (state === "connected") statusText = "Connected";
+  else if (state === "starting") statusText = "Starting";
+  else if (state === "needs_sign_in") statusText = "Needs sign-in";
+  else if (state === "failed") statusText = "Could not reach the server";
+  else statusText = "Not started";
+
+  /* The action depends on what the person can do about the state. */
+  let actions;
+  if (state === "connected") {
+    actions = `<button class="connect-btn" data-mcp-toggle="${escapeHtml(server.id)}">Disable</button>
+      <button class="connect-btn" data-mcp-details="${escapeHtml(server.id)}">Details</button>`;
+  } else if (state === "needs_sign_in") {
+    actions = `<button class="connect-btn primary" data-mcp-signin="${escapeHtml(server.id)}">Sign in</button>
+      <button class="connect-btn" data-mcp-details="${escapeHtml(server.id)}">Details</button>`;
+  } else if (state === "failed") {
+    actions = `<button class="connect-btn" data-mcp-retry="${escapeHtml(server.id)}">Retry</button>
+      <button class="connect-btn" data-mcp-details="${escapeHtml(server.id)}">Details</button>`;
+  } else if (state === "starting") {
+    actions = `<span class="v-sub">Starting</span>`;
+  } else {
+    actions = `<button class="connect-btn" data-mcp-toggle="${escapeHtml(server.id)}">${
+      server.enabled ? "Start" : "Enable"
+    }</button>`;
+  }
+
+  /* The private address rule is on by default. A server that waits for the
+     person to allow its address says so, and offers the one action that
+     allows it. */
+  const needsAddress = reason === "this address is on a private network";
+  const allowAddress = needsAddress
+    ? `<button class="connect-btn" data-mcp-allow-address="${escapeHtml(server.id)}">Allow this address</button>`
     : "";
 
-  const detail = server.command
-    ? `<span class="v-sub">${escapeHtml(server.command.command)}${
-        server.command.args?.length ? " " + escapeHtml(server.command.args.join(" ")) : ""
-      }</span>`
-    : server.url
-      ? `<span class="v-sub">${escapeHtml(server.url)}</span>`
-      : "";
+  const networkLine = server.transport === "stdio"
+    ? "No network access"
+    : server.allowed_host
+      ? `Only ${escapeHtml(server.allowed_host)}`
+      : "No network access";
 
-  const permissionTags = (server.permissions || [])
-    .map((p) => `<span class="p-tag">${escapeHtml(p)}</span>`)
-    .join("");
-
-  const network = server.network_policy_label || "No network access";
-  const origins = (server.allowed_origins || []).length
-    ? `<span class="v-sub">origins: ${escapeHtml(server.allowed_origins.join(", "))}</span>`
+  const privateLabel = server.private_network_allowed
+    ? `<span class="v-badge warn">Private network allowed</span>`
     : "";
 
-  return `<div class="voice-row connector-row" data-mcp-id="${escapeHtml(server.id)}">
-    <div class="v-meta">
-      <strong>${escapeHtml(server.name)}</strong>
-      <span class="v-sub">${escapeHtml(server.transport_label)} · ${escapeHtml(network)}</span>
-      ${detail}
-      ${problem}
-      ${origins}
-      ${permissionTags ? `<div class="p-tags">${permissionTags}</div>` : ""}
-    </div>
-    <div class="connector-badges">
-      ${stateBadge}
-      <button class="connect-btn" data-mcp-toggle="${escapeHtml(server.id)}">${
-        server.enabled ? "Disable" : "Enable"
-      }</button>
-      <button class="connect-btn danger" data-mcp-remove="${escapeHtml(server.id)}">Remove</button>
-    </div>
-  </div>`;
-}
-
-function mcpFormHtml() {
-  const permissionBoxes = mcp.permissions
+  const permissionBoxes = (mcp.permissions || [])
     .map(
       (p) => `<label class="mcp-check">
-        <input type="checkbox" name="mcp-permission" value="${escapeHtml(p.id)}" />
+        <input type="checkbox" name="mcp-detail-permission" value="${escapeHtml(p.id)}"
+          data-mcp-permission-for="${escapeHtml(server.id)}"
+          ${(server.permissions || []).includes(p.id) ? "checked" : ""} />
         <span>${escapeHtml(p.label)}</span>
       </label>`,
     )
     .join("");
 
-  const policyOptions = mcp.networkPolicies
-    .map(
-      (p) =>
-        `<option value="${escapeHtml(p.id)}"${p.id === "disabled" ? " selected" : ""}>${escapeHtml(
-          p.label,
-        )}</option>`,
-    )
-    .join("");
+  const detailRow = `<tr class="mcp-detail" data-mcp-detail-for="${escapeHtml(server.id)}" hidden>
+      <td colspan="4">
+        <div class="mcp-detail-body">
+          <div class="mcp-detail-line"><strong>Status</strong><span>${escapeHtml(statusText)}</span></div>
+          <div class="mcp-detail-line"><strong>Reason</strong><span>${escapeHtml(
+            detail || "The supervisor did not say why.",
+          )}</span></div>
+          <div class="mcp-detail-line"><strong>Type</strong><span>${escapeHtml(typeLabel)}</span></div>
+          <div class="mcp-detail-line"><strong>Network</strong><span>${networkLine}</span> ${privateLabel}</div>
+          ${
+            server.url
+              ? `<div class="mcp-detail-line"><strong>URL</strong><span>${escapeHtml(
+                  server.url,
+                )}</span></div>`
+              : ""
+          }
+          ${
+            server.command
+              ? `<div class="mcp-detail-line"><strong>Command</strong><span>${escapeHtml(
+                  server.command.command,
+                )}${server.command.args?.length ? " " + escapeHtml(server.command.args.join(" ")) : ""}</span></div>`
+              : ""
+          }
+          ${
+            server.transport === "stdio"
+              ? ""
+              : `<div class="mcp-detail-section">
+                  <div class="mcp-detail-section-head">Sign-in</div>
+                  <div class="mcp-detail-line"><span>${escapeHtml(
+                    server.has_token
+                      ? `An access token is stored (${server.token_hint}).`
+                      : "No access token is stored.",
+                  )}</span></div>
+                  <div class="mcp-token-row">
+                    <input class="mcp-input" type="password" placeholder="Paste an access token"
+                      data-mcp-token-for="${escapeHtml(server.id)}" autocomplete="off" />
+                    <button class="connect-btn" data-mcp-save-token="${escapeHtml(server.id)}">Save token</button>
+                  </div>
+                  <p class="section-note">The token is stored in the protected vault on this device. It is never written to the server list, a chat or a project file.</p>
+                </div>`
+          }
+          <div class="mcp-detail-section">
+            <div class="mcp-detail-section-head">Permissions</div>
+            <div class="mcp-permissions">${
+              permissionBoxes || '<span class="v-sub">No permissions are known.</span>'
+            }</div>
+            <p class="section-note">These are what the server asks for. They are checked against each tool call, and the approval gate asks before one is used. A local server is not put in a sandbox: its process runs with your account.</p>
+          </div>
+          <div class="mcp-detail-actions">
+            ${allowAddress}
+            <button class="connect-btn danger" data-mcp-remove="${escapeHtml(server.id)}">Remove</button>
+          </div>
+        </div>
+      </td>
+    </tr>`;
 
-  return `<section class="vision-block">
-    <h3>Add a server</h3>
-    <p class="section-note">A local server is a program on this machine. A cloud server is a remote endpoint. Nothing is granted implicitly: the network starts closed and every permission is yours to tick.</p>
-    <label class="vision-label" for="mcp-name">Name</label>
-    <input id="mcp-name" class="vision-select" type="text" placeholder="Files" />
-    <label class="vision-label" for="mcp-transport">Kind</label>
-    <select id="mcp-transport" class="vision-select">
-      <option value="stdio">Local process (stdio)</option>
-      <option value="http">Cloud endpoint (HTTP)</option>
-      <option value="sse">Cloud endpoint (SSE)</option>
-    </select>
+  return `<tr data-mcp-row="${escapeHtml(server.id)}">
+      <td class="mcp-name" title="${escapeHtml(server.name)}"><span>${escapeHtml(server.name)}</span></td>
+      <td class="mcp-type" title="${escapeHtml(typeLabel)}"><span>${escapeHtml(typeLabel)}</span></td>
+      <td class="mcp-status"><span class="status-dot ${dotClass}"></span><span class="mcp-status-text">${escapeHtml(statusText)}</span></td>
+      <td class="mcp-action">${actions}</td>
+    </tr>${detailRow}`;
+}
 
-    <div class="mcp-local-fields" id="mcp-local-fields">
-      <label class="vision-label" for="mcp-command">Command</label>
-      <input id="mcp-command" class="vision-select" type="text" placeholder="npx" />
-      <label class="vision-label" for="mcp-args">Arguments</label>
-      <input id="mcp-args" class="vision-select" type="text" placeholder="-y @modelcontextprotocol/server-filesystem" />
-    </div>
+/* The table the mockup shows. The supervisor is the only source of the
+   rows, so an empty table means there is nothing configured. */
+function mcpTableHtml() {
+  if (!mcp.servers.length) {
+    return `<div class="mcp-empty">
+        <p>No MCP servers are configured yet.</p>
+        <p class="section-note">Add one with the panel on the right. Every new server starts with no shell, no file writes and no network grants.</p>
+      </div>`;
+  }
+  const rows = mcp.servers.map(mcpServerRow).join("");
+  return `<table class="mcp-table">
+      <thead>
+        <tr><th class="col-name">Name</th><th class="col-type">Type</th><th class="col-status">Status</th><th class="col-action"><span class="sr-only">Action</span></th></tr>
+      </thead>
+      <tbody>${rows}</tbody>
+    </table>`;
+}
 
-    <div class="mcp-cloud-fields" id="mcp-cloud-fields" hidden>
-      <label class="vision-label" for="mcp-url">Endpoint URL</label>
-      <input id="mcp-url" class="vision-select" type="text" placeholder="https://api.example.com/mcp" />
-    </div>
+/* The add-server side sheet.
 
-    <label class="vision-label" for="mcp-policy">Network</label>
-    <select id="mcp-policy" class="vision-select">${policyOptions}</select>
-    <label class="vision-label" for="mcp-origins">Allowed origins</label>
-    <input id="mcp-origins" class="vision-select" type="text" placeholder="api.example.com, *.example.org" />
+   The sheet follows the mockup: a name, a segmented choice between a remote
+   endpoint and a local process, only the fields that choice needs, one
+   collapsed section for a remote server, and the three actions that finish
+   the job. The permissions and the network are the app's safe defaults, not
+   something the form asks for. */
+function mcpSheetHtml() {
+  return `<div class="mcp-sheet-inner">
+      <div class="mcp-sheet-title">
+        <h3>Add MCP server</h3>
+      </div>
 
-    <label class="vision-label">Permissions</label>
-    <div class="mcp-permissions">${permissionBoxes || '<span class="v-sub">No permissions are known.</span>'}</div>
+      <div class="mcp-sheet-body">
+        <label class="mcp-label" for="mcp-name">Name</label>
+        <input id="mcp-name" class="mcp-input" type="text" placeholder="e.g. files" />
 
-    <div class="vision-actions">
-      <button class="connect-btn" id="mcp-add">Add server</button>
-      <button class="connect-btn" id="mcp-open-connectors">Workspace connectors</button>
-    </div>
-    <p class="section-note" id="mcp-note"></p>
-  </section>`;
+        <span class="mcp-label">Type</span>
+        <div class="segmented" id="mcp-type" role="radiogroup" aria-label="Server type">
+          <button type="button" class="seg active" data-mcp-type="remote" role="radio" aria-checked="true">Remote (URL)</button>
+          <button type="button" class="seg" data-mcp-type="local" role="radio" aria-checked="false">Local process</button>
+        </div>
+
+        <div id="mcp-remote-fields">
+          <label class="mcp-label" for="mcp-url">Server URL</label>
+          <input id="mcp-url" class="mcp-input" type="text" placeholder="https://example.com/mcp" />
+
+          <p class="section-note mcp-hint">If this server needs a sign-in, open the section below before adding it.</p>
+          <details class="mcp-collapse" id="mcp-oauth">
+            <summary>OAuth on this device<span class="chev">+</span></summary>
+            <div class="mcp-collapse-body">
+              <label class="mcp-label" for="mcp-token">Access token</label>
+              <input id="mcp-token" class="mcp-input" type="password" placeholder="Paste the token" autocomplete="off" />
+              <p class="section-note">A pasted token is stored in the protected vault on this device and sent with every request. It is never written to the server list, a chat or a project file.</p>
+              <p class="section-note">The browser sign-in flow, with client registration and token refresh, is not built yet. It belongs to WP-C.</p>
+            </div>
+          </details>
+        </div>
+
+        <div id="mcp-local-fields" hidden>
+          <label class="mcp-label" for="mcp-command">Command</label>
+          <input id="mcp-command" class="mcp-input" type="text" placeholder="npx -y @modelcontextprotocol/server-filesystem" />
+          <p class="section-note">The command and its arguments are kept exactly as you write them here.</p>
+        </div>
+      </div>
+
+      <div class="mcp-sheet-footer">
+        <button class="connect-btn" id="mcp-test">Test connection</button>
+        <button class="connect-btn" id="mcp-cancel">Cancel</button>
+        <button class="connect-btn primary" id="mcp-add" title="Add this server" aria-label="Add this server">Add server</button>
+      </div>
+      <p class="section-note mcp-sheet-note" id="mcp-note"></p>
+    </div>`;
 }
 
 /* A screen renders into its own view, not into a dialog. The dialogs are
@@ -3229,84 +3347,281 @@ function renderView(view, html) {
 async function openMcpManager() {
   await Promise.all([refreshMcpServers(), refreshMcpPermissions()]);
 
-  const rows = mcp.servers.length
-    ? mcp.servers.map(mcpServerRow).join("")
-    : '<p class="section-note">No MCP servers are configured yet.</p>';
-
   renderView(
     "mcp",
-    `<header class="view-head">
-       <h2>Tools & MCP</h2>
-       <p class="section-note">These are the servers XELOXY talks to. A local server runs as a process on this machine; a cloud server is a remote endpoint. Both are stored in your profile, and both are started only when you enable them.</p>
-     </header>
-     <div class="vision-grid">
-       <section class="vision-block">
-         <h3>Configured servers</h3>
-         ${rows}
-       </section>
-       ${mcpFormHtml()}
-     </div>`,
+    `<div class="mcp-layout">
+      <div class="mcp-main">
+        <header class="view-head mcp-head">
+          <div>
+            <h2>Tools &amp; MCP</h2>
+            <p class="section-note">Only servers reported by the supervisor appear here.</p>
+          </div>
+          <button class="connect-btn primary" id="mcp-add-top">Add server</button>
+        </header>
+        ${mcpTableHtml()}
+      </div>
+      <aside class="mcp-sheet" id="mcp-sheet" aria-label="Add MCP server">
+        ${mcpSheetHtml()}
+      </aside>
+    </div>`,
   );
 
-  const transport = $("#mcp-transport");
+  /* The type is a segmented choice, not a dropdown. */
+  const typeGroup = $("#mcp-type");
+  const remoteFields = $("#mcp-remote-fields");
   const localFields = $("#mcp-local-fields");
-  const cloudFields = $("#mcp-cloud-fields");
-  const policy = $("#mcp-policy");
-  const origins = $("#mcp-origins");
+  const url = $("#mcp-url");
 
-  const syncTransport = () => {
-    const kind = transport.value;
-    localFields.hidden = kind !== "stdio";
-    cloudFields.hidden = kind === "stdio";
-    // A local process does not reach the network, so the network choice
-    // is meaningless for it.
-    policy.disabled = kind === "stdio";
-    origins.disabled = kind === "stdio";
+  const setType = (kind) => {
+    $$("[data-mcp-type]", typeGroup).forEach((button) => {
+      const active = button.dataset.mcpType === kind;
+      button.classList.toggle("active", active);
+      button.setAttribute("aria-checked", active ? "true" : "false");
+    });
+    const local = kind === "local";
+    remoteFields.hidden = local;
+    localFields.hidden = !local;
   };
-  transport.addEventListener("change", syncTransport);
-  syncTransport();
 
-  $("#mcp-add").addEventListener("click", async () => {
-    const note = $("#mcp-note");
+  $$("[data-mcp-type]", typeGroup).forEach((button) => {
+    button.addEventListener("click", () => setType(button.dataset.mcpType));
+  });
+  setType("remote");
+
+  /* The body of the sheet is what the actions read.
+
+     A local server is one command line. It is split here into the command
+     and its arguments, and the registry keeps them apart. */
+  const sheetBody = () => {
+    const local = !remoteFields.hidden ? false : true;
     const name = $("#mcp-name").value.trim();
-    const kind = transport.value;
-    const args = $("#mcp-args")
-      .value.trim()
+    const parts = ($("#mcp-command")?.value || "")
+      .trim()
       .split(/\s+/)
       .filter(Boolean);
-    const permissions = $$('input[name="mcp-permission"]:checked').map((box) => box.value);
-    const originList = origins.value
-      .split(",")
-      .map((value) => value.trim())
-      .filter(Boolean);
-
-    const body = {
+    return {
       name,
-      transport: kind,
-      command: kind === "stdio" ? $("#mcp-command").value.trim() : "",
-      args: kind === "stdio" ? args : [],
-      url: kind === "stdio" ? "" : $("#mcp-url").value.trim(),
-      permissions,
-      network_policy: kind === "stdio" ? "disabled" : policy.value,
-      allowed_origins: kind === "stdio" ? [] : originList,
+      local,
+      transport: local ? "stdio" : "http",
+      command: local ? parts[0] || "" : "",
+      args: local ? parts.slice(1) : [],
+      url: local ? "" : url.value.trim(),
       enabled: true,
     };
+  };
+
+  /* Test connection. The supervisor performs the handshake against a
+     throwaway actor; nothing is added to the registry. */
+  $("#mcp-test")?.addEventListener("click", async () => {
+    const note = $("#mcp-note");
+    const button = $("#mcp-test");
+    button.disabled = true;
+    if (note) {
+      note.textContent = "Testing…";
+      note.classList.remove("problem");
+    }
+    try {
+      const result = await api("/api/mcp/servers/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(sheetBody()),
+      });
+      const report = result.report || {};
+      if (note) {
+        if (report.ok) {
+          note.textContent = "The server answered.";
+        } else if (report.state === "needs_sign_in") {
+          note.textContent = "This server needs a sign-in. Paste an access token above, then test again.";
+          /* The sign-in section opens by itself, because the person has to
+             use it now. */
+          const oauth = $("#mcp-oauth");
+          if (oauth) oauth.open = true;
+        } else {
+          note.textContent = `${report.state_label || "The server did not answer"}: ${
+            report.reason || "no reason given"
+          }`;
+          note.classList.add("problem");
+        }
+      }
+    } catch (err) {
+      if (note) {
+        note.textContent = err.message || "The test could not be run.";
+        note.classList.add("problem");
+      }
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  $("#mcp-cancel")?.addEventListener("click", () => {
+    $("#mcp-name").value = "";
+    url.value = "";
+    $("#mcp-command").value = "";
+    $("#mcp-token").value = "";
+    const note = $("#mcp-note");
+    if (note) {
+      note.textContent = "";
+      note.classList.remove("problem");
+    }
+  });
+
+  $("#mcp-add-top")?.addEventListener("click", () => {
+    $("#mcp-name")?.focus();
+    $("#mcp-name")?.scrollIntoView({ block: "center" });
+  });
+
+  $("#mcp-add")?.addEventListener("click", async () => {
+    const note = $("#mcp-note");
+    const body = sheetBody();
+    if (!body.name) {
+      if (note) {
+        note.textContent = "Give the server a name.";
+        note.classList.add("problem");
+      }
+      return;
+    }
 
     try {
+      /* The access token, when there is one, goes to the vault before the
+         server is added, so the very first handshake can use it. */
+      const token = $("#mcp-token")?.value.trim();
       const result = await api("/api/mcp/servers", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
+      if (token) {
+        await api("/api/mcp/servers/credentials", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id: result.id, access_token: token }),
+        });
+      }
       toast(result.message || "The server was added.");
+      $("#mcp-cancel")?.click();
       await openMcpManager();
     } catch (err) {
-      if (note) note.textContent = err.message;
+      if (note) {
+        note.textContent = err.message;
+        note.classList.add("problem");
+      }
       toast(err.message, true);
     }
   });
 
-  $("#mcp-open-connectors").addEventListener("click", () => openConnectors());
+  /* The Details action opens the reason the supervisor gave. */
+  $$("[data-mcp-details]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const row = document.querySelector(
+        `[data-mcp-detail-for="${CSS.escape(button.dataset.mcpDetails)}"]`,
+      );
+      if (row) row.hidden = !row.hidden;
+    });
+  });
+
+  /* Sign in opens the sign-in section of that server's details. */
+  $$("[data-mcp-signin]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const id = button.dataset.mcpSignin;
+      const row = document.querySelector(`[data-mcp-detail-for="${CSS.escape(id)}"]`);
+      if (row) row.hidden = false;
+      const field = document.querySelector(`[data-mcp-token-for="${CSS.escape(id)}"]`);
+      if (field) {
+        field.focus();
+        field.scrollIntoView({ block: "center" });
+      }
+    });
+  });
+
+  /* The token is written to the vault and the server is asked again. */
+  $$("[data-mcp-save-token]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const id = button.dataset.mcpSaveToken;
+      const field = document.querySelector(`[data-mcp-token-for="${CSS.escape(id)}"]`);
+      const token = field?.value.trim() || "";
+      if (!token) {
+        toast("Paste an access token first.", true);
+        return;
+      }
+      button.disabled = true;
+      try {
+        const result = await api("/api/mcp/servers/credentials", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id, access_token: token }),
+        });
+        toast(result.message || "The token is stored in the vault.");
+        if (field) field.value = "";
+        await openMcpManager();
+      } catch (err) {
+        toast(err.message, true);
+      } finally {
+        button.disabled = false;
+      }
+    });
+  });
+
+  /* Allowing one address is an explicit act, and it applies to that server
+     only. */
+  $$("[data-mcp-allow-address]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const id = button.dataset.mcpAllowAddress;
+      button.disabled = true;
+      try {
+        const result = await api("/api/mcp/servers/allow-address", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id }),
+        });
+        toast(result.message || "The address is allowed.");
+        await openMcpManager();
+      } catch (err) {
+        toast(err.message, true);
+        button.disabled = false;
+      }
+    });
+  });
+
+  /* The permissions a server asks for can be changed later. */
+  $$("[data-mcp-permission-for]").forEach((box) => {
+    box.addEventListener("change", async () => {
+      const id = box.dataset.mcpPermissionFor;
+      const server = mcp.servers.find((s) => s.id === id);
+      if (!server) return;
+      const wanted = $$(
+        `[data-mcp-permission-for="${CSS.escape(id)}"]:checked`,
+      ).map((element) => element.value);
+      try {
+        await api("/api/mcp/servers/update", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id, permissions: wanted }),
+        });
+        await openMcpManager();
+      } catch (err) {
+        toast(err.message, true);
+      }
+    });
+  });
+
+  /* Retry asks the supervisor to start the server again. */
+  $$("[data-mcp-retry]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const id = button.dataset.mcpRetry;
+      button.disabled = true;
+      try {
+        await api("/api/mcp/servers/update", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id, enabled: true }),
+        });
+        await openMcpManager();
+      } catch (err) {
+        toast(err.message, true);
+        button.disabled = false;
+      }
+    });
+  });
 
   $$("[data-mcp-toggle]").forEach((button) => {
     button.addEventListener("click", async () => {
@@ -3340,6 +3655,12 @@ async function openMcpManager() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ id }),
         });
+        /* The token goes with the server. */
+        await api("/api/mcp/servers/credentials/remove", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id }),
+        }).catch(() => {});
         toast("The server was removed.");
         await openMcpManager();
       } catch (err) {

@@ -17,8 +17,8 @@ pub mod transport;
 pub use capabilities::{CapabilityHub, CapabilityMatch, CapabilityOrigin, SkillDescriptor};
 pub use guard::{guard_text, guard_value, scan_value, GuardReport};
 pub use permissions::{
-    ensure_declared, host_matches, is_private_address, validate_origin, validate_origin_resolved,
-    McpConfigError, McpPermission, NetworkPolicy,
+    endpoint_authority, endpoint_host, ensure_declared, host_matches, is_private_address,
+    validate_origin, validate_origin_resolved, McpConfigError, McpPermission, NetworkPolicy,
 };
 pub use protocol::{InitializeResult, JsonRpcError, JsonRpcRequest, JsonRpcResponse, McpTool};
 pub use registry::{McpOrigin, McpRegistry, McpServerConfig};
@@ -26,7 +26,9 @@ pub use skills::{
     ensure_skill_reviewed, ensure_within_skill, frontmatter_scalar, parse_skill_permissions,
     SkillPermissions,
 };
-pub use supervisor::{heartbeat_interval_ms, restart_backoff, McpSupervisor};
+pub use supervisor::{
+    heartbeat_interval_ms, restart_backoff, McpServerState, McpServerStatus, McpSupervisor,
+};
 pub use transport::{HttpTransport, McpTransport, StdioTransport, TransportKind};
 
 #[cfg(test)]

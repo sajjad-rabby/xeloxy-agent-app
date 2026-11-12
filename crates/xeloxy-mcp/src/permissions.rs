@@ -156,6 +156,39 @@ pub enum McpConfigError {
     SkillNotReviewed { name: String },
 }
 
+/// The host an endpoint points at, without the port.
+///
+/// This is the form the allow list matches against, because the policy
+/// compares a host name with a host name.
+pub fn endpoint_host(url: &str) -> Option<String> {
+    let parsed = url::Url::parse(url).ok()?;
+    let host = parsed
+        .host_str()?
+        .trim_start_matches('[')
+        .trim_end_matches(']');
+    if host.is_empty() {
+        None
+    } else {
+        Some(host.to_string())
+    }
+}
+
+/// The host and the port an endpoint points at, the way a person writes it.
+pub fn endpoint_authority(url: &str) -> Option<String> {
+    let parsed = url::Url::parse(url).ok()?;
+    let host = parsed
+        .host_str()?
+        .trim_start_matches('[')
+        .trim_end_matches(']');
+    if host.is_empty() {
+        return None;
+    }
+    match parsed.port() {
+        Some(port) => Some(format!("{host}:{port}")),
+        None => Some(host.to_string()),
+    }
+}
+
 /// Whether an address belongs to a private, loopback or otherwise
 /// non-public range.
 pub fn is_private_address(ip: &IpAddr) -> bool {

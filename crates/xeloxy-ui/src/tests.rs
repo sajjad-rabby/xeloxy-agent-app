@@ -139,3 +139,117 @@ async fn a_conversation_survives_a_restart_in_the_canonical_store() {
     assert_eq!(conversation.title, "hello");
     assert_eq!(state.store.message_count(&conversation_id).unwrap(), 1);
 }
+
+#[test]
+fn a_new_remote_server_gets_the_safe_defaults() {
+    use xeloxy_mcp::permissions::NetworkPolicy;
+    use xeloxy_mcp::transport::TransportKind;
+
+    let remote = TransportKind::Http {
+        url: "https://mcp.example.com/v1".to_string(),
+    };
+    let policy = crate::mcp_api::safe_policy(&remote);
+    match &policy {
+        NetworkPolicy::AllowList { origins } => {
+            assert_eq!(origins, &["mcp.example.com".to_string()]);
+        }
+        other => panic!("a remote server may reach its own host only, got {other:?}"),
+    }
+    /* The private address rule is on by default. */
+    assert!(!policy.allows_private());
+    assert!(!policy.allows_network() || policy.origins().len() == 1);
+}
+
+#[test]
+fn a_new_local_server_may_not_reach_the_network() {
+    use xeloxy_mcp::permissions::NetworkPolicy;
+    use xeloxy_mcp::transport::TransportKind;
+
+    let local = TransportKind::Stdio {
+        command: "npx".to_string(),
+        args: Vec::new(),
+        env: Vec::new(),
+    };
+    let policy = crate::mcp_api::safe_policy(&local);
+    assert_eq!(policy, NetworkPolicy::Disabled);
+    assert!(!policy.allows_network());
+}
+
+#[test]
+fn the_default_policy_still_refuses_a_private_address() {
+    use xeloxy_mcp::permissions::{validate_origin, NetworkPolicy};
+
+    /* The rule the fixtures depend on: a private address is refused until
+    the person allows it. */
+    let policy = NetworkPolicy::AllowList {
+        origins: vec!["127.0.0.1".to_string()],
+    };
+    let error = validate_origin("http://127.0.0.1:8791/mcp", &policy)
+        .expect_err("a private address is refused by default");
+    assert!(
+        error.to_string().contains("private address"),
+        "the reason must name the private address: {error}"
+    );
+
+    /* And the explicit opt-in lets it through. */
+    let allowed = NetworkPolicy::AllowPrivate {
+        origins: vec!["127.0.0.1".to_string()],
+    };
+    assert!(validate_origin("http://127.0.0.1:8791/mcp", &allowed).is_ok());
+}
+
+#[test]
+fn an_access_token_never_reaches_the_registry_file() {
+    use xeloxy_mcp::permissions::NetworkPolicy;
+    use xeloxy_mcp::registry::{McpOrigin, McpRegistry, McpServerConfig};
+    use xeloxy_mcp::transport::TransportKind;
+
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let path = dir.path().join("mcp-servers.json");
+
+    let mut registry = McpRegistry::new();
+    registry.add(McpServerConfig {
+        id: "vault-server".to_string(),
+        name: "Vault server".to_string(),
+        transport: TransportKind::Http {
+            url: "https://mcp.example.com/v1".to_string(),
+        },
+        enabled: true,
+        permissions: Vec::new(),
+        network: NetworkPolicy::AllowList {
+            origins: vec!["mcp.example.com".to_string()],
+        },
+        origin: McpOrigin::UserConfigured,
+        reviewed: true,
+        read_only_tools: Vec::new(),
+    });
+    registry.save(&path).expect("the registry is saved");
+
+    let raw = std::fs::read_to_string(&path).expect("the file is there");
+    assert!(
+        !raw.to_lowercase().contains("token"),
+        "the registry file must not hold a token: {raw}"
+    );
+    assert!(
+        !raw.to_lowercase().contains("secret"),
+        "the registry file must not hold a secret: {raw}"
+    );
+
+    /* The vault entry is named after the server, so one server's token is
+    never confused with another's. */
+    assert_eq!(
+        crate::mcp_api::token_name("vault-server"),
+        "mcp/vault-server/access_token"
+    );
+}
+
+#[test]
+fn a_secret_is_only_ever_shown_masked() {
+    let hint = crate::mcp_api::masked_hint("super-secret-token-value");
+    assert!(!hint.contains("secret"), "the secret must not show: {hint}");
+    assert!(
+        hint.ends_with("alue"),
+        "the hint keeps the last characters: {hint}"
+    );
+    assert_eq!(crate::mcp_api::masked_hint(""), "set");
+}

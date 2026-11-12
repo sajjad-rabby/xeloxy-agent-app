@@ -128,6 +128,19 @@ pub fn router(state: SharedState) -> Router {
         .route("/api/mcp/servers", post(mcp_api::add))
         .route("/api/mcp/servers/update", post(mcp_api::update))
         .route("/api/mcp/servers/remove", post(mcp_api::remove))
+        .route("/api/mcp/servers/test", post(mcp_api::test))
+        .route(
+            "/api/mcp/servers/allow-address",
+            post(mcp_api::allow_address),
+        )
+        .route(
+            "/api/mcp/servers/credentials",
+            post(mcp_api::set_credential),
+        )
+        .route(
+            "/api/mcp/servers/credentials/remove",
+            post(mcp_api::clear_credential),
+        )
         .route("/api/mcp/permissions", get(mcp_api::permissions))
         .route("/api/approvals", get(list_approvals))
         .route("/api/approvals/{id}", post(answer_approval))

@@ -23,8 +23,9 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use xeloxy_mcp::permissions::{McpPermission, NetworkPolicy};
+use xeloxy_mcp::permissions::{endpoint_authority, endpoint_host, McpPermission, NetworkPolicy};
 use xeloxy_mcp::registry::{McpOrigin, McpRegistry, McpServerConfig};
+use xeloxy_mcp::supervisor::{classify_start_failure, McpServerState, McpServerStatus};
 use xeloxy_mcp::transport::TransportKind;
 
 use crate::state::SharedState;
@@ -220,7 +221,11 @@ fn build_transport(request: &AddServerRequest) -> Result<TransportKind, String> 
 }
 
 /// Describe one server for the UI.
-fn describe(server: &McpServerConfig, running: &[String]) -> Value {
+fn describe(
+    server: &McpServerConfig,
+    running: &[String],
+    status: Option<&McpServerStatus>,
+) -> Value {
     let rejected = server.validate().err();
     let (command, url) = match &server.transport {
         TransportKind::Stdio { command, args, .. } => {
@@ -228,6 +233,26 @@ fn describe(server: &McpServerConfig, running: &[String]) -> Value {
         }
         TransportKind::Http { url } | TransportKind::Sse { url } => (None, Some(url.clone())),
     };
+    /* The state comes from the supervisor. A server that is running but has
+    no recorded status is connected, because that is the only way an actor
+    exists. */
+    let state = match status.map(|status| status.state.clone()) {
+        Some(state) => state,
+        None if running.contains(&server.id) => McpServerState::Connected,
+        None if !server.enabled => McpServerState::Idle,
+        None => McpServerState::Idle,
+    };
+    let detail = status.and_then(|status| status.detail.clone());
+    let reason = status.and_then(|status| status.reason.clone());
+    /* The address the server may reach, the way a person writes it. */
+    let allowed_host = url.as_deref().and_then(endpoint_authority).or_else(|| {
+        let origins = server.network.origins();
+        if origins.is_empty() {
+            None
+        } else {
+            Some(origins.join(", "))
+        }
+    });
     json!({
         "id": server.id,
         "name": server.name,
@@ -253,6 +278,12 @@ fn describe(server: &McpServerConfig, running: &[String]) -> Value {
         "running": running.contains(&server.id),
         "valid": rejected.is_none(),
         "problem": rejected.map(|err| err.to_string()),
+        "state": state.id(),
+        "state_label": state.label(),
+        "state_reason": reason,
+        "state_detail": detail,
+        "allowed_host": allowed_host,
+        "private_network_allowed": server.network.allows_private(),
     })
 }
 
@@ -270,10 +301,26 @@ fn network_choice_of(policy: &NetworkPolicy) -> NetworkChoice {
 pub async fn list(State(state): State<SharedState>) -> Json<Value> {
     let registry = state.mcp.registry();
     let running = state.mcp.running_servers();
+    let statuses = state.mcp.server_statuses();
     let servers: Vec<Value> = registry
         .servers()
         .iter()
-        .map(|s| describe(s, &running))
+        .map(|s| {
+            let mut described = describe(s, &running, statuses.get(&s.id));
+            /* The token itself never leaves the vault. The interface only
+            learns that there is one, and a masked hint. */
+            let hint = state
+                .vault
+                .load(&token_name(&s.id))
+                .ok()
+                .map(|secret| masked_hint(secret.expose()));
+            described["has_token"] = json!(hint.is_some());
+            described["token_hint"] = match hint {
+                Some(hint) => json!(hint),
+                None => Value::Null,
+            };
+            described
+        })
         .collect();
     Json(json!({
         "servers": servers,
@@ -284,6 +331,121 @@ pub async fn list(State(state): State<SharedState>) -> Json<Value> {
             { "id": "sse", "label": TransportChoice::Sse.label() },
         ],
     }))
+}
+
+/// What a connection test found.
+///
+/// The result says which of the two outcomes happened and why, so the
+/// interface can show the reason next to the state.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub struct TestConnectionReport {
+    /// Whether the server answered.
+    pub ok: bool,
+    /// The state the server ended in.
+    pub state: String,
+    /// The label the person reads.
+    pub state_label: String,
+    /// The short reason, the way the interface reads it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// The reason, in plain language.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+/// Test a server configuration without adding it to the registry.
+///
+/// The configuration is validated and the MCP handshake is performed against
+/// a throwaway actor. Nothing is registered, nothing is written to disk and
+/// no process is left running.
+pub async fn test(
+    State(state): State<SharedState>,
+    Json(request): Json<AddServerRequest>,
+) -> Response {
+    let name = request.name.trim();
+    if name.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Give the server a name." })),
+        )
+            .into_response();
+    }
+
+    let transport = match build_transport(&request) {
+        Ok(transport) => transport,
+        Err(message) => {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "error": message }))).into_response();
+        }
+    };
+
+    /* The id is only used in the messages of a failed test. */
+    let config = McpServerConfig {
+        id: format!("test-{}", slugify(name)),
+        name: name.to_string(),
+        transport,
+        enabled: request.enabled,
+        permissions: parse_permissions(&request.permissions),
+        network: request.network_policy.build(&request.allowed_origins),
+        origin: McpOrigin::UserConfigured,
+        reviewed: true,
+        read_only_tools: Vec::new(),
+    };
+
+    match state.mcp.probe(&config).await {
+        Ok(()) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "report": TestConnectionReport {
+                    ok: true,
+                    state: "connected".to_string(),
+                    state_label: "Connected".to_string(),
+                    reason: None,
+                    detail: None,
+                },
+            })),
+        )
+            .into_response(),
+        Err(err) => {
+            let (state, reason) = classify_start_failure(&err);
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": false,
+                    "report": TestConnectionReport {
+                        ok: false,
+                        state: state.id().to_string(),
+                        state_label: state.label().to_string(),
+                        detail: Some(err.to_string()),
+                        reason: Some(reason.to_string()),
+                    },
+                })),
+            )
+                .into_response()
+        }
+    }
+}
+
+/// Build the safe policy for a server that was just added.
+///
+/// A remote server may reach the one host its own URL points at, and nothing
+/// else. A local process may not reach the network at all. The private
+/// address rule stays on, so a server on a private address is recorded and
+/// reported, and it waits until the person allows that address.
+///
+/// The network and permission choices the client sent are ignored here: the
+/// defaults are the app's, not the form's.
+pub fn safe_policy(transport: &TransportKind) -> NetworkPolicy {
+    match transport {
+        TransportKind::Stdio { .. } => NetworkPolicy::Disabled,
+        TransportKind::Http { url } | TransportKind::Sse { url } => match endpoint_host(url) {
+            Some(host) => NetworkPolicy::AllowList {
+                origins: vec![host],
+            },
+            None => NetworkPolicy::Disabled,
+        },
+    }
 }
 
 /// Add a local or cloud MCP server.
@@ -317,20 +479,26 @@ pub async fn add(
         suffix += 1;
     }
 
+    let policy = safe_policy(&transport);
     let config = McpServerConfig {
         id: id.clone(),
         name: name.to_string(),
         transport,
         enabled: request.enabled,
-        permissions: parse_permissions(&request.permissions),
-        network: request.network_policy.build(&request.allowed_origins),
+        /* The safe defaults: no shell, no file writes, no network grants.
+        Every tool call still goes through the approval gate. */
+        permissions: Vec::new(),
+        network: policy,
         // The user typed this in, so they have reviewed it.
         origin: McpOrigin::UserConfigured,
         reviewed: true,
         read_only_tools: Vec::new(),
     };
 
-    if let Err(err) = config.validate() {
+    /* Only the transport is checked here. A server the network policy
+    refuses is still recorded: the person can see it, read the reason and
+    allow that address from its details. */
+    if let Err(err) = config.validate_transport() {
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({ "error": format!("This server was refused: {err}") })),
@@ -356,6 +524,186 @@ pub async fn add(
     (
         StatusCode::CREATED,
         Json(json!({ "ok": true, "id": id, "message": format!("{name} was added.") })),
+    )
+        .into_response()
+}
+
+/// What the person asks for when they allow one address.
+#[derive(Debug, Deserialize)]
+pub struct AllowAddressRequest {
+    /// The server whose address is allowed.
+    pub id: String,
+}
+
+/// Allow one private address for one server.
+///
+/// The private address rule is on by default, and a server on a private
+/// address waits for this. The change is explicit, it names the one address
+/// it applies to, and it never touches another server.
+pub async fn allow_address(
+    State(state): State<SharedState>,
+    Json(request): Json<AllowAddressRequest>,
+) -> Response {
+    let mut registry = state.mcp.registry();
+    let Some(mut existing) = registry.get(&request.id).cloned() else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": format!("No MCP server named `{}`.", request.id) })),
+        )
+            .into_response();
+    };
+
+    let Some(url) = existing.endpoint().map(|url| url.to_string()) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "A local server has no address to allow." })),
+        )
+            .into_response();
+    };
+    let Some(host) = endpoint_host(&url) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "That server has no address to allow." })),
+        )
+            .into_response();
+    };
+
+    /* The one host the server's own URL points at, and nothing else. */
+    existing.network = NetworkPolicy::AllowPrivate {
+        origins: vec![host.clone()],
+    };
+
+    if let Err(err) = existing.validate() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": format!("This server was refused: {err}") })),
+        )
+            .into_response();
+    }
+
+    registry.add(existing);
+    let path = state.paths.mcp_servers_file();
+    if let Err(err) = registry.save(&path) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("Could not save the server list: {err}") })),
+        )
+            .into_response();
+    }
+
+    state.mcp.set_registry(registry);
+    if let Err(err) = state.mcp.reconcile().await {
+        tracing::warn!(target: "xeloxy::ui", "MCP reconcile failed: {err}");
+    }
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "message": format!("{host} is allowed for this server."),
+        })),
+    )
+        .into_response()
+}
+
+/// The vault entry that holds the access token of one server.
+pub fn token_name(server_id: &str) -> String {
+    format!("mcp/{server_id}/access_token")
+}
+
+/// A short hint of a secret, so the person can tell two apart without the
+/// secret ever leaving the vault.
+pub fn masked_hint(secret: &str) -> String {
+    let tail: String = secret.chars().rev().take(4).collect();
+    if tail.is_empty() {
+        "set".to_string()
+    } else {
+        format!("••••{}", tail.chars().rev().collect::<String>())
+    }
+}
+
+/// What the person sends to give a server a credential.
+#[derive(Debug, Deserialize)]
+pub struct ServerCredentialRequest {
+    /// The server the credential belongs to.
+    pub id: String,
+    /// The access token. It is written to the vault and never to the
+    /// registry file, a chat or a project file.
+    pub access_token: String,
+}
+
+/// Give one server an access token.
+///
+/// The token is written to the OS vault under the server's own name. The
+/// registry file never holds it, and the API only ever reports a masked
+/// hint.
+pub async fn set_credential(
+    State(state): State<SharedState>,
+    Json(request): Json<ServerCredentialRequest>,
+) -> Response {
+    let registry = state.mcp.registry();
+    if registry.get(&request.id).is_none() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": format!("No MCP server named `{}`.", request.id) })),
+        )
+            .into_response();
+    }
+
+    let token = request.access_token.trim().to_string();
+    if token.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Paste an access token first." })),
+        )
+            .into_response();
+    }
+
+    let name = token_name(&request.id);
+    if let Err(err) = state
+        .vault
+        .store(&name, &token, xeloxy_security::CredentialKind::OAuthToken)
+    {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("The token could not be stored: {err}") })),
+        )
+            .into_response();
+    }
+
+    /* The server is asked again, so the new token is used right away. */
+    if let Err(err) = state.mcp.reconcile().await {
+        tracing::warn!(target: "xeloxy::ui", "MCP reconcile failed: {err}");
+    }
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "message": "The token is stored in the vault.",
+            "hint": masked_hint(&token),
+        })),
+    )
+        .into_response()
+}
+
+/// Remove the access token of one server.
+pub async fn clear_credential(
+    State(state): State<SharedState>,
+    Json(request): Json<ServerCredentialRequest>,
+) -> Response {
+    let name = token_name(&request.id);
+    let removed = state.vault.delete(&name).unwrap_or(false);
+    if let Err(err) = state.mcp.reconcile().await {
+        tracing::warn!(target: "xeloxy::ui", "MCP reconcile failed: {err}");
+    }
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "removed": removed,
+            "message": if removed { "The token was removed." } else { "There was no token." },
+        })),
     )
         .into_response()
 }
@@ -591,5 +939,77 @@ mod tests {
         assert!(names.contains(&"filesystem"));
         assert!(names.contains(&"shell"));
         assert_eq!(names.len(), 2);
+    }
+
+    #[test]
+    fn a_server_without_a_status_is_not_claimed_to_be_connected() {
+        let config = McpServerConfig {
+            id: "quiet".to_string(),
+            name: "Quiet".to_string(),
+            transport: TransportKind::Stdio {
+                command: "npx".to_string(),
+                args: Vec::new(),
+                env: Vec::new(),
+            },
+            enabled: true,
+            permissions: Vec::new(),
+            network: NetworkPolicy::Disabled,
+            origin: McpOrigin::UserConfigured,
+            reviewed: true,
+            read_only_tools: Vec::new(),
+        };
+        let described = describe(&config, &[], None);
+        assert_eq!(described["state"], "idle");
+        assert_eq!(described["state_label"], "Not started");
+        assert!(described["state_detail"].is_null());
+        assert!(described["state_reason"].is_null());
+    }
+
+    #[test]
+    fn a_running_server_is_connected_even_without_a_recorded_status() {
+        let config = McpServerConfig {
+            id: "live".to_string(),
+            name: "Live".to_string(),
+            transport: TransportKind::Stdio {
+                command: "npx".to_string(),
+                args: Vec::new(),
+                env: Vec::new(),
+            },
+            enabled: true,
+            permissions: Vec::new(),
+            network: NetworkPolicy::Disabled,
+            origin: McpOrigin::UserConfigured,
+            reviewed: true,
+            read_only_tools: Vec::new(),
+        };
+        let described = describe(&config, &["live".to_string()], None);
+        assert_eq!(described["state"], "connected");
+    }
+
+    #[test]
+    fn a_recorded_status_is_the_one_the_interface_reads() {
+        let config = McpServerConfig {
+            id: "signed-out".to_string(),
+            name: "Signed out".to_string(),
+            transport: TransportKind::Http {
+                url: "https://example.test/mcp".to_string(),
+            },
+            enabled: true,
+            permissions: Vec::new(),
+            network: NetworkPolicy::PublicOnly,
+            origin: McpOrigin::UserConfigured,
+            reviewed: true,
+            read_only_tools: Vec::new(),
+        };
+        let status = McpServerStatus {
+            state: McpServerState::NeedsSignIn,
+            reason: Some("the server wants a sign-in".to_string()),
+            detail: Some("the server wants a sign-in".to_string()),
+        };
+        let described = describe(&config, &[], Some(&status));
+        assert_eq!(described["state"], "needs_sign_in");
+        assert_eq!(described["state_label"], "Needs sign-in");
+        assert_eq!(described["state_reason"], "the server wants a sign-in");
+        assert_eq!(described["state_detail"], "the server wants a sign-in");
     }
 }

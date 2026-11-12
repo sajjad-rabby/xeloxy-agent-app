@@ -181,10 +181,20 @@ impl StdioTransport {
 pub struct HttpTransport {
     kind: TransportKind,
     http: reqwest::Client,
+    /// The access token sent with every request, when the server needs one.
+    ///
+    /// The token is never written to the registry, never printed and never
+    /// part of an error message.
+    token: Option<String>,
 }
 
 impl HttpTransport {
     pub fn new(url: String) -> Self {
+        Self::with_token(url, None)
+    }
+
+    /// A transport that sends an access token with every request.
+    pub fn with_token(url: String, token: Option<String>) -> Self {
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(60))
             .build()
@@ -192,6 +202,7 @@ impl HttpTransport {
         Self {
             kind: TransportKind::Http { url },
             http,
+            token,
         }
     }
 }
@@ -201,11 +212,15 @@ impl HttpTransport {
         let TransportKind::Http { url } = &self.kind else {
             return Err(XeloxyError::Mcp("not an HTTP transport".into()));
         };
-        let response = self
+        let mut builder = self
             .http
             .post(url)
             .json(request)
-            .header("Accept", "application/json, text/event-stream")
+            .header("Accept", "application/json, text/event-stream");
+        if let Some(token) = &self.token {
+            builder = builder.bearer_auth(token);
+        }
+        let response = builder
             .send()
             .await
             .map_err(|e| XeloxyError::Mcp(format!("MCP HTTP request failed: {e}")))?;

@@ -120,16 +120,30 @@ impl McpServerConfig {
     /// A skill-provided server must have been reviewed, and an HTTP or SSE
     /// endpoint must satisfy the network policy.
     pub fn validate(&self) -> std::result::Result<(), McpConfigError> {
+        self.validate_transport()?;
+        self.validate_network()
+    }
+
+    /// Check everything about the server that does not depend on the
+    /// network policy.
+    ///
+    /// A server that fails only the network check is still worth recording:
+    /// the person can see it, read the reason and allow the address. It just
+    /// does not run yet.
+    pub fn validate_transport(&self) -> std::result::Result<(), McpConfigError> {
         if self.origin == McpOrigin::SkillProvided && !self.reviewed {
             return Err(McpConfigError::NotReviewed {
                 id: self.id.clone(),
             });
         }
+        Ok(())
+    }
 
+    /// Check that the endpoint is allowed to be reached.
+    pub fn validate_network(&self) -> std::result::Result<(), McpConfigError> {
         if let Some(url) = self.endpoint() {
             validate_origin(url, &self.network)?;
         }
-
         Ok(())
     }
 

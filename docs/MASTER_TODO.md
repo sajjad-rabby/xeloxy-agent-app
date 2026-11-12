@@ -54,46 +54,101 @@ WP-B sub-items that are also tracked on their own:
 | Bundle Inter locally or use system-ui; no remote fonts, scripts or images | DONE | The `system-ui` stack is used. Nothing is fetched from a remote host; the favicon is an inline data-URI SVG and the select arrows are inline data-URI SVG. |
 | Section 15 honesty items (effort notice for OpenCode, effort reset on model change, pending approvals survive restart, revocation truth test) | OPEN | |
 
+WP-B, the MCP add-server sheet and the server table (version 3 decisions):
+
+| Item | Status | Notes |
+|---|---|---|
+| Add sheet: empty name with a placeholder, segmented Remote/Local, Remote gets a Server URL, Local gets one command line, the sign-in row only for Remote, one-line footer buttons, the body scrolls while the title and footer stay | DONE | The name starts empty, the placeholder is "e.g. files", the local mode has one command field, and the footer buttons are on one line each. |
+| No Permissions & network row and no permission copy in the add sheet | DONE | The add sheet has no permission or network field at all. The reason is answered in `docs/UI_DECISIONS.md`. |
+| Safe defaults on every new server, the origin derived from the URL, private addresses blocked until the person allows one | DONE | The backend decides the defaults and ignores what the form sends. A refused server is recorded and reports the reason. |
+| Details view with a Permissions section, the real allowed host, the amber "Private network allowed" label, no network toggle for a local server | DONE | The details panel spans the table width under its row. |
+| State plainly what is ENFORCED for a local server and what is only RECORDED and checked at call time | DONE | The table is in `docs/UI_DECISIONS.md`, and the details panel says a local server is not put in a sandbox. |
+| OAuth section: the fields the client can really use | DONE | The section holds the access token, which is stored in the vault and sent with every request. The Client ID, Client secret and Scopes fields are hidden because the MCP crate has no OAuth client; the browser flow belongs to WP-C. |
+| Test connection detects a sign-in requirement | DONE | The probe performs the real handshake against a throwaway actor; a 401 is reported as Needs sign-in and the sign-in section opens by itself. |
+| Optional Environment variables row for a local server, vault-stored and masked | OPEN | Deferred: the vault can hold it, but nothing in the MCP transport reads an environment map yet. |
+| Table: fixed columns, no wrapping names or types, plain status text, one page title | DONE | The status column holds no raw HTTP status, URL or transport error. |
+| Row actions by status: Connected, Needs sign-in, Failed, Starting | DONE | Disable and Details, Sign in and Details, Retry and Details, and a Starting label with no button. |
+| `allow_private` only in the throwaway profile, never as a default and never in shipped config | DONE | The default refuses a private address, and a test proves it. The fixture profile is the only place the address is allowed. |
+| Rust tests for every new endpoint and logic change | DONE | 731 passed, 0 failed, 2 ignored. |
+
+WP-B, the engines screen and the update card (version 3, added later):
+
+| Item | Status | Notes |
+|---|---|---|
+| Settings -> Engines: one card per engine, with a one-line note of what it connects to | OPEN | The note names the destination: the OpenCode sidecar, the connected providers over HTTPS. |
+| The OpenCode update card: installed version, source, status, update mode (Off / Notify me / Install when idle), Check for updates, last checked, available version, Install update, previous versions with Roll back | OPEN | The layout and honest states are built in WP-B. The behaviour is WP-H. |
+| The Rig card: built-in version, "Updated with XELOXY releases", compatibility status | OPEN | Rig is not a separate program. |
+| The status chip details show the engine version in use | OPEN | |
+| Settings -> Permissions: an Outbound connections list (connected providers, added MCP servers, the updater host) | OPEN | Real data only, with an empty state. |
+| ARCHITECTURE.md: a table of every outbound destination per component, who controls each one and where the person sees it | OPEN | |
+| UI_DECISIONS.md: where the "Permissions & network" row in the add sheet came from, and that the Rig adapter has no bearing on it | OPEN | |
+
 ### WP-C: MCP completion and Kanban — OPEN
 
-MCP dialog behavior, supervisor states, registry in the XELOXY profile, never
-hand-edit `E:\XeloxyGameFactory\opencode.jsonc`. Kanban: dependencies,
-comments, events, runs, persistence tied to real tasks.
+MCP beyond the interface: the registry lives in the XELOXY profile, and
+`E:\XeloxyGameFactory\opencode.jsonc` is never hand-edited. The OAuth sign-in
+flow, if the MCP client cannot do it in WP-B. Kanban: dependencies, comments,
+events, runs, persistence tied to real tasks.
 
 ### WP-D: workspace and agent UX — OPEN
 
 Projects, file explorer, editor, diff, terminal, Git, task timeline, approvals
-inbox, revocable grants.
+inbox.
 
 ### WP-E: security, vision, voice, memory — OPEN
 
-Fix the Python audit gaps (environment allowlist for voice helpers, SAPI timeout,
-enforce `python_enabled`, plugin execution wired or disabled). The sidecar uses
-the vault key, not the global NVIDIA key. Prompt-injection coverage. Camera and
-screen consent. Speech-avatar sync. Memory governance.
+Python audit gaps: the environment allowlist for the voice helpers, the SAPI
+timeout, `python_enabled` enforced, and plugin execution either wired or
+disabled. The sidecar uses the vault key, not the global NVIDIA key.
+Prompt-injection coverage. Camera and screen consent. Speech-avatar sync.
+Memory governance.
 
 ### WP-F: integrations — OPEN
 
-Slack mock now, live OAuth blocked. OpenCode Zen login. Optional Kiri detection
-with no install. Python extension boundary test.
+Slack mock, live OAuth blocked. OpenCode Zen login. Optional Kiri detection with
+no install. Python extension boundary test.
 
 ### WP-G: hardware and performance — OPEN
 
-No PowerShell flashes, cached HAL, avatar FPS, memory and VRAM on the Arc A380,
-resource governor.
+Cached HAL, avatar FPS, memory and VRAM on the Arc A380, resource governor.
 
 ### WP-H: release — OPEN
 
 Installer defaults to `E:\XELOXY-Rust\app` and profile. Apps & Features
-registration with uninstall. Correct Start Menu shortcut. Staged idempotent
-install. WebView2 data dir on E:. Ship our OWN `opencode.exe` copy after a
-license check. Reinstall, because the installed copy predates the phase 2b
-endpoints. Smoke tests. Then the exact C: cleanup list for approval.
+registration with uninstall. Start Menu shortcut. Staged idempotent install.
+WebView2 data dir on E:. Ship our own `opencode.exe` copy after a license check.
+Reinstall, smoke tests, then the exact C: cleanup list for approval.
+
+The engine manager lives here: safe engine updates and rollback. Opt-in only,
+and with the update mode Off the app makes no update request at all. The source
+is the project's official release channel over HTTPS with the host pinned in
+the config, and the source, the licence check and the terms are recorded in
+`THIRD_PARTY_NOTICES.md`. A published checksum, and a signature when one
+exists, is verified before anything runs. Versions are staged side by side in
+an engines folder inside the XELOXY profile or app directory and switched with
+an atomic pointer file, keeping the current version and the previous two.
+Before activation a new version runs a compatibility probe in a temporary
+profile on a free port: start, authenticate, the readiness ladder reaching
+model ready with an explicit model, the permission contract and one real chat
+round trip. Only a version inside the tested compatibility range installs
+automatically; a newer one is shown as "Available, not yet tested with
+XELOXY" and needs a manual confirmation. A switch never happens while a task
+is running. After the switch a health check runs, and a failed check rolls
+back automatically and says why. Rollback restores the previous pointer and
+the sidecar state backup taken before the switch, and the interface says
+plainly what is restored and that XELOXY keeps the conversations in its own
+store. Rig is updated only through XELOXY releases; its roll back control
+appears only when the installer keeps the previous app version. The tests use
+a local fake update server: a verified update is staged and activated, a
+checksum mismatch is rejected and nothing runs, a failed health check rolls
+back, a manual roll back restores the previous version and its state, no
+update happens while a task is running, the Off mode makes zero requests, and
+a version outside the tested range needs a manual confirmation.
 
 ### WP-I: docs — OPEN
 
 `BUILD_STATUS.md`, `ARCHITECTURE.md` with the dual-engine diagram and the
-Ctrl+Alt+Space hotkey note, `REFERENCE_ANALYSIS.md`, `INSTALLATION.md`,
+Ctrl+Alt+Space note, `REFERENCE_ANALYSIS.md`, `INSTALLATION.md`,
 `THIRD_PARTY_NOTICES.md`, checksums.
 
 ## Carried gaps
@@ -101,7 +156,6 @@ Ctrl+Alt+Space hotkey note, `REFERENCE_ANALYSIS.md`, `INSTALLATION.md`,
 | Gap | Status | Notes |
 |---|---|---|
 | Rig contract tests (streaming, cancellation, restart) not all green | CARRIED GAP | |
-| REA of the OpenWork NSIS PE and the Hermes Python side | CARRIED GAP | The OpenWork NSIS PE returns `unsupported_target`; the Hermes full-bundle graph times out at 300 s with `provider_timeout`. The analysis rests on the installed files. |
 | Hermes Kanban schema read for WP-C | CARRIED GAP | |
 
 ## Needs user
@@ -111,7 +165,7 @@ Ctrl+Alt+Space hotkey note, `REFERENCE_ANALYSIS.md`, `INSTALLATION.md`,
 | Slack OAuth credentials | NEEDS USER | Live Slack integration cannot be tested without them. |
 | Webcam and Arc A380 hardware tests | NEEDS USER | The person has to be present. |
 | The C: cleanup approval | NEEDS USER | Last step of WP-H. The exact list is presented for approval before anything is removed. |
-| The mockup export in `docs/ui-mockup/` | NEEDS USER | The approved mockup was supplied as a single design-tool HTML bundle. It is unpacked into `docs/ui-mockup/` as visual reference only. If a PNG or PDF export is wanted for the side-by-side comparison, the person supplies it. |
+| Approval to remove leftover Credential Manager test entries | NEEDS USER | The entries are listed by name first. Nothing is removed without the approval. |
 
 ## Working rules that stay in force
 

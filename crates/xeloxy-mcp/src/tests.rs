@@ -141,6 +141,107 @@ fn frontmatter_values_are_extracted() {
     assert!(frontmatter_value(text, "missing").is_none());
 }
 
+#[test]
+fn an_authentication_challenge_is_not_a_broken_server() {
+    use crate::supervisor::classify_start_failure;
+    use xeloxy_core::XeloxyError;
+
+    let unauthorised = XeloxyError::Mcp("MCP HTTP returned 401".to_string());
+    let (state, reason) = classify_start_failure(&unauthorised);
+    assert_eq!(state, crate::supervisor::McpServerState::NeedsSignIn);
+    assert_eq!(reason, "the server wants a sign-in");
+
+    let forbidden = XeloxyError::Mcp("MCP HTTP returned 403 Forbidden".to_string());
+    assert_eq!(
+        classify_start_failure(&forbidden).0,
+        crate::supervisor::McpServerState::NeedsSignIn
+    );
+
+    let broken = XeloxyError::Mcp("failed to spawn MCP server `nope`".to_string());
+    let (state, reason) = classify_start_failure(&broken);
+    assert_eq!(state, crate::supervisor::McpServerState::Failed);
+    assert_eq!(reason, "unable to connect");
+
+    let quiet = XeloxyError::Mcp("the server did not answer".to_string());
+    assert_eq!(
+        classify_start_failure(&quiet).1,
+        "the server did not answer"
+    );
+}
+
+#[tokio::test]
+async fn a_refused_server_keeps_its_reason_and_its_state() {
+    use crate::supervisor::McpServerState;
+
+    let supervisor = McpSupervisor::new(McpRegistry::new(), EventBus::new(8));
+    let config = McpServerConfig {
+        id: "broken".to_string(),
+        name: "Broken".to_string(),
+        // A remote server with no network policy is refused by the guard.
+        transport: TransportKind::Http {
+            url: "https://example.com/mcp".to_string(),
+        },
+        enabled: true,
+        permissions: Vec::new(),
+        network: crate::permissions::NetworkPolicy::Disabled,
+        origin: crate::registry::McpOrigin::UserConfigured,
+        reviewed: true,
+        read_only_tools: Vec::new(),
+    };
+
+    let err = supervisor
+        .start_server(&config)
+        .await
+        .expect_err("the server must be refused");
+    assert!(err.to_string().contains("refused"), "{err}");
+
+    let status = supervisor
+        .server_status("broken")
+        .expect("the status must be recorded");
+    assert_eq!(status.state, McpServerState::Failed);
+    assert_eq!(
+        status.reason.as_deref(),
+        Some("the configuration was refused")
+    );
+    let detail = status.detail.clone().unwrap_or_default();
+    assert!(
+        detail.contains("refused"),
+        "the reason must be kept: {detail}"
+    );
+}
+
+#[tokio::test]
+async fn a_probe_leaves_no_server_behind() {
+    use crate::supervisor::McpServerState;
+
+    let supervisor = McpSupervisor::new(McpRegistry::new(), EventBus::new(8));
+    let config = McpServerConfig {
+        id: "probe-me".to_string(),
+        name: "Probe me".to_string(),
+        transport: TransportKind::Http {
+            url: "http://127.0.0.1:1/mcp".to_string(),
+        },
+        enabled: true,
+        permissions: Vec::new(),
+        network: crate::permissions::NetworkPolicy::Disabled,
+        origin: crate::registry::McpOrigin::UserConfigured,
+        reviewed: true,
+        read_only_tools: Vec::new(),
+    };
+
+    let err = supervisor
+        .probe(&config)
+        .await
+        .expect_err("nothing is listening on that port");
+    assert!(err.to_string().contains("MCP"), "{err}");
+
+    /* A probe must not register, start or keep a server. */
+    assert!(supervisor.running_servers().is_empty());
+    assert!(supervisor.server_status("probe-me").is_none());
+    assert!(supervisor.server_statuses().is_empty());
+    assert_eq!(McpServerState::Idle.id(), "idle");
+}
+
 #[tokio::test]
 async fn executing_an_unknown_capability_fails_cleanly() {
     let dir = temp_dir("unknown");

@@ -127,7 +127,20 @@ impl AppState {
         }
 
         let mcp_registry = McpRegistry::load(&paths.mcp_servers_file()).unwrap_or_default();
-        let mcp = Arc::new(McpSupervisor::new(mcp_registry, bus.clone()));
+        /* The access token of an MCP server lives in the vault, never in the
+        registry file. The supervisor asks for it only when a request is
+        about to be made. */
+        let mcp_vault = vault.clone();
+        let mcp = Arc::new(McpSupervisor::with_credentials(
+            mcp_registry,
+            bus.clone(),
+            Arc::new(move |config| {
+                mcp_vault
+                    .load(&crate::mcp_api::token_name(&config.id))
+                    .ok()
+                    .map(|secret| secret.into_value())
+            }),
+        ));
 
         let memory = MemoryStore::new(&paths);
         let migration = MigrationEngine::discover(paths.clone());
