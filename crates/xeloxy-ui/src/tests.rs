@@ -308,7 +308,7 @@ async fn the_local_profile_is_stored_and_read_back() {
     );
 
     /* The credential this test created is removed again, so the store does
-       not collect entries from every run. */
+    not collect entries from every run. */
     let _ = vault.delete("profile/local-password");
 }
 
