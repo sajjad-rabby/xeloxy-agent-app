@@ -48,6 +48,7 @@ app. The side-by-side images are in `docs/screenshots/parity/`.
 | The workspace system | DONE | Named folders that can be added, renamed and removed. |
 | The engine update card | IN PROGRESS | The card, the mode and the note are real; the updater itself is WP-H. |
 | The voice providers | DONE | The local engines and the cloud providers are both offered, and the cloud ones ask for their key. |
+| The effort control | DONE | The levels come from each provider's own documentation, with the source URL and the date, marked "catalog, unverified". A model with no documented levels gets no control. With OpenCode the chip says the effort is not applied; with Rig it says the adapter maps it. |
 
 WP-B sub-items that are also tracked on their own:
 

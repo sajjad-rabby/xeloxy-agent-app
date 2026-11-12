@@ -987,11 +987,39 @@ function renderEffortSelect() {
   const levels = (model && model.effort_levels) || [];
   button.hidden = levels.length === 0;
   if (!levels.length) return;
-  label.textContent = `Effort: ${state.selectedEffort || "Default"}`;
+
+  /* The OpenCode sidecar does not carry an effort, so the control says so
+     rather than pretending the level will be applied. */
+  const engine = state.engineChoice;
+  const notice =
+    engine === "opencode"
+      ? " · OpenCode does not apply effort in this version"
+      : engine === "rig"
+        ? " · applied by the Rig adapter"
+        : "";
+
+  label.textContent = `Effort: ${state.selectedEffort || "Default"}${notice}`;
+  button.title = model.effort_source
+    ? `The levels ${model.display_name || ""} documents. Source: ${model.effort_source.url} (read ${model.effort_source.read_on}). Catalog, unverified until a live call proves them.`
+    : "The levels this model reports.";
+
   button.onclick = () => {
     modal.open(
       "Reasoning effort",
-      `<p class="section-note" style="margin-bottom:12px">The levels ${escapeHtml(model.display_name || "")} reports.</p>
+      `<p class="section-note" style="margin-bottom:12px">The levels ${escapeHtml(
+        model.display_name || "",
+      )} documents.${
+        model.effort_source
+          ? ` Source: ${escapeHtml(model.effort_source.url)}, read ${escapeHtml(
+              model.effort_source.read_on,
+            )}.`
+          : ""
+      }</p>
+       ${
+         engine === "opencode"
+           ? `<p class="section-note" style="margin-bottom:12px;color:var(--warning)">OpenCode does not apply the effort in this version. Rig maps it to the provider's own option.</p>`
+           : ""
+       }
        <div class="grid-cards">
          <button class="card-tile" data-effort="" style="text-align:left"><strong>Default</strong><span>The model's own default.</span></button>
          ${levels

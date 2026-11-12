@@ -462,6 +462,24 @@ async fn models(State(state): State<SharedState>) -> Json<Value> {
                 "context_window": model.context_window,
                 "local": model.local,
                 "effort_levels": model.effort_levels,
+                /* Where the levels were read and whether a live call has
+                   proved them. A catalogue level is not a promise. */
+                "effort_source": model
+                    .effort_levels
+                    .is_empty()
+                    .then_some(Value::Null)
+                    .or_else(|| {
+                        xeloxy_router::effort::documented_levels(
+                            &model.provider_id,
+                            &model.model,
+                        )
+                        .map(|documented| json!({
+                            "url": documented.source,
+                            "read_on": xeloxy_router::effort::source_date(),
+                            "verified": false,
+                        }))
+                    })
+                    .unwrap_or(Value::Null),
             })
         })
         .collect();

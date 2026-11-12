@@ -1056,7 +1056,17 @@ fn m(
         cost_tier: limits.cost_tier,
         ttft_ms: limits.ttft_ms,
         capabilities: capabilities.to_vec(),
-        effort_levels: Vec::new(),
+        /* The levels the provider documents for this model. Empty when the
+        provider documents none, so the model gets no effort control. */
+        effort_levels: crate::effort::documented_levels(provider_id, model)
+            .map(|documented| {
+                documented
+                    .levels
+                    .iter()
+                    .map(|level| level.to_string())
+                    .collect()
+            })
+            .unwrap_or_default(),
         voice_capable: flags.voice_capable,
         tts_capable: false,
         stt_capable: false,

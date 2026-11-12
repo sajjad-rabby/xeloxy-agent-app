@@ -578,18 +578,30 @@ fn an_imported_mcp_server_does_not_overwrite_one_that_is_already_there() {
 
 #[test]
 fn an_imported_provider_key_never_lands_on_disk() {
+    /* The credential manager is machine-global, so this test is
+    serialized against every other test that touches it. */
+    let _guard = xeloxy_security::test_support::vault_guard();
     let home = temp_root("key-home");
     let workspace = temp_root("key-workspace");
     let target = temp_root("key-target");
 
     let source_root = home.join(".config").join("opencode");
-    write(
-        &source_root.join("opencode.json"),
-        r#"{
-            "mcpServers": {},
-            "provider": { "openai": { "env": ["XELOXY_TEST_MIGRATION_KEY"], "apiKey": "sk-secret-value" } }
-        }"#,
+    /* Every run uses its own credential name, so two runs of this test, or
+    another test that touches the store, can never write to the same
+    target. */
+    let key_name = format!(
+        "XELOXY_TEST_MIGRATION_KEY_{}",
+        uuid::Uuid::new_v4().simple()
     );
+    let vault_name = format!("provider/{key_name}");
+    let manifest_source = format!(
+        r#"{{
+            "mcpServers": {{}},
+            "provider": {{ "openai": {{ "env": ["{key_name}"], "apiKey": "sk-secret-value" }} }}
+        }}"#,
+        key_name = key_name
+    );
+    write(&source_root.join("opencode.json"), &manifest_source);
 
     let paths = XeloxyPaths::new(&target);
     paths.ensure().expect("ensure");
@@ -610,7 +622,7 @@ fn an_imported_provider_key_never_lands_on_disk() {
 
     let manifest = std::fs::read_to_string(target.join("config").join("provider-keys.json"))
         .expect("manifest");
-    assert!(manifest.contains("XELOXY_TEST_MIGRATION_KEY"));
+    assert!(manifest.contains(&key_name));
     assert!(
         !manifest.contains("sk-secret-value"),
         "the key value must never be written to a file: {manifest}"
@@ -618,10 +630,10 @@ fn an_imported_provider_key_never_lands_on_disk() {
 
     // The value went to the OS vault instead.
     let stored = vault
-        .load("provider/XELOXY_TEST_MIGRATION_KEY")
+        .load(&vault_name)
         .expect("the key must be in the vault");
     assert_eq!(stored.expose(), "sk-secret-value");
-    let _ = vault.delete("provider/XELOXY_TEST_MIGRATION_KEY");
+    let _ = vault.delete(&vault_name);
 
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&workspace);

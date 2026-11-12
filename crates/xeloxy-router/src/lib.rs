@@ -17,6 +17,7 @@ pub mod breaker;
 pub mod catalog;
 pub mod classify;
 pub mod client;
+pub mod effort;
 pub mod execute;
 pub mod failover;
 pub mod gateway;

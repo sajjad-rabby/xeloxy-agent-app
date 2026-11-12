@@ -694,6 +694,68 @@ class Cdp {
     `mouth=${mouthResult.after} viseme=${mouthResult.viseme}`,
   );
 
+  console.log("\n== the effort control ==");
+  const effort = JSON.parse(
+    await cdp.eval(`(async () => {
+      const data = await fetch('/api/models').then(r => r.json());
+      const withLevels = (data.models || []).find(m => (m.effort_levels || []).length);
+      const without = (data.models || []).find(m => !(m.effort_levels || []).length);
+      if (!withLevels) return JSON.stringify({ error: 'no model with levels' });
+      await fetch('/api/models/select', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: withLevels.id, effort: null }),
+      });
+      return JSON.stringify({
+        withLevels: withLevels.id,
+        levels: withLevels.effort_levels,
+        source: withLevels.effort_source,
+        without: without ? without.id : null,
+      });
+    })()`),
+  );
+  check(
+    "a model with documented levels carries its source and stays unverified",
+    !effort.error &&
+      Array.isArray(effort.levels) &&
+      effort.levels.length > 0 &&
+      !!effort.source?.url &&
+      effort.source?.verified === false,
+    `${effort.withLevels} -> ${(effort.levels || []).join("/")} (${effort.source?.url || "no source"})`,
+  );
+
+  await cdp.send('Page.reload', { ignoreCache: true });
+  await sleep(9000);
+  await cdp.eval(`document.querySelector('[data-view="chat"]').click()`);
+  await sleep(2000);
+  const effortChip = JSON.parse(
+    await cdp.eval(`JSON.stringify({
+      hidden: document.querySelector('#chat-effort-field')?.hidden,
+      label: document.querySelector('#chat-effort-label')?.textContent,
+    })`),
+  );
+  check(
+    "the effort chip appears for a model with levels",
+    effortChip.hidden === false && /Effort/.test(effortChip.label || ""),
+    `label=${effortChip.label}`,
+  );
+
+  await cdp.eval(`document.querySelector('#chat-effort-field').click()`);
+  await sleep(1200);
+  const effortMenu = JSON.parse(
+    await cdp.eval(`JSON.stringify({
+      open: !document.querySelector('#modal-backdrop').hidden,
+      options: document.querySelectorAll('#modal-body [data-effort]').length,
+    })`),
+  );
+  check(
+    "the effort menu opens with the documented levels",
+    effortMenu.open && effortMenu.options >= 3,
+    `${effortMenu.options} options`,
+  );
+  await cdp.eval(`document.querySelector('#modal-close').click()`);
+  await sleep(400);
+
   console.log("\n== the console, again ==");
   const laterErrors = cdp.events
     .filter((e) => e.method === "Runtime.consoleAPICalled" && e.params.type === "error")

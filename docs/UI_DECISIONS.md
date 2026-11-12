@@ -31,6 +31,10 @@ Log of design decisions made under the UI SPEC section 11 mandate (and implement
 | The cloud voice providers are offered in the voice screen, with a connect action for the ones that need a key | The catalogue already carries ElevenLabs, OpenAI, MiniMax, NVIDIA NIM, Groq, Deepgram and Cartesia. A cloud voice needs its provider key, and the key is the only thing missing | `docs/screenshots/wp-b-shell-settings-voice.png` | P1 |
 | The engine update card is built and the updater is not | The card, the mode and the note are real; the check and the install buttons are disabled with the reason, because the updater itself belongs to WP-H. With the mode Off the app makes no request at all, and a test proves the mode is stored and that Off allows no request | `docs/screenshots/wp-b-shell-settings-engines.png`; `the_update_mode_is_stored_and_off_means_no_request` | P0 |
 | The composer's add menu offers files, skills and connectors | The OpenWork add menu carries those entries. Only the ones with a real backend are here | `docs/screenshots/wp-b-shell-session.png`; `tools/ui-smoke/smoke.js` checks the menu | P1 |
+| The effort levels come from the provider's own documentation, and the interface says where they were read and that they are not yet proven | The levels are the provider's vocabulary, not the app's. A catalogue entry is not a promise, so every one of them carries its source URL, the date it was read, and the words "Catalog, unverified until a live call proves them" | `crates/xeloxy-router/src/effort.rs`; `docs/screenshots/wp-b-effort-menu.png`; `tools/ui-smoke/smoke.js` checks the chip and the menu | P0 |
+| A model with no documented levels gets no effort control at all | The spec says never show a dead control. AI21's chat API has no effort parameter, and the Llama 4 cards document no thinking mode, so those models get nothing | `docs/screenshots/wp-b-effort-none.png` | P0 |
+| With OpenCode the effort chip says the effort is not applied; with Rig it says the adapter maps it | The OpenCode sidecar contract does not carry an effort, so a level would be a silent no-op. The Rig adapter maps the level to the provider's own option by family | `docs/screenshots/wp-b-effort-chip.png` | P0 |
+| The local runtime's own ladder is preferred over the catalogue when it reports one | The Ollama API reports a `thinking` object with the exact `values` and the `default` for a model at runtime, which is proof rather than a catalogue entry | `docs/UI_DECISIONS.md`, effort row above; the runtime path is queued for the provider work | P1 |
 | The nav items carry inline SVG icons that replace the labels when the rail is narrow | The spec asks for icons only under 800 px. Without icons the collapsed rail was a column of empty buttons, which are invisible controls | `docs/screenshots/wp-b-800x600.png` | P0 |
 | At 900 px and below the conversation takes a single grid column and the avatar becomes a fixed dock above the composer | The stage leaves the flow at that width, so a zero-width first column would crush the conversation into the rail; the dock also needs to clear the composer | `docs/screenshots/wp-b-800x600.png` | P0 |
 | The add sheet has no "Permissions & network" row and no network or permission fields | See the clarification row below. The permissions and the network are the app's safe defaults, decided by the backend, not choices the form asks for | `docs/screenshots/wp-b-tools-and-mcp-sheet-remote.png`; `tools/ui-smoke/smoke.js` checks that the sheet has no permissions row | P0 |
@@ -41,6 +45,50 @@ Log of design decisions made under the UI SPEC section 11 mandate (and implement
 | A static access token is stored in the vault and sent with every request; the browser sign-in flow is not built | The MCP crate has no OAuth client: there is no token-endpoint discovery, no client registration and no refresh, so a Client ID and a Client secret would do nothing. The token path is real and is the alternative the interface offers. The browser flow belongs to WP-C | `mcp-echo-server.js` and `mcp-unauthorized-server.js` (tools/ui-smoke/fixtures); `an_access_token_never_reaches_the_registry_file` and `a_secret_is_only_ever_shown_masked` (crates/xeloxy-ui/src/tests.rs) | P0 |
 | The row action follows the state: Disable and Details when connected, Sign in and Details when the server wants a sign-in, Retry and Details when it failed, and no button while it is starting | A row must offer the action that works for that state. The Sign in button opens the server's sign-in section; it never pretends a flow that does not exist | `docs/screenshots/wp-b-tools-and-mcp.png`; `tools/ui-smoke/smoke.js` checks the actions per state | P0 |
 | The interface says a local server is not put in a sandbox | A local MCP server is a process that runs with the account of the person who started the app. The permissions it declares are checked against each tool call and the approval gate asks first; they do not confine the process | `docs/screenshots/wp-b-tools-and-mcp-details-signin.png`; `docs/UI_DECISIONS.md` below | P0 |
+
+### The effort levels, and where they come from
+
+The levels were read from each provider's own documentation on 2026-11-12.
+They are a catalogue, not a promise: every model that carries levels also
+carries the URL they were read from, and the interface says "Catalog,
+unverified until a live call proves them".
+
+| Family | Levels | Source |
+|---|---|---|
+| OpenAI | none, minimal, low, medium, high, xhigh, max | https://developers.openai.com/api/docs/guides/reasoning |
+| Anthropic | low, medium, high, xhigh, max | https://platform.claude.com/docs/en/build-with-claude/effort |
+| Google Gemini | minimal, low, medium, high | https://ai.google.dev/gemini-api/docs/thinking |
+| DeepSeek | none, low, high, max | https://api-docs.deepseek.com/api/create-chat-completion |
+| Groq | none, default, low, medium, high, xhigh | https://console.groq.com/docs/reasoning |
+| xAI | none, low, medium, high, xhigh | https://docs.x.ai/developers/model-capabilities/text/reasoning |
+| Mistral | none, minimal, low, medium, high, xhigh, max | https://docs.mistral.ai/inference/conversations/reasoning |
+| Cohere | none, high | https://docs.cohere.com/docs/compatibility-api |
+| Together | low, medium, high | https://docs.together.ai/docs/inference/chat/reasoning |
+| Fireworks | none, low, medium, high, xhigh, max | https://docs.fireworks.ai/guides/reasoning |
+| Meta (Muse) | minimal, low, medium, high, xhigh, max | https://dev.meta.ai/docs/reasoning |
+| NVIDIA NIM | low, medium, high | https://docs.nvidia.com/nim/large-language-models/latest/reasoning-model.html |
+
+**Families that document no levels.** AI21's Jamba chat API has no effort
+parameter (its `budget` belongs to Maestro, an orchestrator, not a chat
+model), and the Llama 4 model cards document no thinking mode. Those models
+get no effort control.
+
+**How many models have them.** Across the first-party catalogues of those
+families, roughly 167 model entries publish a named ladder. In XELOXY's own
+catalogue 4 of the 88 models carry levels today, all of them the NVIDIA
+Nemotron models this machine actually has.
+
+**The local runtime can prove them.** Ollama's `/api/show` returns a
+`thinking` object with the exact `values` and the `default` for a model, and
+its `capabilities` array names `thinking`. That is a live per-model ladder
+rather than a catalogue entry, and it is the preferred source when a local
+runtime reports one.
+
+**Where the effort goes.** OpenCode's sidecar contract does not carry an
+effort, so the chip says so instead of implying a level was applied. The Rig
+adapter maps the level to the provider's own option by family: Anthropic
+gets `effort`, Gemini gets `thinkingLevel`, everything else gets
+`reasoning_effort`.
 
 ### Clarification: where the "Permissions & network" row came from, and the Rig adapter
 

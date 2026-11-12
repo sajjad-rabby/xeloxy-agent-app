@@ -31,3 +31,7 @@ xeloxy-mcp.workspace = true
 # migration tests out of the real profile.
 uuid.workspace = true
 tempfile = "3"
+  # The vault guard serialises the tests that touch the real credential
+  # store, which is machine-global.
+  xeloxy-security = { workspace = true, features = ["test-support"] }
+
