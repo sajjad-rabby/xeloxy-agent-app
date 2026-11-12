@@ -207,6 +207,7 @@ function renderStatusDetails() {
     ["Transport", engine.prompt_transport || "", "status-transport"],
     ["Reason", engine.prompt_transport_reason || engine.detail || "", "status-reason"],
     ["Provider", `${s.providers_connected || 0} of ${s.providers_total || 0} connected`, "status-provider"],
+    ["Profile", state.profile?.name || "this machine", "status-profile"],
     ["Voice", s.voice_mode || "off", "status-voice"],
     ["Memory", s.memory_enabled ? "on" : "off", "status-memory"],
     ["Python", s.python_enabled ? "on" : "off", "status-python"],

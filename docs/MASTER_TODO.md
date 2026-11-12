@@ -49,6 +49,8 @@ app. The side-by-side images are in `docs/screenshots/parity/`.
 | The engine update card | IN PROGRESS | The card, the mode and the note are real; the updater itself is WP-H. |
 | The voice providers | DONE | The local engines and the cloud providers are both offered, and the cloud ones ask for their key. |
 | The effort control | DONE | The levels come from each provider's own documentation, with the source URL and the date, marked "catalog, unverified". A model with no documented levels gets no control. With OpenCode the chip says the effort is not applied; with Rig it says the adapter maps it. |
+| The data honesty audit | DONE | `docs/DATA_HONESTY.md` names the endpoint behind Recent, Projects, Pinned, the profile footer, the Tasks badge and the status bar, and what each one shows when there is no data. |
+| The first run and the empty states | DONE | The local profile gate asks for the name and an optional password before anything else, and every surface has an empty state that says so. |
 
 WP-B sub-items that are also tracked on their own:
 
