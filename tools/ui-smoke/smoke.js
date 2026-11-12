@@ -543,8 +543,11 @@ class Cdp {
     document.querySelector('#chat-send').click();
     return true;
   })()`);
+  // Wait for a reply. The engine may be slow when it falls back from the
+  // sidecar to the in-process one, so the wait is generous.
   let reply = null;
-  for (let i = 0; i < 60; i++) {
+  const startedAt = Date.now();
+  for (let i = 0; i < 100; i++) {
     await sleep(3000);
     reply = JSON.parse(
       await cdp.eval(`(() => {
@@ -556,7 +559,12 @@ class Cdp {
     );
     if (reply.lines > 0) break;
   }
-  check("a message gets a reply from the engine", reply.lines > 0, reply.last || "no reply");
+  const seconds = Math.round((Date.now() - startedAt) / 1000);
+  check(
+    "a message gets a reply from the engine",
+    reply.lines > 0,
+    reply.last ? `${reply.last.slice(0, 40)} after ${seconds}s` : `no reply after ${seconds}s`,
+  );
 
   const afterChat = JSON.parse(
     await cdp.eval(`JSON.stringify({

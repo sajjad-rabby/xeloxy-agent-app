@@ -921,6 +921,87 @@ $("#chat-engine")?.addEventListener("click", () => {
 
 $("#chat-model")?.addEventListener("click", () => openModelPicker());
 
+/* Connect a provider: a centred modal with a filter and a Connect action
+   for each provider. The key goes to the operating system's credential
+   store and is never shown again. */
+function openProviderDirectory(filter = "") {
+  const providers = state.providers || [];
+  const needle = filter.trim().toLowerCase();
+  const rows = providers
+    .filter((provider) => {
+      if (!needle) return true;
+      const d = provider.definition;
+      return `${d.name} ${d.id} ${(d.tags || []).join(" ")}`
+        .toLowerCase()
+        .includes(needle);
+    })
+    .map((provider) => {
+      const d = provider.definition;
+      const action = provider.connected
+        ? `<span class="v-badge local">Connected</span>`
+        : `<button class="connect-btn" data-connect-provider="${escapeHtml(d.id)}">Connect</button>`;
+      return `<div class="card-tile">
+          <strong>${escapeHtml(d.name)}</strong>
+          <span>${escapeHtml(d.base_url)}</span>
+          ${
+            provider.masked_key
+              ? `<span class="section-note">key ${escapeHtml(provider.masked_key)}</span>`
+              : ""
+          }
+          ${action}
+        </div>`;
+    })
+    .join("");
+
+  modal.open(
+    "Connect a provider",
+    `<p class="section-note" style="margin-bottom:12px">The key is stored in the operating system's credential store. It is never written to a file the app owns, and it is never shown again.</p>
+     <input id="provider-filter" type="text" placeholder="Search by name" style="margin-bottom:12px" />
+     <div class="grid-cards" id="provider-list">${
+       rows || `<p class="section-note">Nothing matches.</p>`
+     }</div>`,
+  );
+
+  const field = $("#provider-filter");
+  const list = $("#provider-list");
+  field?.addEventListener("input", () => {
+    const value = field.value;
+    openProviderDirectory(value);
+    const again = $("#provider-filter");
+    if (again) {
+      again.focus();
+      again.setSelectionRange(again.value.length, again.value.length);
+    }
+  });
+
+  $$("[data-connect-provider]", list).forEach((button) => {
+    button.addEventListener("click", async () => {
+      const id = button.dataset.connectProvider;
+      const provider = providers.find((p) => p.definition.id === id);
+      const key = prompt(
+        `The API key for ${provider?.definition.name || id}. It is stored in the credential store on this machine.`,
+      );
+      if (!key) return;
+      button.disabled = true;
+      try {
+        await api("/api/providers/connect", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id, key }),
+        });
+        toast(`${provider?.definition.name || id} is connected.`);
+        await refreshProviders();
+        await refreshModels();
+        modal.close();
+        if (state.view === "settings") await renderSettingsTab();
+      } catch (err) {
+        toast(err.message || "the provider could not be connected.", true);
+        button.disabled = false;
+      }
+    });
+  });
+}
+
 function openModelPicker() {
   const options = state.modelOptions || [];
   const rows = options.length
@@ -929,10 +1010,11 @@ function openModelPicker() {
           (model) => `<button class="card-tile" data-model-id="${escapeHtml(model.id)}" style="text-align:left">
             <strong>${escapeHtml(model.display_name || model.model)}</strong>
             <span>${escapeHtml(model.provider_name || model.provider_id || "")}</span>
+            ${model.effort_levels?.length ? `<span>effort: ${escapeHtml(model.effort_levels.join(", "))}</span>` : ""}
           </button>`,
         )
         .join("")
-    : `<p class="section-note">No model is available. Connect a provider first.</p>`;
+    : `<p class="section-note">No model is available yet. Connect a provider and its models appear here.</p>`;
 
   modal.open(
     "Model",
@@ -942,8 +1024,10 @@ function openModelPicker() {
          <span>Let the router choose the best model.</span>
        </button>
        ${rows}
-     </div>`,
+     </div>
+     <button class="connect-btn" id="model-connect-provider">Connect a provider</button>`,
   );
+  $("#model-connect-provider")?.addEventListener("click", () => openProviderDirectory());
   $$("[data-model-id]", $("#modal-body")).forEach((button) => {
     button.addEventListener("click", async () => {
       await selectModel(button.dataset.modelId || null, null);
@@ -1231,11 +1315,16 @@ async function settingsProviders(body) {
       <p class="section-note" style="margin-top:10px">${
         state.providers.filter((p) => p.connected).length
       } of ${state.providers.length} providers connected.</p>
+      <div class="engine-update-actions" style="margin-top:12px">
+        <button class="connect-btn" id="providers-connect">Connect a provider</button>
+      </div>
     </div>
     <div class="panel"><h3>Default model</h3>
       <div class="grid-cards">${models}</div>
       <p class="section-note" style="margin-top:10px">The composer changes the model for one conversation at a time.</p>
     </div>`;
+
+  $("#providers-connect")?.addEventListener("click", () => openProviderDirectory());
 }
 
 /* Local models */
