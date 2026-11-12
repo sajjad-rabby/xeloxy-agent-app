@@ -82,6 +82,13 @@ pub enum ChatError {
     Empty,
     #[error("no model is available: {0}")]
     NoModel(String),
+    /// The effort level does not fit the model that was chosen.
+    ///
+    /// This is its own kind because the model is there and working: the
+    /// request asked for something the model does not take, so the answer
+    /// is about the request and not about the service.
+    #[error("{0}")]
+    Effort(String),
     #[error("the engine could not serve the message: {0}")]
     Engine(String),
     #[error("the conversation could not be stored: {0}")]
@@ -137,7 +144,7 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
             match router.registry().model(model_id) {
                 Some(model) if model.accepts_effort(level) => Some(level.clone()),
                 Some(model) => {
-                    return Err(ChatError::NoModel(format!(
+                    return Err(ChatError::Effort(format!(
                         "`{}` does not accept the effort level `{}`.",
                         model.display_name, level
                     )))

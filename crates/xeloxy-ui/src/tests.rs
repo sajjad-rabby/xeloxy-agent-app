@@ -369,3 +369,172 @@ async fn the_update_mode_is_stored_and_off_means_no_request() {
         Some(xeloxy_core::EngineUpdateMode::Notify)
     );
 }
+
+/// A model for the effort tests: one that takes "high" and one that does
+/// not.
+fn effort_model(id: &str, provider: &str, levels: &[&str]) -> xeloxy_core::ModelDefinition {
+    xeloxy_core::ModelDefinition {
+        id: id.to_string(),
+        provider_id: provider.to_string(),
+        model: id.to_string(),
+        display_name: id.to_string(),
+        context_window: 32_000,
+        cost_tier: xeloxy_core::CostTier::Medium,
+        ttft_ms: 400,
+        capabilities: vec![xeloxy_core::TaskClass::DeepCoding],
+        effort_levels: levels.iter().map(|level| level.to_string()).collect(),
+        voice_capable: false,
+        tts_capable: false,
+        stt_capable: false,
+        local: false,
+    }
+}
+
+/// A provider for the effort tests.
+fn effort_provider(id: &str) -> xeloxy_core::ProviderDefinition {
+    xeloxy_core::ProviderDefinition {
+        id: id.to_string(),
+        name: id.to_string(),
+        kind: xeloxy_core::ProviderKind::Cloud,
+        base_url: "http://127.0.0.1:9/v1".to_string(),
+        env_key: None,
+        api_style: xeloxy_core::ApiStyle::OpenAiCompatible,
+        docs_url: None,
+        priority: 99,
+        tags: Vec::new(),
+        supports_vision: false,
+        supports_tools: false,
+        supports_streaming: false,
+        local: false,
+        voice_capable: false,
+    }
+}
+
+/// Changing the model re-checks the effort, and says so when it resets it.
+#[tokio::test]
+async fn changing_the_model_resets_an_effort_the_new_model_does_not_take() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let vault = test_vault(dir.path());
+    let paths = test_paths(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), vault.clone())
+            .await
+            .expect("the state starts"),
+    );
+
+    {
+        let mut router = state.router.write().await;
+        let registry = router.registry_mut();
+        registry.register_provider(effort_provider("effort-a"));
+        registry.register_provider(effort_provider("effort-b"));
+        registry.register_model(effort_model(
+            "effort-a/with-high",
+            "effort-a",
+            &["low", "high"],
+        ));
+        registry.register_model(effort_model("effort-b/without-high", "effort-b", &["low"]));
+        registry.set_connected("effort-a", true);
+        registry.set_connected("effort-b", true);
+    }
+
+    /* The effort that is set now is "high". */
+    {
+        let mut config = state.config.write().await;
+        config.preferred_model = Some("effort-a/with-high".to_string());
+        config.preferred_effort = Some("high".to_string());
+    }
+
+    /* A model that takes "high" keeps it, and says nothing. */
+    let kept = crate::select_model(
+        axum::extract::State(Arc::clone(&state)),
+        axum::Json(crate::ModelSelectRequest {
+            model: Some("effort-a/with-high".to_string()),
+            effort: None,
+            keep_effort: true,
+        }),
+    )
+    .await;
+    let kept = axum::body::to_bytes(kept.into_body(), usize::MAX)
+        .await
+        .expect("the body is read");
+    let kept: serde_json::Value = serde_json::from_slice(&kept).expect("the body is json");
+    assert_eq!(kept["effort"], "high");
+    assert!(
+        kept["notice"].is_null(),
+        "nothing changed, so nothing is said: {kept}"
+    );
+
+    /* A model that does not take "high" resets it to the model's default,
+    and the answer says so. */
+    let reset = crate::select_model(
+        axum::extract::State(Arc::clone(&state)),
+        axum::Json(crate::ModelSelectRequest {
+            model: Some("effort-b/without-high".to_string()),
+            effort: None,
+            keep_effort: true,
+        }),
+    )
+    .await;
+    let reset = axum::body::to_bytes(reset.into_body(), usize::MAX)
+        .await
+        .expect("the body is read");
+    let reset: serde_json::Value = serde_json::from_slice(&reset).expect("the body is json");
+    assert!(
+        reset["effort"].is_null(),
+        "the effort is back to the model's default: {reset}"
+    );
+    let notice = reset["notice"].as_str().unwrap_or_default();
+    assert!(
+        notice.contains("does not accept the effort level `high`"),
+        "the notice says what happened: {notice}"
+    );
+    assert_eq!(
+        state.config.read().await.preferred_effort,
+        None,
+        "the reset is saved, not only reported"
+    );
+}
+
+/// An effort level the model does not take is refused when it is asked for
+/// by name, because that is the person's own choice and not a carry-over.
+#[tokio::test]
+async fn an_effort_level_the_model_does_not_take_is_refused() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let vault = test_vault(dir.path());
+    let paths = test_paths(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), vault.clone())
+            .await
+            .expect("the state starts"),
+    );
+
+    {
+        let mut router = state.router.write().await;
+        let registry = router.registry_mut();
+        registry.register_provider(effort_provider("effort-c"));
+        registry.register_model(effort_model("effort-c/only-low", "effort-c", &["low"]));
+        registry.set_connected("effort-c", true);
+    }
+
+    let refused = crate::select_model(
+        axum::extract::State(Arc::clone(&state)),
+        axum::Json(crate::ModelSelectRequest {
+            model: Some("effort-c/only-low".to_string()),
+            effort: Some("high".to_string()),
+            keep_effort: false,
+        }),
+    )
+    .await;
+    assert_eq!(refused.status(), axum::http::StatusCode::BAD_REQUEST);
+    let body = axum::body::to_bytes(refused.into_body(), usize::MAX)
+        .await
+        .expect("the body is read");
+    let body: serde_json::Value = serde_json::from_slice(&body).expect("the body is json");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("does not accept the effort level `high`"),
+        "the error says what is wrong: {body}"
+    );
+}

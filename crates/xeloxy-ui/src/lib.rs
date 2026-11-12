@@ -582,6 +582,13 @@ struct ModelSelectRequest {
     /// The reasoning effort level, or `null` for the model's own default.
     #[serde(default)]
     effort: Option<String>,
+    /// Whether the effort that is set now should be kept when the model
+    /// changes.
+    ///
+    /// The effort belongs to the model, so a level the new model does not
+    /// accept is reset to that model's default and the answer says so.
+    #[serde(default)]
+    keep_effort: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -700,6 +707,26 @@ async fn select_model(
         }
     }
 
+    // Changing the model re-checks the effort that is set now. A level the
+    // new model does not take goes back to that model's default, and the
+    // answer says what happened, so the change is never silent.
+    let current_effort = state.config.read().await.preferred_effort.clone();
+    let mut notice = None;
+    let effort = if effort.is_none() && request.keep_effort {
+        match (&chosen, &current_effort) {
+            (Some(model), Some(level)) if !model.accepts_effort(level) => {
+                notice = Some(format!(
+                    "`{}` does not accept the effort level `{}`, so the effort is back to the model's default.",
+                    model.display_name, level
+                ));
+                None
+            }
+            _ => current_effort.clone(),
+        }
+    } else {
+        effort
+    };
+
     let saved = {
         let mut config = state.config.write().await;
         config.routing_mode = if choice.is_some() {
@@ -722,6 +749,7 @@ async fn select_model(
         "routing_mode": saved.routing_mode,
         "selected": saved.preferred_model,
         "effort": saved.preferred_effort,
+        "notice": notice,
     }))
     .into_response()
 }
@@ -1702,6 +1730,9 @@ async fn chat(State(state): State<SharedState>, Json(request): Json<ChatBody>) -
             let status = match err {
                 crate::chat::ChatError::Empty => StatusCode::BAD_REQUEST,
                 crate::chat::ChatError::NoModel(_) => StatusCode::SERVICE_UNAVAILABLE,
+                // The model is there and working; the request asked for
+                // something it does not take.
+                crate::chat::ChatError::Effort(_) => StatusCode::BAD_REQUEST,
                 crate::chat::ChatError::Engine(_) => StatusCode::BAD_GATEWAY,
                 crate::chat::ChatError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
             };

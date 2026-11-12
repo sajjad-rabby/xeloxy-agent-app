@@ -79,6 +79,9 @@ The script prints one line per check and exits `0` when every check passes and
 - **The room comes back as it was left**: the stage is still minimized after
   the page is opened again, the top bar names the project that is open, and the
   project that was open last is the one that opens now.
+- **The effort follows the model**: choosing a model names it in the composer,
+  and an effort the new model does not take is reset with a notice. The model
+  is put back afterwards, so the next run starts where this one did.
 
 ## Fixtures
 

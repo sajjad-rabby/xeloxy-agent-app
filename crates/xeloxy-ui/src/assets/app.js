@@ -1291,13 +1291,16 @@ function openModelPicker() {
   $("#model-connect-provider")?.addEventListener("click", () => openProviderDirectory());
   $$("[data-model-id]", $("#modal-body")).forEach((button) => {
     button.addEventListener("click", async () => {
-      await selectModel(button.dataset.modelId || null, null);
+      /* The effort is carried over and re-checked against the new model,
+         so a level the new model does not take is reset with a notice
+         rather than dropped in silence. */
+      await selectModel(button.dataset.modelId || null, null, true);
       modal.close();
     });
   });
 }
 
-async function selectModel(modelId, effort) {
+async function selectModel(modelId, effort, keepEffort = false) {
   try {
     const data = await api("/api/models/select", {
       method: "POST",
@@ -1305,12 +1308,17 @@ async function selectModel(modelId, effort) {
       body: JSON.stringify({
         model: modelId,
         effort: effort === undefined ? state.selectedEffort : effort || null,
+        keep_effort: keepEffort,
       }),
     });
-    state.selectedModel = data.model || null;
+    state.selectedModel = data.selected || null;
     state.selectedEffort = data.effort || null;
     renderModelSelect();
     renderEffortSelect();
+    /* The effort belongs to the model, so a model change can reset it.
+       The answer says what happened, and the notice is shown rather than
+       swallowed. */
+    if (data.notice) toast(data.notice);
   } catch (err) {
     toast(err.message || "the model could not be changed", true);
   }

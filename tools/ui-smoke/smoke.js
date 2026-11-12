@@ -594,20 +594,29 @@ class Cdp {
     reply = JSON.parse(
       await cdp.eval(`(() => {
         const busy = document.querySelector('#chat-send').classList.contains('busy');
-        const lines = [...document.querySelectorAll('#chat-log .msg-agent .text')]
-          .map(el => el.innerText.trim())
-          .filter(t => t && t !== 'Thinking\u2026')
+        const all = [...document.querySelectorAll('#chat-log .msg-agent .text')]
+          .map(el => el.innerText.trim());
+        /* A failed request is an answer too: waiting for it for five
+           minutes says nothing that the error does not say better. */
+        const failed = all.find(t => t.startsWith('The request failed')) || null;
+        const lines = all
+          .filter(t => t && t !== 'Thinking\\u2026')
           .filter(t => !t.startsWith('The request failed') && t !== 'Stopped.');
-        return JSON.stringify({ busy, lines: lines.length, last: lines[lines.length - 1] || null });
+        return JSON.stringify({ busy, lines: lines.length,
+          last: lines[lines.length - 1] || null, failed });
       })()`),
     );
-    if (!reply.busy && reply.lines > 0) break;
+    if (!reply.busy && (reply.lines > 0 || reply.failed)) break;
   }
   const seconds = Math.round((Date.now() - startedAt) / 1000);
   check(
     "a message gets a reply from the engine",
     !reply.busy && reply.lines > 0,
-    reply.last ? `${reply.last.slice(0, 40)} after ${seconds}s` : `no reply after ${seconds}s`,
+    reply.failed
+      ? `the request failed after ${seconds}s: ${reply.failed.slice(0, 120)}`
+      : reply.last
+        ? `${reply.last.slice(0, 40)} after ${seconds}s`
+        : `no reply after ${seconds}s`,
   );
   check(
     "the reply is the answer text, not a serialised object",
@@ -1210,6 +1219,83 @@ class Cdp {
   );
   await cdp.eval(`document.querySelector('#modal-close').click()`);
   await sleep(400);
+
+  console.log("\n== the effort follows the model ==");
+  const follows = JSON.parse(
+    await cdp.eval(`(async () => {
+      const data = await fetch('/api/models').then(r => r.json());
+      const models = data.models || [];
+      const withLevels = models.find(m => (m.effort_levels || []).length);
+      const without = models.find(m => !(m.effort_levels || []).length);
+      if (!withLevels || !without) return JSON.stringify({ error: 'not enough models' });
+      const original = { selected: data.selected || '', effort: data.effort || null };
+      const originalModel = models.find(m => m.id === original.selected);
+
+      /* Choose the model that takes an effort. */
+      document.querySelector('#chat-model').click();
+      await new Promise(r => setTimeout(r, 800));
+      const first = [...document.querySelectorAll('[data-model-id]')]
+        .find(b => b.dataset.modelId === withLevels.id);
+      if (!first) return JSON.stringify({ error: 'the model is not in the picker' });
+      first.click();
+      await new Promise(r => setTimeout(r, 1400));
+      const named = document.querySelector('#chat-model-label')?.textContent || '';
+
+      /* Give it an effort level. */
+      document.querySelector('#chat-effort-field').click();
+      await new Promise(r => setTimeout(r, 800));
+      const level = [...document.querySelectorAll('[data-effort]')]
+        .find(b => b.dataset.effort === withLevels.effort_levels[withLevels.effort_levels.length - 1]);
+      if (!level) return JSON.stringify({ error: 'the effort level is not in the menu' });
+      level.click();
+      await new Promise(r => setTimeout(r, 1400));
+      const withEffort = document.querySelector('#chat-model-label')?.textContent || '';
+
+      /* Now choose a model that takes no effort: the level goes, and the
+         answer says so rather than dropping it in silence. */
+      document.querySelector('#chat-model').click();
+      await new Promise(r => setTimeout(r, 800));
+      const second = [...document.querySelectorAll('[data-model-id]')]
+        .find(b => b.dataset.modelId === without.id);
+      if (!second) return JSON.stringify({ error: 'the other model is not in the picker' });
+      second.click();
+      await new Promise(r => setTimeout(r, 1600));
+      const after = document.querySelector('#chat-model-label')?.textContent || '';
+      const effortHidden = document.querySelector('#chat-effort-field')?.hidden;
+      const toast = [...document.querySelectorAll('#toasts .toast')]
+        .map(t => t.textContent).join(' | ');
+
+      /* Put the model back, so the next run starts where this one did. A
+         model the provider cannot serve would fail every later message. */
+      document.querySelector('#chat-model').click();
+      await new Promise(r => setTimeout(r, 800));
+      const back = [...document.querySelectorAll('[data-model-id]')]
+        .find(b => b.dataset.modelId === original.selected);
+      if (back) back.click();
+      await new Promise(r => setTimeout(r, 1400));
+      const restored = document.querySelector('#chat-model-label')?.textContent || '';
+
+      return JSON.stringify({
+        withName: withLevels.display_name,
+        withoutName: without.display_name,
+        originalName: originalModel ? originalModel.display_name : '',
+        level: withLevels.effort_levels[withLevels.effort_levels.length - 1],
+        named, withEffort, after, effortHidden, toast, restored,
+      });
+    })()`),
+  );
+  check(
+    "choosing a model names it in the composer, and an effort the new model does not take is reset with a notice",
+    !follows.error &&
+      follows.named.includes(follows.withName) &&
+      follows.withEffort.includes(follows.level) &&
+      follows.after.includes(follows.withoutName) &&
+      !follows.after.includes(follows.level) &&
+      follows.effortHidden === true &&
+      /does not accept the effort level/.test(follows.toast) &&
+      (!follows.originalName || follows.restored.includes(follows.originalName)),
+    JSON.stringify(follows),
+  );
 
   console.log("\n== the console, again ==");
   const laterErrors = cdp.events
