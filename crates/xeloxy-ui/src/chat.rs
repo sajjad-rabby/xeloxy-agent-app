@@ -158,10 +158,18 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
         }
     };
 
-    // The engine is chosen once, before anything runs.
+    // The engine is chosen once, before anything runs. Auto asks what the
+    // task needs, so the task class is read first.
     let engine_state = state.engine.readiness();
     let rig_ready = rig_is_ready(state, chosen.as_deref()).await;
-    let selection = engine_router::select(engine_choice, engine_state, rig_ready);
+    let task = xeloxy_router::classify(&prompt);
+    let selection = engine_router::select_for_task(
+        engine_choice,
+        engine_state,
+        rig_ready,
+        task,
+        effort.is_some(),
+    );
 
     state.bus.publish(AppEvent::AvatarState {
         state: AvatarState::Thinking,

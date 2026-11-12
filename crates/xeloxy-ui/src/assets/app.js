@@ -58,6 +58,9 @@ const state = {
   lastUserMessage: "",
   /* The steps of the run in flight, for the progress panel. */
   steps: [],
+  /* The camera, with the face. */
+  capturing: false,
+  captureSessionId: null,
 };
 
 /* ------------------------------------------------------------
@@ -888,15 +891,15 @@ $("#chat-engine")?.addEventListener("click", () => {
      <div class="grid-cards">
        <button class="card-tile" data-engine-choice="auto" style="text-align:left">
          <strong>Auto${choice === "auto" ? " ✓" : ""}</strong>
-         <span>Use the engine the task asks for, and OpenCode when the task is silent.</span>
+         <span>Pick by what the task needs: OpenCode for tasks that use tools, Rig when an effort level must be applied, OpenCode otherwise when it is ready.</span>
        </button>
        <button class="card-tile" data-engine-choice="opencode" style="text-align:left">
          <strong>OpenCode${choice === "opencode" ? " ✓" : ""}</strong>
-         <span>Always use the supervised OpenCode server.</span>
+         <span>Always use the supervised OpenCode server. It has the tools.</span>
        </button>
        <button class="card-tile" data-engine-choice="rig" style="text-align:left">
          <strong>Rig${choice === "rig" ? " ✓" : ""}</strong>
-         <span>Always use the in-process Rig agent. Experimental.</span>
+         <span>Always use the in-process Rig agent. It applies the effort level. Experimental.</span>
        </button>
      </div>`,
   );
@@ -2601,6 +2604,95 @@ function ensureAvatar() {
     showAvatarUnavailable(avatar.three.error);
   }
 }
+
+/* The camera, with the face.
+
+   The webcam is the avatar's eyes: the person looks through the camera and
+   the face sees it. The capture never leaves the machine unless the person
+   sends it somewhere.
+
+   The backend owns the consent: a capture starts in `awaiting-permission`
+   and only runs once the person grants it. The app asks, then grants or
+   denies with the session id the backend handed back. */
+async function toggleCamera() {
+  const button = $("#avatar-camera-btn");
+  const indicator = $("#camera-indicator");
+  if (state.capturing) {
+    if (state.captureSessionId) {
+      try {
+        await api("/api/vision/capture", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "stop", session_id: state.captureSessionId }),
+        });
+      } catch (err) {
+        toast(err.message || "the capture could not be stopped.", true);
+      }
+    }
+    state.capturing = false;
+    state.captureSessionId = null;
+    button?.classList.remove("active");
+    if (indicator) indicator.hidden = true;
+    toast("The camera is off.");
+    return;
+  }
+
+  try {
+    const started = await api("/api/vision/capture", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "start", source: "camera", mode: "snapshot" }),
+    });
+    const session = started.session || {};
+    const sessionId = session.id || null;
+    state.captureSessionId = sessionId;
+
+    if (session.state === "awaiting-permission") {
+      const allowed = confirm(
+        "The camera is the face's eyes. Frames stay on this machine. Allow the camera?",
+      );
+      if (!allowed) {
+        if (sessionId) {
+          await api("/api/vision/capture", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ action: "deny", session_id: sessionId }),
+          });
+        }
+        state.captureSessionId = null;
+        return;
+      }
+      const granted = await api("/api/vision/capture", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "grant", session_id: sessionId }),
+      });
+      const after = granted.session || {};
+      if (after.state !== "active") {
+        state.captureSessionId = null;
+        toast("The camera did not start.", true);
+        return;
+      }
+    } else if (session.state !== "active") {
+      state.captureSessionId = null;
+      toast("The camera is not available.", true);
+      return;
+    }
+
+    state.capturing = true;
+    button?.classList.add("active");
+    if (indicator) {
+      indicator.hidden = false;
+      indicator.textContent = "The camera is on. The face is looking.";
+    }
+    toast("The camera is on.");
+  } catch (err) {
+    state.captureSessionId = null;
+    toast(err.message || "the camera is not available.", true);
+  }
+}
+
+$("#avatar-camera-btn")?.addEventListener("click", () => toggleCamera());
 
 $("#avatar-panel-toggle")?.addEventListener("click", () => {
   const app = $("#app");

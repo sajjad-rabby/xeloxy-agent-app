@@ -225,9 +225,14 @@
       <aside class="right-panel" id="right-panel" aria-label="The avatar">
         <div class="right-panel-head">
           <span class="right-panel-title">Avatar</span>
-          <button class="icon-btn tiny" id="avatar-panel-close" title="Collapse the avatar panel" aria-label="Collapse the avatar panel">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
-          </button>
+          <div class="right-panel-tools">
+            <button class="icon-btn tiny" id="avatar-camera-btn" title="Look through the camera" aria-label="Look through the camera">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 4h-5L8 6.5H4.5A1.5 1.5 0 0 0 3 8v10a1.5 1.5 0 0 0 1.5 1.5h15A1.5 1.5 0 0 0 21 18V8a1.5 1.5 0 0 0-1.5-1.5H16z"/><circle cx="12" cy="13" r="3.2"/></svg>
+            </button>
+            <button class="icon-btn tiny" id="avatar-panel-close" title="Collapse the avatar panel" aria-label="Collapse the avatar panel">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
+            </button>
+          </div>
         </div>
         <div class="stage-body" id="stage-body">
           <canvas id="avatar-webgl" class="avatar-canvas" hidden></canvas>
@@ -242,6 +247,7 @@
         <div class="right-panel-foot">
           <span class="chip" id="task-chip">Idle</span>
           <span class="chip ghost" id="model-chip">No model connected</span>
+          <p class="camera-indicator" id="camera-indicator" hidden>The camera is on. The face is looking.</p>
         </div>
       </aside>
     </div>
@@ -310,7 +316,6 @@
       </div>
     </div>
 
-    <div class="camera-indicator" id="camera-indicator" hidden></div>
     <div class="toasts" id="toasts"></div>
 
     <script type="module" src="/assets/app.js"></script>

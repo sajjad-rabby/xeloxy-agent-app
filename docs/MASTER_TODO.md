@@ -125,8 +125,16 @@ Memory governance.
 
 ### WP-F: integrations — OPEN
 
-Slack mock, live OAuth blocked. OpenCode Zen login. Optional Kiri detection with
-no install. Python extension boundary test.
+Slack comes through an MCP server, not as a separate feature. The person
+decided this on 2026-11-12: there is no Slack panel, no Slack OAuth flow and
+no Slack code path of its own. Slack is added the way any other server is
+added, on the Tools & MCP screen, and it uses the same registry, the same
+approval gate and the same audit log as everything else. The Slack connector
+crate stays in the tree for the MCP server to use, but the app does not expose
+it as a first-class integration.
+
+OpenCode Zen login. Optional Kiri detection with no install. Python extension
+boundary test.
 
 ### WP-G: hardware and performance — OPEN
 
@@ -177,15 +185,17 @@ Ctrl+Alt+Space note, `REFERENCE_ANALYSIS.md`, `INSTALLATION.md`,
 |---|---|---|
 | Rig contract tests (streaming, cancellation, restart) not all green | CARRIED GAP | |
 | Hermes Kanban schema read for WP-C | CARRIED GAP | |
+| The LAI decision engine is not built | CARRIED GAP | Auto now picks the engine by what the task needs, using the router's task classifier: a task that needs tools goes to OpenCode, a task with an effort level goes to Rig, and anything else goes to OpenCode when it is ready. The wider decision engine that scores engines against a task, records the decision and learns from it is still to come. The manual switch (Auto, OpenCode, Rig) is complete. |
+| Rig has no tools registered | CARRIED GAP | The in-process engine runs with an empty tool list, so it cannot serve a task that needs files, the shell or MCP servers. Auto refuses to fall back to it for those tasks. The tools are wired in WP-D. |
 
 ## Needs user
 
 | Item | Status | Notes |
 |---|---|---|
-| Slack OAuth credentials | NEEDS USER | Live Slack integration cannot be tested without them. |
+| Slack OAuth credentials | NEEDS USER | Only if a Slack MCP server is wanted. Slack is reached through MCP, not as a separate feature. |
 | Webcam and Arc A380 hardware tests | NEEDS USER | The person has to be present. |
-| The C: cleanup approval | NEEDS USER | Last step of WP-H. The exact list is presented for approval before anything is removed. |
-| Approval to remove leftover Credential Manager test entries | NEEDS USER | The entries are listed by name first. Nothing is removed without the approval. |
+| The C: cleanup | APPROVED, DEFERRED | The exact list is in `docs/C_CLEANUP.md`. The removal runs after the WP-H reinstall passes its smoke tests. |
+| The Credential Manager test entries | DONE | The seven test entries were removed on 2026-11-12. The three real entries were checked and kept. |
 
 ## Working rules that stay in force
 

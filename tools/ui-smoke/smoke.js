@@ -616,6 +616,50 @@ class Cdp {
     JSON.stringify(dock),
   );
 
+  const collapsed = JSON.parse(
+    await cdp.eval(`(async () => {
+      const app = document.querySelector('#app');
+      if (!app.classList.contains('avatar-collapsed')) {
+        document.querySelector('#avatar-panel-toggle').click();
+      }
+      /* The panel narrows over 180 ms, so the measurement waits for the
+         transition to settle. */
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      const panel = document.querySelector('#right-panel');
+      const stage = document.querySelector('#stage-body');
+      const canvas = document.querySelector('#avatar-webgl');
+      const panelBox = panel.getBoundingClientRect();
+      const stageBox = stage.getBoundingClientRect();
+      const canvasBox = canvas.getBoundingClientRect();
+      const result = {
+        panelWidth: Math.round(panelBox.width),
+        panelOverflow: getComputedStyle(panel).overflow,
+        stageWidth: Math.round(stageBox.width),
+        stageHeight: Math.round(stageBox.height),
+        canvasWidth: Math.round(canvasBox.width),
+        canvasHeight: Math.round(canvasBox.height),
+        canvasInsidePanel:
+          canvasBox.left >= panelBox.left - 1 &&
+          canvasBox.right <= panelBox.right + 1 &&
+          canvasBox.top >= panelBox.top - 1 &&
+          canvasBox.bottom <= panelBox.bottom + 1,
+      };
+      if (!app.classList.contains('avatar-collapsed')) {
+        document.querySelector('#avatar-panel-toggle').click();
+      }
+      return JSON.stringify(result);
+    })()`),
+  );
+  check(
+    "the collapsed avatar is a round tile that stays inside its panel",
+    collapsed.panelOverflow === "hidden" &&
+      collapsed.canvasInsidePanel &&
+      Math.abs(collapsed.canvasWidth - collapsed.canvasHeight) <= 2 &&
+      collapsed.canvasWidth <= collapsed.panelWidth &&
+      collapsed.panelWidth <= 80,
+    JSON.stringify(collapsed),
+  );
+
   console.log("\n== the approval gate ==");
   const approvals = JSON.parse(
     await cdp.eval(`fetch('/api/approvals').then(r => r.json()).then(a => JSON.stringify({ count: a.count }))`),

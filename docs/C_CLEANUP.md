@@ -1,0 +1,59 @@
+# XELOXY C: CLEANUP LIST
+
+The exact list of what XELOXY leaves on the C: drive, and what happens to it.
+Nothing on this list is removed until the replacement install has passed its
+smoke tests. The list is written first so the approval is about named items,
+not a vague promise.
+
+Date: 2026-11-12. Verified against the live machine with `cmdkey /list` and a
+directory survey of `%LOCALAPPDATA%`, `%APPDATA%` and the temporary folder.
+
+## The rule
+
+The working rule is that XELOXY keeps its data on E: and writes nothing new to
+C:. The app's profile, its cache, its WebView2 data and its logs all live under
+one root on E:. The installer writes `profile-path.txt` next to the program, so
+an installed copy always opens the profile it was installed with.
+
+## What is on C: now
+
+| Item | Where | Who made it | What happens |
+|---|---|---|---|
+| The temporary harnesses | `C:\Users\Sajjad\AppData\Local\Temp\opencode\` — 140 files, 737 MB | The agent, while building and checking the app | **Removed.** They are the capture scripts, the CDP probes and the parity composition scripts. Nothing in the app reads them. |
+| The Credential Manager test entries | 7 entries under the `XELOXY-TEST` and `XELOXY-test` prefixes | The test suite, before the cleanup fix | **Already removed.** The test that wrote them now takes the vault guard, uses a random name and deletes what it made. A test run after the fix leaves nothing behind. |
+| The OpenCode sidecar | `%LOCALAPPDATA%\Programs\@openworkdesktop\resources\sidecars\opencode.exe` | OpenWork, not XELOXY | **Kept.** It belongs to OpenWork. WP-H ships XELOXY's own copy on E:, and after that the app stops reading this path. It is not XELOXY's to delete. |
+| The dev fallback profile | `%APPDATA%\xeloxy\` | XELOXY, only when it runs with no `XELOXY_HOME` and no installed profile pointer | **Does not exist now.** If a dev run creates it, it is removed by this cleanup. The installed app never creates it, because the installer writes the profile pointer on E:. |
+| The WebView2 data | `%LOCALAPPDATA%\<app>\EBWebView` | XELOXY, if the data directory is left at the default | **Does not exist now.** The shell sets the data directory to `<profile parent>\cache\webview2`, which is on E:. The cleanup checks for it and removes it if a run left one behind. |
+
+## What is kept, and why
+
+Three Credential Manager entries are real and stay:
+
+| Entry | What it is |
+|---|---|
+| `XELOXY/opencode.server.password` | The password for the supervised OpenCode sidecar. |
+| `XELOXY/profile/local-password` | The local profile's sign-in password. |
+| `XELOXY/provider/NVIDIA_API_KEY` | The NVIDIA provider key. |
+
+Nothing else in the Credential Manager is touched. The entries that belong to
+Windows, GitHub, Docker, Adobe, NordVPN, Xbox and the mail accounts are not
+XELOXY's and are never listed for removal.
+
+## The order
+
+1. The replacement is installed to `E:\XELOXY-Rust\app` with its profile on
+   E:.
+2. The smoke tests run against the installed copy and pass.
+3. The items above are removed, and the removal is recorded in
+   `BUILD_STATUS.md` with the before and after counts.
+4. If the smoke tests fail, nothing is removed. The old install stays.
+
+## The state of the approval
+
+The person approved the C: cleanup on 2026-11-12. The approval covers the list
+above. The removal itself waits for step 2, because removing the old install
+before the new one is known to work would leave the machine with neither.
+
+The seven Credential Manager test entries were removed on 2026-11-12, after a
+test run confirmed that the fixed test leaves nothing behind. The three real
+entries were checked and left in place.

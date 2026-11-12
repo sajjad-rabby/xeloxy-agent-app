@@ -453,6 +453,9 @@ input, select, textarea {
 }
 .icon-btn:hover { background: var(--dls-hover); color: var(--dls-text-primary); }
 .icon-btn.tiny { width: 22px; height: 22px; }
+/* A tool that is on says so, and says so with colour as well as shape. */
+.icon-btn.active { background: var(--dls-active); color: var(--dls-text-primary); }
+.right-panel-tools { display: flex; align-items: center; gap: 2px; }
 
 .tasks-badge {
   position: absolute;
@@ -709,14 +712,29 @@ input, select, textarea {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  /* The face may never paint over the interface next to it. */
+  overflow: hidden;
   transition: width 180ms ease-out;
 }
-.app-frame.avatar-collapsed .right-panel { width: var(--right-panel-width-collapsed); }
+.app-frame.avatar-collapsed .right-panel {
+  width: var(--right-panel-width-collapsed);
+  /* The tile is the separator now, so the border would only take a pixel
+     from it. */
+  border-left: none;
+}
 .app-frame.avatar-collapsed .right-panel-title,
 .app-frame.avatar-collapsed .right-panel-foot,
 .app-frame.avatar-collapsed .right-panel-head .icon-btn { display: none; }
 .app-frame.avatar-collapsed .right-panel-head { justify-content: center; padding: 0; }
-.app-frame.avatar-collapsed .stage-body { border-radius: 50%; }
+/* Collapsed, the face is a small round tile and nothing else. */
+.app-frame.avatar-collapsed .stage-body {
+  flex: none;
+  width: var(--right-panel-width-collapsed);
+  height: var(--right-panel-width-collapsed);
+  margin: 0 auto;
+  border-radius: 50%;
+  overflow: hidden;
+}
 
 .right-panel-head {
   flex: none;
@@ -1115,16 +1133,15 @@ input, select, textarea {
 }
 .toast.error { border-color: var(--danger); color: var(--danger); }
 
+/* The camera note lives with the face, in the avatar panel. */
 .camera-indicator {
-  position: fixed;
-  left: 12px;
-  bottom: 12px;
-  z-index: 70;
-  padding: 6px 12px;
+  margin: 8px 0 0;
+  padding: 6px 10px;
   border-radius: 999px;
-  background: var(--danger);
-  color: #fff;
+  background: var(--dls-active);
+  color: var(--dls-text-secondary);
   font-size: var(--fs-small);
+  text-align: center;
 }
 
 /* ------------------------------------------------------------
@@ -1274,7 +1291,15 @@ input, select, textarea {
   .right-panel { width: var(--right-panel-width-collapsed); }
   .right-panel-title, .right-panel-foot { display: none; }
   .right-panel-head { justify-content: center; padding: 0; }
-  .stage-body { border-radius: 50%; }
+  /* The same small round tile as the collapsed state. */
+  .stage-body {
+    flex: none;
+    width: var(--right-panel-width-collapsed);
+    height: var(--right-panel-width-collapsed);
+    margin: 0 auto;
+    border-radius: 50%;
+    overflow: hidden;
+  }
   .mcp-layout { grid-template-columns: 1fr; }
   .mcp-sheet { border-left: none; border-top: 1px solid var(--dls-border); }
 }

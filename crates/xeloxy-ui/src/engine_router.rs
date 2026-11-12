@@ -13,7 +13,7 @@
 //! * no silent fallbacks.
 
 use serde::{Deserialize, Serialize};
-use xeloxy_core::EngineChoice;
+use xeloxy_core::{EngineChoice, TaskClass};
 use xeloxy_engine::Readiness;
 
 use crate::readiness::EnginePath;
@@ -41,6 +41,38 @@ pub struct EngineSelection {
 /// * `rig_ready` says whether the in-process engine can serve: a provider is
 ///   connected and a model is chosen.
 pub fn select(choice: EngineChoice, engine_state: Readiness, rig_ready: bool) -> EngineSelection {
+    select_for_task(
+        choice,
+        engine_state,
+        rig_ready,
+        TaskClass::BackgroundMemory,
+        false,
+    )
+}
+
+/// Choose the engine for a task, by what the task needs.
+///
+/// Auto is not a coin toss and it is not "OpenCode unless it is broken". It
+/// asks what the task needs and picks the engine that can serve it:
+///
+/// * a task that needs the agent's tools (files, the shell, MCP servers)
+///   needs the OpenCode engine, because the in-process engine has no tools
+///   registered yet;
+/// * a task with an effort level needs the in-process engine, because that
+///   is the engine that applies the effort level;
+/// * anything else goes to the OpenCode engine when it is ready.
+///
+/// The task class comes from the router's classifier, which is the decision
+/// the app already makes about the task. The wider decision engine that
+/// scores engines against a task is not built yet; this is the part of it
+/// that is real.
+pub fn select_for_task(
+    choice: EngineChoice,
+    engine_state: Readiness,
+    rig_ready: bool,
+    task: TaskClass,
+    effort_requested: bool,
+) -> EngineSelection {
     match choice {
         EngineChoice::OpenCode => EngineSelection {
             engine: EnginePath::OpenCode,
@@ -55,6 +87,40 @@ pub fn select(choice: EngineChoice, engine_state: Readiness, rig_ready: bool) ->
             fallback: false,
         },
         EngineChoice::Auto => {
+            // A task that needs tools cannot be served by the in-process
+            // engine, so it never falls back to it.
+            if task_needs_tools(task) {
+                if engine_state == Readiness::ModelReady {
+                    return EngineSelection {
+                        engine: EnginePath::OpenCode,
+                        preferred: EnginePath::OpenCode,
+                        reason:
+                            "the task needs the agent's tools, and the OpenCode engine is ready"
+                                .to_string(),
+                        fallback: false,
+                    };
+                }
+                return EngineSelection {
+                    engine: EnginePath::OpenCode,
+                    preferred: EnginePath::OpenCode,
+                    reason: format!(
+                        "the task needs the agent's tools; the OpenCode engine is not serving ({}), and the in-process engine has no tools yet",
+                        engine_state.as_str()
+                    ),
+                    fallback: false,
+                };
+            }
+
+            // The effort level is applied by the in-process engine only.
+            if effort_requested && rig_ready {
+                return EngineSelection {
+                    engine: EnginePath::Rig,
+                    preferred: EnginePath::Rig,
+                    reason: "the effort level is applied by the in-process engine".to_string(),
+                    fallback: false,
+                };
+            }
+
             if engine_state == Readiness::ModelReady {
                 return EngineSelection {
                     engine: EnginePath::OpenCode,
@@ -87,6 +153,20 @@ pub fn select(choice: EngineChoice, engine_state: Readiness, rig_ready: bool) ->
             }
         }
     }
+}
+
+/// Whether the task needs the agent's tools.
+///
+/// The in-process engine has no tools registered yet, so a task that needs
+/// them has to go to the OpenCode engine.
+pub fn task_needs_tools(task: TaskClass) -> bool {
+    matches!(
+        task,
+        TaskClass::DeepCoding
+            | TaskClass::FastToolCall
+            | TaskClass::ArchitecturePlanning
+            | TaskClass::VisionAnalysis
+    )
 }
 
 #[cfg(test)]
@@ -135,5 +215,95 @@ mod tests {
             "got {:?}",
             selection.reason
         );
+    }
+
+    #[test]
+    fn a_task_that_needs_tools_goes_to_the_opencode_engine() {
+        let selection = select_for_task(
+            EngineChoice::Auto,
+            Readiness::ModelReady,
+            true,
+            TaskClass::DeepCoding,
+            false,
+        );
+        assert_eq!(selection.engine, EnginePath::OpenCode);
+        assert!(!selection.fallback);
+        assert!(
+            selection.reason.contains("tools"),
+            "got {:?}",
+            selection.reason
+        );
+    }
+
+    #[test]
+    fn a_task_that_needs_tools_never_falls_back_to_the_engine_without_tools() {
+        let selection = select_for_task(
+            EngineChoice::Auto,
+            Readiness::Failed,
+            true,
+            TaskClass::FastToolCall,
+            false,
+        );
+        assert_eq!(selection.engine, EnginePath::OpenCode);
+        assert!(!selection.fallback);
+        assert!(
+            selection.reason.contains("no tools yet"),
+            "got {:?}",
+            selection.reason
+        );
+    }
+
+    #[test]
+    fn an_effort_level_goes_to_the_engine_that_applies_it() {
+        let selection = select_for_task(
+            EngineChoice::Auto,
+            Readiness::ModelReady,
+            true,
+            TaskClass::BackgroundMemory,
+            true,
+        );
+        assert_eq!(selection.engine, EnginePath::Rig);
+        assert!(!selection.fallback);
+        assert!(
+            selection.reason.contains("effort"),
+            "got {:?}",
+            selection.reason
+        );
+    }
+
+    #[test]
+    fn an_effort_level_without_a_ready_in_process_engine_goes_to_opencode() {
+        let selection = select_for_task(
+            EngineChoice::Auto,
+            Readiness::ModelReady,
+            false,
+            TaskClass::BackgroundMemory,
+            true,
+        );
+        assert_eq!(selection.engine, EnginePath::OpenCode);
+    }
+
+    #[test]
+    fn a_plain_task_still_prefers_the_opencode_engine() {
+        let selection = select_for_task(
+            EngineChoice::Auto,
+            Readiness::ModelReady,
+            true,
+            TaskClass::CreativeContent,
+            false,
+        );
+        assert_eq!(selection.engine, EnginePath::OpenCode);
+        assert!(!selection.fallback);
+    }
+
+    #[test]
+    fn the_task_classes_that_need_tools_are_the_ones_that_use_them() {
+        assert!(task_needs_tools(TaskClass::DeepCoding));
+        assert!(task_needs_tools(TaskClass::FastToolCall));
+        assert!(task_needs_tools(TaskClass::ArchitecturePlanning));
+        assert!(task_needs_tools(TaskClass::VisionAnalysis));
+        assert!(!task_needs_tools(TaskClass::VoiceConversation));
+        assert!(!task_needs_tools(TaskClass::CreativeContent));
+        assert!(!task_needs_tools(TaskClass::BackgroundMemory));
     }
 }
