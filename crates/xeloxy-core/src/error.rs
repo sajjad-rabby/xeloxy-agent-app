@@ -44,6 +44,12 @@ pub enum XeloxyError {
     #[error("not found: {0}")]
     NotFound(String),
 
+    /// Something the person typed cannot be accepted as it is.
+    ///
+    /// The message is written for the person, so it is shown as it is.
+    #[error("{0}")]
+    InvalidInput(String),
+
     #[error("unsupported: {0}")]
     Unsupported(String),
 }

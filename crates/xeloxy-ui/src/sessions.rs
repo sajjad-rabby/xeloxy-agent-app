@@ -40,6 +40,9 @@ pub struct ChatSession {
     /// The engine chosen for this session.
     #[serde(default)]
     pub engine: EngineChoice,
+    /// Whether the person pinned this session to the top of the list.
+    #[serde(default)]
+    pub pinned: bool,
     pub created_at_ms: u64,
     pub updated_at_ms: u64,
     /// How many messages the transcript holds.
@@ -74,15 +77,23 @@ impl SessionStore {
         &self.store
     }
 
-    /// The sessions, newest first.
+    /// The sessions, pinned first and then newest first.
     pub fn list(&self) -> Vec<ChatSession> {
         let Ok(conversations) = self.store.list_conversations() else {
             return Vec::new();
         };
-        conversations
+        let mut sessions: Vec<ChatSession> = conversations
             .into_iter()
             .map(|conversation| self.view(conversation, false))
-            .collect()
+            .collect();
+        // A pin is a display order on top of the store's own recency order.
+        sessions.sort_by(|a, b| {
+            b.pinned
+                .cmp(&a.pinned)
+                .then_with(|| b.updated_at_ms.cmp(&a.updated_at_ms))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        sessions
     }
 
     /// One session by id, with its transcript.
@@ -115,6 +126,36 @@ impl SessionStore {
     /// Remove a session.
     pub fn remove(&self, id: &str) -> bool {
         self.store.remove_conversation(id).unwrap_or(false)
+    }
+
+    /// Rename a session.
+    ///
+    /// The title is what the person typed. An empty title is refused rather
+    /// than stored, because a nameless row in the rail is not a name.
+    pub fn rename(&self, id: &str, title: &str) -> Result<ChatSession> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Err(XeloxyError::InvalidInput(
+                "a conversation needs a name".to_string(),
+            ));
+        }
+        if title.chars().count() > 120 {
+            return Err(XeloxyError::InvalidInput(
+                "a name can be at most 120 characters".to_string(),
+            ));
+        }
+        let conversation = self.store.update_conversation_meta(id, |conversation| {
+            conversation.title = title.to_string();
+        })?;
+        Ok(self.view(conversation, false))
+    }
+
+    /// Pin a session to the top, or let it fall back into recency order.
+    pub fn set_pinned(&self, id: &str, pinned: bool) -> Result<ChatSession> {
+        let conversation = self.store.update_conversation_meta(id, |conversation| {
+            conversation.pinned = pinned;
+        })?;
+        Ok(self.view(conversation, false))
     }
 
     /// Add a workspace folder.
@@ -217,6 +258,7 @@ impl SessionStore {
             model: conversation.model,
             effort: conversation.effort,
             engine: conversation.engine,
+            pinned: conversation.pinned,
             created_at_ms: conversation.created_at_ms,
             updated_at_ms: conversation.updated_at_ms,
             message_count,
@@ -310,6 +352,68 @@ mod tests {
             .expect("the session is created");
 
         assert_eq!(session.title, "parser");
+    }
+
+    #[test]
+    fn a_session_can_be_renamed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        let session = store
+            .create("Old name", "C:\\work\\parser", None, None)
+            .expect("the session is created");
+
+        let renamed = store
+            .rename(&session.id, "  New name  ")
+            .expect("the session is renamed");
+
+        assert_eq!(renamed.title, "New name");
+        assert_eq!(store.get(&session.id).unwrap().title, "New name");
+        // A rename is about how the list reads, so it does not move the
+        // conversation to the top of "newest first".
+        assert_eq!(renamed.updated_at_ms, session.updated_at_ms);
+    }
+
+    #[test]
+    fn a_blank_rename_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        let session = store
+            .create("Kept", "C:\\work\\parser", None, None)
+            .expect("the session is created");
+
+        let refused = store.rename(&session.id, "   ");
+
+        assert!(refused.is_err());
+        assert_eq!(store.get(&session.id).unwrap().title, "Kept");
+    }
+
+    #[test]
+    fn a_pinned_session_comes_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        let older = store
+            .create("Older", "C:\\work\\parser", None, None)
+            .expect("the first session is created");
+        let newer = store
+            .create("Newer", "C:\\work\\parser", None, None)
+            .expect("the second session is created");
+
+        // Newest first, before anyone pins anything.
+        assert_eq!(store.list()[0].id, newer.id);
+
+        store
+            .set_pinned(&older.id, true)
+            .expect("the session is pinned");
+
+        let list = store.list();
+        assert_eq!(list[0].id, older.id);
+        assert!(list[0].pinned);
+        assert!(!list[1].pinned);
+
+        store
+            .set_pinned(&older.id, false)
+            .expect("the session is unpinned");
+        assert_eq!(store.list()[0].id, newer.id);
     }
 
     #[test]

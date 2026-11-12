@@ -334,7 +334,10 @@ function renderRail() {
   const sessions = $("#rail-sessions");
   if (sessions) {
     sessions.innerHTML = "";
-    const list = state.showAllSessions ? state.sessions : state.sessions.slice(0, 8);
+    // A pinned conversation has its own group above, so it is not repeated
+    // in Recent.
+    const recent = state.sessions.filter((session) => !session.pinned);
+    const list = state.showAllSessions ? recent : recent.slice(0, 8);
     if (!state.sessions.length) {
       const empty = document.createElement("li");
       empty.className = "session-link";
@@ -357,37 +360,28 @@ function renderRail() {
       link.addEventListener("click", () => openSession(session.id));
       row.appendChild(link);
 
-      const remove = document.createElement("button");
-      remove.className = "session-remove";
-      remove.textContent = "×";
-      remove.title = "Delete this conversation";
-      remove.setAttribute("aria-label", `Delete ${session.title || "conversation"}`);
-      remove.addEventListener("click", async (event) => {
+      const more = document.createElement("button");
+      more.className = "session-more";
+      more.textContent = "⋯";
+      more.title = "Rename, pin or delete this conversation";
+      more.setAttribute("aria-label", `Actions for ${session.title || "conversation"}`);
+      more.addEventListener("click", (event) => {
         event.stopPropagation();
-        if (!confirm(`Delete "${session.title || "conversation"}"? It cannot be undone.`)) return;
-        try {
-          await api(`/api/sessions/${encodeURIComponent(session.id)}`, { method: "DELETE" });
-          await refreshSessions();
-          if (state.session && state.session.id === session.id) {
-            state.session = null;
-            clearChatLog();
-          }
-        } catch (err) {
-          toast(err.message || "the conversation could not be deleted", true);
-        }
+        openSessionMenu(more, session);
       });
-      row.appendChild(remove);
+      row.appendChild(more);
       sessions.appendChild(row);
     }
   }
 
   const more = $("#rail-show-more");
   if (more) {
-    const hidden = state.sessions.length <= 8;
+    const recentCount = state.sessions.filter((session) => !session.pinned).length;
+    const hidden = recentCount <= 8;
     more.hidden = hidden;
     more.textContent = state.showAllSessions
       ? "Show less"
-      : `Show ${Math.min(state.sessions.length - 8, 6)} more`;
+      : `Show ${Math.min(recentCount - 8, 6)} more`;
   }
 
   const projects = $("#rail-projects");
@@ -433,6 +427,17 @@ function renderRail() {
       link.append(dot, label);
       link.addEventListener("click", () => openSession(session.id));
       row.appendChild(link);
+
+      const more = document.createElement("button");
+      more.className = "session-more";
+      more.textContent = "⋯";
+      more.title = "Rename, unpin or delete this conversation";
+      more.setAttribute("aria-label", `Actions for ${session.title || "conversation"}`);
+      more.addEventListener("click", (event) => {
+        event.stopPropagation();
+        openSessionMenu(more, session);
+      });
+      row.appendChild(more);
       pinned.appendChild(row);
     }
   }
@@ -444,6 +449,149 @@ function renderRail() {
   }
   const topWorkspace = $("#topbar-workspace");
   if (topWorkspace) topWorkspace.textContent = state.profile?.name || "This machine";
+}
+
+/* ------------------------------------------------------------
+   A conversation's menu: rename, pin, delete
+   ------------------------------------------------------------ */
+
+let sessionMenu = null;
+
+function closeSessionMenu() {
+  if (sessionMenu) {
+    sessionMenu.remove();
+    sessionMenu = null;
+  }
+}
+
+/** Open the row menu beside its button, kept inside the window. */
+function openSessionMenu(anchor, session) {
+  closeSessionMenu();
+  const menu = document.createElement("div");
+  menu.className = "session-menu";
+  menu.setAttribute("role", "menu");
+
+  const addItem = (text, action, danger) => {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "session-menu-item";
+    if (danger) item.classList.add("danger");
+    item.setAttribute("role", "menuitem");
+    item.textContent = text;
+    item.addEventListener("click", (event) => {
+      event.stopPropagation();
+      closeSessionMenu();
+      action();
+    });
+    menu.appendChild(item);
+  };
+
+  addItem("Rename", () => renameSession(session));
+  addItem(session.pinned ? "Unpin" : "Pin to top", () => setSessionPinned(session, !session.pinned));
+  addItem("Delete", () => confirmDeleteSession(session), true);
+
+  document.body.appendChild(menu);
+  const rect = anchor.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - menu.offsetWidth - 8))}px`;
+  menu.style.top = `${Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - menu.offsetHeight - 8))}px`;
+  sessionMenu = menu;
+  menu.querySelector(".session-menu-item")?.focus();
+}
+
+document.addEventListener("pointerdown", (event) => {
+  if (!sessionMenu) return;
+  if (sessionMenu.contains(event.target) || event.target.closest(".session-more")) return;
+  closeSessionMenu();
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeSessionMenu();
+});
+
+/** Rename a conversation in the app's own dialog. */
+function renameSession(session) {
+  modal.open(
+    "Rename conversation",
+    `<label class="section-note" for="rename-session-input">Name</label>
+     <input id="rename-session-input" type="text" maxlength="120" value="${escapeHtml(session.title || "")}" style="margin:6px 0 14px" />
+     <div style="display:flex;gap:8px;justify-content:flex-end">
+       <button class="connect-btn" id="rename-cancel">Cancel</button>
+       <button class="connect-btn primary" id="rename-save">Save</button>
+     </div>`,
+  );
+  const field = $("#rename-session-input");
+  field?.focus();
+  field?.select();
+
+  const save = async () => {
+    const title = field.value.trim();
+    if (!title) {
+      toast("a conversation needs a name", true);
+      field.focus();
+      return;
+    }
+    try {
+      await api(`/api/sessions/${encodeURIComponent(session.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title }),
+      });
+      modal.close();
+      await refreshSessions();
+      if (state.session && state.session.id === session.id) state.session.title = title;
+    } catch (err) {
+      toast(err.message || "the conversation could not be renamed", true);
+    }
+  };
+
+  $("#rename-save")?.addEventListener("click", save);
+  $("#rename-cancel")?.addEventListener("click", () => modal.close());
+  field?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      save();
+    }
+  });
+}
+
+/** Pin a conversation to the top, or let it fall back into recency order. */
+async function setSessionPinned(session, pinned) {
+  try {
+    await api(`/api/sessions/${encodeURIComponent(session.id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pinned }),
+    });
+    await refreshSessions();
+  } catch (err) {
+    toast(err.message || "the conversation could not be pinned", true);
+  }
+}
+
+/** Delete a conversation, after the person confirms in the app. */
+function confirmDeleteSession(session) {
+  modal.open(
+    "Delete conversation",
+    `<p class="section-note">Delete "${escapeHtml(session.title || "conversation")}"? Its transcript is removed from this machine and cannot be recovered.</p>
+     <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">
+       <button class="connect-btn" id="delete-cancel">Cancel</button>
+       <button class="connect-btn danger" id="delete-confirm">Delete</button>
+     </div>`,
+  );
+  $("#delete-cancel")?.addEventListener("click", () => modal.close());
+  $("#delete-confirm")?.addEventListener("click", async () => {
+    try {
+      await api(`/api/sessions/${encodeURIComponent(session.id)}`, { method: "DELETE" });
+      modal.close();
+      await refreshSessions();
+      if (state.session && state.session.id === session.id) {
+        state.session = null;
+        clearChatLog();
+      }
+    } catch (err) {
+      toast(err.message || "the conversation could not be deleted", true);
+    }
+  });
 }
 
 $("#rail-show-more")?.addEventListener("click", () => {
@@ -782,6 +930,7 @@ async function sendChatMessage(text) {
   if (input) input.value = "";
   setRunning(true);
   appendMessage("user", prompt);
+  await ensureSession(prompt);
   saveSessionMessage("user", prompt);
 
   const runId = `run-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -860,13 +1009,20 @@ function setRunning(running) {
     : `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>`;
 }
 
-async function ensureSession() {
-  if (state.session) return state.session;
+/* A new conversation takes its name from the first thing the person says,
+   so the rail reads like a list of what they were working on. */
+function sessionTitleFrom(text) {
+  const line = String(text ?? "").replace(/\s+/g, " ").trim();
+  if (!line) return "New session";
+  return line.length > 60 ? `${line.slice(0, 57).trimEnd()}…` : line;
+}
+
+async function ensureSession(title) {  if (state.session) return state.session;
   try {
     const data = await api("/api/sessions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: "New session" }),
+      body: JSON.stringify({ title: sessionTitleFrom(title) }),
     });
     state.session = data.session || data;
     await refreshSessions();

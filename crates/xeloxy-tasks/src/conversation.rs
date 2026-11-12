@@ -29,6 +29,12 @@ pub struct Conversation {
     /// The engine this conversation runs on.
     #[serde(default)]
     pub engine: EngineChoice,
+    /// Whether the person pinned this conversation to the top of the list.
+    ///
+    /// A pin is a display order, not a fact about the work, so it never
+    /// touches `updated_at_ms`.
+    #[serde(default)]
+    pub pinned: bool,
     pub created_at_ms: u64,
     pub updated_at_ms: u64,
 }
@@ -58,6 +64,7 @@ impl Conversation {
             model,
             effort,
             engine,
+            pinned: false,
             created_at_ms: now,
             updated_at_ms: now,
         }

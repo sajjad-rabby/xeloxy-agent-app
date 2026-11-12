@@ -307,13 +307,40 @@ input, select, textarea {
 .session-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--slate-7); }
 .session-dot.project { background: var(--accent); }
 .session-dot.pinned { background: var(--warning); }
-.session-remove {
-  width: 20px; height: 20px; border-radius: 4px;
+.session-more {
+  width: 22px; height: 22px; border-radius: 4px;
   color: var(--dls-muted); font-size: 13px; line-height: 1;
   visibility: hidden;
 }
-.sidebar-row:hover .session-remove { visibility: visible; }
-.session-remove:hover { color: var(--danger); background: var(--dls-hover); }
+.sidebar-row:hover .session-more,
+.session-more:focus-visible { visibility: visible; }
+.session-more:hover { color: var(--dls-text-primary); background: var(--dls-hover); }
+
+.session-menu {
+  position: fixed;
+  z-index: 60;
+  min-width: 168px;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  border-radius: 10px;
+  border: 1px solid var(--dls-border);
+  background: var(--dls-surface);
+  box-shadow: var(--dls-shell-shadow);
+}
+.session-menu-item {
+  display: flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: var(--fs-body);
+  color: var(--dls-text-secondary);
+  text-align: left;
+}
+.session-menu-item:hover { background: var(--dls-hover); color: var(--dls-text-primary); }
+.session-menu-item.danger { color: var(--danger); }
 
 .show-more {
   display: block;

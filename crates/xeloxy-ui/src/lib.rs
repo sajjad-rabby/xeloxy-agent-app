@@ -29,7 +29,7 @@ use std::net::SocketAddr;
 use axum::extract::{Path, Query, State};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -114,6 +114,7 @@ pub fn router(state: SharedState) -> Router {
         .route("/api/sessions", get(list_sessions))
         .route("/api/sessions", post(create_session))
         .route("/api/sessions/{id}", get(get_session))
+        .route("/api/sessions/{id}", patch(update_session))
         .route("/api/sessions/{id}", delete(remove_session))
         .route("/api/sessions/{id}/messages", post(append_session_message))
         .route("/api/workspaces", post(add_workspace))
@@ -741,6 +742,7 @@ async fn list_sessions(State(state): State<SharedState>) -> Json<Value> {
                 "model": session.model,
                 "effort": session.effort,
                 "engine": session.engine,
+                "pinned": session.pinned,
                 "created_at_ms": session.created_at_ms,
                 "updated_at_ms": session.updated_at_ms,
                 "message_count": session.message_count,
@@ -853,6 +855,75 @@ async fn remove_session(State(state): State<SharedState>, Path(id): Path<String>
     let store = state.sessions.read().await;
     let removed = store.remove(&id);
     Json(json!({ "ok": removed })).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+struct UpdateSessionRequest {
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    pinned: Option<bool>,
+}
+
+/// Rename a conversation, pin it, or both.
+///
+/// Only the fields that are present change, so a rename cannot unpin a
+/// conversation by accident.
+async fn update_session(
+    State(state): State<SharedState>,
+    Path(id): Path<String>,
+    Json(request): Json<UpdateSessionRequest>,
+) -> Response {
+    if request.title.is_none() && request.pinned.is_none() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "nothing to change" })),
+        )
+            .into_response();
+    }
+
+    let store = state.sessions.read().await;
+    let mut session = match store.get(&id) {
+        Some(session) => session,
+        None => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": "that conversation does not exist" })),
+            )
+                .into_response()
+        }
+    };
+
+    if let Some(title) = request.title.as_deref() {
+        match store.rename(&id, title) {
+            Ok(renamed) => session = renamed,
+            Err(err) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "ok": false, "error": err.to_string() })),
+                )
+                    .into_response()
+            }
+        }
+    }
+    if let Some(pinned) = request.pinned {
+        match store.set_pinned(&id, pinned) {
+            Ok(pinned) => session = pinned,
+            Err(err) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "ok": false, "error": err.to_string() })),
+                )
+                    .into_response()
+            }
+        }
+    }
+
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "session": session })),
+    )
+        .into_response()
 }
 
 #[derive(Debug, Deserialize)]

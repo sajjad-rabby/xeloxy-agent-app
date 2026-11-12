@@ -586,6 +586,135 @@ class Cdp {
     JSON.stringify(afterChat),
   );
 
+  console.log("\n== conversations ==");
+  /* A unique name per run, so a leftover from an earlier run cannot make a
+     later assertion pass on the wrong row. */
+  const RENAMED = `Renamed by the smoke test ${Date.now().toString(36)}`;
+  const menuOpened = JSON.parse(
+    await cdp.eval(`(() => {
+      const row = document.querySelector('#rail-sessions .sidebar-row');
+      if (!row) return JSON.stringify({ opened: false, items: [] });
+      row.querySelector('.session-more').click();
+      const menu = document.querySelector('.session-menu');
+      return JSON.stringify({
+        opened: !!menu,
+        items: menu ? [...menu.querySelectorAll('.session-menu-item')].map((b) => b.textContent) : [],
+      });
+    })()`),
+  );
+  check(
+    "a conversation row offers rename, pin and delete",
+    menuOpened.opened && menuOpened.items.length === 3 && menuOpened.items.includes("Rename"),
+    JSON.stringify(menuOpened),
+  );
+
+  await cdp.eval(`(() => {
+    [...document.querySelectorAll('.session-menu-item')].find((b) => b.textContent === 'Rename').click();
+    const field = document.querySelector('#rename-session-input');
+    field.value = '${RENAMED}';
+    field.dispatchEvent(new Event('input', {bubbles:true}));
+    document.querySelector('#rename-save').click();
+    return true;
+  })()`);
+  await sleep(1500);
+  const renamed = JSON.parse(
+    await cdp.eval(`JSON.stringify({
+      modalClosed: document.querySelector('#modal-backdrop').hidden,
+      titles: [...document.querySelectorAll('#rail-sessions .label')].map((el) => el.textContent),
+    })`),
+  );
+  check(
+    "a conversation can be renamed and the rail shows the new name",
+    renamed.modalClosed && renamed.titles.includes(RENAMED),
+    JSON.stringify(renamed.titles.slice(0, 3)),
+  );
+
+  const pinClicked = JSON.parse(
+    await cdp.eval(`(() => {
+      const row = [...document.querySelectorAll('#rail-sessions .sidebar-row')]
+        .find((r) => r.querySelector('.label')?.textContent === '${RENAMED}');
+      if (!row) return JSON.stringify({ clicked: false });
+      row.querySelector('.session-more').click();
+      [...document.querySelectorAll('.session-menu-item')].find((b) => b.textContent === 'Pin to top').click();
+      return JSON.stringify({ clicked: true });
+    })()`),
+  );
+  await sleep(1500);
+  const pinned = JSON.parse(
+    await cdp.eval(`JSON.stringify({
+      groupHidden: document.querySelector('#rail-pinned-group').hidden,
+      pinnedTitles: [...document.querySelectorAll('#rail-pinned .label')].map((el) => el.textContent),
+      recentTitles: [...document.querySelectorAll('#rail-sessions .label')].map((el) => el.textContent),
+    })`),
+  );
+  check(
+    "pinning moves a conversation into its own group and out of Recent",
+    pinClicked.clicked &&
+      pinned.groupHidden === false &&
+      pinned.pinnedTitles.includes(RENAMED) &&
+      !pinned.recentTitles.includes(RENAMED),
+    JSON.stringify({ clicked: pinClicked.clicked, pinned: pinned.pinnedTitles, recent: pinned.recentTitles.slice(0, 3) }),
+  );
+
+  await cdp.eval(`(() => {
+    const row = [...document.querySelectorAll('#rail-pinned .sidebar-row')]
+      .find((r) => r.querySelector('.label')?.textContent === '${RENAMED}');
+    if (!row) return false;
+    row.querySelector('.session-more').click();
+    [...document.querySelectorAll('.session-menu-item')].find((b) => b.textContent === 'Unpin').click();
+    return true;
+  })()`);
+  await sleep(1500);
+  const unpinned = JSON.parse(
+    await cdp.eval(`JSON.stringify({
+      groupHidden: document.querySelector('#rail-pinned-group').hidden,
+      recentTitles: [...document.querySelectorAll('#rail-sessions .label')].map((el) => el.textContent),
+    })`),
+  );
+  check(
+    "unpinning returns the conversation to Recent",
+    unpinned.groupHidden === true && unpinned.recentTitles.includes(RENAMED),
+    JSON.stringify(unpinned.recentTitles.slice(0, 3)),
+  );
+
+  await cdp.eval(`(() => {
+    const row = [...document.querySelectorAll('#rail-sessions .sidebar-row')]
+      .find((r) => r.querySelector('.label')?.textContent === '${RENAMED}');
+    if (!row) return false;
+    row.querySelector('.session-more').click();
+    [...document.querySelectorAll('.session-menu-item')].find((b) => b.textContent === 'Delete').click();
+    return true;
+  })()`);
+  await sleep(800);
+  const asking = JSON.parse(
+    await cdp.eval(`JSON.stringify({
+      title: document.querySelector('#modal-title')?.textContent,
+      body: document.querySelector('#modal-body')?.textContent || '',
+      stillThere: [...document.querySelectorAll('#rail-sessions .label')]
+        .some((el) => el.textContent === '${RENAMED}'),
+    })`),
+  );
+  check(
+    "deleting asks in the app's own dialog before anything is removed",
+    asking.title === "Delete conversation" && /cannot be recovered/.test(asking.body) && asking.stillThere,
+    JSON.stringify({ title: asking.title, stillThere: asking.stillThere }),
+  );
+
+  await cdp.eval(`document.querySelector('#delete-cancel')?.click()`);
+  await sleep(600);
+  const cancelled = JSON.parse(
+    await cdp.eval(`JSON.stringify({
+      modalClosed: document.querySelector('#modal-backdrop').hidden,
+      stillThere: [...document.querySelectorAll('#rail-sessions .label')]
+        .some((el) => el.textContent === '${RENAMED}'),
+    })`),
+  );
+  check(
+    "cancelling the delete leaves the conversation in place",
+    cancelled.modalClosed && cancelled.stillThere,
+    JSON.stringify(cancelled),
+  );
+
   console.log("\n== the model that answered ==");
   const provenance = JSON.parse(
     await cdp.eval(`JSON.stringify({

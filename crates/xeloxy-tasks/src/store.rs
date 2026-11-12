@@ -433,6 +433,24 @@ impl TaskStore {
     where
         F: FnOnce(&mut Conversation),
     {
+        self.patch_conversation(id, mutate, true)
+    }
+
+    /// Patch a conversation without touching its recency.
+    ///
+    /// A rename or a pin is about how the list reads, not about new work,
+    /// so the conversation keeps its place in "newest first".
+    pub fn update_conversation_meta<F>(&self, id: &str, mutate: F) -> Result<Conversation>
+    where
+        F: FnOnce(&mut Conversation),
+    {
+        self.patch_conversation(id, mutate, false)
+    }
+
+    fn patch_conversation<F>(&self, id: &str, mutate: F, bump: bool) -> Result<Conversation>
+    where
+        F: FnOnce(&mut Conversation),
+    {
         let write = self.db.begin_write().map_err(db_error)?;
         let updated = {
             let mut table = write.open_table(CONVERSATIONS).map_err(db_error)?;
@@ -443,7 +461,9 @@ impl TaskStore {
                 }
             };
             mutate(&mut conversation);
-            conversation.updated_at_ms = xeloxy_core::now_ms();
+            if bump {
+                conversation.updated_at_ms = xeloxy_core::now_ms();
+            }
             let bytes = serde_json::to_vec(&conversation).map_err(serde_error)?;
             table.insert(id, bytes.as_slice()).map_err(db_error)?;
             conversation
