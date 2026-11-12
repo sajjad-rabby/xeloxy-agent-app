@@ -544,26 +544,34 @@ class Cdp {
     return true;
   })()`);
   // Wait for a reply. The engine may be slow when it falls back from the
-  // sidecar to the in-process one, so the wait is generous.
+  // sidecar to the in-process one, so the wait is generous. The reply
+  // streams, so wait for the run to finish before reading the last line.
   let reply = null;
   const startedAt = Date.now();
   for (let i = 0; i < 100; i++) {
     await sleep(3000);
     reply = JSON.parse(
       await cdp.eval(`(() => {
+        const busy = document.querySelector('#chat-send').classList.contains('busy');
         const lines = [...document.querySelectorAll('#chat-log .msg-agent .text')]
           .map(el => el.innerText.trim())
-          .filter(t => t && t !== 'Thinking…');
-        return JSON.stringify({ lines: lines.length, last: lines[lines.length - 1] || null });
+          .filter(t => t && t !== 'Thinking\u2026')
+          .filter(t => !t.startsWith('The request failed') && t !== 'Stopped.');
+        return JSON.stringify({ busy, lines: lines.length, last: lines[lines.length - 1] || null });
       })()`),
     );
-    if (reply.lines > 0) break;
+    if (!reply.busy && reply.lines > 0) break;
   }
   const seconds = Math.round((Date.now() - startedAt) / 1000);
   check(
     "a message gets a reply from the engine",
-    reply.lines > 0,
+    !reply.busy && reply.lines > 0,
     reply.last ? `${reply.last.slice(0, 40)} after ${seconds}s` : `no reply after ${seconds}s`,
+  );
+  check(
+    "the reply is the answer text, not a serialised object",
+    typeof reply.last === "string" && !/^\[object /.test(reply.last),
+    JSON.stringify(reply.last).slice(0, 60),
   );
 
   const afterChat = JSON.parse(
@@ -588,7 +596,7 @@ class Cdp {
   );
   check(
     "the chosen model and the model that answered are both shown",
-    !!provenance.chosen && !!provenance.used,
+    !!provenance.chosen && !!provenance.used && provenance.used !== "No reply yet",
     `chosen=${provenance.chosen} used=${provenance.used}`,
   );
   check(

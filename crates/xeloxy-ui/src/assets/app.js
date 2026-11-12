@@ -61,6 +61,8 @@ const state = {
   /* The camera, with the face. */
   capturing: false,
   captureSessionId: null,
+  /* The message in flight: its id and the row the live fragments write into. */
+  activeRun: null,
 };
 
 /* ------------------------------------------------------------
@@ -708,6 +710,13 @@ function connectEvents() {
         renderProgress();
       }
     }
+    if (type === "chat_delta" && state.activeRun && payload.run_id === state.activeRun.id) {
+      state.activeRun.text += payload.text || "";
+      state.activeRun.body.style.color = "";
+      state.activeRun.body.textContent = state.activeRun.text;
+      const log = $("#chat-log");
+      if (log) log.scrollTop = log.scrollHeight;
+    }
     if (type === "engine_state") {
       refreshStatus();
     }
@@ -775,10 +784,17 @@ async function sendChatMessage(text) {
   appendMessage("user", prompt);
   saveSessionMessage("user", prompt);
 
+  const runId = `run-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const pending = document.createElement("div");
   pending.className = "msg-agent";
-  pending.innerHTML = `<div class="text" style="color:var(--dls-muted)">Thinking…</div>`;
+  const pendingText = document.createElement("div");
+  pendingText.className = "text";
+  pendingText.style.color = "var(--dls-muted)";
+  pendingText.textContent = "Thinking…";
+  pending.appendChild(pendingText);
   messageColumn()?.appendChild(pending);
+  /* The live fragments write into this row; the finished reply replaces it. */
+  state.activeRun = { id: runId, body: pendingText, text: "" };
   const log = $("#chat-log");
   if (log) log.scrollTop = log.scrollHeight;
 
@@ -786,7 +802,7 @@ async function sendChatMessage(text) {
   state.abort = abort;
 
   try {
-    const body = { message: prompt };
+    const body = { message: prompt, run_id: runId };
     if (state.session?.id) body.conversation = state.session.id;
     if (state.selectedModel) body.model = state.selectedModel;
     if (state.selectedEffort) body.effort = state.selectedEffort;
@@ -797,9 +813,13 @@ async function sendChatMessage(text) {
       signal: abort.signal,
     });
     pending.remove();
-    const reply = data.reply || "(no reply)";
-    state.lastUsedModel = data.model || null;
-    state.lastUsedEngine = data.engine || null;
+    /* The server answers {ok, reply: {reply, model, engine, ...}}. The text
+       is inside that object; reading it as the object renders "[object
+       Object]" and loses the model that answered. */
+    const result = data.reply && typeof data.reply === "object" ? data.reply : data;
+    const reply = typeof result.reply === "string" ? result.reply : "(no reply)";
+    state.lastUsedModel = result.model || null;
+    state.lastUsedEngine = result.engine || null;
     appendMessage("agent", reply);
     saveSessionMessage("assistant", reply);
     await refreshStatus();
@@ -816,6 +836,7 @@ async function sendChatMessage(text) {
     }
   } finally {
     state.abort = null;
+    state.activeRun = null;
     setRunning(false);
   }
 }

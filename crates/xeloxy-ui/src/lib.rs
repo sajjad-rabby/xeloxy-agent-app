@@ -258,26 +258,45 @@ pub async fn serve_on(state: SharedState, listener: tokio::net::TcpListener) -> 
 // ---------------------------------------------------------------- handlers
 
 async fn index() -> Response {
-    (
-        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-        INDEX_HTML,
-    )
-        .into_response()
+    serve_source("index.html", INDEX_HTML, "text/html; charset=utf-8")
 }
 
 async fn styles() -> Response {
-    ([(header::CONTENT_TYPE, "text/css; charset=utf-8")], APP_CSS).into_response()
+    serve_source("styles.css", APP_CSS, "text/css; charset=utf-8")
 }
 
 async fn script() -> Response {
-    (
-        [(
-            header::CONTENT_TYPE,
-            "application/javascript; charset=utf-8",
-        )],
-        APP_JS,
-    )
-        .into_response()
+    serve_source("app.js", APP_JS, "application/javascript; charset=utf-8")
+}
+
+/// Serve one of the three hand-written source files.
+///
+/// The binary carries them, so a release build needs nothing on disk. When
+/// `XELOXY_DEV_UI` is set, the file is read from the source tree on every
+/// request instead, so a change shows on reload without rebuilding. The
+/// vendored Three.js files are never read this way: they do not change.
+fn serve_source(relative: &str, embedded: &str, content_type: &'static str) -> Response {
+    match dev_asset(relative) {
+        Some(body) => (
+            [
+                (header::CONTENT_TYPE, content_type),
+                (header::CACHE_CONTROL, "no-store"),
+            ],
+            body,
+        )
+            .into_response(),
+        None => ([(header::CONTENT_TYPE, content_type)], embedded.to_string()).into_response(),
+    }
+}
+
+/// The source file when the development mode is on, else `None`.
+fn dev_asset(relative: &str) -> Option<String> {
+    let enabled = std::env::var("XELOXY_DEV_UI").ok()?;
+    if enabled.is_empty() || enabled == "0" {
+        return None;
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/assets");
+    std::fs::read_to_string(root.join(relative)).ok()
 }
 
 /// The vendored Three.js build used by the nano-cube avatar.
@@ -1568,6 +1587,9 @@ struct ChatBody {
     /// A reasoning effort for this message only.
     #[serde(default)]
     effort: Option<String>,
+    /// A caller-chosen id, so live fragments match the reply that finishes.
+    #[serde(default)]
+    run_id: Option<String>,
 }
 
 /// Send a message and get the answer.
@@ -1580,6 +1602,7 @@ async fn chat(State(state): State<SharedState>, Json(request): Json<ChatBody>) -
         conversation: request.conversation,
         model: request.model,
         effort: request.effort,
+        run_id: request.run_id,
     };
 
     match crate::chat::handle(&state, request).await {

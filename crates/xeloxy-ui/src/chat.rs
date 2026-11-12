@@ -44,6 +44,10 @@ pub struct ChatRequest {
     /// A reasoning effort for this message only.
     #[serde(default)]
     pub effort: Option<String>,
+    /// A caller-chosen id for this message, so live fragments can be matched
+    /// to the reply that finishes.
+    #[serde(default)]
+    pub run_id: Option<String>,
 }
 
 /// What the chat path did.
@@ -177,7 +181,16 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
 
     let outcome = match selection.engine {
         EnginePath::OpenCode => run_on_opencode(state, &prompt, chosen.as_deref()).await,
-        EnginePath::Rig => run_on_rig(state, &prompt, chosen.as_deref(), effort.as_deref()).await,
+        EnginePath::Rig => {
+            run_on_rig(
+                state,
+                &prompt,
+                chosen.as_deref(),
+                effort.as_deref(),
+                request.run_id.as_deref(),
+            )
+            .await
+        }
     };
 
     let outcome = match outcome {
@@ -343,6 +356,7 @@ async fn run_on_rig(
     prompt: &str,
     chosen_model: Option<&str>,
     effort: Option<&str>,
+    run_id: Option<&str>,
 ) -> Result<RunOutcome, ChatError> {
     let (definition, model_definition, key) = {
         let router = state.router.read().await;
@@ -387,10 +401,32 @@ async fn run_on_rig(
     };
 
     let engine = RigEngine::new(model, hook, Vec::new(), config);
-    let outcome = engine
-        .run(prompt)
-        .await
-        .map_err(|err| ChatError::Engine(err.to_string()))?;
+    let outcome = match run_id {
+        Some(run_id) => {
+            // The fragments go to the interface as they arrive. They are
+            // provisional; the finished text below is the answer.
+            let bus = state.bus.clone();
+            let run_id = run_id.to_string();
+            engine
+                .run_streaming(prompt, None, move |text| {
+                    bus.publish(AppEvent::ChatDelta {
+                        run_id: run_id.clone(),
+                        text: text.to_string(),
+                    });
+                })
+                .await
+                .map_err(|err| ChatError::Engine(err.to_string()))?
+        }
+        None => engine
+            .run(prompt)
+            .await
+            .map_err(|err| ChatError::Engine(err.to_string()))?,
+    };
+    if let Some(run_id) = run_id {
+        state.bus.publish(AppEvent::ChatDone {
+            run_id: run_id.to_string(),
+        });
+    }
 
     Ok(RunOutcome {
         reply: outcome.text,

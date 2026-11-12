@@ -584,3 +584,44 @@ async fn live_nvidia_nim_runs_a_real_prompt_through_rig() {
     assert!(!outcome.text.trim().is_empty(), "the run produced no text");
     println!("reply: {}", outcome.text.trim());
 }
+
+#[tokio::test]
+async fn the_fragments_stream_in_order_and_the_final_text_wins() {
+    let dir = tempfile::tempdir().unwrap();
+    let audit = audit_log(dir.path());
+
+    let model = MockCompletionModel::from_stream_turns([[
+        MockStreamEvent::text("the file "),
+        MockStreamEvent::text("says hello"),
+        MockStreamEvent::final_response(Usage::default()),
+    ]])
+    .erase();
+
+    let engine = RigEngine::new(
+        model,
+        hook(
+            PermissionSet::default_agent(),
+            "read_file",
+            Capability::FsRead,
+            &audit,
+        ),
+        Vec::new(),
+        config(),
+    );
+
+    let fragments = Arc::new(Mutex::new(Vec::<String>::new()));
+    let sink = Arc::clone(&fragments);
+    let outcome = engine
+        .run_streaming("what does the file say?", None, move |text| {
+            sink.lock().unwrap().push(text.to_string());
+        })
+        .await
+        .expect("the streaming run succeeds");
+
+    // The finished text is the authority.
+    assert_eq!(outcome.text, "the file says hello");
+    // The fragments arrived, in order, and join to the same text.
+    let got = fragments.lock().unwrap().clone();
+    assert!(!got.is_empty(), "no fragments arrived");
+    assert_eq!(got.concat(), "the file says hello");
+}

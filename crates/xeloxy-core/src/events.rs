@@ -84,6 +84,13 @@ pub enum AppEvent {
     Log { level: String, message: String },
     /// The avatar changed animation state.
     AvatarState { state: AvatarState },
+    /// A fragment of an answer as the engine produces it.
+    ///
+    /// The fragments are provisional and are replaced by the finished answer;
+    /// a reader shows them live and never treats them as the answer.
+    ChatDelta { run_id: String, text: String },
+    /// An answer finished streaming.
+    ChatDone { run_id: String },
 }
 
 /// Fan-out bus. Cloning is cheap and every subscriber gets its own buffer.
@@ -115,5 +122,42 @@ impl EventBus {
 impl Default for EventBus {
     fn default() -> Self {
         Self::new(256)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chat_fragment_carries_its_run_id_and_text() {
+        let event = AppEvent::ChatDelta {
+            run_id: "run-1".to_string(),
+            text: "hello".to_string(),
+        };
+        let json = serde_json::to_value(&event).unwrap();
+        assert_eq!(json["type"], "chat_delta");
+        assert_eq!(json["run_id"], "run-1");
+        assert_eq!(json["text"], "hello");
+
+        let done = AppEvent::ChatDone {
+            run_id: "run-1".to_string(),
+        };
+        let json = serde_json::to_value(&done).unwrap();
+        assert_eq!(json["type"], "chat_done");
+        assert_eq!(json["run_id"], "run-1");
+    }
+
+    #[test]
+    fn every_subscriber_receives_each_fragment() {
+        let bus = EventBus::new(8);
+        let mut a = bus.subscribe();
+        let mut b = bus.subscribe();
+        bus.publish(AppEvent::ChatDelta {
+            run_id: "run-2".to_string(),
+            text: "x".to_string(),
+        });
+        assert!(matches!(a.try_recv(), Ok(AppEvent::ChatDelta { .. })));
+        assert!(matches!(b.try_recv(), Ok(AppEvent::ChatDelta { .. })));
     }
 }

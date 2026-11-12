@@ -209,6 +209,33 @@ impl RigEngine {
         self.drive(prompt, Some(cancel)).await
     }
 
+    /// Run a prompt to completion, reporting each text fragment as it arrives.
+    ///
+    /// The fragments are provisional: a retried turn's text is discarded and
+    /// re-sent, and the final [`RigOutcome`] text is the authority. A caller
+    /// that shows the fragments live replaces them with the outcome's text.
+    pub async fn run_streaming<F>(
+        &self,
+        prompt: &str,
+        cancel: Option<CancellationToken>,
+        mut on_delta: F,
+    ) -> Result<RigOutcome, RigError>
+    where
+        F: FnMut(&str) + Send,
+    {
+        let started = Instant::now();
+        let mut builder = self.agent.prompt(prompt).max_turns(self.config.max_turns);
+        if let Some(effort) = self.config.effort.as_deref().filter(|e| !e.is_empty()) {
+            builder =
+                builder.merge_additional_params(effort_params(&self.config.transport, effort));
+        }
+        let mut stream = builder.stream();
+        let outcome = self
+            .collect(&mut stream, cancel, Some(&mut on_delta))
+            .await?;
+        Ok(self.finish(outcome, started))
+    }
+
     /// Resume a run that was suspended earlier.
     ///
     /// The run is the one XELOXY stored in its own checkpoint. Rig keeps no
@@ -224,7 +251,7 @@ impl RigEngine {
             .resume(run)
             .max_turns(self.config.max_turns)
             .stream();
-        let outcome = self.collect(&mut stream, cancel).await?;
+        let outcome = self.collect(&mut stream, cancel, None).await?;
         Ok(self.finish(outcome, started))
     }
 
@@ -252,7 +279,7 @@ impl RigEngine {
                 builder.merge_additional_params(effort_params(&self.config.transport, effort));
         }
         let mut stream = builder.stream();
-        let outcome = self.collect(&mut stream, cancel).await?;
+        let outcome = self.collect(&mut stream, cancel, None).await?;
         Ok(self.finish(outcome, started))
     }
 
@@ -260,6 +287,7 @@ impl RigEngine {
         &self,
         stream: &mut rig::agent::StreamingResult,
         cancel: Option<CancellationToken>,
+        mut on_delta: Option<&mut (dyn FnMut(&str) + Send)>,
     ) -> Result<Collected, RigError> {
         let mut collected = Collected::default();
         loop {
@@ -279,6 +307,15 @@ impl RigEngine {
             match item {
                 Ok(MultiTurnStreamItem::ToolExecutionCommitted { .. }) => {
                     collected.tool_calls += 1;
+                }
+                Ok(MultiTurnStreamItem::StreamAssistantItem(rig::streaming::Item::Event(
+                    rig::streaming::StreamEvent::Text { text, .. },
+                ))) => {
+                    if let Some(sink) = on_delta.as_deref_mut() {
+                        if !text.is_empty() {
+                            sink(&text);
+                        }
+                    }
                 }
                 Ok(MultiTurnStreamItem::FinalResponse(response)) => {
                     collected.text = response.output();
