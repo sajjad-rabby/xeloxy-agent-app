@@ -620,6 +620,14 @@ input, select, textarea {
 .approval-card .approval-detail { font-size: var(--fs-secondary); color: var(--dls-text-secondary); word-break: break-all; }
 .approval-card .approval-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
+/* A request that was left over from a previous run. It cannot be
+   answered, so it does not wear the accent of a live question. */
+.approval-card-abandoned {
+  border-color: var(--dls-border);
+  background: var(--dls-surface);
+}
+.approval-card-abandoned .approval-title { color: var(--dls-text-secondary); font-weight: 500; }
+
 /* ------------------------------------------------------------
    The progress panel
    ------------------------------------------------------------ */

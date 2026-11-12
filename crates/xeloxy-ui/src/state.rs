@@ -165,7 +165,14 @@ impl AppState {
             ),
         }
         let audit = AuditLog::new(paths.config_dir().join("audit.jsonl"), Redactor::new());
-        let approvals = ApprovalHub::new(audit.clone(), bus.clone());
+        /* The pending requests are kept in the profile, so a request that
+        was waiting when the app was closed is shown again instead of
+        disappearing. */
+        let approvals = ApprovalHub::with_store(
+            audit.clone(),
+            bus.clone(),
+            paths.config_dir().join("approvals.json"),
+        );
         let approval_bridge = Arc::new(crate::approval_bridge::OpenCodeApprovalBridge::new(
             Arc::clone(&approvals),
         ));

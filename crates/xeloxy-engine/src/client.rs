@@ -136,6 +136,27 @@ pub struct PermissionRequest {
     pub metadata: Value,
 }
 
+/// A permission the sidecar remembered after an "always" answer.
+///
+/// The sidecar keeps this memory itself, so a grant that was given
+/// through the sidecar has to be withdrawn from the sidecar as well as
+/// from XELOXY's own gate. Otherwise the next matching request would be
+/// allowed without asking, and the person who withdrew the grant would
+/// never know.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct SavedPermission {
+    /// The sidecar's id for this saved permission.
+    pub id: String,
+    /// The sidecar's id for the project it belongs to.
+    #[serde(rename = "projectID", default)]
+    pub project_id: String,
+    /// The permission that was allowed, e.g. `bash` or `edit`.
+    pub action: String,
+    /// The resource it was allowed for.
+    #[serde(default)]
+    pub resource: String,
+}
+
 /// A pending question request.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct QuestionRequest {
@@ -390,6 +411,66 @@ impl EngineClient {
         )
         .await
         .map(|_| ())
+    }
+
+    /// `GET /api/permission/saved` — the permissions the sidecar remembered.
+    ///
+    /// These are the grants that were given with an "always" answer. The
+    /// sidecar keeps them itself, so they have to be listed before a
+    /// grant can be withdrawn for real.
+    pub async fn saved_permissions(
+        &self,
+        project_id: Option<&str>,
+    ) -> Result<Vec<SavedPermission>> {
+        let mut query = Vec::new();
+        if let Some(project_id) = project_id {
+            query.push(("projectID", project_id.to_string()));
+        }
+        let value = self
+            .get_json_with_query("/api/permission/saved", &query)
+            .await?;
+        let data = value
+            .get("data")
+            .cloned()
+            .unwrap_or_else(|| Value::Array(Vec::new()));
+        serde_json::from_value(data).map_err(|e| {
+            XeloxyError::Engine(format!("saved permissions did not match contract: {e}"))
+        })
+    }
+
+    /// `DELETE /api/permission/saved/{id}` — forget one remembered permission.
+    pub async fn remove_saved_permission(&self, id: &str) -> Result<()> {
+        let path = format!("/api/permission/saved/{id}");
+        let response = self
+            .request(reqwest::Method::DELETE, &path)
+            .send()
+            .await
+            .map_err(|e| XeloxyError::Engine(format!("DELETE {path} failed: {e}")))?;
+        if !response.status().is_success() {
+            return Err(XeloxyError::Engine(format!(
+                "DELETE {path} returned HTTP {}",
+                response.status().as_u16()
+            )));
+        }
+        Ok(())
+    }
+
+    /// The sidecar's id for the project a directory belongs to.
+    ///
+    /// The sidecar identifies a project by its own id, so the permissions
+    /// it saved for a directory can only be found by asking the sidecar
+    /// which project the directory is.
+    pub async fn permission_project(&self, directory: &str) -> Result<Option<String>> {
+        let value = self
+            .get_json_with_query(
+                "/api/permission/request",
+                &[("location[directory]", directory.to_string())],
+            )
+            .await?;
+        Ok(value
+            .pointer("/location/project/id")
+            .and_then(Value::as_str)
+            .map(str::to_string))
     }
 
     /// `GET /api/question/request` — list pending question requests.

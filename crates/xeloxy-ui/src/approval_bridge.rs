@@ -74,6 +74,9 @@ pub struct ApprovalView {
     /// The task the request belongs to.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub task_id: Option<String>,
+    /// Whether the request is still waiting, or was left over from a
+    /// previous run.
+    pub state: xeloxy_security::ApprovalState,
 }
 
 /// The pending requests, as the UI shows them.
@@ -88,6 +91,7 @@ pub fn pending(hub: &ApprovalHub) -> Vec<ApprovalView> {
             project: item.project,
             engine: item.engine,
             task_id: item.task_id,
+            state: item.state,
         })
         .collect()
 }
@@ -183,6 +187,90 @@ impl OpenCodeApprovalBridge {
 /// The gate as the engines see it.
 pub fn gate(hub: &Arc<ApprovalHub>) -> Arc<dyn ApprovalGate> {
     Arc::clone(hub) as Arc<dyn ApprovalGate>
+}
+
+/// What happened to the sidecar's own memory of a grant.
+///
+/// The sidecar remembers an "always" answer itself, so withdrawing a
+/// grant has to reach the sidecar as well. When it cannot, the person
+/// has to be told, because the next matching request would still be
+/// allowed without asking.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum SidecarRevocation {
+    /// The sidecar had nothing saved for this capability.
+    NothingToClear,
+    /// The sidecar's saved permissions were removed.
+    Cleared {
+        /// How many were removed.
+        count: usize,
+    },
+    /// The sidecar could not be reached, so its memory is still there.
+    CouldNotClear {
+        /// Why it could not be reached.
+        reason: String,
+    },
+}
+
+impl SidecarRevocation {
+    /// Whether the sidecar's memory is clear.
+    pub fn is_clear(&self) -> bool {
+        !matches!(self, SidecarRevocation::CouldNotClear { .. })
+    }
+}
+
+/// Withdraw a grant from the sidecar's own memory.
+///
+/// The sidecar saves the permissions it was told to allow "always", and
+/// it does not ask again for those. A grant that is only withdrawn from
+/// XELOXY's gate would therefore still be allowed by the sidecar, so the
+/// saved permissions are listed and the matching ones are deleted.
+pub async fn revoke_in_sidecar(
+    client: &xeloxy_engine::client::EngineClient,
+    project: &str,
+    capability: Capability,
+) -> SidecarRevocation {
+    let project_id = match client.permission_project(project).await {
+        Ok(Some(project_id)) => project_id,
+        // The sidecar does not know this directory, so it cannot have
+        // saved anything for it.
+        Ok(None) => return SidecarRevocation::NothingToClear,
+        Err(err) => {
+            return SidecarRevocation::CouldNotClear {
+                reason: err.to_string(),
+            }
+        }
+    };
+
+    let saved = match client.saved_permissions(Some(&project_id)).await {
+        Ok(saved) => saved,
+        Err(err) => {
+            return SidecarRevocation::CouldNotClear {
+                reason: err.to_string(),
+            }
+        }
+    };
+
+    let mut removed = 0usize;
+    for permission in saved {
+        if capability_for_permission(&permission.action) != capability {
+            continue;
+        }
+        match client.remove_saved_permission(&permission.id).await {
+            Ok(()) => removed += 1,
+            Err(err) => {
+                return SidecarRevocation::CouldNotClear {
+                    reason: err.to_string(),
+                }
+            }
+        }
+    }
+
+    if removed == 0 {
+        SidecarRevocation::NothingToClear
+    } else {
+        SidecarRevocation::Cleared { count: removed }
+    }
 }
 
 #[cfg(test)]

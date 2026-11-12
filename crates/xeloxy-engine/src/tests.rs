@@ -411,3 +411,86 @@ fn the_minimal_prompt_is_answerable_without_tools() {
     assert!(MINIMAL_PROMPT.contains("ready"));
     assert!(MINIMAL_PROMPT.len() < 80);
 }
+
+/// The permissions the sidecar remembered are listed with the shape the
+/// client expects.
+#[tokio::test]
+async fn the_saved_permissions_are_listed() {
+    let mut routes = HashMap::new();
+    routes.insert(
+        "/api/permission/saved".to_string(),
+        (
+            200,
+            serde_json::json!({
+                "data": [{
+                    "id": "per_saved_1",
+                    "projectID": "proj_1",
+                    "action": "bash",
+                    "resource": "*",
+                }],
+            })
+            .to_string(),
+        ),
+    );
+
+    let port = spawn_canned_server(routes).await;
+    let client = EngineClient::new(format!("http://127.0.0.1:{port}"));
+
+    let saved = client
+        .saved_permissions(Some("proj_1"))
+        .await
+        .expect("the saved permissions are read");
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].id, "per_saved_1");
+    assert_eq!(saved[0].project_id, "proj_1");
+    assert_eq!(saved[0].action, "bash");
+}
+
+/// A saved permission is forgotten when it is removed.
+#[tokio::test]
+async fn a_saved_permission_is_forgotten() {
+    let mut routes = HashMap::new();
+    routes.insert(
+        "/api/permission/saved/per_saved_1".to_string(),
+        (204, String::new()),
+    );
+
+    let port = spawn_canned_server(routes).await;
+    let client = EngineClient::new(format!("http://127.0.0.1:{port}"));
+
+    client
+        .remove_saved_permission("per_saved_1")
+        .await
+        .expect("the saved permission is removed");
+}
+
+/// The sidecar's own id for a project is read from the location it
+/// reports, because that is the only way to find the permissions it
+/// saved for a directory.
+#[tokio::test]
+async fn the_project_of_a_directory_is_read_from_the_location() {
+    let mut routes = HashMap::new();
+    routes.insert(
+        "/api/permission/request".to_string(),
+        (
+            200,
+            serde_json::json!({
+                "location": {
+                    "directory": "E:\\work",
+                    "project": { "id": "proj_1", "directory": "E:\\work" },
+                },
+                "data": [],
+            })
+            .to_string(),
+        ),
+    );
+
+    let port = spawn_canned_server(routes).await;
+    let client = EngineClient::new(format!("http://127.0.0.1:{port}"));
+
+    let project = client
+        .permission_project("E:\\work")
+        .await
+        .expect("the location is read");
+    assert_eq!(project.as_deref(), Some("proj_1"));
+}

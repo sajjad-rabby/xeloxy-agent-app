@@ -538,3 +538,239 @@ async fn an_effort_level_the_model_does_not_take_is_refused() {
         "the error says what is wrong: {body}"
     );
 }
+
+/// A grant can be withdrawn without naming the project.
+///
+/// The person did not have to name the project to give the grant, so
+/// they do not have to name it to take it away.
+#[tokio::test]
+async fn a_grant_can_be_withdrawn_without_naming_the_project() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let vault = test_vault(dir.path());
+    let paths = test_paths(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), vault.clone())
+            .await
+            .expect("the state starts"),
+    );
+
+    let response = crate::revoke_grant(
+        axum::extract::State(Arc::clone(&state)),
+        axum::Json(crate::RevokeRequest {
+            project: None,
+            capability: "shell".to_string(),
+        }),
+    )
+    .await;
+    assert_eq!(response.status(), axum::http::StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("the body is read");
+    let body: serde_json::Value = serde_json::from_slice(&body).expect("the body is json");
+    assert_eq!(body["ok"], false, "there was no grant to withdraw");
+    assert!(
+        body["sidecar"]["state"].is_string(),
+        "the answer says what happened to the sidecar's own memory: {body}"
+    );
+}
+
+/// A canned sidecar: it serves the permission routes a withdrawal uses,
+/// and remembers which saved permissions were deleted.
+async fn spawn_canned_sidecar(
+    saved: Vec<serde_json::Value>,
+) -> (u16, Arc<std::sync::Mutex<Vec<String>>>) {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("bind the canned sidecar");
+    let port = listener.local_addr().expect("addr").port();
+    let deleted = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let deleted_for_task = Arc::clone(&deleted);
+
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                continue;
+            };
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 4096];
+            let head_end = loop {
+                let n = tokio::io::AsyncReadExt::read(&mut stream, &mut chunk)
+                    .await
+                    .unwrap_or(0);
+                if n == 0 {
+                    break buf.len();
+                }
+                buf.extend_from_slice(&chunk[..n]);
+                if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break pos + 4;
+                }
+            };
+            let head = String::from_utf8_lossy(&buf[..head_end]).to_string();
+            let path = head
+                .split_whitespace()
+                .nth(1)
+                .unwrap_or("/")
+                .split('?')
+                .next()
+                .unwrap_or("/")
+                .to_string();
+
+            let (status, body) = if path == "/api/permission/request" {
+                (
+                    200,
+                    serde_json::json!({
+                        "location": {
+                            "directory": "E:\\work",
+                            "project": { "id": "proj_1", "directory": "E:\\work" },
+                        },
+                        "data": [],
+                    })
+                    .to_string(),
+                )
+            } else if path == "/api/permission/saved" {
+                (200, serde_json::json!({ "data": saved }).to_string())
+            } else if let Some(id) = path.strip_prefix("/api/permission/saved/") {
+                deleted_for_task
+                    .lock()
+                    .unwrap_or_else(|err| err.into_inner())
+                    .push(id.to_string());
+                (204, String::new())
+            } else {
+                (404, "{}".to_string())
+            };
+
+            let response = format!(
+                "HTTP/1.1 {status} OK\r\nContent-Type: application/json\r\n\
+                 Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            use tokio::io::AsyncWriteExt;
+            let _ = stream.write_all(response.as_bytes()).await;
+            let _ = stream.shutdown().await;
+        }
+    });
+
+    (port, deleted)
+}
+
+/// Withdrawing a grant clears the sidecar's own memory of it.
+///
+/// The sidecar remembers an "always" answer itself, so a grant that is
+/// only withdrawn from XELOXY's gate would still be allowed by the
+/// sidecar. The saved permission for that capability is deleted.
+#[tokio::test]
+async fn revoking_a_grant_clears_the_sidecars_own_memory_of_it() {
+    let (port, deleted) = spawn_canned_sidecar(vec![
+        serde_json::json!({
+            "id": "per_saved_bash",
+            "projectID": "proj_1",
+            "action": "bash",
+            "resource": "*",
+        }),
+        serde_json::json!({
+            "id": "per_saved_edit",
+            "projectID": "proj_1",
+            "action": "edit",
+            "resource": "*",
+        }),
+    ])
+    .await;
+    let client = xeloxy_engine::EngineClient::new(format!("http://127.0.0.1:{port}"));
+
+    let outcome = crate::approval_bridge::revoke_in_sidecar(
+        &client,
+        "E:\\work",
+        xeloxy_security::Capability::Shell,
+    )
+    .await;
+    match outcome {
+        crate::approval_bridge::SidecarRevocation::Cleared { count } => {
+            assert_eq!(count, 1, "only the shell permission is withdrawn")
+        }
+        other => panic!("the sidecar's memory must be cleared: {other:?}"),
+    }
+
+    let deleted = deleted.lock().unwrap_or_else(|err| err.into_inner());
+    assert_eq!(
+        deleted.as_slice(),
+        &["per_saved_bash".to_string()],
+        "the saved shell permission is the one that is deleted"
+    );
+}
+
+/// A sidecar that cannot be reached is reported, so the person is told
+/// that its memory is still there.
+#[tokio::test]
+async fn a_sidecar_that_cannot_be_reached_is_reported() {
+    // Nothing is listening on this port.
+    let client = xeloxy_engine::EngineClient::new("http://127.0.0.1:1");
+
+    let outcome = crate::approval_bridge::revoke_in_sidecar(
+        &client,
+        "E:\\work",
+        xeloxy_security::Capability::Shell,
+    )
+    .await;
+    assert!(
+        !outcome.is_clear(),
+        "the sidecar's memory is not clear when it could not be reached: {outcome:?}"
+    );
+}
+
+/// A request that was waiting when the app was closed is shown again,
+/// named as abandoned.
+#[tokio::test]
+async fn a_request_left_over_from_a_previous_run_is_shown_again() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let vault = test_vault(dir.path());
+    let paths = test_paths(dir.path());
+    let store = paths.config_dir().join("approvals.json");
+
+    // The first run leaves a request waiting.
+    {
+        let state = AppState::bootstrap_with_vault(paths.clone(), vault.clone())
+            .await
+            .expect("the state starts");
+        let ask = {
+            let hub = Arc::clone(&state.approvals);
+            tokio::spawn(async move {
+                hub.ask(xeloxy_security::ApprovalPrompt {
+                    request: xeloxy_security::ApprovalRequest {
+                        id: "per_left_over".to_string(),
+                        capability: xeloxy_security::Capability::Shell,
+                        summary: "the agent wants to run a command".to_string(),
+                        detail: None,
+                        created: chrono::Utc::now(),
+                        task_id: None,
+                    },
+                    project: "E:\\work".to_string(),
+                    engine: "opencode".to_string(),
+                })
+                .await
+            })
+        };
+        for _ in 0..50 {
+            if state.approvals.pending_count() == 1 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(state.approvals.pending_count(), 1);
+        state.approvals.refuse_all();
+        let _ = ask.await;
+    }
+
+    // The second run finds it, and says it was left behind.
+    let state = AppState::bootstrap_with_vault(paths.clone(), vault.clone())
+        .await
+        .expect("the state starts");
+    let pending = crate::approval_bridge::pending(&state.approvals);
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].id, "per_left_over");
+    assert_eq!(
+        pending[0].state,
+        xeloxy_security::ApprovalState::Abandoned,
+        "the request is named as abandoned, not as waiting"
+    );
+    assert!(store.exists(), "the request was kept in the profile");
+}

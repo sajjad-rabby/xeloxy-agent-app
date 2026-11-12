@@ -82,6 +82,9 @@ The script prints one line per check and exits `0` when every check passes and
 - **The effort follows the model**: choosing a model names it in the composer,
   and an effort the new model does not take is reset with a notice. The model
   is put back afterwards, so the next run starts where this one did.
+- **The approval gate**: every request says whether it is still waiting or was
+  left over from a previous run, and withdrawing a grant says what happened
+  to the sidecar's own memory of it.
 
 ## Fixtures
 

@@ -1074,12 +1074,35 @@ class Cdp {
 
   console.log("\n== the approval gate ==");
   const approvals = JSON.parse(
-    await cdp.eval(`fetch('/api/approvals').then(r => r.json()).then(a => JSON.stringify({ count: a.count }))`),
+    await cdp.eval(`fetch('/api/approvals').then(r => r.json()).then(a => JSON.stringify({ count: a.count, states: (a.pending || []).map(p => p.state) }))`),
   );
   check(
     "the approval gate answers and reports how many requests are waiting",
     typeof approvals.count === "number",
     `${approvals.count} pending`,
+  );
+  check(
+    "every request says whether it is still waiting or was left over from a previous run",
+    approvals.states.every((state) => state === "waiting" || state === "abandoned"),
+    JSON.stringify(approvals.states),
+  );
+
+  /* Withdrawing a grant has to reach the sidecar's own memory, because
+     the sidecar remembers an "always" answer itself. The answer says
+     what happened there, so the person is not left guessing. */
+  const revoked = JSON.parse(
+    await cdp.eval(`fetch('/api/approvals/revoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ capability: 'shell' }),
+    }).then(r => r.json()).then(a => JSON.stringify({ ok: a.ok, sidecar: a.sidecar }))`),
+  );
+  check(
+    "withdrawing a grant says what happened to the sidecar's own memory of it",
+    revoked.ok === false &&
+      !!revoked.sidecar &&
+      ["nothing_to_clear", "cleared", "could_not_clear"].includes(revoked.sidecar.state),
+    JSON.stringify(revoked),
   );
 
   console.log("\n== the MCP table ==");

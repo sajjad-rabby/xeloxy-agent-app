@@ -23,7 +23,10 @@ pub mod vault;
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
-pub use approval::{ApprovalFuture, ApprovalGate, ApprovalHub, ApprovalPrompt, PendingApproval};
+pub use approval::{
+    AnswerOutcome, ApprovalFuture, ApprovalGate, ApprovalHub, ApprovalPrompt, ApprovalState,
+    PendingApproval,
+};
 pub use audit::{AuditEntry, AuditKind, AuditLog};
 pub use exec::{ApprovedCommand, CommandOutcome, CommandPolicy, PolicyViolation};
 pub use fsguard::{PathViolation, WorkspaceGuard};

@@ -24,6 +24,8 @@ pub const EXPECTED_ENDPOINTS: &[&str] = &[
     "/api/session/{sessionID}/event",
     "/api/session/{sessionID}/permission/{requestID}/reply",
     "/api/permission/request",
+    "/api/permission/saved",
+    "/api/permission/saved/{id}",
     "/api/question/request",
     "/api/fs/list",
     "/api/provider",

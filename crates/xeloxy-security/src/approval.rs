@@ -13,6 +13,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
@@ -46,6 +47,20 @@ pub trait ApprovalGate: Send + Sync {
     fn request(&self, prompt: ApprovalPrompt) -> ApprovalFuture;
 }
 
+/// Whether a pending request is still waiting for an answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovalState {
+    /// The request is waiting for an answer.
+    Waiting,
+    /// The request was left over from a previous run.
+    ///
+    /// The work it belonged to is gone, so it cannot be answered. It is
+    /// shown rather than dropped, because a request that vanishes
+    /// without a word looks like the app lost it.
+    Abandoned,
+}
+
 /// A pending request as the UI sees it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PendingApproval {
@@ -57,6 +72,40 @@ pub struct PendingApproval {
     pub engine: String,
     pub task_id: Option<String>,
     pub created: chrono::DateTime<chrono::Utc>,
+    /// Whether the request is still waiting.
+    #[serde(default = "waiting_state")]
+    pub state: ApprovalState,
+}
+
+fn waiting_state() -> ApprovalState {
+    ApprovalState::Waiting
+}
+
+/// What happened to an answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnswerOutcome {
+    /// The request was waiting and the answer was delivered.
+    Answered,
+    /// The request was not waiting any more.
+    NotPending,
+    /// The request was left over from a previous run, so there was
+    /// nothing to answer.
+    Abandoned,
+}
+
+/// The file the pending requests are kept in.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct StoredApprovals {
+    /// The shape of the file, so a future change can be told apart.
+    #[serde(default = "store_version")]
+    version: u32,
+    /// The requests that were waiting.
+    #[serde(default)]
+    pending: Vec<PendingApproval>,
+}
+
+fn store_version() -> u32 {
+    1
 }
 
 struct Pending {
@@ -67,6 +116,8 @@ struct Pending {
 #[derive(Default)]
 struct HubState {
     pending: HashMap<String, Pending>,
+    /// The requests that were left over from a previous run.
+    abandoned: HashMap<String, PendingApproval>,
     /// Capabilities the user allowed for a project.
     grants: HashMap<String, HashSet<Capability>>,
 }
@@ -76,6 +127,8 @@ pub struct ApprovalHub {
     inner: Mutex<HubState>,
     audit: AuditLog,
     bus: EventBus,
+    /// Where the pending requests are kept, so they survive a restart.
+    store: Option<PathBuf>,
     /// A handle to the hub itself, so the trait implementation can hand the
     /// future a live hub without the hub holding a strong reference to
     /// itself.
@@ -91,10 +144,40 @@ impl std::fmt::Debug for ApprovalHub {
 impl ApprovalHub {
     /// Build a hub that records to `audit` and announces on `bus`.
     pub fn new(audit: AuditLog, bus: EventBus) -> Arc<Self> {
+        Self::build(audit, bus, None)
+    }
+
+    /// Build a hub that also keeps the pending requests in a file.
+    ///
+    /// The requests that were waiting when the app was closed are brought
+    /// back as abandoned: the work they belonged to is gone, so they
+    /// cannot be answered, but the person can see that they were left
+    /// behind rather than lost.
+    pub fn with_store(audit: AuditLog, bus: EventBus, path: PathBuf) -> Arc<Self> {
+        let restored = read_store(&path);
+        Self::build(audit, bus, Some((path, restored)))
+    }
+
+    fn build(
+        audit: AuditLog,
+        bus: EventBus,
+        store: Option<(PathBuf, Vec<PendingApproval>)>,
+    ) -> Arc<Self> {
+        let (path, restored) = match store {
+            Some((path, restored)) => (Some(path), restored),
+            None => (None, Vec::new()),
+        };
         let hub = Arc::new(Self {
-            inner: Mutex::new(HubState::default()),
+            inner: Mutex::new(HubState {
+                abandoned: restored
+                    .into_iter()
+                    .map(|item| (item.id.clone(), item))
+                    .collect(),
+                ..HubState::default()
+            }),
             audit,
             bus,
+            store: path,
             self_ref: std::sync::OnceLock::new(),
         });
         let _ = hub.self_ref.set(Arc::downgrade(&hub));
@@ -138,6 +221,7 @@ impl ApprovalHub {
                 },
             );
         }
+        self.persist();
 
         self.audit.record(
             AuditKind::Permission,
@@ -181,21 +265,41 @@ impl ApprovalHub {
 
     /// Answer a pending request.
     ///
-    /// Returns `false` when the request is not pending any more, which is
-    /// what the UI sees when a request was already answered.
-    pub fn answer(&self, id: &str, answer: ApprovalAnswer) -> bool {
+    /// Returns what happened, so the UI can tell the difference between a
+    /// request that was answered and one that was left over from a
+    /// previous run.
+    pub fn answer(&self, id: &str, answer: ApprovalAnswer) -> AnswerOutcome {
         let pending = {
             let mut state = self.lock();
             state.pending.remove(id)
         };
         let Some(pending) = pending else {
-            return false;
+            let abandoned = self.lock().abandoned.contains_key(id);
+            return if abandoned {
+                AnswerOutcome::Abandoned
+            } else {
+                AnswerOutcome::NotPending
+            };
         };
         let _ = pending.sender.send(answer);
-        true
+        self.persist();
+        AnswerOutcome::Answered
     }
 
-    /// The requests waiting for an answer.
+    /// Put an abandoned request away.
+    ///
+    /// The work it belonged to is gone, so there is nothing to answer.
+    /// The person can still put it away, so it does not sit in the list
+    /// for ever.
+    pub fn dismiss(&self, id: &str) -> bool {
+        let removed = self.lock().abandoned.remove(id).is_some();
+        if removed {
+            self.persist();
+        }
+        removed
+    }
+
+    /// The requests waiting for an answer, and the ones left behind.
     pub fn pending(&self) -> Vec<PendingApproval> {
         let state = self.lock();
         let mut list: Vec<PendingApproval> = state
@@ -210,8 +314,10 @@ impl ApprovalHub {
                 engine: pending.prompt.engine.clone(),
                 task_id: pending.prompt.request.task_id.clone(),
                 created: pending.prompt.request.created,
+                state: ApprovalState::Waiting,
             })
             .collect();
+        list.extend(state.abandoned.values().cloned());
         list.sort_by_key(|item| item.created);
         list
     }
@@ -276,6 +382,10 @@ impl ApprovalHub {
     ///
     /// Used when the app shuts down, so no tool call is left waiting for an
     /// answer that will never come.
+    ///
+    /// The record of what was waiting is kept: the work is gone, so the
+    /// requests cannot be answered, but the person is shown that they were
+    /// left behind rather than lost.
     pub fn refuse_all(&self) -> usize {
         let pending: Vec<Pending> = {
             let mut state = self.lock();
@@ -288,11 +398,85 @@ impl ApprovalHub {
         count
     }
 
+    /// Write the pending requests down, so they survive a restart.
+    ///
+    /// The file holds the requests that are waiting. The ones that were
+    /// left over from a previous run are not written again: they are
+    /// already in the file, and they are not waiting for anything.
+    fn persist(&self) {
+        let Some(path) = self.store.as_ref() else {
+            return;
+        };
+        let pending: Vec<PendingApproval> = {
+            let state = self.lock();
+            state
+                .pending
+                .iter()
+                .map(|(id, pending)| PendingApproval {
+                    id: id.clone(),
+                    capability: pending.prompt.request.capability.as_str().to_string(),
+                    summary: pending.prompt.request.summary.clone(),
+                    detail: pending.prompt.request.detail.clone(),
+                    project: pending.prompt.project.clone(),
+                    engine: pending.prompt.engine.clone(),
+                    task_id: pending.prompt.request.task_id.clone(),
+                    created: pending.prompt.request.created,
+                    state: ApprovalState::Waiting,
+                })
+                .collect()
+        };
+        if let Err(err) = write_store(path, &pending) {
+            tracing::warn!(
+                target: "xeloxy::security",
+                "the pending requests could not be written: {err}"
+            );
+        }
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, HubState> {
         // A poisoned lock means a previous holder panicked. The hub's state
         // is plain data, so the data is still usable.
         self.inner.lock().unwrap_or_else(|err| err.into_inner())
     }
+}
+
+/// Read the requests that were waiting when the app was closed.
+///
+/// A file that cannot be read is not a reason to refuse to start, so the
+/// requests are simply none.
+fn read_store(path: &Path) -> Vec<PendingApproval> {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let Ok(stored) = serde_json::from_str::<StoredApprovals>(&raw) else {
+        tracing::warn!(
+            target: "xeloxy::security",
+            "the pending requests file could not be read"
+        );
+        return Vec::new();
+    };
+    stored
+        .pending
+        .into_iter()
+        .map(|mut item| {
+            item.state = ApprovalState::Abandoned;
+            item
+        })
+        .collect()
+}
+
+/// Write the requests that are waiting.
+fn write_store(path: &Path, pending: &[PendingApproval]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let stored = StoredApprovals {
+        version: store_version(),
+        pending: pending.to_vec(),
+    };
+    let raw = serde_json::to_string_pretty(&stored)
+        .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
+    std::fs::write(path, raw)
 }
 
 impl ApprovalGate for ApprovalHub {
@@ -353,7 +537,10 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         assert_eq!(hub.pending_count(), 1);
-        assert!(hub.answer("r1", ApprovalAnswer::Reject));
+        assert_eq!(
+            hub.answer("r1", ApprovalAnswer::Reject),
+            AnswerOutcome::Answered
+        );
 
         let answer = ask.await.expect("the ask finished");
         assert_eq!(answer, ApprovalAnswer::Reject);
@@ -380,7 +567,10 @@ mod tests {
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
-        assert!(hub.answer("r2", ApprovalAnswer::Always));
+        assert_eq!(
+            hub.answer("r2", ApprovalAnswer::Always),
+            AnswerOutcome::Answered
+        );
         assert_eq!(ask.await.expect("the ask finished"), ApprovalAnswer::Always);
 
         assert!(hub.is_granted("E:\\work", Capability::FsWrite));
@@ -431,5 +621,115 @@ mod tests {
         }
         assert_eq!(hub.refuse_all(), 1);
         assert_eq!(ask.await.expect("the ask finished"), ApprovalAnswer::Reject);
+    }
+
+    /// A grant that was withdrawn asks again the next time.
+    ///
+    /// This is the truth a withdrawal has to have: the next matching
+    /// request is a question again, not an answer the gate already knows.
+    #[tokio::test]
+    async fn a_revoked_grant_asks_again_the_next_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let hub = hub(dir.path());
+        hub.grant("E:\\work", Capability::Shell);
+
+        // While the grant stands, the request is answered without a prompt.
+        let answer = hub.ask(prompt("r5", Capability::Shell)).await;
+        assert_eq!(answer, ApprovalAnswer::Always);
+        assert_eq!(hub.pending_count(), 0);
+
+        // Once it is withdrawn, the next matching request asks again.
+        assert!(hub.revoke("E:\\work", Capability::Shell));
+
+        let ask = {
+            let hub = Arc::clone(&hub);
+            tokio::spawn(async move { hub.ask(prompt("r6", Capability::Shell)).await })
+        };
+        for _ in 0..50 {
+            if hub.pending_count() == 1 {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(hub.pending_count(), 1);
+        assert_eq!(
+            hub.answer("r6", ApprovalAnswer::Reject),
+            AnswerOutcome::Answered
+        );
+        assert_eq!(ask.await.expect("the ask finished"), ApprovalAnswer::Reject);
+    }
+
+    /// A request that was waiting when the app closed comes back as
+    /// abandoned, and it cannot be answered.
+    #[tokio::test]
+    async fn a_request_left_over_from_a_previous_run_comes_back_as_abandoned() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("approvals.json");
+
+        // The first run leaves a request waiting.
+        {
+            let hub = hub_with_store(dir.path(), &store);
+            let ask = {
+                let hub = Arc::clone(&hub);
+                tokio::spawn(async move { hub.ask(prompt("r7", Capability::FsWrite)).await })
+            };
+            for _ in 0..50 {
+                if hub.pending_count() == 1 {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            assert_eq!(hub.pending_count(), 1);
+            // The app is closed, so the waiting call is gone.
+            hub.refuse_all();
+            let _ = ask.await;
+        }
+
+        // The second run finds it, and says it was left behind.
+        let hub = hub_with_store(dir.path(), &store);
+        let pending = hub.pending();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].id, "r7");
+        assert_eq!(pending[0].state, ApprovalState::Abandoned);
+
+        // There is nothing to answer, and the person can put it away.
+        assert_eq!(
+            hub.answer("r7", ApprovalAnswer::Reject),
+            AnswerOutcome::Abandoned
+        );
+        assert!(hub.dismiss("r7"));
+        assert!(hub.pending().is_empty());
+    }
+
+    /// A request that was answered is not left behind.
+    #[tokio::test]
+    async fn an_answered_request_is_not_left_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("approvals.json");
+
+        {
+            let hub = hub_with_store(dir.path(), &store);
+            let ask = {
+                let hub = Arc::clone(&hub);
+                tokio::spawn(async move { hub.ask(prompt("r8", Capability::Shell)).await })
+            };
+            for _ in 0..50 {
+                if hub.pending_count() == 1 {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            hub.answer("r8", ApprovalAnswer::Reject);
+            let _ = ask.await;
+        }
+
+        let hub = hub_with_store(dir.path(), &store);
+        assert!(hub.pending().is_empty());
+    }
+
+    /// A hub that keeps the pending requests in a file.
+    fn hub_with_store(dir: &std::path::Path, store: &std::path::Path) -> Arc<ApprovalHub> {
+        let audit = AuditLog::new(dir.join("audit.jsonl"), Redactor::new());
+        ApprovalHub::with_store(audit, EventBus::default(), store.to_path_buf())
     }
 }

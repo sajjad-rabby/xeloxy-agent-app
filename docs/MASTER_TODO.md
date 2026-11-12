@@ -61,10 +61,10 @@ WP-B sub-items that are also tracked on their own:
 | First-run setup (welcome, connect a provider, pick model and effort, live test) | OPEN | |
 | Empty states with one clear action | IN PROGRESS | The new-chat empty state is done: the heading, the project chip, the four starter cards and the note, all on real data. A "no provider connected" empty state is still to do. |
 | Toasts | IN PROGRESS | Toasts exist and are used for background results, but none was captured from a live action in this package. |
-| Remember window size, position, minimized-stage state and last project | OPEN | |
+| Remember window size, position, minimized-stage state and last project | DONE | The window opens at the size and the place it was left at, the stage comes back minimized if it was minimized, and the project that was open last is the one that opens now. A minimized window is not remembered as a place or a size, so the window never opens at no size. |
 | Ctrl+K command palette and Ctrl+N new chat | OPEN | The palette and the shortcut exist in the shell and are covered by the smoke test; they are not yet in the mockup's visual language and are not yet covered by a screenshot. |
 | Bundle Inter locally or use system-ui; no remote fonts, scripts or images | DONE | The `system-ui` stack is used. Nothing is fetched from a remote host; the favicon is an inline data-URI SVG and the select arrows are inline data-URI SVG. |
-| Section 15 honesty items (effort notice for OpenCode, effort reset on model change, pending approvals survive restart, revocation truth test) | OPEN | |
+| Section 15 honesty items (effort notice for OpenCode, effort reset on model change, pending approvals survive restart, revocation truth test) | DONE | The effort chip says that OpenCode does not apply effort. Changing the model re-checks the level and resets it with a notice, and a level asked for by name is refused with its own error kind. A request that was waiting when the app was closed is shown again, named as abandoned. Withdrawing a grant deletes the sidecar's own saved permission, and the answer says what happened there. |
 
 WP-B, the MCP add-server sheet and the server table (version 3 decisions):
 

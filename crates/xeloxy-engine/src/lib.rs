@@ -23,7 +23,7 @@ pub mod openapi;
 pub mod readiness;
 pub mod supervisor;
 
-pub use client::{EngineClient, ModelRef, ServerAuth, Session};
+pub use client::{EngineClient, ModelRef, SavedPermission, ServerAuth, Session};
 pub use compat::{PromptDispatcher, PromptOutcome, PromptTransport};
 pub use config::EngineConfig;
 pub use events::{parse_sse_block, parse_sse_line, EventCursor, ServerEvent, SseEvent};

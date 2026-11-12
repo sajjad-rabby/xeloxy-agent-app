@@ -172,6 +172,7 @@ pub fn router(state: SharedState) -> Router {
         )
         .route("/api/approvals", get(list_approvals))
         .route("/api/approvals/{id}", post(answer_approval))
+        .route("/api/approvals/{id}/dismiss", post(dismiss_approval))
         .route("/api/approvals/grants", get(list_grants))
         .route("/api/approvals/revoke", post(revoke_grant))
         .route("/api/board", get(board_api::board))
@@ -1255,9 +1256,10 @@ async fn disconnect_provider(
 
 /// The approval requests waiting for an answer.
 async fn list_approvals(State(state): State<SharedState>) -> Json<Value> {
+    let pending = crate::approval_bridge::pending(&state.approvals);
     Json(json!({
-        "pending": crate::approval_bridge::pending(&state.approvals),
-        "count": state.approvals.pending_count(),
+        "pending": pending,
+        "count": pending.len(),
     }))
 }
 
@@ -1287,14 +1289,42 @@ async fn answer_approval(
             .into_response(),
     };
 
-    if state.approvals.answer(&id, answer) {
+    match state.approvals.answer(&id, answer) {
+        xeloxy_security::AnswerOutcome::Answered => {
+            (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+        }
+        xeloxy_security::AnswerOutcome::Abandoned => (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "ok": false,
+                "error": "that request was left over from a previous run. The work it belonged to is no longer running, so there is nothing to answer.",
+            })),
+        )
+            .into_response(),
+        xeloxy_security::AnswerOutcome::NotPending => (
+            StatusCode::NOT_FOUND,
+            Json(json!({
+                "ok": false,
+                "error": "that request is no longer waiting for an answer",
+            })),
+        )
+            .into_response(),
+    }
+}
+
+/// Put an abandoned request away.
+///
+/// A request that was left over from a previous run cannot be answered,
+/// but the person can still clear it from the list.
+async fn dismiss_approval(State(state): State<SharedState>, Path(id): Path<String>) -> Response {
+    if state.approvals.dismiss(&id) {
         (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
     } else {
         (
             StatusCode::NOT_FOUND,
             Json(json!({
                 "ok": false,
-                "error": "that request is no longer waiting for an answer",
+                "error": "that request is not on the list",
             })),
         )
             .into_response()
@@ -1325,12 +1355,21 @@ async fn list_grants(
 #[derive(Debug, Deserialize)]
 struct RevokeRequest {
     /// The project the grant belongs to.
-    project: String,
+    ///
+    /// The profile root when it is not named, which is where the grants
+    /// the person gave in this profile live.
+    #[serde(default)]
+    project: Option<String>,
     /// The capability to withdraw.
     capability: String,
 }
 
 /// Withdraw a grant.
+///
+/// The sidecar remembers an "always" answer itself, so the grant is
+/// withdrawn there as well. When the sidecar cannot be reached, the
+/// answer says so, because the next matching request would still be
+/// allowed without asking.
 async fn revoke_grant(
     State(state): State<SharedState>,
     Json(request): Json<RevokeRequest>,
@@ -1348,8 +1387,25 @@ async fn revoke_grant(
                 .into_response()
         }
     };
-    let removed = state.approvals.revoke(&request.project, capability);
-    (StatusCode::OK, Json(json!({ "ok": removed }))).into_response()
+    let project = request
+        .project
+        .unwrap_or_else(|| state.paths.root().to_string_lossy().to_string());
+    let removed = state.approvals.revoke(&project, capability);
+
+    let sidecar = match xeloxy_engine::dispatcher_for(&state.engine) {
+        Ok(dispatcher) => {
+            crate::approval_bridge::revoke_in_sidecar(dispatcher.client(), &project, capability)
+                .await
+        }
+        // The sidecar is not running, so it has no memory of the grant.
+        Err(_) => crate::approval_bridge::SidecarRevocation::NothingToClear,
+    };
+
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": removed, "sidecar": sidecar })),
+    )
+        .into_response()
 }
 
 async fn voices(State(state): State<SharedState>) -> Json<Value> {

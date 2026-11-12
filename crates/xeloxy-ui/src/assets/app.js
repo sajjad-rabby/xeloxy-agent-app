@@ -663,6 +663,16 @@ function renderTasks() {
   if (pending.length) {
     parts.push(`<h3 style="font-weight:600;margin-bottom:8px">Waiting for you</h3>`);
     for (const item of pending) {
+      /* A request left over from a previous run cannot be answered, so
+         it is named as such rather than offered as a question. */
+      if (item.state === "abandoned") {
+        parts.push(`<div class="panel" style="margin-bottom:8px">
+          <strong>${escapeHtml(item.summary || item.capability)}</strong>
+          <div class="section-note" style="margin:4px 0 8px">${escapeHtml(item.detail || "")} · left over from a previous run. The work it belonged to is no longer running.</div>
+          <button class="connect-btn" data-approval-dismiss="${escapeHtml(item.id)}">Put it away</button>
+        </div>`);
+        continue;
+      }
       parts.push(`<div class="panel" style="margin-bottom:8px">
         <strong>${escapeHtml(item.summary || item.capability)}</strong>
         <div class="section-note" style="margin:4px 0 8px">${escapeHtml(item.detail || "")}</div>
@@ -695,6 +705,20 @@ function renderTasks() {
         renderTasks();
       } catch (err) {
         toast(err.message || "the answer did not reach the gate", true);
+      }
+    });
+  });
+
+  $$("[data-approval-dismiss]", body).forEach((button) => {
+    button.addEventListener("click", async () => {
+      try {
+        await api(`/api/approvals/${encodeURIComponent(button.dataset.approvalDismiss)}/dismiss`, {
+          method: "POST",
+        });
+        await refreshApprovals();
+        renderTasks();
+      } catch (err) {
+        toast(err.message || "the request could not be put away", true);
       }
     });
   });
@@ -1836,13 +1860,27 @@ async function settingsPermissions(body) {
       $$("[data-revoke]", target).forEach((button) => {
         button.addEventListener("click", async () => {
           try {
-            await api("/api/approvals/revoke", {
+            const result = await api("/api/approvals/revoke", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ capability: button.dataset.revoke }),
             });
             await renderSettingsTab();
-            toast("The grant was revoked.");
+            /* The sidecar remembers an "always" answer itself, so the
+               answer says whether that memory was cleared too. */
+            const sidecar = result.sidecar || {};
+            if (sidecar.state === "could_not_clear") {
+              toast(
+                `The grant was withdrawn here, but the OpenCode sidecar could not be reached, so it may still remember it: ${sidecar.reason || "no reason given"}`,
+                true,
+              );
+            } else if (sidecar.state === "cleared") {
+              toast(
+                `The grant was withdrawn, and the sidecar's own memory of it was cleared (${sidecar.count} saved permission${sidecar.count === 1 ? "" : "s"}).`,
+              );
+            } else {
+              toast("The grant was revoked.");
+            }
           } catch (err) {
             toast(err.message || "the grant could not be revoked.", true);
           }
@@ -2968,6 +3006,35 @@ async function refreshApprovals() {
     detail.textContent = item.detail || `${item.capability}${item.project ? ` · ${item.project}` : ""}`;
     const actions = document.createElement("div");
     actions.className = "approval-actions";
+
+    /* A request that was left over from a previous run cannot be
+       answered: the work it belonged to is gone. It is shown as such,
+       with a way to put it away. */
+    if (item.state === "abandoned") {
+      card.classList.add("approval-card-abandoned");
+      detail.textContent = `${detail.textContent} · left over from a previous run. The work it belonged to is no longer running, so there is nothing to answer.`;
+      const dismiss = document.createElement("button");
+      dismiss.className = "connect-btn";
+      dismiss.textContent = "Put it away";
+      dismiss.addEventListener("click", async () => {
+        dismiss.disabled = true;
+        try {
+          await api(`/api/approvals/${encodeURIComponent(item.id)}/dismiss`, {
+            method: "POST",
+          });
+          card.remove();
+          await refreshApprovals();
+        } catch (err) {
+          dismiss.disabled = false;
+          toast(err.message || "the request could not be put away", true);
+        }
+      });
+      actions.appendChild(dismiss);
+      card.append(title, detail, actions);
+      messageColumn()?.appendChild(card);
+      log.scrollTop = log.scrollHeight;
+      continue;
+    }
 
     for (const [answer, label, kind] of [
       ["once", "Allow once", "primary"],
