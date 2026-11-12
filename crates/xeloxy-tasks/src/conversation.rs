@@ -35,6 +35,13 @@ pub struct Conversation {
     /// touches `updated_at_ms`.
     #[serde(default)]
     pub pinned: bool,
+    /// What the person has typed but not sent.
+    ///
+    /// A draft belongs to the conversation it was written in, so switching
+    /// away and back finds it again. It is not activity: it never touches
+    /// `updated_at_ms`.
+    #[serde(default)]
+    pub draft: String,
     pub created_at_ms: u64,
     pub updated_at_ms: u64,
 }
@@ -65,6 +72,7 @@ impl Conversation {
             effort,
             engine,
             pinned: false,
+            draft: String::new(),
             created_at_ms: now,
             updated_at_ms: now,
         }

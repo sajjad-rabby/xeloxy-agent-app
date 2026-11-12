@@ -715,6 +715,60 @@ class Cdp {
     JSON.stringify(cancelled),
   );
 
+  console.log("\n== drafts ==");
+  /* A draft belongs to the conversation it was typed in, so it has to
+     survive leaving that conversation and coming back to it. */
+  const DRAFT = `Draft kept by the smoke test ${Date.now().toString(36)}`;
+  await cdp.eval(`(() => {
+    const row = [...document.querySelectorAll('#rail-sessions .sidebar-row')]
+      .find((r) => r.querySelector('.label')?.textContent === '${RENAMED}');
+    if (!row) return false;
+    row.querySelector('.session-link').click();
+    return true;
+  })()`);
+  await sleep(900);
+  await cdp.eval(`(() => {
+    const field = document.querySelector('#chat-input');
+    field.value = '${DRAFT}';
+    field.dispatchEvent(new Event('input', {bubbles:true}));
+    return true;
+  })()`);
+  /* The draft is saved a moment after typing stops. */
+  await sleep(2200);
+  await cdp.eval(`(() => {
+    document.querySelector('#rail-new-chat')?.click();
+    return true;
+  })()`);
+  await sleep(700);
+  await cdp.eval(`(() => {
+    document.querySelector('#new-chat-create')?.click();
+    return true;
+  })()`);
+  await sleep(1400);
+  const away = JSON.parse(
+    await cdp.eval(`JSON.stringify({
+      composer: document.querySelector('#chat-input')?.value || '',
+    })`),
+  );
+  await cdp.eval(`(() => {
+    const row = [...document.querySelectorAll('#rail-sessions .sidebar-row')]
+      .find((r) => r.querySelector('.label')?.textContent === '${RENAMED}');
+    if (!row) return false;
+    row.querySelector('.session-link').click();
+    return true;
+  })()`);
+  await sleep(1400);
+  const back = JSON.parse(
+    await cdp.eval(`JSON.stringify({
+      composer: document.querySelector('#chat-input')?.value || '',
+    })`),
+  );
+  check(
+    "a draft stays with its conversation when you come back to it",
+    away.composer === "" && back.composer === DRAFT,
+    JSON.stringify({ away: away.composer, back: back.composer }),
+  );
+
   console.log("\n== the model that answered ==");
   const provenance = JSON.parse(
     await cdp.eval(`JSON.stringify({

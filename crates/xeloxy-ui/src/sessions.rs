@@ -15,6 +15,13 @@ use xeloxy_core::{EngineChoice, Result, XeloxyError};
 use xeloxy_tasks::store::TaskStore;
 use xeloxy_tasks::Conversation;
 
+/// The most a draft can hold.
+///
+/// The composer is for a task, not for a file: an attachment is read
+/// separately and capped at 256 KB, so a draft that grows past this is a
+/// paste that was meant for somewhere else.
+const MAX_DRAFT_CHARS: usize = 32_000;
+
 /// One message in a conversation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionMessage {
@@ -43,6 +50,9 @@ pub struct ChatSession {
     /// Whether the person pinned this session to the top of the list.
     #[serde(default)]
     pub pinned: bool,
+    /// What the person typed but did not send. Only the detail view fills it.
+    #[serde(default)]
+    pub draft: String,
     pub created_at_ms: u64,
     pub updated_at_ms: u64,
     /// How many messages the transcript holds.
@@ -86,6 +96,11 @@ impl SessionStore {
             .into_iter()
             .map(|conversation| self.view(conversation, false))
             .collect();
+        // The rail shows names and times, not what was left in each
+        // composer, so the draft stays out of the list payload.
+        for session in &mut sessions {
+            session.draft.clear();
+        }
         // A pin is a display order on top of the store's own recency order.
         sessions.sort_by(|a, b| {
             b.pinned
@@ -154,6 +169,20 @@ impl SessionStore {
     pub fn set_pinned(&self, id: &str, pinned: bool) -> Result<ChatSession> {
         let conversation = self.store.update_conversation_meta(id, |conversation| {
             conversation.pinned = pinned;
+        })?;
+        Ok(self.view(conversation, false))
+    }
+
+    /// Keep what the person has typed but not sent.
+    ///
+    /// A draft is not activity, so it is written without touching the
+    /// recency stamp: typing in a conversation must not reorder the rail.
+    /// A very long paste is cut rather than refused, because losing the
+    /// beginning of a draft would be worse than losing its tail.
+    pub fn set_draft(&self, id: &str, draft: &str) -> Result<ChatSession> {
+        let draft: String = draft.chars().take(MAX_DRAFT_CHARS).collect();
+        let conversation = self.store.update_conversation_meta(id, |conversation| {
+            conversation.draft = draft;
         })?;
         Ok(self.view(conversation, false))
     }
@@ -259,6 +288,7 @@ impl SessionStore {
             effort: conversation.effort,
             engine: conversation.engine,
             pinned: conversation.pinned,
+            draft: conversation.draft,
             created_at_ms: conversation.created_at_ms,
             updated_at_ms: conversation.updated_at_ms,
             message_count,
@@ -414,6 +444,49 @@ mod tests {
             .set_pinned(&older.id, false)
             .expect("the session is unpinned");
         assert_eq!(store.list()[0].id, newer.id);
+    }
+
+    #[test]
+    fn a_draft_is_kept_and_does_not_reorder_the_rail() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        let session = store
+            .create("Talk", "C:\\work", None, None)
+            .expect("create");
+        let before = store.get(&session.id).unwrap().updated_at_ms;
+
+        store
+            .set_draft(&session.id, "half a thought")
+            .expect("the draft is saved");
+
+        let opened = store.get(&session.id).expect("session");
+        assert_eq!(opened.draft, "half a thought");
+        // Typing is not activity: the recency stamp is untouched.
+        assert_eq!(opened.updated_at_ms, before);
+        // The rail reads the list, and the list does not carry drafts.
+        assert!(store.list()[0].draft.is_empty());
+
+        store
+            .set_draft(&session.id, "")
+            .expect("the draft is cleared");
+        assert!(store.get(&session.id).unwrap().draft.is_empty());
+    }
+
+    #[test]
+    fn a_draft_past_the_cap_is_cut_rather_than_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        let session = store
+            .create("Talk", "C:\\work", None, None)
+            .expect("create");
+
+        let long = "a".repeat(MAX_DRAFT_CHARS + 500);
+        let saved = store
+            .set_draft(&session.id, &long)
+            .expect("the draft is saved");
+
+        assert_eq!(saved.draft.chars().count(), MAX_DRAFT_CHARS);
+        assert!(saved.draft.starts_with('a'));
     }
 
     #[test]

@@ -863,9 +863,12 @@ struct UpdateSessionRequest {
     title: Option<String>,
     #[serde(default)]
     pinned: Option<bool>,
+    /// What the person has typed but not sent.
+    #[serde(default)]
+    draft: Option<String>,
 }
 
-/// Rename a conversation, pin it, or both.
+/// Rename a conversation, pin it, keep its draft, or any of them.
 ///
 /// Only the fields that are present change, so a rename cannot unpin a
 /// conversation by accident.
@@ -874,7 +877,7 @@ async fn update_session(
     Path(id): Path<String>,
     Json(request): Json<UpdateSessionRequest>,
 ) -> Response {
-    if request.title.is_none() && request.pinned.is_none() {
+    if request.title.is_none() && request.pinned.is_none() && request.draft.is_none() {
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({ "ok": false, "error": "nothing to change" })),
@@ -909,6 +912,18 @@ async fn update_session(
     if let Some(pinned) = request.pinned {
         match store.set_pinned(&id, pinned) {
             Ok(pinned) => session = pinned,
+            Err(err) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "ok": false, "error": err.to_string() })),
+                )
+                    .into_response()
+            }
+        }
+    }
+    if let Some(draft) = request.draft.as_deref() {
+        match store.set_draft(&id, draft) {
+            Ok(saved) => session = saved,
             Err(err) => {
                 return (
                     StatusCode::BAD_REQUEST,

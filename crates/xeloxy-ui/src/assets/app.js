@@ -56,6 +56,8 @@ const state = {
   running: false,
   abort: null,
   lastUserMessage: "",
+  /* The draft of the open conversation, as it was last saved. */
+  savedDraft: "",
   /* The steps of the run in flight, for the progress panel. */
   steps: [],
   /* The camera, with the face. */
@@ -587,6 +589,7 @@ function confirmDeleteSession(session) {
       if (state.session && state.session.id === session.id) {
         state.session = null;
         clearChatLog();
+        restoreDraft("");
       }
     } catch (err) {
       toast(err.message || "the conversation could not be deleted", true);
@@ -695,6 +698,7 @@ async function refreshSessions() {
 
 async function openSession(id) {
   try {
+    await saveDraftNow();
     const data = await api(`/api/sessions/${encodeURIComponent(id)}`);
     const session = data.session;
     if (!session) return;
@@ -703,6 +707,7 @@ async function openSession(id) {
     for (const message of session.messages || []) {
       appendMessage(message.role === "user" ? "user" : "agent", message.content);
     }
+    restoreDraft(session.draft);
     renderRail();
     showView("chat");
   } catch (err) {
@@ -883,7 +888,58 @@ const input = $("#chat-input");
 input?.addEventListener("input", () => {
   input.style.height = "auto";
   input.style.height = `${Math.min(input.scrollHeight, 220)}px`;
+  scheduleDraftSave();
 });
+
+/* ------------------------------------------------------------
+   Drafts
+   A draft belongs to the conversation it was typed in, so
+   switching away and back finds it again. It is saved a moment
+   after typing stops, and it never touches the recency stamp.
+   ------------------------------------------------------------ */
+
+let draftTimer = null;
+
+/** Save what is in the composer against the open conversation. */
+async function saveDraftNow(text) {
+  if (!input) return;
+  const value = text ?? input.value;
+  const id = state.session?.id;
+  if (!id) {
+    // A conversation that does not exist yet has nowhere to keep a draft.
+    // The text stays in the composer until the first message makes one.
+    return;
+  }
+  if (state.savedDraft === value) return;
+  state.savedDraft = value;
+  try {
+    await api(`/api/sessions/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ draft: value }),
+    });
+  } catch {
+    /* A draft is not worth an error on screen. It stays in memory. */
+  }
+}
+
+/** Save a moment after typing stops, so a keystroke is not a request. */
+function scheduleDraftSave() {
+  if (draftTimer) clearTimeout(draftTimer);
+  draftTimer = setTimeout(() => {
+    draftTimer = null;
+    saveDraftNow();
+  }, 1200);
+}
+
+/** Put a saved draft back in the composer, sized to fit it. */
+function restoreDraft(text) {
+  if (!input) return;
+  input.value = text || "";
+  state.savedDraft = input.value;
+  input.style.height = "auto";
+  input.style.height = `${Math.min(input.scrollHeight, 220)}px`;
+}
 
 input?.addEventListener("keydown", (event) => {
   if (event.key === "Enter" && !event.shiftKey) {
@@ -932,6 +988,12 @@ async function sendChatMessage(text) {
   appendMessage("user", prompt);
   await ensureSession(prompt);
   saveSessionMessage("user", prompt);
+  // What was typed is now in the transcript, so the draft is gone.
+  if (draftTimer) {
+    clearTimeout(draftTimer);
+    draftTimer = null;
+  }
+  saveDraftNow("");
 
   const runId = `run-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const pending = document.createElement("div");
@@ -2649,6 +2711,8 @@ function openNewChatModal() {
     const title = $("#new-chat-title")?.value.trim() || "New session";
     const workspace = $("#new-chat-workspace")?.value.trim();
     try {
+      // The conversation being left keeps what was typed in it.
+      await saveDraftNow();
       const body = { title };
       if (workspace) body.workspace = workspace;
       const data = await api("/api/sessions", {
@@ -2658,6 +2722,7 @@ function openNewChatModal() {
       });
       state.session = data.session || data;
       clearChatLog();
+      restoreDraft("");
       await refreshSessions();
       modal.close();
       showView("chat");
