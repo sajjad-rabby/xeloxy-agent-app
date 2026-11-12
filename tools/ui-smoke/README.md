@@ -26,6 +26,17 @@ Then, in another shell:
 node tools/ui-smoke/smoke.js
 ```
 
+If the profile has a password, the app opens on the sign-in gate. The test
+signs in the way a person does, so it needs that password:
+
+```powershell
+$env:XELOXY_SMOKE_PASSWORD = "the local profile password"
+node tools/ui-smoke/smoke.js
+```
+
+Without it the test still runs, but it says so and the checks run behind the
+gate, where the shortcuts are deliberately dead.
+
 Options:
 
 | Option | Meaning |
@@ -56,6 +67,15 @@ The script prints one line per check and exits `0` when every check passes and
   icon following the state.
 - **The approval gate**: the endpoint answers and reports how many requests
   are waiting.
+- **Conversations**: a row offers rename, pin and delete, a rename shows in
+  the rail, pinning moves the conversation into its own group and out of
+  Recent, unpinning returns it, and deleting asks in the app's own dialog and
+  leaves the conversation alone when cancelled.
+- **Drafts**: a draft stays with its conversation when you come back to it.
+- **The command palette**: Ctrl+K opens it with the screens, the conversations
+  and the actions, it filters as you type, Enter runs the selected entry,
+  Ctrl+N opens the new-session dialog, and Ctrl+Shift+F opens the session
+  search the rail button promises.
 
 ## Fixtures
 

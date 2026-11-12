@@ -1140,6 +1140,47 @@ input, select, textarea {
 .modal-head h2 { font-size: 14px; font-weight: 600; }
 .modal-body { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 18px; }
 
+/* The command palette. */
+.palette-input {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--dls-border);
+  background: var(--dls-surface-muted);
+  color: var(--dls-text-primary);
+  font-size: var(--fs-body);
+}
+.palette-input:focus { outline: 2px solid var(--dls-accent); outline-offset: 1px; }
+.palette-group {
+  margin: 12px 0 4px;
+  font-size: var(--fs-small);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--dls-muted);
+}
+.palette-group:first-child { margin-top: 0; }
+.palette-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--dls-text-primary);
+  font-size: var(--fs-body);
+  text-align: left;
+  cursor: pointer;
+}
+.palette-row:hover,
+.palette-row.active {
+  background: var(--dls-hover);
+  border-color: var(--dls-border);
+}
+.palette-hint { color: var(--dls-muted); font-size: var(--fs-secondary); }
+
 .toasts {
   position: fixed;
   right: 16px;

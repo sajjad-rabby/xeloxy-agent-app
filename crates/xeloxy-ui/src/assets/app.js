@@ -2691,6 +2691,160 @@ function openSessionSearch() {
 }
 
 /* ------------------------------------------------------------
+   The command palette
+   Ctrl+K opens it. It searches the screens that work, the
+   conversations on this machine and the actions the app has.
+   ------------------------------------------------------------ */
+
+/** What the palette can do, gathered fresh each time it opens. */
+function paletteEntries() {
+  const entries = [];
+
+  /* The screens come from the rail itself, so the palette can only offer
+     a screen that the rail already offers. */
+  for (const item of $$(".nav-item")) {
+    entries.push({
+      group: "Screens",
+      title: item.dataset.title || item.textContent.trim(),
+      hint: "Go to",
+      run: () => showView(item.dataset.view),
+    });
+  }
+
+  for (const session of state.sessions) {
+    entries.push({
+      group: "Conversations",
+      title: session.title || "Conversation",
+      hint: projectName(session.workspace) || "This machine",
+      run: () => openSession(session.id),
+    });
+  }
+
+  entries.push(
+    {
+      group: "Actions",
+      title: "New session",
+      hint: "Ctrl+N",
+      run: () => openNewChatModal(),
+    },
+    {
+      group: "Actions",
+      title: "Search conversations",
+      hint: "Ctrl+Shift+F",
+      run: () => openSessionSearch(),
+    },
+    {
+      group: "Actions",
+      title: "Settings",
+      hint: "",
+      run: () => showView("settings"),
+    },
+    {
+      group: "Actions",
+      title: "Show or hide the avatar panel",
+      hint: "",
+      run: () => $("#avatar-panel-toggle")?.click(),
+    },
+  );
+
+  return entries;
+}
+
+function openCommandPalette() {
+  modal.open(
+    "Quick actions",
+    `<input id="palette-input" class="palette-input" type="text" placeholder="Search actions and settings…" />
+     <div id="palette-results" style="margin-top:12px"></div>`,
+  );
+  const field = $("#palette-input");
+  const results = $("#palette-results");
+  let entries = [];
+  let selected = 0;
+
+  const run = (index) => {
+    const entry = entries[index];
+    if (!entry) return;
+    modal.close();
+    entry.run();
+  };
+
+  const draw = () => {
+    const needle = field.value.trim().toLowerCase();
+    entries = paletteEntries().filter(
+      (entry) =>
+        !needle ||
+        entry.title.toLowerCase().includes(needle) ||
+        entry.hint.toLowerCase().includes(needle),
+    );
+    if (!entries.length) {
+      results.innerHTML = `<p class="section-note">Nothing matches.</p>`;
+      return;
+    }
+    let html = "";
+    let group = "";
+    entries.forEach((entry, index) => {
+      if (entry.group !== group) {
+        group = entry.group;
+        html += `<div class="palette-group">${escapeHtml(group)}</div>`;
+      }
+      html += `<button class="palette-row${index === selected ? " active" : ""}" data-palette-index="${index}">
+        <span class="palette-title">${escapeHtml(entry.title)}</span>
+        <span class="palette-hint">${escapeHtml(entry.hint)}</span>
+      </button>`;
+    });
+    results.innerHTML = html;
+    $$("[data-palette-index]", results).forEach((button) => {
+      button.addEventListener("click", () => run(Number(button.dataset.paletteIndex)));
+    });
+  };
+
+  const move = (step) => {
+    if (!entries.length) return;
+    selected = (selected + step + entries.length) % entries.length;
+    draw();
+    results.querySelector(".palette-row.active")?.scrollIntoView({ block: "nearest" });
+  };
+
+  field?.addEventListener("input", () => {
+    selected = 0;
+    draw();
+  });
+  field?.addEventListener("keydown", (event) => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      move(1);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      move(-1);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      run(selected);
+    }
+  });
+
+  draw();
+  field?.focus();
+}
+
+/* The shortcuts the spec asks for. They do nothing while the profile
+   gate is up, because the gate is the only thing that can be used then. */
+document.addEventListener("keydown", (event) => {
+  if (!(event.ctrlKey || event.metaKey)) return;
+  if (!$("#gate")?.hidden) return;
+  const key = event.key.toLowerCase();
+  if (key === "k") {
+    event.preventDefault();
+    openCommandPalette();
+  } else if (key === "n") {
+    event.preventDefault();
+    openNewChatModal();
+  } else if (key === "f" && event.shiftKey) {
+    event.preventDefault();
+    openSessionSearch();
+  }
+});
+
+/* ------------------------------------------------------------
    A new conversation
    ------------------------------------------------------------ */
 

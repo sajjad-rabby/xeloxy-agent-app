@@ -126,6 +126,29 @@ class Cdp {
   await cdp.send("Page.reload", { ignoreCache: true });
   await sleep(9000);
 
+  /* The local profile gate is a lock screen: the app behind it is there,
+     but a person cannot use it until they sign in. The smoke test signs
+     in the same way, so the checks run against the app as it is used. */
+  const gateUp = await cdp.eval(`!document.querySelector('#gate')?.hidden`);
+  if (gateUp) {
+    const password = process.env.XELOXY_SMOKE_PASSWORD || "";
+    if (!password) {
+      console.log(
+        "  [WARN] the profile gate is up and XELOXY_SMOKE_PASSWORD is not set; " +
+          "the checks run behind the gate",
+      );
+    } else {
+      await cdp.eval(`(() => {
+        const field = document.querySelector('#gate-signin-password');
+        field.value = ${JSON.stringify(password)};
+        field.dispatchEvent(new Event('input', {bubbles:true}));
+        document.querySelector('#gate-submit').click();
+        return true;
+      })()`);
+      await sleep(1500);
+    }
+  }
+
   const consoleErrors = cdp.events
     .filter(
       (e) =>
@@ -768,6 +791,104 @@ class Cdp {
     away.composer === "" && back.composer === DRAFT,
     JSON.stringify({ away: away.composer, back: back.composer }),
   );
+
+  console.log("\n== the command palette ==");
+  await cdp.eval(
+    `document.dispatchEvent(new KeyboardEvent('keydown', {key:'k', ctrlKey:true, bubbles:true}))`,
+  );
+  await sleep(700);
+  const palette = JSON.parse(
+    await cdp.eval(`JSON.stringify({
+      title: document.querySelector('#modal-title')?.textContent,
+      placeholder: document.querySelector('#palette-input')?.placeholder,
+      focused: document.activeElement?.id,
+      groups: [...document.querySelectorAll('.palette-group')].map((g) => g.textContent),
+      rows: [...document.querySelectorAll('.palette-row')].map((r) => r.querySelector('.palette-title')?.textContent),
+    })`),
+  );
+  check(
+    "Ctrl+K opens the command palette with the screens, the conversations and the actions",
+    palette.title === "Quick actions" &&
+      palette.placeholder === "Search actions and settings…" &&
+      palette.focused === "palette-input" &&
+      palette.groups.includes("Screens") &&
+      palette.groups.includes("Actions") &&
+      palette.rows.includes("Board"),
+    JSON.stringify({ title: palette.title, groups: palette.groups, rows: palette.rows.slice(0, 4) }),
+  );
+
+  await cdp.eval(`(() => {
+    const field = document.querySelector('#palette-input');
+    field.value = 'automation';
+    field.dispatchEvent(new Event('input', {bubbles:true}));
+    return true;
+  })()`);
+  await sleep(400);
+  const filtered = JSON.parse(
+    await cdp.eval(`JSON.stringify({
+      rows: [...document.querySelectorAll('.palette-row')].map((r) => r.querySelector('.palette-title')?.textContent),
+      active: document.querySelector('.palette-row.active')?.querySelector('.palette-title')?.textContent,
+    })`),
+  );
+  check(
+    "the palette filters as you type and keeps the first match selected",
+    filtered.rows.includes("Automations") && filtered.active === filtered.rows[0],
+    JSON.stringify(filtered),
+  );
+
+  await cdp.eval(
+    `document.querySelector('#palette-input').dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}))`,
+  );
+  await sleep(1400);
+  const ran = JSON.parse(
+    await cdp.eval(`JSON.stringify({
+      modalClosed: document.querySelector('#modal-backdrop')?.hidden,
+      view: [...document.querySelectorAll('.view')].filter((v) => !v.hidden).map((v) => v.id),
+    })`),
+  );
+  check(
+    "Enter runs the selected entry and closes the palette",
+    ran.modalClosed && ran.view.includes("view-automations"),
+    JSON.stringify(ran),
+  );
+
+  await cdp.eval(
+    `document.dispatchEvent(new KeyboardEvent('keydown', {key:'n', ctrlKey:true, bubbles:true}))`,
+  );
+  await sleep(700);
+  const newChat = JSON.parse(
+    await cdp.eval(`JSON.stringify({
+      title: document.querySelector('#modal-title')?.textContent,
+      field: !!document.querySelector('#new-chat-title'),
+    })`),
+  );
+  check(
+    "Ctrl+N opens the new-session dialog",
+    newChat.title === "New session" && newChat.field,
+    JSON.stringify(newChat),
+  );
+  await cdp.eval(`document.querySelector('#new-chat-cancel')?.click()`);
+  await sleep(500);
+
+  await cdp.eval(
+    `document.dispatchEvent(new KeyboardEvent('keydown', {key:'F', ctrlKey:true, shiftKey:true, bubbles:true}))`,
+  );
+  await sleep(700);
+  const search = JSON.parse(
+    await cdp.eval(`JSON.stringify({
+      title: document.querySelector('#modal-title')?.textContent,
+      field: !!document.querySelector('#session-search-input'),
+    })`),
+  );
+  check(
+    "Ctrl+Shift+F opens the session search the rail button promises",
+    search.title === "Search sessions" && search.field,
+    JSON.stringify(search),
+  );
+  await cdp.eval(`document.querySelector('#modal-backdrop')?.click()`);
+  await sleep(400);
+  await cdp.eval(`document.querySelector('[data-view="chat"]').click()`);
+  await sleep(800);
 
   console.log("\n== the model that answered ==");
   const provenance = JSON.parse(
