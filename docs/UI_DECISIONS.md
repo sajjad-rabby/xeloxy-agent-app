@@ -22,6 +22,15 @@ Log of design decisions made under the UI SPEC section 11 mandate (and implement
 | The attach button reads a local file as text and puts it in the composer, capped at 256 KB | The desktop shell has no native file dialog and the API has no upload endpoint, so the only honest way to "attach" is to read the file on this machine and show the person the text before it is sent. The cap keeps one paste from filling the transcript | `docs/UI_SPEC.md` section 13; the file is read with `File.text()` in `app.js` | P1 |
 | Fonts are the `system-ui` stack; the favicon is an inline data-URI SVG | The directive allows bundling or system fonts and forbids remote fonts, scripts and images | `crates/xeloxy-ui/src/assets/styles.css` `--font`; `index.html` favicon link | P0 |
 | The rail's Recent list scrolls on its own so the Projects group stays in sight | With a dozen conversations the rail grew past the window and pushed the projects off the bottom | `#rail-sessions { max-height: 38vh; overflow-y: auto; }`; `docs/screenshots/wp-b-home.png` | P1 |
+| The whole shell is rebuilt on the OpenWork desktop structure, after the OpenWork renderer was read with REA and then looked at in the running app | The person asked for the OpenWork interface and its features, with XELOXY's own ideas in it. The structure, the layout and the interaction model are followed; no OpenWork code, asset, string or icon is copied | `research/openwork-ui/structure.md` (814 lines) and the screenshots beside it; `docs/screenshots/parity/parity-openwork-session.png` | P0 |
+| The settings are a hub of cards with a grouped navigation, the way the OpenWork settings are | The OpenWork settings are a card hub, not a flat list of tabs. The cards open the screens: Preferences, Permissions, Library, Advanced, Engines, Ollama, Appearance, Voice & avatar | `docs/screenshots/wp-b-shell-settings.png`; `tools/ui-smoke/smoke.js` checks the hub and every screen | P0 |
+| The avatar moved into the right panel | The OpenWork frame has a right panel for the workspace; the avatar needs a home that does not take the conversation's width, and a collapsed tile keeps it on screen | `docs/screenshots/wp-b-shell-session.png`; `tools/ui-smoke/smoke.js` checks that the panel collapses and comes back | P0 |
+| The profile is local: a name, an optional password in the vault, and a local sign-in | XELOXY has no cloud account. The name is in the profile directory; the password is in the OS credential store, and the interface only ever reports that one is set | `crates/xeloxy-ui/src/profile_api.rs`; `the_local_profile_is_stored_and_read_back` (crates/xeloxy-ui/src/tests.rs) | P0 |
+| The workspaces are named folders that can be added, renamed and removed | The OpenWork sidebar groups the sessions under workspaces. XELOXY keeps the conversations bound to a folder and names the folder in the registry, so renaming a label never touches the history | `crates/xeloxy-ui/src/settings_api.rs`; `the_settings_round_trip_through_the_profile_directory` | P0 |
+| The mouth is driven by the voice engine's viseme frames on the audio clock | The backend already returns the viseme frames with the audio, and nothing was calling the avatar with them, so the lips could not be in step with the sound | `docs/screenshots/wp-b-shell-settings-voice.png`; `tools/ui-smoke/smoke.js` checks that the mouth moves while the voice speaks | P0 |
+| The cloud voice providers are offered in the voice screen, with a connect action for the ones that need a key | The catalogue already carries ElevenLabs, OpenAI, MiniMax, NVIDIA NIM, Groq, Deepgram and Cartesia. A cloud voice needs its provider key, and the key is the only thing missing | `docs/screenshots/wp-b-shell-settings-voice.png` | P1 |
+| The engine update card is built and the updater is not | The card, the mode and the note are real; the check and the install buttons are disabled with the reason, because the updater itself belongs to WP-H. With the mode Off the app makes no request at all, and a test proves the mode is stored and that Off allows no request | `docs/screenshots/wp-b-shell-settings-engines.png`; `the_update_mode_is_stored_and_off_means_no_request` | P0 |
+| The composer's add menu offers files, skills and connectors | The OpenWork add menu carries those entries. Only the ones with a real backend are here | `docs/screenshots/wp-b-shell-session.png`; `tools/ui-smoke/smoke.js` checks the menu | P1 |
 | The nav items carry inline SVG icons that replace the labels when the rail is narrow | The spec asks for icons only under 800 px. Without icons the collapsed rail was a column of empty buttons, which are invisible controls | `docs/screenshots/wp-b-800x600.png` | P0 |
 | At 900 px and below the conversation takes a single grid column and the avatar becomes a fixed dock above the composer | The stage leaves the flow at that width, so a zero-width first column would crush the conversation into the rail; the dock also needs to clear the composer | `docs/screenshots/wp-b-800x600.png` | P0 |
 | The add sheet has no "Permissions & network" row and no network or permission fields | See the clarification row below. The permissions and the network are the app's safe defaults, decided by the backend, not choices the form asks for | `docs/screenshots/wp-b-tools-and-mcp-sheet-remote.png`; `tools/ui-smoke/smoke.js` checks that the sheet has no permissions row | P0 |
@@ -52,15 +61,14 @@ path. The network policy and the declared permissions of an MCP server are
 enforced by the MCP supervisor and the approval hub, not by Rig, so Rig
 neither needs nor is affected by per-server network fields in a form.
 
-**What changed, and why.** The row is gone from the add sheet. The
-permissions and the network are the app's safe defaults: a new server starts
-with no shell, no file writes and no network grants, the allowed origin comes
-from the server's own URL, and a private address is refused until the person
-allows that one address from the server's details. The Permissions section
-moved to the details view, where it changes a server's defaults later. The
-reason for the change is the mechanism, not taste: the registry, the gate and
-the audit log are shared, so the per-server choices do not need to be made in
-a form that could widen a server's reach by accident.
+**Why the row is gone.** The permissions and the network are the app's safe
+defaults now: a new server starts with no shell, no file writes and no
+network grants, the allowed origin comes from the server's own URL, and a
+private address is refused until the person allows that one address from the
+server's details. The Permissions section moved to the details view, where it
+changes a server's defaults later. The reason is the shared mechanism, not
+taste: the registry, the gate and the audit log are one thing, so the form
+does not need to be able to widen a server's reach by accident.
 
 **What is ENFORCED for a local stdio server, and what is only RECORDED.**
 
@@ -69,3 +77,9 @@ a form that could widen a server's reach by accident.
 | ENFORCED | The process is started only when the server is enabled, and it is stopped when the server is disabled or removed. It is killed with the app. The configuration is validated before the process starts. The server may not reach the network. A skill-provided server is refused until the person reviews it. Each tool call is checked against the declared permissions and the approval gate asks before one is used; a standing grant can be revoked in Settings -> Permissions. |
 | RECORDED | The command line and its arguments. The permissions the server declares. The allowed origin. The access token, which lives in the vault and is never written to the registry file. |
 | NOT PRESENT | There is no sandbox. The process runs with the account of the person who started the app, with the file access that account has. The interface says so in the server's details rather than implying a confinement that does not exist. |
+
+**On Rig and the add sheet.** No network or permission field is in the add
+sheet, and Rig is not the reason: Rig has nothing to do with the sheet's
+fields. The reason is that one registry, one gate and one audit log serve
+every path, Rig included, so the per-server choices belong to the details
+view where they can be changed with their consequences in view.

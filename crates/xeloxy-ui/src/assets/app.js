@@ -1,10 +1,12 @@
 /* ============================================================
    XELOXY interface engine
-   - nano-cube 3D avatar (WebGL) with a 2D canvas fallback
-   - FFT-style waveforms (agent card + speech bubble)
-   - rotating globe, CPU/RAM meter
-   - provider directory, voice picker, migration wizard
-   - live telemetry over SSE
+
+   The shell follows the OpenWork desktop structure: a sidebar with the
+   workspace groups, a top bar, the transcript, the floating composer and
+   the right panel that holds the avatar.
+
+   Everything on screen comes from the app's own API. There is no sample
+   data and nothing is stored in the browser.
    ============================================================ */
 
 import { createNanoCubeAvatar, createFallbackAvatar } from "/assets/avatar/nanocube.js";
@@ -14,18 +16,13 @@ import { createNanoCubeAvatar, createFallbackAvatar } from "/assets/avatar/nanoc
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
-/* roundRect fallback for older canvases */
-if (!CanvasRenderingContext2D.prototype.roundRect) {
-  CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, r) {
-    const radius = Math.min(r, w / 2, h / 2);
-    this.moveTo(x + radius, y);
-    this.arcTo(x + w, y, x + w, y + h, radius);
-    this.arcTo(x + w, y + h, x, y + h, radius);
-    this.arcTo(x, y + h, x, y, radius);
-    this.arcTo(x, y, x + w, y, radius);
-    this.closePath();
-    return this;
-  };
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 const state = {
@@ -33,13 +30,10 @@ const state = {
   hal: null,
   providers: [],
   models: [],
-  /* The models a manual selection can offer, and the one in force. */
   modelOptions: [],
   selectedModel: null,
   selectedEffort: null,
   routingMode: "auto_route",
-  /* The conversations, the folders they can be bound to, and the one in
-     front of the user. */
   sessions: [],
   workspaces: [],
   session: null,
@@ -50,19 +44,20 @@ const state = {
   activity: [],
   usage: null,
   breakers: [],
-  /* The model that actually answered the last message, as the engine
-     reported it. It is kept apart from the chosen model so the two can be
-     compared instead of assumed to be the same. */
   lastUsedModel: null,
   lastUsedEngine: null,
-  /* The screen the rail is showing. */
   view: "chat",
-  /* The engine the person chose for this task, and the project the
-     conversation is bound to. */
   engineChoice: "auto",
   activeProject: null,
-  /* The requests that are waiting for a person. */
   approvals: [],
+  mcp: { servers: [], permissions: [], networkPolicies: [] },
+  profile: null,
+  showAllSessions: false,
+  running: false,
+  abort: null,
+  lastUserMessage: "",
+  /* The steps of the run in flight, for the progress panel. */
+  steps: [],
 };
 
 /* ------------------------------------------------------------
@@ -73,7 +68,7 @@ function toast(message, isError = false) {
   const el = document.createElement("div");
   el.className = "toast" + (isError ? " error" : "");
   el.textContent = message;
-  $("#toasts").appendChild(el);
+  $("#toasts")?.appendChild(el);
   setTimeout(() => {
     el.style.opacity = "0";
     el.style.transition = "opacity .4s";
@@ -92,106 +87,37 @@ async function api(path, options) {
   return data;
 }
 
-async function refreshStatus() {
-  try {
-    state.status = await api("/api/status");
-    renderStatus();
-  } catch (err) {
-    console.warn("status failed", err);
-  }
-}
-
-async function refreshHal() {
-  try {
-    state.hal = await api("/api/hal");
-    renderHal();
-  } catch (err) {
-    console.warn("hal failed", err);
-  }
-}
-
-async function refreshProviders() {
-  try {
-    const data = await api("/api/providers");
-    state.providers = data.providers || [];
-    state.models = data.models || [];
-    renderModelChip();
-  } catch (err) {
-    console.warn("providers failed", err);
-  }
-}
-
-/* The models that can be chosen by hand: only the ones whose provider is
-   connected, because choosing anything else would fail on the first
-   message. */
-async function refreshModels() {
-  try {
-    const data = await api("/api/models");
-    state.modelOptions = data.models || [];
-    state.selectedModel = data.selected || null;
-    state.routingMode = data.routing_mode || "auto_route";
-    state.selectedEffort = data.effort || null;
-    renderModelSelect();
-    renderModelChip();
-  } catch (err) {
-    console.warn("models failed", err);
-  }
-}
-
-/* Save the manual model choice. The server keeps it, so the dock and the
-   conversation panel always use the same model. */
-async function selectModel(modelId, effort) {
-  try {
-    const data = await api("/api/models/select", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: modelId || null,
-        effort: effort === undefined ? state.selectedEffort : effort || null,
-      }),
-    });
-    state.selectedModel = data.selected || null;
-    state.routingMode = data.routing_mode || "auto_route";
-    state.selectedEffort = data.effort || null;
-    renderModelSelect();
-    renderModelChip();
-  } catch (err) {
-    toast(err.message || "the model choice could not be saved", true);
-    renderModelSelect();
-  }
-}
-
-async function refreshVoices() {
-  try {
-    const data = await api("/api/voices");
-    state.voices = data.voices || [];
-    state.selection = data.selection || null;
-    renderVoiceLabel();
-  } catch (err) {
-    console.warn("voices failed", err);
-  }
-}
-
-async function refreshUsage() {
-  try {
-    const data = await api("/api/usage");
-    state.usage = data;
-    const breakers = await api("/api/breakers");
-    state.breakers = breakers.open || [];
-    renderUsageLabel();
-  } catch (err) {
-    console.warn("usage failed", err);
-  }
-}
-
 /* ------------------------------------------------------------
-   Rendering
+   The modal, used by the pickers
    ------------------------------------------------------------ */
 
-/* The name of the engine that is really running.
+const modal = {
+  open(title, html) {
+    $("#modal-title").textContent = title;
+    $("#modal-body").innerHTML = html;
+    $("#modal-backdrop").hidden = false;
+  },
+  close() {
+    $("#modal-backdrop").hidden = true;
+    $("#modal-body").innerHTML = "";
+  },
+};
 
-   The choice says which engine was asked for; the binary says which one
-   answered. When the choice is Auto, the binary is the honest answer. */
+$("#modal-close")?.addEventListener("click", () => modal.close());
+$("#modal-backdrop")?.addEventListener("click", (event) => {
+  if (event.target === $("#modal-backdrop")) modal.close();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    modal.close();
+    $("#status-details").hidden = true;
+  }
+});
+
+/* ------------------------------------------------------------
+   The status chip and the details behind it
+   ------------------------------------------------------------ */
+
 function engineName(s) {
   const engine = s?.engine || {};
   const choice = (s?.engine_choice || "").toLowerCase();
@@ -206,112 +132,55 @@ function engineName(s) {
       return name.charAt(0).toUpperCase() + name.slice(1);
     }
   }
-  return "Agent Engine";
+  return "Engine";
 }
 
-/* The project a conversation belongs to. The name is the folder's own
-   name, so it is never invented. */
-function projectName(workspace) {
-  if (!workspace) return "";
-  const parts = String(workspace).replace(/[\\/]+$/, "").split(/[\\/]/);
-  return parts[parts.length - 1] || String(workspace);
-}
-
-/* The project the conversation is bound to right now. */
-function currentProjectName() {
-  const workspace =
-    state.session?.workspace || state.activeProject || state.workspaces[0] || "";
-  return projectName(workspace) || "No project";
+async function refreshStatus() {
+  try {
+    state.status = await api("/api/status");
+    renderStatus();
+  } catch (err) {
+    console.warn("status failed", err);
+  }
 }
 
 function renderStatus() {
   const s = state.status;
   if (!s) return;
-
-  const dot = $("#engine-dot");
   const engine = s.engine || {};
-  // The engine reports the readiness ladder, not a single on/off flag.
-  // These are the exact states the backend can send; anything else is
-  // shown as unknown rather than guessed at.
+  const app = s.app || {};
   const engineState = engine.state || "stopped";
   const online = engineState === "model_ready";
-  /* The dot is paired with the label beside it, so the colour only says
-     "look at the words" and never carries the meaning on its own. */
   const broken = engineState === "failed" || engineState === "stopped";
-  dot.classList.toggle("off", broken);
-  dot.classList.toggle("warn", !online && !broken);
 
-  const labels = {
-    model_ready: "Ready",
-    api_authenticated: "API authenticated",
-    http_reachable: "Server reachable",
-    process_started: "Starting…",
-    degraded: "Degraded (restarting)",
-    failed: "Engine failed",
-    stopped: "Stopped",
-  };
-  const label = labels[engineState] || "Unknown";
-
-  const stateEl = $("#engine-state");
-  if (stateEl) {
-    stateEl.textContent = label;
-    // The reason belongs next to the claim, not hidden in a log.
-    const detail = engine.detail || engine.label || "";
-    stateEl.title = detail;
-    stateEl.parentElement.title = detail;
+  const dot = $("#engine-dot");
+  if (dot) {
+    dot.classList.toggle("ok", online);
+    dot.classList.toggle("warn", !online && !broken);
+    dot.classList.toggle("bad", broken);
   }
 
-  const pillLabel = $("#engine-pill-label");
-  if (pillLabel) {
-    /* The chip names the engine that is actually running and where it sits
-       on the readiness ladder. The engine's own label is used when it has
-       one, because that is the engine speaking about itself. */
-    pillLabel.textContent = `${engineName(s)} · ${engine.label || label}`;
-  }
+  const label = $("#engine-pill-label");
+  if (label) label.textContent = `${engineName(s)} · ${engine.label || app.label || ""}`;
 
   const pill = $("#engine-pill");
   if (pill) {
     const detail = engine.detail || engine.label || "";
     pill.title = detail
-      ? `XELOXY Agent Engine — ${label}: ${detail}`
-      : `XELOXY Agent Engine — ${label}`;
+      ? `${engineName(s)} — ${engine.label || app.label}: ${detail}`
+      : `${engineName(s)} — ${engine.label || app.label}`;
   }
 
-  /* The chip under the avatar names the model that is in use, because
-     that is the fact a person checks before trusting an answer. */
+  /* The chip under the avatar names the model that is in use. */
   const modelChip = $("#model-chip");
   if (modelChip) {
     const active = engine.active_model || "";
     const known = state.modelOptions.find((m) => m.id === active);
-    /* The provider prefix is cut because the model id already says it, and
-       the chip is short. The whole id stays in the tooltip. */
     const short = active.includes("/") ? active.split("/").slice(1).join("/") : active;
     modelChip.textContent =
       (known ? known.display_name : short) ||
       (s.providers_connected > 0 ? "Auto-routing" : "No provider connected");
-    modelChip.title = active
-      ? `The model in use: ${active}`
-      : `${s.providers_connected} of ${s.providers_total} providers connected`;
-  }
-
-  /* The summary line says what is actually true. It never claims that
-     everything is online when the app cannot answer yet. */
-  const app = s.app || {};
-  const summary = $("#system-status-text");
-  if (summary) {
-    if (app.ready) {
-      summary.textContent = "Ready to answer";
-      summary.title = "";
-    } else {
-      summary.textContent = app.label || `The engine is ${label.toLowerCase()}`;
-      summary.title = app.reason || "";
-    }
-  }
-  const summaryRow = $("#system-status-row");
-  if (summaryRow) {
-    summaryRow.classList.toggle("ok", Boolean(app.ready));
-    summaryRow.classList.toggle("bad", app.state === "engine_failed");
-    summaryRow.classList.toggle("warn", !app.ready && app.state !== "engine_failed");
+    modelChip.title = active ? `The model in use: ${active}` : "No model is in use yet";
   }
 
   renderStatusDetails();
@@ -319,439 +188,670 @@ function renderStatus() {
   renderEngineSelect();
 }
 
-/* The details behind the one status chip.
-
-   The model the user chose and the model that actually answered are two
-   different facts. When they differ, the difference is written down
-   instead of being smoothed over. */
 function renderStatusDetails() {
-  const chosen = $("#status-model-chosen");
-  if (chosen) {
-    if (state.selectedModel) {
-      const model = state.modelOptions.find((m) => m.id === state.selectedModel);
-      chosen.textContent = model ? model.display_name : state.selectedModel;
-    } else {
-      chosen.textContent = "Auto (the engine chooses)";
-    }
-  }
-
-  const used = $("#status-model-used");
-  if (used) {
-    if (state.lastUsedModel) {
-      used.textContent = state.lastUsedModel;
-      /* A mismatch is worth saying out loud: the person asked for one
-         model and the engine answered with another. */
-      const mismatch =
-        state.selectedModel &&
-        state.lastUsedModel !== state.selectedModel &&
-        !state.lastUsedModel.endsWith(state.selectedModel);
-      used.parentElement.classList.toggle("warn", mismatch);
-      used.parentElement.title = mismatch
-        ? `The engine answered with ${state.lastUsedModel}, not the model that was chosen.`
-        : "";
-    } else {
-      used.textContent = "No reply yet";
-      used.parentElement.classList.remove("warn");
-      used.parentElement.title = "";
-    }
-  }
+  const body = $("#status-details-body");
+  if (!body) return;
+  const s = state.status;
+  if (!s) return;
+  const engine = s.engine || {};
+  const chosen = state.selectedModel
+    ? state.modelOptions.find((m) => m.id === state.selectedModel)?.display_name ||
+      state.selectedModel
+    : "Auto (the engine chooses)";
+  const rows = [
+    ["Engine", engineName(s), "status-engine"],
+    ["State", engine.label || s.app?.label || "", "status-state"],
+    ["Version", engine.server_version || "", "status-version"],
+    ["Model chosen", chosen, "status-model-chosen"],
+    ["Model used", state.lastUsedModel || "No reply yet", "status-model-used"],
+    ["Transport", engine.prompt_transport || "", "status-transport"],
+    ["Reason", engine.prompt_transport_reason || engine.detail || "", "status-reason"],
+    ["Provider", `${s.providers_connected || 0} of ${s.providers_total || 0} connected`, "status-provider"],
+    ["Voice", s.voice_mode || "off", "status-voice"],
+    ["Memory", s.memory_enabled ? "on" : "off", "status-memory"],
+    ["Python", s.python_enabled ? "on" : "off", "status-python"],
+  ];
+  body.innerHTML = rows
+    .filter(([, value]) => value !== "" && value !== undefined)
+    .map(
+      ([key, value, id]) =>
+        `<div class="mcp-detail-line"><strong>${escapeHtml(key)}</strong><span id="${escapeHtml(
+          id,
+        )}">${escapeHtml(value)}</span></div>`,
+    )
+    .join("");
 }
 
-/* The bottom bar says where the app is and what it is connected to. */
 function renderStatusBar() {
   const s = state.status;
-  const provider = $("#statusbar-provider");
+  const provider = $("#status-provider");
   if (provider) {
-    if (!s) {
-      provider.textContent = "Checking the provider…";
+    provider.textContent = s && s.providers_connected
+      ? "Provider connected"
+      : "No provider connected";
+  }
+}
+
+$("#engine-pill")?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  const panel = $("#status-details");
+  if (panel) panel.hidden = !panel.hidden;
+});
+document.addEventListener("click", (event) => {
+  const panel = $("#status-details");
+  if (!panel || panel.hidden) return;
+  if (panel.contains(event.target)) return;
+  if (event.target.closest("#engine-pill")) return;
+  panel.hidden = true;
+});
+
+/* ------------------------------------------------------------
+   The views
+   ------------------------------------------------------------ */
+
+const VIEW_TITLES = {
+  dashboard: "Dashboard",
+  chat: "Sessions",
+  projects: "Projects",
+  board: "Board",
+  automations: "Automations",
+  library: "Library",
+  activity: "Activity",
+  mcp: "Tools & MCP",
+  settings: "Settings",
+};
+
+function showView(view) {
+  if (!VIEW_TITLES[view]) return;
+  state.view = view;
+
+  $$(".view").forEach((section) => {
+    section.hidden = section.id !== `view-${view}`;
+  });
+  $$(".nav-item").forEach((item) => {
+    const active = item.dataset.view === view;
+    item.classList.toggle("active", active);
+    if (active) item.setAttribute("aria-current", "page");
+    else item.removeAttribute("aria-current");
+  });
+
+  const title = $("#topbar-title");
+  if (title) title.textContent = VIEW_TITLES[view];
+
+  /* The top bar carries the action of the screen, the way the OpenWork
+     screens do: "New Automation", "Add to dashboard", and so on. */
+  const action = $("#topbar-action");
+  if (action) {
+    const actions = {
+      dashboard: ["+ Add to dashboard", null],
+      automations: ["+ New Automation", null],
+      projects: ["+ Add workspace", () => $("#add-workspace")?.click()],
+      board: ["+ New column", null],
+      library: ["+ Install a skill", null],
+      mcp: ["+ Add server", () => $("#mcp-add-top")?.click()],
+    }[view];
+    if (actions) {
+      action.textContent = actions[0];
+      action.hidden = false;
+      action.onclick = actions[1] || null;
     } else {
-      const connected = s.providers_connected || 0;
-      provider.textContent = connected
-        ? "Provider connected"
-        : "No provider connected";
-      provider.title = `${connected} of ${s.providers_total || 0} providers connected · routing ${
-        s.routing_mode === "manual" ? "manual" : "auto"
-      }`;
+      action.hidden = true;
+      action.onclick = null;
     }
   }
 
-  const profile = $("#statusbar-profile");
-  if (profile) {
-    const workspace =
-      state.session?.workspace || state.activeProject || state.workspaces[0] || "";
-    profile.textContent = workspace ? `Profile ${workspace}` : "Profile this machine";
-    profile.title = workspace;
-  }
+  if (view === "dashboard") openDashboard();
+  if (view === "projects") openProjects();
+  if (view === "board") openBoard();
+  if (view === "automations") openAutomations();
+  if (view === "library") openLibrary();
+  if (view === "activity") openActivity();
+  if (view === "mcp") openMcpManager();
+  if (view === "settings") openSettings();
 }
 
-function renderHal() {
-  const h = state.hal;
-  if (!h) return;
-  const profile = h.profile || h;
-  const gpu = profile.primary_gpu;
-  const backend = (profile.backend || "cpu").toUpperCase();
-  const badge = $("#gpu-badge");
-  if (!badge) return;
+$$(".nav-item").forEach((item) => {
+  item.addEventListener("click", () => showView(item.dataset.view));
+});
 
-  /* The badge names the adapter and the backend that was actually observed
-     running, not the one that was merely selected. */
-  const exercised = h.exercised_backend || profile.backend_report?.exercised_backend;
-  const exercisedName = exercised?.backend;
-  const suffix = exercisedName ? ` · ${exercisedName}` : "";
-  badge.textContent = gpu
-    ? `${gpu.name} [${backend}]${suffix}`
-    : `CPU only [${backend}]${suffix}`;
-  badge.title = exercised?.evidence || "No backend was observed running a model.";
+/* ------------------------------------------------------------
+   The sidebar
+   ------------------------------------------------------------ */
+
+function projectName(workspace) {
+  if (!workspace) return "";
+  const parts = String(workspace).replace(/[\\/]+$/, "").split(/[\\/]/);
+  return parts[parts.length - 1] || String(workspace);
 }
 
-function renderModelChip() {
-  const connected = state.providers.filter((p) => p.connected);
-  const label = $("#model-selector-label");
-  if (label) {
-    if (state.selectedModel) {
-      /* A model was chosen by hand: say which one, so the status details
-         agree with the composer. */
-      const chosen = state.modelOptions.find((m) => m.id === state.selectedModel);
-      label.textContent = chosen ? chosen.display_name : state.selectedModel;
-    } else if (connected.length === 0) {
-      label.textContent = "Any LLM via API";
-    } else if (connected.length === 1) {
-      label.textContent = connected[0].definition.name;
-    } else {
-      label.textContent = `Auto-Route (${connected.length} connected)`;
+function renderRail() {
+  const sessions = $("#rail-sessions");
+  if (sessions) {
+    sessions.innerHTML = "";
+    const list = state.showAllSessions ? state.sessions : state.sessions.slice(0, 8);
+    if (!state.sessions.length) {
+      const empty = document.createElement("li");
+      empty.className = "session-link";
+      empty.style.color = "var(--dls-muted)";
+      empty.textContent = "No conversations yet";
+      sessions.appendChild(empty);
+    }
+    for (const session of list) {
+      const row = document.createElement("li");
+      row.className = "sidebar-row";
+
+      const link = document.createElement("button");
+      link.className = "session-link";
+      if (state.session && state.session.id === session.id) link.classList.add("active");
+      const label = document.createElement("span");
+      label.className = "label";
+      label.textContent = session.title || "Conversation";
+      label.title = session.title || "";
+      link.appendChild(label);
+      link.addEventListener("click", () => openSession(session.id));
+      row.appendChild(link);
+
+      const remove = document.createElement("button");
+      remove.className = "session-remove";
+      remove.textContent = "×";
+      remove.title = "Delete this conversation";
+      remove.setAttribute("aria-label", `Delete ${session.title || "conversation"}`);
+      remove.addEventListener("click", async (event) => {
+        event.stopPropagation();
+        if (!confirm(`Delete "${session.title || "conversation"}"? It cannot be undone.`)) return;
+        try {
+          await api(`/api/sessions/${encodeURIComponent(session.id)}`, { method: "DELETE" });
+          await refreshSessions();
+          if (state.session && state.session.id === session.id) {
+            state.session = null;
+            clearChatLog();
+          }
+        } catch (err) {
+          toast(err.message || "the conversation could not be deleted", true);
+        }
+      });
+      row.appendChild(remove);
+      sessions.appendChild(row);
     }
   }
-  renderStatus();
-}
 
-/* The short name of a provider, so the composer can say where a model
-   runs without repeating the whole name. */
-function providerShort(name) {
-  const words = String(name || "").trim().split(/\s+/).filter(Boolean);
-  if (!words.length) return "";
-  return words.length > 1 ? words[words.length - 1] : words[0];
-}
-
-/* The model picker in the conversation panel.
-   The models are grouped by provider, because a model name alone does not
-   say where it runs. */
-function renderModelSelect() {
-  const select = $("#chat-model");
-  if (!select) return;
-
-  select.innerHTML = "";
-
-  if (state.modelOptions.length === 0) {
-    /* Nothing to choose yet. The picker says so and opens the provider
-       directory, because that is where a model comes from. */
-    const empty = document.createElement("option");
-    empty.value = "auto";
-    empty.textContent = "No provider connected";
-    select.appendChild(empty);
-    select.value = "auto";
-    select.disabled = true;
-    select.title = "Connect a provider to choose a model";
-    return;
+  const more = $("#rail-show-more");
+  if (more) {
+    const hidden = state.sessions.length <= 8;
+    more.hidden = hidden;
+    more.textContent = state.showAllSessions
+      ? "Show less"
+      : `Show ${Math.min(state.sessions.length - 8, 6)} more`;
   }
 
-  const auto = document.createElement("option");
-  auto.value = "auto";
-  auto.textContent = "Auto (best model)";
-  select.appendChild(auto);
-
-  const groups = new Map();
-  for (const model of state.modelOptions) {
-    const key = model.provider_name || model.provider_id;
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(model);
+  const projects = $("#rail-projects");
+  if (projects) {
+    projects.innerHTML = "";
+    (state.workspaces || []).forEach((workspace, index) => {
+      const row = document.createElement("li");
+      row.className = "sidebar-row";
+      const link = document.createElement("button");
+      link.className = "session-link";
+      const dot = document.createElement("span");
+      dot.className = "session-dot project";
+      const label = document.createElement("span");
+      label.className = "label";
+      label.textContent = projectName(workspace);
+      label.title = workspace;
+      link.append(dot, label);
+      link.addEventListener("click", () => {
+        state.activeProject = workspace;
+        showView("projects");
+      });
+      row.appendChild(link);
+      projects.appendChild(row);
+    });
   }
 
-  for (const [provider, models] of groups) {
-    const group = document.createElement("optgroup");
-    group.label = provider;
-    for (const model of models) {
-      const option = document.createElement("option");
-      option.value = model.id;
-      /* The closed picker shows where the model runs, because that is the
-         part a model name does not carry. */
-      option.textContent = `${providerShort(provider)} · ${model.display_name || model.model}`;
-      group.appendChild(option);
+  const pinned = $("#rail-pinned");
+  const pinnedGroup = $("#rail-pinned-group");
+  if (pinned && pinnedGroup) {
+    pinned.innerHTML = "";
+    const list = (state.sessions || []).filter((session) => session.pinned);
+    pinnedGroup.hidden = list.length === 0;
+    for (const session of list) {
+      const row = document.createElement("li");
+      row.className = "sidebar-row";
+      const link = document.createElement("button");
+      link.className = "session-link";
+      const dot = document.createElement("span");
+      dot.className = "session-dot pinned";
+      const label = document.createElement("span");
+      label.className = "label";
+      label.textContent = session.title || "Conversation";
+      link.append(dot, label);
+      link.addEventListener("click", () => openSession(session.id));
+      row.appendChild(link);
+      pinned.appendChild(row);
     }
-    select.appendChild(group);
   }
 
-  select.value = state.selectedModel || "auto";
-  if (select.value !== (state.selectedModel || "auto")) {
-    /* The saved model is gone (its provider was disconnected). Fall back
-       to automatic routing rather than showing a choice that cannot work. */
-    select.value = "auto";
+  const workspaceName = $("#brand-workspace");
+  if (workspaceName) {
+    workspaceName.textContent = state.profile?.name || "XELOXY";
+    workspaceName.title = state.profile?.name || "This machine";
   }
-  select.disabled = false;
-  select.title = "Choose the model for this conversation";
-
-  renderEffortSelect();
+  const topWorkspace = $("#topbar-workspace");
+  if (topWorkspace) topWorkspace.textContent = state.profile?.name || "This machine";
 }
 
-/* The effort control only appears for a model that has one.
-   The levels are the provider's own, so the vocabulary matches what the
-   model actually accepts. */
-function renderEffortSelect() {
-  const field = $("#chat-effort-field");
-  const select = $("#chat-effort");
-  if (!field || !select) return;
+$("#rail-show-more")?.addEventListener("click", () => {
+  state.showAllSessions = !state.showAllSessions;
+  renderRail();
+});
 
-  const model = state.modelOptions.find((m) => m.id === state.selectedModel);
-  const levels = (model && model.effort_levels) || [];
+$("#rail-collapse")?.addEventListener("click", () => {
+  const app = $("#app");
+  app.classList.toggle("rail-collapsed");
+});
 
-  if (levels.length === 0) {
-    field.hidden = true;
-    return;
-  }
+$("#rail-new-chat")?.addEventListener("click", async () => {
+  await refreshSessions();
+  openNewChatModal();
+});
 
-  field.hidden = false;
-  select.innerHTML = "";
-  const automatic = document.createElement("option");
-  automatic.value = "";
-  automatic.textContent = "Default";
-  select.appendChild(automatic);
-  for (const level of levels) {
-    const option = document.createElement("option");
-    option.value = level;
-    option.textContent = level.charAt(0).toUpperCase() + level.slice(1);
-    select.appendChild(option);
-  }
-  select.value = state.selectedEffort || "";
-  if (select.value !== (state.selectedEffort || "")) {
-    /* The saved level is not one this model accepts. */
-    select.value = "";
-  }
-  select.title = "Reasoning effort";
+$("#rail-add-project")?.addEventListener("click", () => openProjects());
+
+$("#session-search-btn")?.addEventListener("click", () => openSessionSearch());
+$("#activity-btn")?.addEventListener("click", () => toggleTasks());
+$("#history-back")?.addEventListener("click", () => history.back());
+$("#history-forward")?.addEventListener("click", () => history.forward());
+
+/* ------------------------------------------------------------
+   The tasks drawer
+   ------------------------------------------------------------ */
+
+function toggleTasks(force) {
+  const drawer = $("#tasks-drawer");
+  if (!drawer) return;
+  const open = force === undefined ? drawer.hidden : force;
+  drawer.hidden = !open;
+  $("#tasks-btn")?.classList.toggle("active", open);
+  if (open) renderTasks();
 }
 
-/* The engine picker in the composer. It shows the choice that is saved on
-   this machine, so the person can see which engine will answer. */
-function renderEngineSelect() {
-  const select = $("#chat-engine");
-  if (!select) return;
-  const choice = (state.status?.engine_choice || state.engineChoice || "auto").toLowerCase();
-  /* The API and the config file spell the choice the same way, and an
-     older profile may still carry the other spelling. */
-  state.engineChoice = choice === "open_code" ? "opencode" : choice;
+$("#tasks-close")?.addEventListener("click", () => toggleTasks(false));
 
-  const options = [
-    ["auto", "Auto"],
-    ["opencode", "OpenCode"],
-    ["rig", "Rig (experimental)"],
-  ];
-  select.innerHTML = "";
-  for (const [value, label] of options) {
-    const option = document.createElement("option");
-    option.value = value;
-    option.textContent = label;
-    select.appendChild(option);
+function renderTasks() {
+  const body = $("#tasks-body");
+  if (!body) return;
+  const pending = state.approvals || [];
+  const activity = state.activity || [];
+  const parts = [];
+
+  if (pending.length) {
+    parts.push(`<h3 style="font-weight:600;margin-bottom:8px">Waiting for you</h3>`);
+    for (const item of pending) {
+      parts.push(`<div class="panel" style="margin-bottom:8px">
+        <strong>${escapeHtml(item.summary || item.capability)}</strong>
+        <div class="section-note" style="margin:4px 0 8px">${escapeHtml(item.detail || "")}</div>
+        <button class="connect-btn primary" data-approval-answer="once" data-approval-id="${escapeHtml(item.id)}">Allow once</button>
+      </div>`);
+    }
   }
-  select.value = options.some(([value]) => value === state.engineChoice)
-    ? state.engineChoice
-    : "auto";
-  select.title = "Choose the engine that runs this task";
+
+  parts.push(`<h3 style="font-weight:600;margin:12px 0 8px">Activity</h3>`);
+  if (!activity.length) {
+    parts.push(`<p class="section-note">Nothing has happened yet.</p>`);
+  } else {
+    for (const entry of activity.slice(0, 40)) {
+      parts.push(
+        `<div class="mcp-detail-line" style="margin-bottom:4px"><span>${entry}</span></div>`,
+      );
+    }
+  }
+  body.innerHTML = parts.join("");
+
+  $$("[data-approval-answer]", body).forEach((button) => {
+    button.addEventListener("click", async () => {
+      try {
+        await api(`/api/approvals/${encodeURIComponent(button.dataset.approvalId)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ answer: button.dataset.approvalAnswer }),
+        });
+        await refreshApprovals();
+        renderTasks();
+      } catch (err) {
+        toast(err.message || "the answer did not reach the gate", true);
+      }
+    });
+  });
 }
 
-/* ------------------------- conversations ------------------------- */
+/* ------------------------------------------------------------
+   The conversations
+   ------------------------------------------------------------ */
 
-/* The conversations and the folders they can be bound to. */
 async function refreshSessions() {
   try {
     const data = await api("/api/sessions");
     state.sessions = data.sessions || [];
     state.workspaces = data.workspaces || [];
-    renderRailSessions();
-    /* The project a conversation belongs to is only known once the store
-       has answered, so the crumb and the status bar wait for it. */
-    renderCrumb();
-    renderStatusBar();
+    renderRail();
   } catch (err) {
     console.warn("sessions failed", err);
   }
 }
 
-/* The header says which conversation is open and where it works. */
-function renderSessionHeader() {
-  const title = $("#chat-title-text");
-  const subtitle = $("#chat-subtitle");
-  const session = state.session;
-
-  if (title) title.textContent = session ? session.title : "Conversation";
-  if (subtitle) {
-    subtitle.textContent = session
-      ? session.workspace
-      : "XELOXY Agent";
-    subtitle.title = session ? session.workspace : "";
+async function openSession(id) {
+  try {
+    const data = await api(`/api/sessions/${encodeURIComponent(id)}`);
+    const session = data.session;
+    if (!session) return;
+    state.session = session;
+    clearChatLog();
+    for (const message of session.messages || []) {
+      appendMessage(message.role === "user" ? "user" : "agent", message.content);
+    }
+    renderRail();
+    showView("chat");
+  } catch (err) {
+    toast(err.message || "that conversation could not be opened", true);
   }
 }
 
-/* Start a new conversation.
-
-   The workspace is chosen here, the way a coding agent is bound to the
-   project it works on. The model and the effort can be set for this
-   conversation alone, without changing the default for the app. */
-function openNewChatModal() {
-  const workspaces = state.workspaces.length
-    ? state.workspaces
-    : [state.workspaces[0] || ""];
-
-  const workspaceOptions = workspaces
-    .map(
-      (path) =>
-        `<option value="${escapeHtml(path)}">${escapeHtml(path)}</option>`,
-    )
-    .join("");
-
-  const modelOptions = state.modelOptions.length
-    ? `<option value="auto">Auto (best model)</option>` +
-      state.modelOptions
-        .map(
-          (model) =>
-            `<option value="${escapeHtml(model.id)}"${model.id === state.selectedModel ? " selected" : ""}>${escapeHtml(model.display_name || model.model)}</option>`,
-        )
-        .join("")
-    : `<option value="auto">Auto (best model)</option>`;
-
-  modal.open(
-    "New conversation",
-    `<div class="new-chat">
-      <label class="new-chat-field">
-        <span class="new-chat-label">Title</span>
-        <input id="new-chat-title" class="new-chat-input" type="text" placeholder="What is this conversation about?" />
-      </label>
-      <label class="new-chat-field">
-        <span class="new-chat-label">Workspace</span>
-        <select id="new-chat-workspace" class="new-chat-select">${workspaceOptions}</select>
-      </label>
-      <label class="new-chat-field">
-        <span class="new-chat-label">Another folder</span>
-        <input id="new-chat-workspace-new" class="new-chat-input" type="text" placeholder="C:\\work\\my-project" />
-      </label>
-      <label class="new-chat-field">
-        <span class="new-chat-label">Model</span>
-        <select id="new-chat-model" class="new-chat-select">${modelOptions}</select>
-      </label>
-      <label class="new-chat-field" id="new-chat-effort-field" hidden>
-        <span class="new-chat-label">Effort</span>
-        <select id="new-chat-effort" class="new-chat-select"></select>
-      </label>
-      <div class="new-chat-actions">
-        <button class="connect-btn" id="new-chat-cancel" type="button">Cancel</button>
-        <button class="connect-btn primary" id="new-chat-create" type="button">Start conversation</button>
-      </div>
-    </div>`,
-    { hideSearch: true },
-  );
-
-  const modelSelect = $("#new-chat-model");
-  const effortField = $("#new-chat-effort-field");
-  const effortSelect = $("#new-chat-effort");
-
-  /* The effort control only appears for a model that has one. */
-  const syncEffort = () => {
-    const model = state.modelOptions.find((m) => m.id === modelSelect.value);
-    const levels = (model && model.effort_levels) || [];
-    effortField.hidden = levels.length === 0;
-    effortSelect.innerHTML = "";
-    const automatic = document.createElement("option");
-    automatic.value = "";
-    automatic.textContent = "Default";
-    effortSelect.appendChild(automatic);
-    for (const level of levels) {
-      const option = document.createElement("option");
-      option.value = level;
-      option.textContent = level.charAt(0).toUpperCase() + level.slice(1);
-      effortSelect.appendChild(option);
-    }
-  };
-  modelSelect.addEventListener("change", syncEffort);
-  syncEffort();
-
-  $("#new-chat-cancel").addEventListener("click", () => modal.close());
-  $("#new-chat-create").addEventListener("click", createSession);
-  $("#new-chat-title").focus();
+function clearChatLog() {
+  const log = $("#chat-log");
+  if (!log) return;
+  log.innerHTML = "";
+  const col = document.createElement("div");
+  col.className = "message-col";
+  col.id = "message-col";
+  log.appendChild(col);
 }
 
-/* Create the conversation and put it in front of the user. */
-async function createSession() {
-  const title = $("#new-chat-title")?.value ?? "";
-  const extra = $("#new-chat-workspace-new")?.value?.trim() ?? "";
-  let workspace = $("#new-chat-workspace")?.value ?? "";
+function messageColumn() {
+  let col = $("#message-col");
+  if (!col) {
+    clearChatLog();
+    col = $("#message-col");
+  }
+  return col;
+}
 
-  /* A folder that was typed in is registered first, so it can be chosen
-     from then on. */
-  if (extra) {
+/* One line in the transcript. The text is inserted as text, never as
+   markup, so a reply cannot inject anything into the page. */
+function appendMessage(role, text) {
+  const col = messageColumn();
+  if (!col) return;
+  const row = document.createElement("div");
+  row.className = role === "user" ? "msg-user" : "msg-agent";
+
+  if (role === "user") {
+    const bubble = document.createElement("div");
+    bubble.className = "bubble";
+    bubble.textContent = text;
+    row.appendChild(bubble);
+  } else {
+    const body = document.createElement("div");
+    body.className = "text";
+    body.textContent = text;
+    row.appendChild(body);
+  }
+
+  const actions = document.createElement("div");
+  actions.className = "msg-actions";
+  const copy = document.createElement("button");
+  copy.className = "msg-action";
+  copy.textContent = "Copy";
+  copy.addEventListener("click", async () => {
     try {
-      const data = await api("/api/workspaces", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: extra }),
-      });
-      workspace = data.path || extra;
-    } catch (err) {
-      toast(err.message || "that folder could not be added", true);
+      await navigator.clipboard.writeText(text);
+      toast("Copied.");
+    } catch {
+      toast("The clipboard is not available.", true);
+    }
+  });
+  actions.appendChild(copy);
+
+  if (role === "agent") {
+    const retry = document.createElement("button");
+    retry.className = "msg-action";
+    retry.textContent = "Retry";
+    retry.addEventListener("click", () => {
+      if (state.lastUserMessage) sendChatMessage(state.lastUserMessage);
+    });
+    actions.appendChild(retry);
+  }
+
+  row.appendChild(actions);
+  col.appendChild(row);
+  const log = $("#chat-log");
+  if (log) log.scrollTop = log.scrollHeight;
+  return row;
+}
+
+/* A tool step, the way the OpenWork transcript shows it: a left rail with
+   the verb and the file. */
+function appendStep(verb, target) {
+  const col = messageColumn();
+  if (!col) return;
+  const step = document.createElement("div");
+  step.className = "step";
+  const v = document.createElement("span");
+  v.className = "verb";
+  v.textContent = verb;
+  step.appendChild(v);
+  if (target) {
+    const path = document.createElement("span");
+    path.className = "path";
+    path.textContent = target;
+    step.appendChild(path);
+  }
+  col.appendChild(step);
+  const log = $("#chat-log");
+  if (log) log.scrollTop = log.scrollHeight;
+}
+
+/* The progress panel above the composer. It counts the steps of the run in
+   flight and lists them when it is opened. */
+function renderProgress() {
+  const panel = $("#progress-panel");
+  if (!panel) return;
+  const steps = state.steps || [];
+  panel.hidden = steps.length === 0;
+  const label = $("#progress-label");
+  if (label) label.textContent = `Progress · ${steps.length}`;
+  const body = $("#progress-body");
+  if (body) {
+    body.innerHTML = steps
+      .map((step) => `<div class="mcp-detail-line"><span>${escapeHtml(step)}</span></div>`)
+      .join("");
+  }
+}
+
+$("#progress-toggle")?.addEventListener("click", () => {
+  const body = $("#progress-body");
+  if (body) body.hidden = !body.hidden;
+});
+
+/* The live events. The app publishes what really happened: the avatar
+   state, the engine state and the status lines. */
+function connectEvents() {
+  if (!window.EventSource) return;
+  const source = new EventSource("/api/events");
+  source.onmessage = (event) => {
+    let payload;
+    try {
+      payload = JSON.parse(event.data);
+    } catch {
       return;
     }
-  }
+    const type = payload.type || payload.event;
+    if (type === "avatar_state") {
+      const name = payload.state || "idle";
+      const chip = $("#task-chip");
+      if (chip) chip.textContent = name === "idle" ? "Idle" : name;
+      avatar.three?.setState?.(name);
+      if (name === "awaiting_approval" || name === "executing") {
+        state.steps = state.steps || [];
+        if (!state.steps.includes(name)) state.steps.push(name);
+        renderProgress();
+      }
+    }
+    if (type === "status" && payload.message) {
+      state.activity = state.activity || [];
+      state.activity.unshift(payload.message);
+      state.activity = state.activity.slice(0, 60);
+      if (state.steps && state.steps.length < 40) {
+        state.steps.push(payload.message);
+        renderProgress();
+      }
+    }
+    if (type === "engine_state") {
+      refreshStatus();
+    }
+  };
+  source.onerror = () => {
+    /* The stream closes when the app restarts; the next poll picks up. */
+  };
+}
 
-  if (!workspace) {
-    toast("a conversation needs a workspace", true);
+/* ------------------------------------------------------------
+   The composer
+   ------------------------------------------------------------ */
+
+const input = $("#chat-input");
+
+input?.addEventListener("input", () => {
+  input.style.height = "auto";
+  input.style.height = `${Math.min(input.scrollHeight, 220)}px`;
+});
+
+input?.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.shiftKey) {
+    event.preventDefault();
+    sendChatMessage();
+  }
+});
+
+$("#chat-form")?.addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (state.running) {
+    stopChat();
     return;
   }
+  sendChatMessage();
+});
 
-  const model = $("#new-chat-model")?.value || "auto";
-  const effort = $("#new-chat-effort")?.value || "";
+$("#chat-mic-btn")?.addEventListener("click", () => toggleListening());
 
+$("#chat-file")?.addEventListener("change", async (event) => {
+  const file = event.target.files?.[0];
+  event.target.value = "";
+  if (!file) return;
+  if (file.size > 256 * 1024) {
+    toast(`${file.name} is ${Math.round(file.size / 1024)} KB. The limit for one file is 256 KB.`, true);
+    return;
+  }
+  let text;
+  try {
+    text = await file.text();
+  } catch {
+    toast(`${file.name} could not be read as text.`, true);
+    return;
+  }
+  const block = `File: ${file.name}\n${text}`;
+  input.value = input.value ? `${input.value}\n\n${block}` : block;
+  input.focus();
+});
+
+async function sendChatMessage(text) {
+  const prompt = (text ?? input?.value ?? "").trim();
+  if (!prompt || state.running) return;
+  state.lastUserMessage = prompt;
+  if (input) input.value = "";
+  setRunning(true);
+  appendMessage("user", prompt);
+  saveSessionMessage("user", prompt);
+
+  const pending = document.createElement("div");
+  pending.className = "msg-agent";
+  pending.innerHTML = `<div class="text" style="color:var(--dls-muted)">Thinking…</div>`;
+  messageColumn()?.appendChild(pending);
+  const log = $("#chat-log");
+  if (log) log.scrollTop = log.scrollHeight;
+
+  const abort = new AbortController();
+  state.abort = abort;
+
+  try {
+    const body = { message: prompt };
+    if (state.session?.id) body.conversation = state.session.id;
+    if (state.selectedModel) body.model = state.selectedModel;
+    if (state.selectedEffort) body.effort = state.selectedEffort;
+    const data = await api("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: abort.signal,
+    });
+    pending.remove();
+    const reply = data.reply || "(no reply)";
+    state.lastUsedModel = data.model || null;
+    state.lastUsedEngine = data.engine || null;
+    appendMessage("agent", reply);
+    saveSessionMessage("assistant", reply);
+    await refreshStatus();
+    /* When the person asked for spoken replies, the face reads the answer
+       and the mouth follows the sound. */
+    if (state.settings?.speak_replies) speakText(reply);
+  } catch (err) {
+    pending.remove();
+    if (err.name === "AbortError") {
+      appendMessage("agent", "Stopped.");
+    } else {
+      appendMessage("agent", `The request failed: ${err.message}`);
+      toast(err.message, true);
+    }
+  } finally {
+    state.abort = null;
+    setRunning(false);
+  }
+}
+
+function stopChat() {
+  if (state.abort) {
+    state.abort.abort();
+    toast("Stopping…");
+  }
+}
+
+function setRunning(running) {
+  state.running = running;
+  const button = $("#chat-send");
+  if (!button) return;
+  button.classList.toggle("busy", running);
+  button.title = running ? "Stop" : "Run task";
+  button.setAttribute("aria-label", running ? "Stop" : "Run task");
+  button.innerHTML = running
+    ? `<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>`
+    : `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>`;
+}
+
+async function ensureSession() {
+  if (state.session) return state.session;
   try {
     const data = await api("/api/sessions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        title,
-        workspace,
-        model: model === "auto" ? null : model,
-        effort: effort || null,
-      }),
+      body: JSON.stringify({ title: "New session" }),
     });
-    state.session = data.session;
+    state.session = data.session || data;
     await refreshSessions();
-    renderSessionHeader();
-    clearChatLog();
-    modal.close();
-    openChat();
+    return state.session;
   } catch (err) {
-    toast(err.message || "the conversation could not be started", true);
+    console.warn("the conversation could not be created", err);
+    return null;
   }
 }
 
-/* Empty the transcript, so a new conversation starts clean. */
-function clearChatLog() {
-  if (!chatLog) return;
-  chatLog.innerHTML = "";
-  setChatEmpty(true);
-}
-
-/* The empty state and the conversation are two shapes of the same screen.
-   The avatar stage only comes back when there is something to read, so a
-   new conversation is not crowded by a face that has nothing to say. */
-function setChatEmpty(empty) {
-  const view = $("#view-chat");
-  if (!view) return;
-  view.classList.toggle("is-empty", !!empty);
-  const project = $("#empty-project-name");
-  if (project) project.textContent = currentProjectName();
-  /* The canvas has to be told that its box changed, or the drawing keeps
-     the old size and the face is cropped. */
-  window.dispatchEvent(new Event("resize"));
-  /* The stage is on screen now, so the face can be built. */
-  if (!empty) requestAnimationFrame(ensureAvatar);
-}
-
-/* Keep the transcript on disk, so the conversation survives a restart. */
 async function saveSessionMessage(role, content) {
   const session = state.session;
   if (!session) return;
@@ -766,543 +866,1514 @@ async function saveSessionMessage(role, content) {
   }
 }
 
-/* Make sure there is a conversation to write into.
+/* ------------------------------------------------------------
+   The engine, model and effort pickers
+   ------------------------------------------------------------ */
 
-   The conversation is created when the first message is sent, not when
-   the panel is opened, so opening the chat does not leave empty
-   conversations behind. */
-async function ensureSession() {
-  if (state.session) return state.session;
-  await refreshSessions();
-  const workspace = state.workspaces[0];
-  if (!workspace) return null;
+function renderEngineSelect() {
+  const label = $("#chat-engine-label");
+  if (!label) return;
+  const choice = (state.status?.engine_choice || state.engineChoice || "auto").toLowerCase();
+  state.engineChoice = choice === "open_code" ? "opencode" : choice;
+  label.textContent =
+    state.engineChoice === "rig" ? "Rig" : state.engineChoice === "opencode" ? "OpenCode" : "Auto";
+}
 
+$("#chat-engine")?.addEventListener("click", () => {
+  const choice = state.engineChoice;
+  modal.open(
+    "Engine",
+    `<p class="section-note" style="margin-bottom:12px">The engine that runs this task. Rig runs in this process; OpenCode runs as the supervised sidecar.</p>
+     <div class="grid-cards">
+       <button class="card-tile" data-engine-choice="auto" style="text-align:left">
+         <strong>Auto${choice === "auto" ? " ✓" : ""}</strong>
+         <span>Use the engine the task asks for, and OpenCode when the task is silent.</span>
+       </button>
+       <button class="card-tile" data-engine-choice="opencode" style="text-align:left">
+         <strong>OpenCode${choice === "opencode" ? " ✓" : ""}</strong>
+         <span>Always use the supervised OpenCode server.</span>
+       </button>
+       <button class="card-tile" data-engine-choice="rig" style="text-align:left">
+         <strong>Rig${choice === "rig" ? " ✓" : ""}</strong>
+         <span>Always use the in-process Rig agent. Experimental.</span>
+       </button>
+     </div>`,
+  );
+  $$("[data-engine-choice]", $("#modal-body")).forEach((button) => {
+    button.addEventListener("click", async () => {
+      const engine = button.dataset.engineChoice;
+      try {
+        await api("/api/engine/select", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ engine }),
+        });
+        state.engineChoice = engine;
+        await refreshStatus();
+        modal.close();
+      } catch (err) {
+        toast(err.message || "the engine could not be changed", true);
+      }
+    });
+  });
+});
+
+$("#chat-model")?.addEventListener("click", () => openModelPicker());
+
+function openModelPicker() {
+  const options = state.modelOptions || [];
+  const rows = options.length
+    ? options
+        .map(
+          (model) => `<button class="card-tile" data-model-id="${escapeHtml(model.id)}" style="text-align:left">
+            <strong>${escapeHtml(model.display_name || model.model)}</strong>
+            <span>${escapeHtml(model.provider_name || model.provider_id || "")}</span>
+          </button>`,
+        )
+        .join("")
+    : `<p class="section-note">No model is available. Connect a provider first.</p>`;
+
+  modal.open(
+    "Model",
+    `<div class="grid-cards" style="margin-bottom:12px">
+       <button class="card-tile" data-model-id="" style="text-align:left">
+         <strong>Auto${state.selectedModel ? "" : " ✓"}</strong>
+         <span>Let the router choose the best model.</span>
+       </button>
+       ${rows}
+     </div>`,
+  );
+  $$("[data-model-id]", $("#modal-body")).forEach((button) => {
+    button.addEventListener("click", async () => {
+      await selectModel(button.dataset.modelId || null, null);
+      modal.close();
+    });
+  });
+}
+
+async function selectModel(modelId, effort) {
   try {
-    const data = await api("/api/sessions", {
+    const data = await api("/api/models/select", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        title: "",
-        workspace,
-        model: state.selectedModel,
-        effort: state.selectedEffort,
+        model: modelId,
+        effort: effort === undefined ? state.selectedEffort : effort || null,
       }),
     });
-    state.session = data.session;
-    renderSessionHeader();
-    return state.session;
+    state.selectedModel = data.model || null;
+    state.selectedEffort = data.effort || null;
+    renderModelSelect();
+    renderEffortSelect();
   } catch (err) {
-    console.warn("the conversation could not be started", err);
-    return null;
+    toast(err.message || "the model could not be changed", true);
   }
 }
 
-function renderVoiceLabel() {
-  const label = $("#voice-selector-label");
-  const sel = state.selection;
-  if (sel && (sel.brain || sel.tts)) {
-    const brain = sel.brain ? sel.brain.display_name : "no brain";
-    const tts = sel.tts ? sel.tts.display_name : "no TTS";
-    label.textContent = `Auto: ${brain} + ${tts}`.slice(0, 42);
-  } else {
-    label.textContent = "Auto-Best Voice LLM + TTS";
-  }
+function renderModelSelect() {
+  const label = $("#chat-model-label");
+  if (!label) return;
+  const model = state.modelOptions.find((m) => m.id === state.selectedModel);
+  const name = model ? model.display_name : "Auto";
+  const effort = state.selectedEffort ? ` · ${state.selectedEffort}` : "";
+  label.textContent = `${name}${effort}`;
 }
 
-function renderUsageLabel() {
-  const label = $("#usage-selector-label");
-  const summary = state.usage?.summary;
-  if (!summary) {
-    label.textContent = "Usage";
-    return;
-  }
-  const spend = summary.estimated_spend_usd;
-  const spendText = spend === null || spend === undefined ? "—" : `$${spend.toFixed(2)}`;
-  label.textContent = `${summary.calls} calls · ${spendText}`;
-}
-
-function pushActivity(icon, cls, html) {
-  const list = $("#activity");
-  /* The first real event replaces the empty state. */
-  $("#activity-empty")?.remove();
-  const li = document.createElement("li");
-  li.innerHTML = `<span class="act-ico ${cls}">${icon}</span><div>${html}<span class="act-time">just now</span></div>`;
-  list.prepend(li);
-  while (list.children.length > 8) list.lastChild.remove();
+function renderEffortSelect() {
+  const button = $("#chat-effort-field");
+  const label = $("#chat-effort-label");
+  if (!button || !label) return;
+  const model = state.modelOptions.find((m) => m.id === state.selectedModel);
+  const levels = (model && model.effort_levels) || [];
+  button.hidden = levels.length === 0;
+  if (!levels.length) return;
+  label.textContent = `Effort: ${state.selectedEffort || "Default"}`;
+  button.onclick = () => {
+    modal.open(
+      "Reasoning effort",
+      `<p class="section-note" style="margin-bottom:12px">The levels ${escapeHtml(model.display_name || "")} reports.</p>
+       <div class="grid-cards">
+         <button class="card-tile" data-effort="" style="text-align:left"><strong>Default</strong><span>The model's own default.</span></button>
+         ${levels
+           .map(
+             (level) =>
+               `<button class="card-tile" data-effort="${escapeHtml(level)}" style="text-align:left"><strong>${escapeHtml(
+                 level.charAt(0).toUpperCase() + level.slice(1),
+               )}</strong><span>Reported by the provider.</span></button>`,
+           )
+           .join("")}
+       </div>`,
+    );
+    $$("[data-effort]", $("#modal-body")).forEach((button2) => {
+      button2.addEventListener("click", async () => {
+        await selectModel(state.selectedModel, button2.dataset.effort || null);
+        modal.close();
+      });
+    });
+  };
 }
 
 /* ------------------------------------------------------------
-   Modal
+   The providers and the models
    ------------------------------------------------------------ */
 
-const modal = {
-  open(title, bodyHtml, options = {}) {
-    $("#modal-title").textContent = title;
-    $("#modal-body").innerHTML = bodyHtml;
-    /* Some dialogs have nothing to search for, so the box is hidden
-       rather than left there doing nothing. */
-    const search = $("#modal-search");
-    search.hidden = Boolean(options.hideSearch);
-    search.value = "";
-    $("#modal-backdrop").hidden = false;
+async function refreshProviders() {
+  try {
+    const data = await api("/api/providers");
+    state.providers = data.providers || [];
+  } catch (err) {
+    console.warn("providers failed", err);
+  }
+}
+
+async function refreshModels() {
+  try {
+    const data = await api("/api/models");
+    state.models = data.models || [];
+    state.modelOptions = data.models || [];
+    state.selectedModel = data.selected || null;
+    state.selectedEffort = data.effort || null;
+    state.routingMode = data.routing_mode || state.routingMode;
+    renderModelSelect();
+    renderEffortSelect();
+  } catch (err) {
+    console.warn("models failed", err);
+  }
+}
+
+/* ------------------------------------------------------------
+   The screens
+   ------------------------------------------------------------ */
+
+function screenHtml(id, inner) {
+  const section = $(`#view-${id}`);
+  if (!section) return;
+  section.innerHTML = `<div class="screen"><div class="screen-inner">${inner}</div></div>`;
+}
+
+/* The settings are a set of screens, the way the OpenWork settings are:
+   a grouped navigation on the left and a hub of cards that opens them. */
+const SETTINGS_GROUPS = [
+  {
+    label: "Workspace",
+    items: [
+      ["providers", "Preferences", "Default model, providers and reasoning."],
+      ["permissions", "Permissions", "Authorised folders and standing grants."],
+      ["library", "Library", "The skills this machine holds."],
+      ["advanced", "Advanced", "Runtime, hardware and outbound connections."],
+    ],
   },
-  close() {
-    $("#modal-backdrop").hidden = true;
-    $("#modal-search").value = "";
+  {
+    label: "Global",
+    items: [
+      ["engines", "Engines", "The two engines, and their updates."],
+      ["local-models", "Ollama", "The local models and their fit."],
+      ["appearance", "Appearance", "Theme, accent and display."],
+      ["voice", "Voice & avatar", "The voice and the face."],
+    ],
   },
-};
+];
 
-$("#modal-close").addEventListener("click", () => modal.close());
-$("#modal-backdrop").addEventListener("click", (e) => {
-  if (e.target === $("#modal-backdrop")) modal.close();
-});
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") modal.close();
-});
+let settingsTab = "hub";
 
-/* ------------------------- provider directory ------------------------- */
+function settingsNav() {
+  return SETTINGS_GROUPS.map(
+    (group) => `<div class="settings-group">
+      <span class="settings-group-label">${escapeHtml(group.label)}</span>
+      ${group.items
+        .map(
+          ([id, label]) =>
+            `<button class="settings-tab ${id === settingsTab ? "active" : ""}" data-settings-tab="${id}">${escapeHtml(
+              label,
+            )}</button>`,
+        )
+        .join("")}
+    </div>`,
+  ).join("");
+}
 
-async function openProviderDirectory(filter = "") {
+function openSettings() {
+  const section = $("#view-settings");
+  if (!section) return;
+  section.innerHTML = `<div class="screen"><div class="screen-inner settings-layout">
+      <div>
+        <div class="settings-brand">
+          <button class="settings-back" id="settings-back">← Back to app</button>
+          <span class="settings-title">Settings</span>
+        </div>
+        ${settingsNav()}
+      </div>
+      <div id="settings-body" class="settings-body"></div>
+    </div></div>`;
+
+  $$("[data-settings-tab]").forEach((button) => {
+    button.addEventListener("click", () => {
+      settingsTab = button.dataset.settingsTab;
+      openSettings();
+    });
+  });
+  $("#settings-back")?.addEventListener("click", () => {
+    settingsTab = "hub";
+    showView("dashboard");
+  });
+
+  renderSettingsTab();
+}
+
+async function renderSettingsTab() {
+  const body = $("#settings-body");
+  if (!body) return;
+
+  if (settingsTab === "hub") {
+    body.innerHTML = `
+      <h2 style="font-size:18px;font-weight:600">Settings</h2>
+      <p class="section-note" style="margin-bottom:20px">Overview of all settings</p>
+      ${SETTINGS_GROUPS.map(
+        (group) => `<div class="settings-hub-group">
+          <span class="settings-hub-label">${escapeHtml(group.label)}</span>
+          <div class="settings-hub-cards">
+            ${group.items
+              .map(
+                ([id, title, detail]) => `<button class="settings-hub-card" data-settings-tab="${id}">
+                  <span class="settings-hub-title">${escapeHtml(title)}</span>
+                  <span class="settings-hub-detail">${escapeHtml(detail)}</span>
+                  <span class="settings-hub-chev">›</span>
+                </button>`,
+              )
+              .join("")}
+          </div>
+        </div>`,
+      ).join("")}`;
+    $$("[data-settings-tab]", body).forEach((button) => {
+      button.addEventListener("click", () => {
+        settingsTab = button.dataset.settingsTab;
+        openSettings();
+      });
+    });
+    return;
+  }
+
+  body.innerHTML = `<p class="section-note">Loading…</p>`;
+  if (settingsTab === "providers") await settingsProviders(body);
+  if (settingsTab === "local-models") await settingsLocalModels(body);
+  if (settingsTab === "engines") await settingsEngines(body);
+  if (settingsTab === "permissions") await settingsPermissions(body);
+  if (settingsTab === "voice") await settingsVoice(body);
+  if (settingsTab === "appearance") await settingsAppearance(body);
+  if (settingsTab === "advanced") await settingsAdvanced(body);
+  if (settingsTab === "library") await settingsLibrary(body);
+}
+
+/* Providers and models */
+async function settingsProviders(body) {
   await refreshProviders();
   await refreshModels();
-  const needle = filter.trim().toLowerCase();
-  const providers = state.providers.filter((p) => {
-    if (!needle) return true;
-    const hay = `${p.definition.name} ${p.definition.id} ${(p.definition.tags || []).join(" ")}`.toLowerCase();
-    return hay.includes(needle);
+  const rows = state.providers.length
+    ? state.providers
+        .map((provider) => {
+          const d = provider.definition;
+          return `<div class="card-tile">
+            <strong>${escapeHtml(d.name)}</strong>
+            <span>${escapeHtml(d.base_url)}</span>
+            <span>${provider.connected ? "Connected" : "Not connected"}</span>
+          </div>`;
+        })
+        .join("")
+    : `<p class="section-note">No providers are known.</p>`;
+
+  const models = state.modelOptions.length
+    ? state.modelOptions
+        .slice(0, 12)
+        .map(
+          (model) => `<div class="card-tile">
+            <strong>${escapeHtml(model.display_name || model.model)}</strong>
+            <span>${escapeHtml(model.provider_name || model.provider_id || "")}</span>
+            <span>${model.local ? "local" : "remote"}${
+              model.effort_levels?.length ? " · effort levels" : ""
+            }</span>
+          </div>`,
+        )
+        .join("")
+    : `<p class="section-note">No models are available yet.</p>`;
+
+  body.innerHTML = `
+    <div class="panel"><h3>Providers</h3>
+      <div class="grid-cards">${rows}</div>
+      <p class="section-note" style="margin-top:10px">${
+        state.providers.filter((p) => p.connected).length
+      } of ${state.providers.length} providers connected.</p>
+    </div>
+    <div class="panel"><h3>Default model</h3>
+      <div class="grid-cards">${models}</div>
+      <p class="section-note" style="margin-top:10px">The composer changes the model for one conversation at a time.</p>
+    </div>`;
+}
+
+/* Local models */
+async function settingsLocalModels(body) {
+  const hal = await api("/api/hal").catch(() => null);
+  const vram = hal?.profile?.vram_total_mb || hal?.vram_total_mb || 0;
+  const models = state.modelOptions.filter((model) => model.local);
+
+  const rows = models.length
+    ? models
+        .map((model) => {
+          const size = model.size_mb || null;
+          const sizeText = size ? `${Math.round(size / 1024)} GB` : "size not reported";
+          const fits = size && vram ? size <= vram : null;
+          const embeddingOnly = /embed/i.test(model.display_name || model.model || "");
+          const tags = [];
+          if (embeddingOnly) tags.push("not for chat");
+          if (fits === false) tags.push("too large for this machine");
+          if (state.selectedModel === model.id) tags.push("In use");
+          return `<div class="card-tile">
+            <strong>${escapeHtml(model.display_name || model.model)}</strong>
+            <span>${escapeHtml(sizeText)} · estimated fit ${
+              fits === null ? "unknown" : fits ? "fits" : "does not fit"
+            }</span>
+            ${tags.length ? `<span>${escapeHtml(tags.join(" · "))}</span>` : ""}
+          </div>`;
+        })
+        .join("")
+    : `<p class="section-note">No local model is known. Connect a local runtime to find the ones it holds.</p>`;
+
+  body.innerHTML = `
+    <div class="panel">
+      <div class="engine-update-row"><div><h3>Ollama</h3><p class="section-note">The local runtime, on this machine.</p></div>
+        <button class="connect-btn" id="local-refresh">Refresh</button>
+      </div>
+      <p class="section-note" id="local-status" style="margin-top:8px">Checking…</p>
+    </div>
+    <div class="panel"><h3>Installed models</h3>
+      <div class="grid-cards">${rows}</div>
+      <p class="section-note" style="margin-top:10px">The fit is an estimate from the memory this machine has, not a promise from the runtime.</p>
+    </div>`;
+
+  $("#local-refresh")?.addEventListener("click", async () => {
+    const status = $("#local-status");
+    if (status) status.textContent = "Looking…";
+    try {
+      await api("/api/providers/discover", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      await refreshModels();
+      await renderSettingsTab();
+      toast("The local runtime was asked again.");
+    } catch (err) {
+      if (status) status.textContent = err.message;
+    }
   });
 
-  const cards = providers
-    .map((p) => {
-      const d = p.definition;
-      const tags = [
-        d.local ? '<span class="p-tag local">local</span>' : "",
-        d.voice_capable ? '<span class="p-tag voice">voice</span>' : "",
-        ...(d.tags || [])
-          /* A tag that the flags already say is not shown twice. */
-          .filter((t) => !(d.local && t === "local") && !(d.voice_capable && t === "voice"))
-          .slice(0, 2)
-          .map((t) => `<span class="p-tag">${escapeHtml(t)}</span>`),
-      ].join("");
-      const btn = p.connected
-        ? `<button class="connect-btn connected disconnect" data-id="${d.id}" data-action="disconnect">✓ Connected — click to disconnect</button>`
-        : `<button class="connect-btn" data-id="${d.id}" data-action="connect">Connect</button>`;
-      const key = p.masked_key ? `<div class="p-meta">key ${p.masked_key}</div>` : "";
-      return `<div class="provider-card">
-        <div class="p-name">${escapeHtml(d.name)}</div>
-        <div class="p-meta">${escapeHtml(d.base_url)}</div>
-        ${key}
-        <div class="p-tags">${tags}</div>
-        ${btn}
-      </div>`;
-    })
-    .join("");
+  try {
+    const data = await api("/api/providers");
+    const local = (data.providers || []).filter((p) => p.definition.local);
+    const status = $("#local-status");
+    if (status) {
+      status.textContent = local.length
+        ? `${local.length} local provider${local.length === 1 ? "" : "s"} known: ${local
+            .map((p) => p.definition.name)
+            .join(", ")}.`
+        : "No local provider is known yet.";
+    }
+  } catch (err) {
+    const status = $("#local-status");
+    if (status) status.textContent = "The local runtime could not be reached.";
+  }
+}
 
-  modal.open(
-    `Provider Directory — ${state.providers.length} providers`,
-    `<p class="section-note">One-click connect for every provider. Keys are read from environment variables or entered on connect.</p>
-     <div class="provider-grid">${cards}</div>`,
-  );
+/* Engines, with the update cards */
+async function settingsEngines(body) {
+  const data = await api("/api/engines");
+  const engines = data.engines || [];
+  const update = data.update || {};
 
-  $$("#modal-body .connect-btn").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const id = btn.dataset.id;
-      const action = btn.dataset.action;
-      try {
-        if (action === "connect") {
-          await api("/api/providers/connect", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ id }),
-          });
-          toast(`Connected ${id}`);
-        } else {
-          await api("/api/providers/disconnect", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ id }),
-          });
-          toast(`Disconnected ${id}`);
+  const cards = engines
+    .map((engine) => {
+      const isOpenCode = engine.id === "opencode";
+      return `<div class="panel engine-card">
+        <div class="engine-card-head">
+          <div>
+            <strong>${escapeHtml(engine.name)}</strong>
+            <p class="section-note">${escapeHtml(engine.source)}</p>
+          </div>
+          <span class="v-badge ${
+            engine.status === "Running" || engine.status === "Ready" ? "local" : ""
+          }">${escapeHtml(engine.status)}</span>
+        </div>
+        <div class="mcp-detail-line"><strong>Current version</strong><span>${escapeHtml(
+          engine.version || "not known",
+        )}</span></div>
+        <div class="mcp-detail-line"><strong>Connects to</strong><span>${escapeHtml(
+          engine.connects_to,
+        )}</span></div>
+        <div class="mcp-detail-line"><strong>Updates</strong><span>${escapeHtml(
+          engine.update_note,
+        )}</span></div>
+        ${
+          isOpenCode
+            ? `<div class="mcp-detail-line"><strong>Latest version</strong><span>${escapeHtml(
+                update.available_version || "Not checked",
+              )}</span></div>
+               <div class="engine-update-actions">
+                 <button class="connect-btn" id="engine-check" disabled title="${
+                   update.may_check
+                     ? "The updater is not built yet."
+                     : "The update mode is Off, so nothing is asked for."
+                 }">Check now</button>
+                 <button class="connect-btn" id="engine-install" disabled title="The updater is not built yet.">Install update</button>
+               </div>
+               <div class="engine-update-row" style="margin-top:12px">
+                 <span class="section-note">Update mode</span>
+                 <select id="engine-update-mode" class="mcp-input" style="width:auto">
+                   <option value="off"${update.mode === "off" ? " selected" : ""}>Off</option>
+                   <option value="notify"${update.mode === "notify" ? " selected" : ""}>Notify me</option>
+                   <option value="install_when_idle"${
+                     update.mode === "install_when_idle" ? " selected" : ""
+                   }>Install when idle</option>
+                 </select>
+               </div>
+               <div class="engine-update-row">
+                 <span class="section-note">Last checked</span>
+                 <span class="section-note">${escapeHtml(update.last_checked || "Never")}</span>
+               </div>
+               <p class="section-note">${escapeHtml(update.note || "")}</p>
+               <div class="engine-versions">
+                 <span class="section-note">Earlier versions</span>
+                 ${
+                   (update.previous_versions || []).length
+                     ? update.previous_versions
+                         .map(
+                           (version) =>
+                             `<div class="engine-version-row"><span>${escapeHtml(
+                               version.version || "",
+                             )}</span><button class="connect-btn" disabled>Roll back</button></div>`,
+                         )
+                         .join("")
+                     : `<p class="section-note">None are kept yet.</p>`
+                 }
+               </div>`
+            : `<div class="mcp-detail-line"><strong>Roll back</strong><span>Only when the installer keeps the previous app version.</span></div>`
         }
-        openProviderDirectory($("#modal-search").value);
-        refreshProviders();
-        refreshModels();
-      } catch (err) {
-        toast(err.message, true);
+      </div>`;
+    })
+    .join("");
+
+  body.innerHTML = `
+    <div class="panel">
+      <h3>Engines</h3>
+      <p class="section-note">Two engines, one conversation. The engine that answered is shown on every task, and in the status details. There is no silent fallback.</p>
+    </div>
+    ${cards}`;
+
+  $("#engine-update-mode")?.addEventListener("change", async (event) => {
+    try {
+      const result = await api("/api/engines/update-mode", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: event.target.value }),
+      });
+      toast(`Updates are now ${result.mode_label}.`);
+      await renderSettingsTab();
+    } catch (err) {
+      toast(err.message || "the update mode could not be changed.", true);
+    }
+  });
+}
+
+/* Permissions */
+async function settingsPermissions(body) {
+  await refreshSettings();
+  const settings = state.settings || {};
+  const folders = state.workspaces || [];
+
+  body.innerHTML = `
+    <div class="panel">
+      <h3>Authorised folders</h3>
+      ${
+        folders.length
+          ? `<div class="grid-cards">${folders
+              .map(
+                (folder) => `<div class="card-tile">
+                  <strong>${escapeHtml(projectName(folder))}</strong>
+                  <span class="v-badge local">Project root</span>
+                  <span class="section-note">${escapeHtml(folder)}</span>
+                </div>`,
+              )
+              .join("")}</div>`
+          : `<p class="section-note">No folder is authorised yet. A conversation can be bound to one from the Projects screen.</p>`
       }
-    });
+    </div>
+    <div class="panel">
+      <h3>Always allowed for this project</h3>
+      <div id="settings-grants"><p class="section-note">Loading grants…</p></div>
+    </div>
+    <div class="panel">
+      <h3>Default for new tool requests</h3>
+      <select id="request-policy" class="mcp-input" style="max-width:320px">
+        ${(state.requestPolicies || [])
+          .map(
+            (policy) =>
+              `<option value="${escapeHtml(policy.id)}"${
+                settings.default_request_policy === policy.id ? " selected" : ""
+              }>${escapeHtml(policy.label)}</option>`,
+          )
+          .join("")}
+      </select>
+      <p class="section-note" style="margin-top:10px">The shell and the network stay off until a request is allowed. A standing grant can be revoked at any time above.</p>
+    </div>`;
+
+  $("#request-policy")?.addEventListener("change", async (event) => {
+    await saveSettings({ default_request_policy: event.target.value });
+    toast("The default for new requests was changed.");
   });
-}
 
-$("#model-selector").addEventListener("click", () => openProviderDirectory());
-
-/* ------------------------- model picker ------------------------- */
-
-$("#chat-model")?.addEventListener("change", (event) => {
-  const value = event.target.value;
-  /* A new model has its own levels, so the old effort does not carry over. */
-  selectModel(value === "auto" ? null : value, null);
-});
-
-$("#chat-effort")?.addEventListener("change", (event) => {
-  selectModel(state.selectedModel, event.target.value || null);
-});
-
-/* The engine picker in the composer. The choice is saved on the machine,
-   so the next task starts with the same engine. */
-$("#chat-engine")?.addEventListener("change", async (event) => {
-  const engine = event.target.value;
   try {
-    await api("/api/engine/select", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ engine }),
-    });
-    state.engineChoice = engine;
-    await refreshStatus();
-    renderStatus();
-    renderStatusBar();
-  } catch (err) {
-    toast(err.message || "the engine could not be changed", true);
-    renderStatus();
-  }
-});
-
-/* The rail's new chat button starts a clean conversation. */
-$("#rail-new-chat")?.addEventListener("click", async () => {
-  await refreshSessions();
-  openNewChatModal();
-});
-
-/* The starter cards fill the composer. They never send anything by
-   themselves, so the person always sees what is about to go out. */
-$$(".starter-card").forEach((card) => {
-  card.addEventListener("click", () => {
-    const input = $("#chat-input");
-    if (!input) return;
-    input.value = card.dataset.prompt || "";
-    input.focus();
-    input.setSelectionRange(input.value.length, input.value.length);
-  });
-});
-
-/* The project chip in the empty state opens the project list, because the
-   project is chosen there. */
-$("#empty-project")?.addEventListener("click", () => showView("projects"));
-
-/* The attach button reads a file from this machine and puts its text in
-   the composer. There is no upload service and no path is invented: the
-   person sees the text before it is sent and can edit it. */
-const ATTACH_LIMIT_BYTES = 256 * 1024;
-
-$("#chat-attach")?.addEventListener("click", () => $("#chat-file")?.click());
-
-$("#chat-file")?.addEventListener("change", async (event) => {
-  const file = event.target.files?.[0];
-  event.target.value = "";
-  if (!file) return;
-  if (file.size > ATTACH_LIMIT_BYTES) {
-    toast(
-      `${file.name} is ${Math.round(file.size / 1024)} KB. The limit for one file is 256 KB.`,
-      true,
-    );
-    return;
-  }
-  let text;
-  try {
-    text = await file.text();
-  } catch (err) {
-    toast(`${file.name} could not be read as text.`, true);
-    return;
-  }
-  const input = $("#chat-input");
-  if (!input) return;
-  const block = `File: ${file.name}\n${text}`;
-  input.value = input.value ? `${input.value}\n\n${block}` : block;
-  input.focus();
-  input.setSelectionRange(input.value.length, input.value.length);
-});
-$("#modal-search").addEventListener("input", (e) => {
-  const needle = e.target.value.trim().toLowerCase();
-  $$("#modal-body .provider-card").forEach((card) => {
-    card.style.display = card.textContent.toLowerCase().includes(needle) ? "" : "none";
-  });
-});
-
-/* ------------------------- voice picker ------------------------- */
-
-async function openVoicePicker() {
-  await refreshVoices();
-  const sel = state.selection;
-  const rows = state.voices
-    .slice(0, 40)
-    .map((v) => {
-      const badge = v.local ? '<span class="v-badge local">local</span>' : '<span class="v-badge">cloud</span>';
-      return `<div class="voice-row">
-        <div class="v-meta"><strong>${v.display_name}</strong>
-          <span class="v-sub">${v.engine} · ${v.language} · ${v.latency_ms}ms · quality ${v.quality}</span>
-        </div>
-        ${badge}
-      </div>`;
-    })
-    .join("");
-
-  const rationale = sel?.rationale
-    ? `<p class="section-note">Auto-selection: ${sel.rationale}</p>`
-    : '<p class="section-note">Connect a provider with voice support (NVIDIA NIM, MiniMax, OpenAI, Groq, ElevenLabs) or use local engines.</p>';
-
-  modal.open(
-    `Voice Stack — ${state.voices.length} voices discovered`,
-    rationale + (rows || '<p class="section-note">No voices discovered yet.</p>'),
-  );
-}
-
-$("#voice-selector").addEventListener("click", () => openVoicePicker());
-
-/* ------------------------- migration wizard ------------------------- */
-
-async function openMigration() {
-  let sources;
-  try {
-    sources = await api("/api/migration/sources");
-  } catch (err) {
-    toast(err.message, true);
-    return;
-  }
-  const all = sources.all || [];
-  const detected = new Set(sources.detected || []);
-  const support = new Map((sources.support || []).map((entry) => [entry.source, entry]));
-  const rows = all
-    .map((s) => {
-      const found = detected.has(s);
-      const entry = support.get(s.id);
-      const omissions = entry?.omissions || [];
-      const coverage = entry
-        ? ["skills", "memories", "rules", "provider_keys", "mcp_servers"]
-            .map((key) => `${key.replace("_", " ")}: ${entry[key]}`)
-            .join(" · ")
-        : "";
-      const notes = omissions.length
-        ? `<span class="v-sub">Not imported: ${omissions.map(escapeHtml).join(" ")}</span>`
-        : "";
-      return `<div class="voice-row">
-        <div class="v-meta"><strong>${s.label}</strong>
-          <span class="v-sub">${found ? "Setup detected on this machine" : "Not detected (can still scan a folder)"}</span>
-          <span class="v-sub">${coverage}</span>
-          ${notes}
-        </div>
-        <button class="connect-btn" data-source="${s.id}" data-found="${found}">${found ? "Scan & Import" : "Scan Folder"}</button>
-      </div>`;
-    })
-    .join("");
-
-  modal.open(
-    "Migrate Existing Setup",
-    `<p class="section-note">Import skills, memories, rules, provider keys and MCP servers from another agent platform. A dry run runs first so you can review the plan.</p>${rows}`,
-  );
-
-  $$("#modal-body [data-source]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const source = btn.dataset.source;
-      try {
-        const planData = await api("/api/migration/plan", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ source }),
-        });
-        const plan = planData.plan;
-        const fingerprint = planData.fingerprint;
-        const counts = (plan.counts || [])
-          .map(([kind, count]) => `${count} ${kind}`)
-          .join(", ");
-        const preview = (plan.items || [])
-          .slice(0, 12)
-          .map((i) => `<div class="voice-row"><div class="v-meta"><strong>${i.label}</strong><span class="v-sub">${i.target_path}</span></div></div>`)
-          .join("");
-        modal.open(
-          `Migration plan — ${plan.items.length} items`,
-          `<p class="section-note">${counts || "Nothing found"}. ${plan.warnings?.join(" ") || ""}</p>
-           ${preview}
-           <button class="connect-btn" id="apply-migration" style="margin-top:10px">Apply Migration</button>`,
-        );
-        $("#apply-migration").addEventListener("click", async () => {
+    const grants = await api("/api/approvals/grants");
+    const list = grants.grants || [];
+    const target = $("#settings-grants");
+    if (target) {
+      target.innerHTML = list.length
+        ? list
+            .map(
+              (grant) => `<div class="card-tile" style="margin-bottom:6px">
+                <strong>${escapeHtml(grant.capability || grant.action || "grant")}</strong>
+                <button class="connect-btn danger" data-revoke="${escapeHtml(
+                  grant.capability || grant.action || "",
+                )}">Revoke</button>
+              </div>`,
+            )
+            .join("")
+        : `<p class="section-note">No standing grants. Every action asks first.</p>`;
+      $$("[data-revoke]", target).forEach((button) => {
+        button.addEventListener("click", async () => {
           try {
-            const report = await api("/api/migration/apply", {
+            await api("/api/approvals/revoke", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              // The fingerprint ties the apply to the plan that was reviewed.
-              body: JSON.stringify({ source, fingerprint }),
+              body: JSON.stringify({ capability: button.dataset.revoke }),
             });
-            const summary = report.report;
-            const extras = [];
-            if (summary.keys_imported) extras.push(`${summary.keys_imported} key(s) stored in the OS vault`);
-            if (summary.reindexed) extras.push("memory index rebuilt");
-            toast(
-              `Imported ${summary.imported} items (${summary.skipped} skipped)${
-                extras.length ? ` — ${extras.join(", ")}` : ""
-              }`,
-            );
-            pushActivity("⇄", "purple", `<b>Migrated from</b> ${escapeHtml(source)}`);
-            modal.close();
+            await renderSettingsTab();
+            toast("The grant was revoked.");
           } catch (err) {
-            toast(err.message, true);
+            toast(err.message || "the grant could not be revoked.", true);
           }
         });
-      } catch (err) {
-        toast(err.message, true);
-      }
-    });
-  });
-}
-
-$("#migrate-btn").addEventListener("click", () => openMigration());
-
-/* ------------------------------------------------------------
-   Chat
-   ------------------------------------------------------------ */
-
-/* The one place a prompt is sent. Both the main composer and the
-   conversation panel go through here, so the avatar, the activity
-   feed and the transcript always agree about what happened. */
-async function askAgent(prompt, spoken = false) {
-  /* The model and the effort the user chose travel with the message, so
-     the engine serves the model the interface says it serves. The reply
-     carries back the model that actually answered, and the two are shown
-     side by side in the status details. */
-  const body = { message: prompt };
-  if (state.selectedModel) body.model = state.selectedModel;
-  if (state.selectedEffort) body.effort = state.selectedEffort;
-
-  const data = await api("/api/chat", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  // The server answers with the whole reply record. The text is the part
-  // a person reads; the rest says which engine and model produced it.
-  const answer = data.reply || {};
-  const text = typeof answer === "string" ? answer : answer.reply || "(no reply)";
-  setBubbleReply(text);
-  $("#task-chip").textContent = answer.engine || "Done";
-  pushActivity("�", "green", `<b>Replied via</b> ${escapeHtml(answer.model || answer.engine || "the engine")}`);
-  setAgentSteps([
-    `Engine: ${answer.engine || "unknown"}`,
-    `Model: ${answer.model || "unknown"}`,
-    `Transport: ${answer.transport || "unknown"}`,
-    { text: "Ready to help!", status: "done" },
-  ]);
-  /* What the engine says it used. This is the engine's own report, not the
-     choice the interface made, so the status panel can show both. */
-  state.lastUsedModel = answer.model || null;
-  state.lastUsedEngine = answer.engine || null;
-  renderStatusDetails();
-  // The reply is spoken only when the user woke the agent with the mic.
-  // A message typed in the chat stays in the chat.
-  if (spoken && state.selection && state.selection.tts) {
-    speakText(text);
-  }
-  return { ...data, reply: answer, text };
-}
-
-/* The composer sends through the session-backed chat path, so the
-   transcript and the run binding always agree with what was said. */
-async function sendChatMessage(text, spoken = false) {
-  const prompt = (text ?? $("#chat-input")?.value ?? "").trim();
-  if (!prompt) return;
-  if ($("#chat-input")) $("#chat-input").value = "";
-  setAgentSteps([
-    { text: `Routing: "${prompt.slice(0, 34)}…"`, status: "active" },
-    { text: "Selecting best model…", status: "pending" },
-    { text: "Waiting for reply…", status: "pending" },
-  ]);
-  state.speaking = true;
-
-  await ensureSession();
-  appendChat("user", prompt);
-  saveSessionMessage("user", prompt);
-
-  const pending = document.createElement("div");
-  pending.className = "chat-msg agent pending";
-  pending.textContent = "Thinking…";
-  chatLog.appendChild(pending);
-  chatLog.scrollTop = chatLog.scrollHeight;
-
-  try {
-    const data = await askAgent(prompt, spoken);
-    pending.remove();
-    const reply = data.text || "(no reply)";
-    appendChat("agent", reply);
-    saveSessionMessage("assistant", reply);
+      });
+    }
   } catch (err) {
-    pending.remove();
-    appendChat("agent", `The request failed: ${err.message}`);
-    toast(err.message, true);
-  } finally {
-    // Do not clear the flag while the reply is still being spoken.
-    if (!voice.playing) state.speaking = false;
+    console.warn("grants failed", err);
   }
 }
 
-/* ------------------------------------------------------------
-   Approvals
-   ------------------------------------------------------------ */
+/* Voice and avatar */
+async function settingsVoice(body) {
+  let voices = [];
+  let selection = null;
+  try {
+    const data = await api("/api/voices");
+    voices = data.voices || [];
+    selection = data.selection || null;
+  } catch (err) {
+    console.warn("voices failed", err);
+  }
+  await refreshProviders();
+  const settings = state.settings || {};
 
-/* A request that needs a person is shown in the conversation with the
-   three answers the gate understands. Nothing is answered on the
-   person's behalf. */
-function approvalCard(item) {
-  const card = document.createElement("div");
-  card.className = "approval-card";
-  card.dataset.approval = item.id;
-
-  const title = document.createElement("strong");
-  title.className = "approval-title";
-  title.textContent = item.summary || item.capability || "A request needs your answer";
-
-  const detail = document.createElement("div");
-  detail.className = "approval-detail";
-  detail.textContent =
-    item.detail || `${item.capability}${item.project ? ` · ${item.project}` : ""}`;
-
-  const actions = document.createElement("div");
-  actions.className = "approval-actions";
-
-  const answers = [
-    ["once", "Allow once", "primary"],
-    ["always", "Always for this project", ""],
-    ["reject", "Deny", "danger"],
+  /* The voice providers that are not connected yet. A cloud voice needs a
+     key, and the key is the only thing that is missing. */
+  const voiceProviders = [
+    "elevenlabs",
+    "openai",
+    "minimax",
+    "nvidia-nim",
+    "groq",
+    "deepgram",
+    "cartesia",
   ];
-  for (const [answer, label, kind] of answers) {
-    const button = document.createElement("button");
-    button.className = kind ? `connect-btn ${kind}` : "connect-btn";
-    button.textContent = label;
+  const missing = state.providers.filter(
+    (provider) =>
+      voiceProviders.includes(provider.definition.id) && !provider.connected,
+  );
+
+  const voiceRows = voices.length
+    ? voices
+        .map(
+          (voice) => `<div class="card-tile">
+            <strong>${escapeHtml(voice.display_name || voice.id)}</strong>
+            <span>${escapeHtml(voice.engine || "")} · ${escapeHtml(voice.language || "")}</span>
+            <span>${voice.local ? "on this machine" : "a cloud provider"} · ${
+              voice.available ? "ready" : "not available"
+            }</span>
+          </div>`,
+        )
+        .join("")
+    : `<p class="section-note">No voice was found yet. A local engine, or a provider with a key, is needed.</p>`;
+
+  body.innerHTML = `
+    <div class="panel">
+      <h3>Voice</h3>
+      <select id="voice-select" class="mcp-input" style="max-width:320px">
+        <option value="">The system voice</option>
+        ${voices
+          .map(
+            (voice) =>
+              `<option value="${escapeHtml(voice.id)}"${
+                settings.voice_id === voice.id ? " selected" : ""
+              }>${escapeHtml(voice.display_name || voice.id)}${
+                voice.local ? "" : " (cloud)"
+              }</option>`,
+          )
+          .join("")}
+      </select>
+      <div class="engine-update-actions" style="margin-top:12px">
+        <button class="connect-btn" id="voice-speak">Try the voice</button>
+      </div>
+      ${
+        selection?.rationale
+          ? `<p class="section-note" style="margin-top:10px">${escapeHtml(
+              selection.rationale,
+            )}</p>`
+          : ""
+      }
+      <p class="section-note" style="margin-top:10px">The voice is spoken on this machine. The face follows the sound, and the mouth is driven by the level of the voice rather than by a recorded mouth shape.</p>
+    </div>
+    ${
+      missing.length
+        ? `<div class="panel">
+            <h3>Cloud voice providers</h3>
+            <p class="section-note">A cloud voice needs a key for its provider. The key goes to the operating system's credential store, never to a file the app owns.</p>
+            <div class="grid-cards" style="margin-top:10px">
+              ${missing
+                .map(
+                  (provider) => `<div class="card-tile">
+                    <strong>${escapeHtml(provider.definition.name)}</strong>
+                    <span>${escapeHtml(provider.definition.base_url)}</span>
+                    <button class="connect-btn" data-voice-provider="${escapeHtml(
+                      provider.definition.id,
+                    )}">Connect</button>
+                  </div>`,
+                )
+                .join("")}
+            </div>
+          </div>`
+        : ""
+    }
+    <div class="panel">
+      <h3>Available voices</h3>
+      <div class="grid-cards">${voiceRows}</div>
+    </div>
+    <div class="panel">
+      <h3>Avatar</h3>
+      <label class="mcp-check">
+        <input type="checkbox" id="avatar-enabled" ${settings.avatar_enabled !== false ? "checked" : ""} />
+        <span>Show the avatar</span>
+      </label>
+      <label class="mcp-check" style="margin-top:8px">
+        <input type="checkbox" id="speak-replies" ${settings.speak_replies ? "checked" : ""} />
+        <span>Speak the replies out loud</span>
+      </label>
+      <p class="section-note" style="margin-top:10px">The nano-cube face is the app's own. It needs WebGL; without it the panel says so instead of putting another face on screen.</p>
+      <p class="section-note">When the face speaks, the mouth is driven by the viseme frames of the voice engine, on the audio clock, so the lips are in step with the sound.</p>
+    </div>`;
+
+  $("#voice-select")?.addEventListener("change", async (event) => {
+    await saveSettings({ voice_id: event.target.value || null });
+    toast("The voice was changed.");
+  });
+  $("#speak-replies")?.addEventListener("change", async (event) => {
+    await saveSettings({ speak_replies: event.target.checked });
+    toast(event.target.checked ? "The replies will be spoken." : "The replies will stay silent.");
+  });
+  $("#avatar-enabled")?.addEventListener("change", async (event) => {
+    await saveSettings({ avatar_enabled: event.target.checked });
+    $("#app")?.classList.toggle("avatar-hidden", !event.target.checked);
+  });
+  $("#voice-speak")?.addEventListener("click", async () => {
+    await speakText("This is how XELOXY speaks. The mouth follows the sound.");
+  });
+
+  $$("[data-voice-provider]").forEach((button) => {
     button.addEventListener("click", async () => {
+      const id = button.dataset.voiceProvider;
+      const key = prompt(`The API key for ${id}. It is stored in the vault on this machine.`);
+      if (!key) return;
       button.disabled = true;
       try {
-        await api(`/api/approvals/${encodeURIComponent(item.id)}`, {
+        await api("/api/providers/connect", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ answer }),
+          body: JSON.stringify({ id, key }),
         });
-        card.remove();
-        await refreshApprovals();
+        toast(`${id} is connected.`);
+        await renderSettingsTab();
       } catch (err) {
+        toast(err.message || "the provider could not be connected.", true);
         button.disabled = false;
-        toast(err.message || "the answer did not reach the gate", true);
       }
     });
-    actions.appendChild(button);
-  }
-
-  card.appendChild(title);
-  card.appendChild(detail);
-  card.appendChild(actions);
-  return card;
+  });
 }
 
-/* The pending requests, read from the gate. The badge counts them, and
-   the cards are put in the transcript so they are answered where the
-   work is. */
+/* Appearance */
+async function settingsAppearance(body) {
+  const settings = state.settings || {};
+  body.innerHTML = `
+    <div class="panel">
+      <h3>Theme</h3>
+      <select id="theme-select" class="mcp-input" style="max-width:320px">
+        <option value="system"${settings.theme === "system" ? " selected" : ""}>Follow the system</option>
+        <option value="light"${settings.theme === "light" ? " selected" : ""}>Light</option>
+        <option value="dark"${settings.theme === "dark" ? " selected" : ""}>Dark</option>
+      </select>
+    </div>
+    <div class="panel">
+      <h3>Accent</h3>
+      <div class="grid-cards">
+        <button class="card-tile" data-accent="teal" style="text-align:left">
+          <strong>Teal</strong>
+          <span>The accent this app has always used.</span>
+        </button>
+      </div>
+    </div>`;
+
+  $("#theme-select")?.addEventListener("change", async (event) => {
+    await saveSettings({ theme: event.target.value });
+    applyTheme(event.target.value);
+    toast("The theme was changed.");
+  });
+  $$("[data-accent]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      await saveSettings({ accent: button.dataset.accent });
+      toast("The accent was changed.");
+    });
+  });
+}
+
+function applyTheme(theme) {
+  const resolved =
+    theme === "system"
+      ? window.matchMedia("(prefers-color-scheme: dark)").matches
+        ? "dark"
+        : "light"
+      : theme;
+  document.documentElement.dataset.theme = resolved;
+}
+
+/* Advanced */
+async function settingsAdvanced(body) {
+  const status = state.status || {};
+  const hal = await api("/api/hal").catch(() => null);
+  body.innerHTML = `
+    <div class="panel">
+      <h3>This installation</h3>
+      <div class="mcp-detail-line"><strong>Version</strong><span>${escapeHtml(
+        status.version || "not known",
+      )}</span></div>
+      <div class="mcp-detail-line"><strong>Engine</strong><span>${escapeHtml(
+        status.engine_choice || "auto",
+      )}</span></div>
+      <div class="mcp-detail-line"><strong>Update mode</strong><span>${escapeHtml(
+        status.engine_update_mode || "off",
+      )}</span></div>
+      <div class="mcp-detail-line"><strong>Memory</strong><span>${
+        status.memory_enabled ? "on" : "off"
+      }</span></div>
+      <div class="mcp-detail-line"><strong>Python</strong><span>${
+        status.python_enabled ? "on" : "off"
+      }</span></div>
+    </div>
+    <div class="panel">
+      <h3>Hardware</h3>
+      <p class="section-note">${
+        hal?.profile?.gpu_name || hal?.gpu_name || "No adapter was reported."
+      }</p>
+    </div>
+    <div class="panel">
+      <h3>Outbound connections</h3>
+      <div id="outbound-list"><p class="section-note">Loading…</p></div>
+    </div>`;
+
+  const list = $("#outbound-list");
+  if (!list) return;
+  const rows = [];
+  const engine = status.engine || {};
+  if (engine.base_url) rows.push(["OpenCode sidecar", engine.base_url]);
+  for (const provider of state.providers || []) {
+    if (provider.definition.base_url) {
+      rows.push([provider.definition.name, provider.definition.base_url]);
+    }
+  }
+  for (const server of state.mcp.servers || []) {
+    rows.push([
+      `MCP: ${server.name}`,
+      server.url || server.command?.command || "a local process",
+    ]);
+  }
+  list.innerHTML = rows.length
+    ? rows
+        .map(
+          ([name, where]) =>
+            `<div class="mcp-detail-line"><strong>${escapeHtml(name)}</strong><span>${escapeHtml(
+              where,
+            )}</span></div>`,
+        )
+        .join("")
+    : `<p class="section-note">Nothing reaches out of this machine yet.</p>`;
+}
+
+/* The settings the app reads at start */
+async function refreshSettings() {
+  try {
+    const data = await api("/api/settings");
+    state.settings = data.settings || {};
+    state.requestPolicies = data.policies || [];
+    applyTheme(state.settings.theme || "dark");
+    document
+      .querySelector("#app")
+      ?.classList.toggle("avatar-hidden", state.settings.avatar_enabled === false);
+  } catch (err) {
+    console.warn("settings failed", err);
+  }
+}
+
+async function saveSettings(body) {
+  try {
+    const data = await api("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    state.settings = data.settings || state.settings;
+    return true;
+  } catch (err) {
+    toast(err.message || "the settings could not be saved.", true);
+    return false;
+  }
+}
+
+/* The dashboard */
+function openDashboard() {
+  const board = state.board || { columns: [], cards: [] };
+  const recent = state.sessions.slice(0, 6);
+  const tiles = [
+    `<div class="card-tile"><strong>${state.sessions.length}</strong><span>Conversations on this machine</span></div>`,
+    `<div class="card-tile"><strong>${board.cards.length}</strong><span>Cards on the board</span></div>`,
+    `<div class="card-tile"><strong>${(state.approvals || []).length}</strong><span>Requests waiting for you</span></div>`,
+    `<div class="card-tile"><strong>${state.status?.providers_connected || 0}</strong><span>Providers connected</span></div>`,
+  ].join("");
+
+  const sessions = recent.length
+    ? recent
+        .map(
+          (session) =>
+            `<button class="card-tile" data-session-open="${escapeHtml(session.id)}" style="text-align:left">
+              <strong>${escapeHtml(session.title || "Conversation")}</strong>
+              <span>${escapeHtml(projectName(session.workspace) || "This machine")} · ${session.message_count || 0} messages</span>
+            </button>`,
+        )
+        .join("")
+    : `<p class="section-note">No conversations yet.</p>`;
+
+  screenHtml(
+    "dashboard",
+    `<div class="screen-head">
+       <div><h2>Dashboard</h2><p class="section-note">What is on this machine right now.</p></div>
+     </div>
+     <div class="grid-cards" style="margin-bottom:16px">${tiles}</div>
+     <div class="panel"><h3>Recent conversations</h3><div class="grid-cards">${sessions}</div></div>`,
+  );
+
+  $$("[data-session-open]").forEach((button) => {
+    button.addEventListener("click", () => openSession(button.dataset.sessionOpen));
+  });
+}
+
+/* The library, inside the settings */
+async function settingsLibrary(body) {
+  let skills = [];
+  try {
+    const data = await api("/api/skills");
+    skills = data.skills || data.items || [];
+  } catch (err) {
+    console.warn("skills failed", err);
+  }
+  const rows = skills.length
+    ? skills
+        .map(
+          (skill) => `<div class="card-tile">
+            <strong>${escapeHtml(skill.name || skill.id || "")}</strong>
+            <span>${escapeHtml(skill.description || "")}</span>
+            ${skill.path ? `<span class="section-note">${escapeHtml(skill.path)}</span>` : ""}
+          </div>`,
+        )
+        .join("")
+    : `<p class="section-note">No skill is installed yet. A skill is a folder with a SKILL.md in it, and it is read from this machine only.</p>`;
+
+  body.innerHTML = `
+    <h2 style="font-size:18px;font-weight:600">Library</h2>
+    <p class="section-note" style="margin-bottom:16px">The skills this machine holds. A skill cannot grant itself a permission: every tool call still goes through the approval gate.</p>
+    <div class="grid-cards">${rows}</div>`;
+}
+
+/* The library: the skills the machine holds */
+async function openLibrary() {
+  const section = $("#view-library");
+  if (!section) return;
+  section.innerHTML = `<div class="screen"><div class="screen-inner"><p class="section-note">Loading…</p></div></div>`;
+  const body = $("#view-library .screen-inner");
+  let skills = [];
+  try {
+    const data = await api("/api/skills");
+    skills = data.skills || data.items || [];
+  } catch (err) {
+    console.warn("skills failed", err);
+  }
+  const rows = skills.length
+    ? skills
+        .map(
+          (skill) => `<div class="card-tile">
+            <strong>${escapeHtml(skill.name || skill.id || "")}</strong>
+            <span>${escapeHtml(skill.description || "")}</span>
+            ${skill.path ? `<span class="section-note">${escapeHtml(skill.path)}</span>` : ""}
+          </div>`,
+        )
+        .join("")
+    : `<div class="empty-card">
+        <span class="empty-card-icon">◫</span>
+        <h3>No skill is installed yet</h3>
+        <p class="section-note">A skill is a folder with a SKILL.md in it. It is read from this machine only, and it cannot grant itself a permission.</p>
+      </div>`;
+
+  body.innerHTML = `
+    <div class="screen-head">
+       <div><h2>Library</h2><p class="section-note">The skills this machine holds. Everything here runs locally.</p></div>
+     </div>
+     ${
+       skills.length
+         ? `<div class="grid-cards">${rows}</div>`
+         : rows
+     }`;
+}
+
+/* The composer's add menu. Only the entries that do something are here. */
+function openAddMenu() {
+  modal.open(
+    "Add to the conversation",
+    `<div class="grid-cards">
+       <button class="card-tile" data-add="file" style="text-align:left">
+         <strong>Attach a file</strong>
+         <span>Read a file from this machine and put its text in the composer.</span>
+       </button>
+       <button class="card-tile" data-add="skills" style="text-align:left">
+         <strong>Skills</strong>
+         <span>Use one of the skills this machine holds.</span>
+       </button>
+       <button class="card-tile" data-add="connectors" style="text-align:left">
+         <strong>Connectors</strong>
+         <span>Reach the workspace connectors that are connected.</span>
+       </button>
+     </div>`,
+  );
+
+  $$("[data-add]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const kind = button.dataset.add;
+      if (kind === "file") {
+        modal.close();
+        $("#chat-file")?.click();
+        return;
+      }
+      if (kind === "skills") {
+        let skills = [];
+        try {
+          const data = await api("/api/skills");
+          skills = data.skills || [];
+        } catch (err) {
+          toast(err.message || "the skills could not be read.", true);
+          return;
+        }
+        modal.open(
+          "Skills",
+          skills.length
+            ? `<div class="grid-cards">${skills
+                .map(
+                  (skill) =>
+                    `<button class="card-tile" data-skill="${escapeHtml(
+                      skill.name || skill.id || "",
+                    )}" style="text-align:left">
+                      <strong>${escapeHtml(skill.name || skill.id || "")}</strong>
+                      <span>${escapeHtml(skill.description || "")}</span>
+                    </button>`,
+                )
+                .join("")}</div>`
+            : `<p class="section-note">No skill is installed yet. A skill is a folder with a SKILL.md in it.</p>`,
+        );
+        $$("[data-skill]").forEach((skillButton) => {
+          skillButton.addEventListener("click", () => {
+            const name = skillButton.dataset.skill;
+            const text = `Use the ${name} skill for this task.`;
+            if (input) {
+              input.value = input.value ? `${input.value}\n${text}` : text;
+              input.focus();
+            }
+            modal.close();
+          });
+        });
+        return;
+      }
+      if (kind === "connectors") {
+        let connectors = [];
+        try {
+          const data = await api("/api/connectors");
+          connectors = data.connectors || [];
+        } catch (err) {
+          toast(err.message || "the connectors could not be read.", true);
+          return;
+        }
+        modal.open(
+          "Connectors",
+          connectors.length
+            ? `<div class="grid-cards">${connectors
+                .map(
+                  (connector) =>
+                    `<div class="card-tile"><strong>${escapeHtml(
+                      connector.name || connector.id || "",
+                    )}</strong><span>${escapeHtml(connector.detail || "")}</span></div>`,
+                )
+                .join("")}</div>`
+            : `<p class="section-note">No connector is connected.</p>`,
+        );
+      }
+    });
+  });
+}
+
+$("#chat-attach")?.addEventListener("click", () => openAddMenu());
+
+/* The activity: what happened in this session */
+function openActivity() {
+  const pending = state.approvals || [];
+  const activity = state.activity || [];
+  screenHtml(
+    "activity",
+    `<div class="screen-head">
+       <div><h2>Activity</h2><p class="section-note">What happened since the app was started. The full history is in the session store on this machine.</p></div>
+     </div>
+     <div class="panel"><h3>Waiting for you</h3>${
+       pending.length
+         ? pending
+             .map(
+               (item) =>
+                 `<div class="card-tile" style="margin-bottom:6px"><strong>${escapeHtml(
+                   item.summary || item.capability,
+                 )}</strong><span>${escapeHtml(item.detail || "")}</span></div>`,
+             )
+             .join("")
+         : `<p class="section-note">Nothing is waiting.</p>`
+     }</div>
+     <div class="panel"><h3>This session</h3>${
+       activity.length
+         ? activity
+             .map((entry) => `<div class="mcp-detail-line"><span>${escapeHtml(entry)}</span></div>`)
+             .join("")
+         : `<p class="section-note">Nothing has happened yet.</p>`
+     }</div>`,
+  );
+}
+
+/* The automations: the tasks the machine can run */
+async function openAutomations() {
+  await refreshBoard();
+  const columns = state.board.columns || [];
+  const cards = state.board.cards || [];
+  screenHtml(
+    "automations",
+    `<div class="screen-head">
+       <div><h2>Automations</h2><p class="section-note">The tasks this machine can run, and the ones that are waiting. A task that needs a person says so.</p></div>
+     </div>
+     <div class="panel"><h3>Waiting for you</h3>${
+       (state.approvals || []).length
+         ? state.approvals
+             .map(
+               (item) =>
+                 `<div class="card-tile" style="margin-bottom:6px"><strong>${escapeHtml(
+                   item.summary || item.capability,
+                 )}</strong><span>${escapeHtml(item.detail || "")}</span></div>`,
+             )
+             .join("")
+         : `<p class="section-note">Nothing is waiting.</p>`
+     }</div>
+     <div class="panel"><h3>On the board</h3>${
+       columns.length
+         ? columns
+             .map((column) => {
+               const items = cards.filter((card) => card.column === column.id);
+               return `<div class="mcp-detail-line"><strong>${escapeHtml(
+                 column.name,
+               )}</strong><span>${items.length} card${items.length === 1 ? "" : "s"}</span></div>`;
+             })
+             .join("")
+         : `<p class="section-note">The board has no columns yet.</p>`
+     }</div>`,
+  );
+}
+
+/* The projects: the folders conversations can be bound to */
+async function openProjects() {
+  await refreshSessions();
+  await refreshSettings();
+  const registry = state.settings?.workspaces || [];
+  const known = new Set(registry.map((entry) => entry.folder));
+  const folders = [
+    ...registry.map(
+      (entry) =>
+        `<div class="card-tile">
+          <strong>${escapeHtml(entry.name)}</strong>
+          <span>${escapeHtml(entry.folder)}</span>
+          <span>${state.sessions.filter((s) => s.workspace === entry.folder).length} conversations</span>
+          <div class="engine-update-actions">
+            <button class="connect-btn" data-workspace-rename="${escapeHtml(entry.id)}">Rename</button>
+            <button class="connect-btn danger" data-workspace-remove="${escapeHtml(entry.id)}">Remove</button>
+          </div>
+        </div>`,
+    ),
+    ...(state.workspaces || [])
+      .filter((folder) => !known.has(folder))
+      .map(
+        (folder) => `<div class="card-tile">
+          <strong>${escapeHtml(projectName(folder))}</strong>
+          <span>${escapeHtml(folder)}</span>
+          <span>${state.sessions.filter((s) => s.workspace === folder).length} conversations</span>
+        </div>`,
+      ),
+  ];
+
+  screenHtml(
+    "projects",
+    `<div class="screen-head">
+       <div><h2>Projects</h2><p class="section-note">The folders conversations can be bound to on this machine.</p></div>
+       <button class="connect-btn primary" id="add-workspace">Add workspace</button>
+     </div>
+     ${
+       folders.length
+         ? `<div class="grid-cards">${folders.join("")}</div>`
+         : `<p class="section-note">No folder is bound yet. Every conversation lives in the profile folder until it is bound to one.</p>`
+     }`,
+  );
+
+  $("#add-workspace")?.addEventListener("click", async () => {
+    const name = prompt("What is the workspace called?");
+    if (!name) return;
+    const folder = prompt("Which folder on this machine?");
+    if (!folder) return;
+    try {
+      const result = await api("/api/settings/workspaces", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, folder }),
+      });
+      toast(result.message || "The workspace was added.");
+      await refreshSettings();
+      await openProjects();
+    } catch (err) {
+      toast(err.message || "the workspace could not be added.", true);
+    }
+  });
+
+  $$("[data-workspace-rename]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const id = button.dataset.workspaceRename;
+      const entry = registry.find((item) => item.id === id);
+      const name = prompt("What is the new name?", entry?.name || "");
+      if (!name) return;
+      try {
+        await api("/api/settings/workspaces/rename", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id, name }),
+        });
+        await refreshSettings();
+        await openProjects();
+      } catch (err) {
+        toast(err.message || "the workspace could not be renamed.", true);
+      }
+    });
+  });
+
+  $$("[data-workspace-remove]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const id = button.dataset.workspaceRemove;
+      const entry = registry.find((item) => item.id === id);
+      if (!confirm(`Remove the workspace "${entry?.name || ""}"? Its conversations are kept.`)) return;
+      try {
+        await api("/api/settings/workspaces/remove", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id }),
+        });
+        await refreshSettings();
+        await openProjects();
+      } catch (err) {
+        toast(err.message || "the workspace could not be removed.", true);
+      }
+    });
+  });
+}
+
+/* The board */
+async function openBoard() {
+  await refreshBoard();
+  const columns = state.board.columns || [];
+  const cards = state.board.cards || [];
+  const body = columns.length
+    ? columns
+        .map((column) => {
+          const items = cards.filter((card) => card.column === column.id);
+          return `<div class="panel"><h3>${escapeHtml(column.name)}</h3>${
+            items.length
+              ? items
+                  .map(
+                    (card) =>
+                      `<div class="card-tile" style="margin-bottom:6px"><strong>${escapeHtml(
+                        card.title,
+                      )}</strong><span>${escapeHtml(card.detail || "")}</span></div>`,
+                  )
+                  .join("")
+              : `<p class="section-note">Nothing here yet.</p>`
+          }</div>`;
+        })
+        .join("")
+    : `<p class="section-note">The board has no columns yet.</p>`;
+  screenHtml(
+    "board",
+    `<div class="screen-head">
+       <div><h2>Board</h2><p class="section-note">Cards are stored on this machine and survive a restart.</p></div>
+     </div>
+     ${body}`,
+  );
+}
+
+async function refreshBoard() {
+  try {
+    const data = await api("/api/board");
+    state.board = { columns: data.columns || [], cards: data.cards || [] };
+  } catch (err) {
+    console.warn("board failed", err);
+  }
+}
+/* ------------------------------------------------------------
+   The local profile
+   ------------------------------------------------------------ */
+
+let gateMode = "setup";
+
+async function refreshProfile() {
+  try {
+    const data = await api("/api/profile");
+    state.profile = data.profile || data;
+  } catch (err) {
+    console.warn("profile failed", err);
+  }
+  const name = $("#profile-name");
+  const status = $("#profile-status");
+  const initials = $("#profile-initials");
+  if (name) name.textContent = state.profile?.name || "Local profile";
+  if (status) status.textContent = state.profile?.name ? "Local profile" : "Set up a local profile";
+  if (initials) {
+    const text = state.profile?.name || "Local";
+    initials.textContent = text
+      .split(/\s+/)
+      .map((part) => part.charAt(0))
+      .join("")
+      .slice(0, 2)
+      .toUpperCase();
+  }
+}
+
+/* The gate asks for the name and, when one is set, the password. There is
+   no cloud sign-in and no sign-in code. */
+function showGate(mode) {
+  gateMode = mode;
+  const gate = $("#gate");
+  if (!gate) return;
+  const setupFields = $("#gate-setup-fields");
+  const signinFields = $("#gate-signin-fields");
+  const title = $("#gate-title");
+  const note = $("#gate-note");
+  const error = $("#gate-error");
+
+  if (mode === "setup") {
+    setupFields.hidden = false;
+    signinFields.hidden = true;
+    title.textContent = "Your local profile";
+    note.textContent = "This profile stays on this machine. Nothing is sent anywhere.";
+  } else {
+    setupFields.hidden = true;
+    signinFields.hidden = false;
+    title.textContent = "Sign in";
+    note.textContent = "This profile is locked with a local password.";
+  }
+  if (error) error.textContent = "";
+  gate.hidden = false;
+  setTimeout(() => {
+    (mode === "setup" ? $("#gate-name") : $("#gate-signin-password"))?.focus();
+  }, 50);
+}
+
+async function checkProfile() {
+  await refreshProfile();
+  const profile = state.profile || {};
+  if (!profile.configured) {
+    showGate("setup");
+    return;
+  }
+  if (profile.has_password) {
+    showGate("signin");
+    return;
+  }
+  $("#gate").hidden = true;
+}
+
+$("#gate-submit")?.addEventListener("click", async () => {
+  const button = $("#gate-submit");
+  const error = $("#gate-error");
+  button.disabled = true;
+  if (error) error.textContent = "";
+  try {
+    if (gateMode === "setup") {
+      const name = $("#gate-name")?.value.trim() || "";
+      const password = $("#gate-password")?.value || "";
+      if (!name) {
+        if (error) error.textContent = "Give the profile a name.";
+        return;
+      }
+      const data = await api("/api/profile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, password }),
+      });
+      state.profile = data.profile;
+      toast(data.message || `Welcome, ${name}.`);
+    } else {
+      const data = await api("/api/profile/signin", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password: $("#gate-signin-password")?.value || "" }),
+      });
+      if (!data.ok) {
+        if (error) error.textContent = data.error || "That password is not right.";
+        return;
+      }
+    }
+    $("#gate").hidden = true;
+    await refreshProfile();
+    renderRail();
+  } catch (err) {
+    if (error) error.textContent = err.message || "The profile could not be opened.";
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$("#gate-signin-password")?.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") $("#gate-submit")?.click();
+});
+$("#gate-name")?.addEventListener("keydown", (event) => {
+  if (event.key === "Enter") $("#gate-password")?.focus();
+});
+
+$("#profile-button")?.addEventListener("click", () => showView("settings"));
+$("#profile-more")?.addEventListener("click", () => showView("settings"));
+
+/* ------------------------------------------------------------
+   The session search
+   ------------------------------------------------------------ */
+
+function openSessionSearch() {
+  modal.open(
+    "Search sessions",
+    `<input id="session-search-input" class="modal-search" type="text" placeholder="Search conversations…" />
+     <div id="session-search-results" style="margin-top:12px"></div>`,
+  );
+  const field = $("#session-search-input");
+  const results = $("#session-search-results");
+  const draw = () => {
+    const needle = field.value.trim().toLowerCase();
+    const list = state.sessions.filter(
+      (session) =>
+        !needle ||
+        (session.title || "").toLowerCase().includes(needle) ||
+        (session.workspace || "").toLowerCase().includes(needle),
+    );
+    results.innerHTML = list.length
+      ? list
+          .map(
+            (session) =>
+              `<button class="card-tile" data-search-session="${escapeHtml(session.id)}" style="text-align:left;margin-bottom:6px">
+                <strong>${escapeHtml(session.title || "Conversation")}</strong>
+                <span>${escapeHtml(projectName(session.workspace) || "This machine")}</span>
+              </button>`,
+          )
+          .join("")
+      : `<p class="section-note">Nothing matches.</p>`;
+    $$("[data-search-session]", results).forEach((button) => {
+      button.addEventListener("click", () => {
+        modal.close();
+        openSession(button.dataset.searchSession);
+      });
+    });
+  };
+  field?.addEventListener("input", draw);
+  draw();
+  field?.focus();
+}
+
+/* ------------------------------------------------------------
+   A new conversation
+   ------------------------------------------------------------ */
+
+function openNewChatModal() {
+  modal.open(
+    "New session",
+    `<label class="section-note" for="new-chat-title">What is this conversation about?</label>
+     <input id="new-chat-title" type="text" placeholder="A short title" style="margin:6px 0 12px" />
+     <label class="section-note" for="new-chat-workspace">Folder</label>
+     <input id="new-chat-workspace" type="text" placeholder="C:\\work\\my-project" style="margin:6px 0 12px" />
+     <div style="display:flex;gap:8px;justify-content:flex-end">
+       <button class="connect-btn" id="new-chat-cancel">Cancel</button>
+       <button class="connect-btn primary" id="new-chat-create">Start</button>
+     </div>`,
+  );
+  $("#new-chat-cancel")?.addEventListener("click", () => modal.close());
+  $("#new-chat-create")?.addEventListener("click", async () => {
+    const title = $("#new-chat-title")?.value.trim() || "New session";
+    const workspace = $("#new-chat-workspace")?.value.trim();
+    try {
+      const body = { title };
+      if (workspace) body.workspace = workspace;
+      const data = await api("/api/sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      state.session = data.session || data;
+      clearChatLog();
+      await refreshSessions();
+      modal.close();
+      showView("chat");
+    } catch (err) {
+      toast(err.message || "the conversation could not be created", true);
+    }
+  });
+  $("#new-chat-title")?.focus();
+}
+
+/* ------------------------------------------------------------
+   The approvals
+   ------------------------------------------------------------ */
+
 async function refreshApprovals() {
   let pending = [];
   try {
@@ -1320,1183 +2391,133 @@ async function refreshApprovals() {
     badge.hidden = pending.length === 0;
   }
 
-  if (!chatLog) return;
+  const log = $("#chat-log");
+  if (!log) return;
   const shown = new Set(pending.map((item) => item.id));
-  /* A request that was answered elsewhere leaves the transcript. */
-  $$(".approval-card", chatLog).forEach((card) => {
+  $$(".approval-card", log).forEach((card) => {
     if (!shown.has(card.dataset.approval)) card.remove();
   });
   for (const item of pending) {
-    if (chatLog.querySelector(`.approval-card[data-approval="${CSS.escape(item.id)}"]`)) continue;
-    /* A request that needs an answer is something to read, so the empty
-       state ends even if no message was sent yet. */
-    setChatEmpty(false);
-    chatLog.appendChild(approvalCard(item));
-    chatLog.scrollTop = chatLog.scrollHeight;
-  }
-}
-
-/* ------------------------------------------------------------
-   Avatar: minimise, expand, and the conversation panel
-   ------------------------------------------------------------ */
-
-const stage = $("#stage");
-const chatPanel = $("#chat-panel");
-const chatLog = $("#chat-log");
-
-/* The avatar shrinks to a corner bubble so the workspace or the
-   conversation can take the stage. It is a view change, not a
-   shutdown: the same avatar keeps running and can be brought back. */
-function setAvatarMinimized(minimized) {
-  if (!stage) return;
-  stage.classList.toggle("avatar-minimized", minimized);
-  /* The stage track collapses so the conversation takes the whole width. */
-  $("#view-chat")?.classList.toggle("avatar-docked", minimized);
-  /* The bubble floats over the bottom-right of the conversation panel,
-     so the composer keeps that corner clear. */
-  if (chatPanel) chatPanel.classList.toggle("avatar-bubble", minimized);
-  const button = $("#avatar-minimize");
-  if (button) {
-    button.title = minimized ? "Expand the avatar" : "Minimise the avatar";
-    button.setAttribute("aria-label", button.title);
-    /* The icon shows the action that is still available, so the button
-       never has to be read twice. */
-    button.classList.toggle("is-docked", minimized);
-  }
-  /* The bubble belongs to the docked avatar: with the face on the stage
-     the transcript carries the reply. */
-  const bubble = $("#bubble");
-  if (bubble) bubble.hidden = !(minimized && lastBubbleReply);
-  // The canvas has to be told that its box changed, or the drawing
-  // keeps the old size and the face is cropped.
-  window.dispatchEvent(new Event("resize"));
-}
-
-function toggleAvatarMinimized() {
-  setAvatarMinimized(!stage.classList.contains("avatar-minimized"));
-}
-
-/* The conversation and the avatar share the chat view, so the conversation
-   is always on screen there. The avatar still shrinks to a dock so the
-   conversation can take the whole width. */
-function openChat() {
-  if (!chatPanel) return;
-  chatPanel.hidden = false;
-  renderSessionHeader();
-  const input = $("#chat-input");
-  if (input) input.focus();
-}
-
-/* One line in the transcript. The text is inserted as text, never as
-   markup, so a reply cannot inject anything into the page. */
-function appendChat(role, text) {
-  if (!chatLog) return;
-  const empty = chatLog.querySelector(".chat-empty");
-  if (empty) empty.remove();
-  /* The first line of a conversation ends the empty state. */
-  setChatEmpty(false);
-
-  const row = document.createElement("div");
-  row.className = `chat-msg ${role}`;
-
-  const who = document.createElement("span");
-  who.className = "chat-who";
-  who.textContent = role === "user" ? "You" : "XELOXY";
-
-  const body = document.createElement("p");
-  body.className = "chat-body";
-  body.textContent = text;
-
-  row.appendChild(who);
-  row.appendChild(body);
-  chatLog.appendChild(row);
-  chatLog.scrollTop = chatLog.scrollHeight;
-}
-
-$("#avatar-minimize")?.addEventListener("click", toggleAvatarMinimized);
-$("#chat-new")?.addEventListener("click", async () => {
-  await refreshSessions();
-  openNewChatModal();
-});
-$("#chat-form")?.addEventListener("submit", (e) => {
-  e.preventDefault();
-  sendChatMessage();
-});
-$("#chat-input")?.addEventListener("keydown", (e) => {
-  // Enter sends, Shift+Enter makes a new line.
-  if (e.key === "Enter" && !e.shiftKey) {
-    e.preventDefault();
-    sendChatMessage();
-  }
-});
-
-/* ------------------------- usage panel ------------------------- */
-
-function money(value) {
-  if (value === null || value === undefined) return "not known";
-  return `$${Number(value).toFixed(4)}`;
-}
-
-async function openUsage() {
-  await refreshUsage();
-  const summary = state.usage?.summary || {};
-  const budgets = state.usage?.budgets || [];
-  const alerts = state.usage?.alerts || [];
-  const breakers = state.breakers || [];
-
-  const providerRows = (summary.by_provider || [])
-    .map(
-      (g) => `<tr>
-        <td>${escapeHtml(g.id)}</td>
-        <td class="num">${g.calls}</td>
-        <td class="num">${g.failures}</td>
-        <td class="num">${g.total_tokens}</td>
-        <td class="num">${money(g.estimated_spend_usd)}</td>
-      </tr>`
-    )
-    .join("");
-
-  const modelRows = (summary.by_model || [])
-    .map(
-      (g) => `<tr>
-        <td>${escapeHtml(g.id)}</td>
-        <td class="num">${g.calls}</td>
-        <td class="num">${g.total_tokens}</td>
-        <td class="num">${money(g.estimated_spend_usd)}</td>
-      </tr>`
-    )
-    .join("");
-
-  const failureRows = Object.entries(summary.failures_by_class || {})
-    .map(([cls, count]) => `<tr><td>${escapeHtml(cls)}</td><td class="num">${count}</td></tr>`)
-    .join("");
-
-  const budgetRows = budgets.length
-    ? budgets
-        .map((b) => {
-          const alert = alerts.find((a) => a.budget_id === b.id);
-          const level = alert ? alert.level : "ok";
-          return `<tr>
-            <td>${escapeHtml(b.id)}</td>
-            <td>${escapeHtml(b.scope)}</td>
-            <td>${escapeHtml(b.metric)}</td>
-            <td class="num">${b.limit}</td>
-            <td>${escapeHtml(b.period)}</td>
-            <td>${b.enforce ? "enforced" : "warn only"}</td>
-            <td><span class="badge-ico ${level === "exceeded" ? "red" : level === "warning" ? "amber" : "cyan"}">${escapeHtml(level)}</span></td>
-            <td><button class="connect-btn danger" data-remove-budget="${escapeHtml(b.id)}">Remove</button></td>
-          </tr>`;
-        })
-        .join("")
-    : `<tr><td colspan="8" class="section-note">No budget is set.</td></tr>`;
-
-  const breakerRows = breakers.length
-    ? breakers
-        .map(
-          (b) => `<tr>
-            <td>${escapeHtml(b.provider_id)}</td>
-            <td>${escapeHtml(b.state)}</td>
-            <td class="num">${b.consecutive_failures}</td>
-            <td>${escapeHtml(b.reason || b.last_error || "—")}</td>
-            <td><button class="connect-btn" data-reset-breaker="${escapeHtml(b.provider_id)}">Close circuit</button></td>
-          </tr>`
-        )
-        .join("")
-    : `<tr><td colspan="5" class="section-note">No circuit is open.</td></tr>`;
-
-  const ttft = summary.mean_ttft_ms === null || summary.mean_ttft_ms === undefined ? "not measured" : `${summary.mean_ttft_ms} ms`;
-
-  modal.open(
-    "Provider Usage",
-    `<div class="usage-panel">
-      <div class="usage-tiles">
-        <div class="usage-tile"><span class="usage-value">${summary.calls || 0}</span><span class="usage-key">calls</span></div>
-        <div class="usage-tile"><span class="usage-value">${summary.failures || 0}</span><span class="usage-key">failed</span></div>
-        <div class="usage-tile"><span class="usage-value">${summary.total_tokens || 0}</span><span class="usage-key">tokens</span></div>
-        <div class="usage-tile"><span class="usage-value">${money(summary.estimated_spend_usd)}</span><span class="usage-key">estimated spend</span></div>
-        <div class="usage-tile"><span class="usage-value">${summary.mean_latency_ms || 0} ms</span><span class="usage-key">mean latency</span></div>
-        <div class="usage-tile"><span class="usage-value">${summary.p95_latency_ms || 0} ms</span><span class="usage-key">p95 latency</span></div>
-        <div class="usage-tile"><span class="usage-value">${ttft}</span><span class="usage-key">mean time to first token</span></div>
-      </div>
-      ${
-        summary.unpriced_calls
-          ? `<p class="section-note">${summary.unpriced_calls} call(s) had no price in the built-in table, so the spend is a lower bound. Prices captured on ${escapeHtml(state.usage?.prices_captured_on || "unknown")}.</p>`
-          : `<p class="section-note">Prices captured on ${escapeHtml(state.usage?.prices_captured_on || "unknown")}.</p>`
-      }
-
-      <h3 class="usage-heading">Budgets</h3>
-      <table class="usage-table">
-        <thead><tr><th>id</th><th>scope</th><th>metric</th><th>limit</th><th>period</th><th>mode</th><th>state</th><th></th></tr></thead>
-        <tbody>${budgetRows}</tbody>
-      </table>
-      <div class="usage-budget-form">
-        <input id="budget-metric" class="vision-select" type="text" placeholder="spend or tokens" value="spend" />
-        <input id="budget-limit" class="vision-select" type="text" placeholder="limit" />
-        <select id="budget-period" class="vision-select">
-          <option value="day">day</option>
-          <option value="week">week</option>
-          <option value="month" selected>month</option>
-        </select>
-        <label class="usage-check"><input id="budget-enforce" type="checkbox" /> enforce</label>
-        <button class="connect-btn" id="budget-add">Add budget</button>
-      </div>
-
-      <h3 class="usage-heading">Circuit breakers</h3>
-      <table class="usage-table">
-        <thead><tr><th>provider</th><th>state</th><th>failures</th><th>reason</th><th></th></tr></thead>
-        <tbody>${breakerRows}</tbody>
-      </table>
-
-      <h3 class="usage-heading">By provider</h3>
-      <table class="usage-table">
-        <thead><tr><th>provider</th><th>calls</th><th>failed</th><th>tokens</th><th>spend</th></tr></thead>
-        <tbody>${providerRows || `<tr><td colspan="5" class="section-note">Nothing recorded yet.</td></tr>`}</tbody>
-      </table>
-
-      <h3 class="usage-heading">By model</h3>
-      <table class="usage-table">
-        <thead><tr><th>model</th><th>calls</th><th>tokens</th><th>spend</th></tr></thead>
-        <tbody>${modelRows || `<tr><td colspan="4" class="section-note">Nothing recorded yet.</td></tr>`}</tbody>
-      </table>
-
-      ${
-        failureRows
-          ? `<h3 class="usage-heading">Failures by class</h3>
-             <table class="usage-table"><thead><tr><th>class</th><th>count</th></tr></thead><tbody>${failureRows}</tbody></table>`
-          : ""
-      }
-
-      <div class="usage-actions">
-        <button class="connect-btn danger" id="usage-reset">Clear recorded usage</button>
-      </div>
-    </div>`
-  );
-
-  $("#budget-add")?.addEventListener("click", async () => {
-    const metric = $("#budget-metric").value.trim().toLowerCase();
-    const limit = Number($("#budget-limit").value);
-    const period = $("#budget-period").value;
-    const enforce = $("#budget-enforce").checked;
-    if (!Number.isFinite(limit) || limit < 0) {
-      toast("The limit must be a number");
-      return;
-    }
-    try {
-      await api("/api/usage/budgets", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ metric, limit, period, enforce }),
-      });
-      toast("Budget saved");
-      openUsage();
-    } catch (err) {
-      toast(err.message);
-    }
-  });
-
-  $$("[data-remove-budget]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      try {
-        await api("/api/usage/budgets/delete", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id: btn.dataset.removeBudget }),
-        });
-        toast("Budget removed");
-        openUsage();
-      } catch (err) {
-        toast(err.message);
-      }
-    });
-  });
-
-  $$("[data-reset-breaker]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      try {
-        await api("/api/breakers/reset", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ provider_id: btn.dataset.resetBreaker }),
-        });
-        toast("Circuit closed");
-        openUsage();
-      } catch (err) {
-        toast(err.message);
-      }
-    });
-  });
-
-  $("#usage-reset")?.addEventListener("click", async () => {
-    try {
-      await api("/api/usage/reset", { method: "POST" });
-      toast("Usage cleared");
-      openUsage();
-    } catch (err) {
-      toast(err.message);
-    }
-  });
-}
-
-/* ------------------------- agent steps ------------------------- */
-
-/* Escape untrusted text for the few places that still build markup.
-   The browser does the escaping, so no entity literals are needed. */
-function escapeHtml(value) {
-  const holder = document.createElement("div");
-  holder.textContent = String(value ?? "");
-  return holder.innerHTML;
-}
-
-/* A step carries its own state, so a failure never reads as a finished
-   task. `done` is a green tick, `active` pulses, `failed` is a red cross
-   and `pending` is an empty ring. A plain string means `done`. */
-const STEP_GLYPH = { done: "✓", active: "◐", failed: "✕", pending: "" };
-
-function setAgentSteps(steps) {
-  const list = $("#agent-steps");
-  if (!list) return;
-  list.innerHTML = steps
-    .map((step) => {
-      const text = typeof step === "string" ? step : step.text;
-      const status = typeof step === "string" ? "done" : step.status || "done";
-      const glyph = STEP_GLYPH[status] ?? STEP_GLYPH.done;
-      return `<li class="step-${status}"><span class="tick">${glyph}</span>${escapeHtml(text)}</li>`;
-    })
-    .join("");
-}
-
-/* ------------------------- voice input ------------------------- */
-
-const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-let recognition = null;
-
-/* The mic lives in the dock and in the conversation composer, so the
-   listening state is applied to every mic button at once. */
-function setMicListening(on) {
-  $$(".mic-btn").forEach((btn) => btn.classList.toggle("listening", on));
-}
-
-function toggleListening() {
-  if (state.listening) {
-    if (voice.recorder) {
-      stopRecording();
-    } else {
-      state.listening = false;
-      setMicListening(false);
-      if (recognition) recognition.stop();
-    }
-    return;
-  }
-
-  // Prefer the server STT engine: it works in every browser and uses the
-  // same voice stack as the rest of the app.
-  if (state.selection && state.selection.stt) {
-    startRecording();
-    return;
-  }
-  startWebSpeech();
-}
-
-$("#chat-mic-btn")?.addEventListener("click", toggleListening);
-
-/* ------------------------- misc buttons ------------------------- */
-
-async function openSkills() {
-  try {
-    const data = await api("/api/skills");
-    const rows = (data.skills || [])
-      .map((s) => `<div class="voice-row"><div class="v-meta"><strong>${s.name}</strong><span class="v-sub">${s.description || s.source}</span></div></div>`)
-      .join("");
-    modal.open(`Skills — ${(data.skills || []).length}`, rows || '<p class="section-note">No skills synthesised yet. Completed workflows create skills automatically.</p>');
-  } catch (err) {
-    toast(err.message, true);
-  }
-}
-
-async function openKnowledge() {
-  try {
-    const data = await api("/api/memory?q=&limit=20");
-    const rows = (data.hits || [])
-      .map((h) => `<div class="voice-row"><div class="v-meta"><strong>${h.title}</strong><span class="v-sub">${h.snippet}</span></div><span class="v-badge">score ${h.score.toFixed(1)}</span></div>`)
-      .join("");
-    modal.open("Knowledge — memory wiki", rows || '<p class="section-note">Memory is empty. Everything you do is remembered here.</p>');
-  } catch (err) {
-    toast(err.message, true);
-  }
-}
-
-/* ------------------------------------------------------------
-   The shell: the rail, the views, the drawer and the palette
-   ------------------------------------------------------------ */
-
-/* The screens the rail can show. Every one of them is backed by a real
-   route, so there is no item that only looks clickable. */
-const VIEW_TITLES = {
-  chat: "Chat",
-  projects: "Projects",
-  board: "Board",
-  mcp: "Tools & MCP",
-  settings: "Settings",
-};
-
-/* The crumb says where the person is. On the conversation it names the
-   project the work belongs to; on the other screens it names the
-   screen, because there is no project to name. */
-/* The screens that carry their own title in the header. The crumb must not
-   repeat it. */
-const VIEWS_WITH_OWN_TITLE = new Set(["mcp"]);
-
-function renderCrumb() {
-  const crumb = $("#crumb");
-  const crumbRoot = $("#crumb-root");
-  const crumbView = $("#crumb-view");
-  if (!crumb || !crumbRoot || !crumbView) return;
-  const view = state.view || "chat";
-  if (view === "chat") {
-    crumb.classList.remove("plain");
-    crumbRoot.textContent = "Project";
-    crumbView.textContent = currentProjectName();
-    /* The empty state carries the same project name, so both places
-       agree with the store. */
-    const emptyProject = $("#empty-project-name");
-    if (emptyProject) emptyProject.textContent = currentProjectName();
-  } else if (VIEWS_WITH_OWN_TITLE.has(view)) {
-    /* The screen names itself in its own header, so the crumb must not
-       say it a second time. */
-    crumb.classList.add("plain");
-    crumbRoot.textContent = "XELOXY";
-    crumbView.textContent = "";
-    crumbView.hidden = true;
-  } else {
-    crumb.classList.add("plain");
-    crumbRoot.textContent = "XELOXY";
-    crumbView.textContent = VIEW_TITLES[view] || "";
-    crumbView.hidden = false;
-  }
-}
-
-function showView(view) {
-  if (!VIEW_TITLES[view]) return;
-  state.view = view;
-
-  $$(".view").forEach((section) => {
-    section.hidden = section.id !== `view-${view}`;
-    section.classList.toggle("active", section.id === `view-${view}`);
-  });
-  $$(".nav-item").forEach((item) => {
-    item.classList.toggle("active", item.dataset.view === view);
-  });
-
-  /* The crumb is refreshed here and whenever the projects change, because
-     the project a conversation belongs to is only known once the store has
-     answered. */
-  renderCrumb();
-
-  /* Each screen loads its own data when it is opened, so what is on screen
-     is what the store holds right now. */
-  if (view === "projects") openProjects();
-  if (view === "board") openBoard();
-  if (view === "mcp") openMcpManager();
-  if (view === "settings") openSettings();
-}
-
-$$(".nav-item").forEach((item) => {
-  item.addEventListener("click", () => showView(item.dataset.view));
-});
-
-/* The rail can be folded away so the conversation gets the whole width. */
-$("#rail-collapse")?.addEventListener("click", () => {
-  const app = $("#app");
-  const collapsed = app.classList.toggle("rail-collapsed");
-  const button = $("#rail-collapse");
-  if (button) {
-    button.textContent = collapsed ? "»" : "«";
-    button.title = collapsed ? "Expand the rail" : "Collapse the rail";
-    button.setAttribute("aria-label", button.title);
-  }
-});
-
-/* The status chip opens the details. One chip, one panel. */
-function toggleStatusDetails(force) {
-  const panel = $("#status-details");
-  if (!panel) return;
-  const open = force === undefined ? panel.hidden : force;
-  panel.hidden = !open;
-}
-
-$("#engine-pill")?.addEventListener("click", (event) => {
-  event.stopPropagation();
-  toggleStatusDetails();
-});
-
-document.addEventListener("click", (event) => {
-  const panel = $("#status-details");
-  if (!panel || panel.hidden) return;
-  if (panel.contains(event.target)) return;
-  if (event.target.closest("#engine-pill")) return;
-  toggleStatusDetails(false);
-});
-
-/* The tasks drawer holds the activity feed and the pending approvals. */
-function toggleTasks(force) {
-  const drawer = $("#tasks-drawer");
-  if (!drawer) return;
-  const open = force === undefined ? drawer.hidden : force;
-  drawer.hidden = !open;
-  $("#tasks-btn")?.classList.toggle("active", open);
-}
-
-$("#tasks-btn")?.addEventListener("click", () => toggleTasks());
-$("#tasks-close")?.addEventListener("click", () => toggleTasks(false));
-
-/* The rail lists the conversations and the projects that are on this
-   machine. Nothing in it is a sample: every row comes from the store. */
-function renderRailSessions() {
-  const list = $("#rail-sessions");
-  if (list) {
-    list.innerHTML = "";
-
-    if (!state.sessions.length) {
-      const empty = document.createElement("li");
-      empty.className = "rail-empty";
-      empty.textContent = "No conversations yet";
-      list.appendChild(empty);
-    }
-
-    for (const session of state.sessions.slice(0, 12)) {
-      const row = document.createElement("li");
-      row.className = "rail-row";
-
-      const open = document.createElement("button");
-      open.className = "rail-session";
-      open.textContent = session.title || "Conversation";
-      open.title = session.workspace || "";
-      open.addEventListener("click", () => openSession(session.id));
-      row.appendChild(open);
-
-      const remove = document.createElement("button");
-      remove.className = "rail-session-remove";
-      remove.textContent = "×";
-      remove.title = "Delete this conversation";
-      remove.setAttribute("aria-label", `Delete ${session.title || "conversation"}`);
-      remove.addEventListener("click", async () => {
+    if (log.querySelector(`.approval-card[data-approval="${CSS.escape(item.id)}"]`)) continue;
+    const card = document.createElement("div");
+    card.className = "approval-card";
+    card.dataset.approval = item.id;
+
+    const title = document.createElement("strong");
+    title.className = "approval-title";
+    title.textContent = item.summary || item.capability || "A request needs your answer";
+    const detail = document.createElement("div");
+    detail.className = "approval-detail";
+    detail.textContent = item.detail || `${item.capability}${item.project ? ` · ${item.project}` : ""}`;
+    const actions = document.createElement("div");
+    actions.className = "approval-actions";
+
+    for (const [answer, label, kind] of [
+      ["once", "Allow once", "primary"],
+      ["always", "Always for this project", ""],
+      ["reject", "Deny", "danger"],
+    ]) {
+      const button = document.createElement("button");
+      button.className = kind ? `connect-btn ${kind}` : "connect-btn";
+      button.textContent = label;
+      button.addEventListener("click", async () => {
+        button.disabled = true;
         try {
-          await api(`/api/sessions/${encodeURIComponent(session.id)}`, { method: "DELETE" });
-          await refreshSessions();
-          renderRailSessions();
-          if (state.session && state.session.id === session.id) {
-            state.session = null;
-            clearChatLog();
-            renderSessionHeader();
-          }
+          await api(`/api/approvals/${encodeURIComponent(item.id)}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ answer }),
+          });
+          card.remove();
+          await refreshApprovals();
         } catch (err) {
-          toast(err.message || "the conversation could not be deleted", true);
+          button.disabled = false;
+          toast(err.message || "the answer did not reach the gate", true);
         }
       });
-      row.appendChild(remove);
-
-      list.appendChild(row);
+      actions.appendChild(button);
     }
+
+    card.append(title, detail, actions);
+    messageColumn()?.appendChild(card);
+    log.scrollTop = log.scrollHeight;
   }
-
-  renderRailPinned();
-  renderRailProjects();
-}
-
-/* Pinned conversations sit above the recent list. The store has no pin
-   flag yet, so the group only appears when there is something pinned. */
-function renderRailPinned() {
-  const group = $("#rail-pinned-group");
-  const list = $("#rail-pinned");
-  if (!group || !list) return;
-  const pinned = (state.sessions || []).filter((session) => session.pinned);
-  group.hidden = pinned.length === 0;
-  list.innerHTML = "";
-  for (const session of pinned) {
-    const row = document.createElement("li");
-    row.className = "rail-row";
-    const open = document.createElement("button");
-    open.className = "rail-session";
-    open.textContent = session.title || "Conversation";
-    open.addEventListener("click", () => openSession(session.id));
-    row.appendChild(open);
-    list.appendChild(row);
-  }
-}
-
-/* The projects are the folders conversations can be bound to. The dot
-   colour only separates the rows; it does not mean anything. */
-function renderRailProjects() {
-  const group = $("#rail-projects-group");
-  const list = $("#rail-projects");
-  if (!group || !list) return;
-  const workspaces = state.workspaces || [];
-  group.hidden = workspaces.length === 0;
-  list.innerHTML = "";
-  workspaces.forEach((workspace, index) => {
-    const row = document.createElement("li");
-    row.className = "rail-row";
-    const button = document.createElement("button");
-    button.className = "rail-project";
-    button.title = workspace;
-
-    const dot = document.createElement("span");
-    dot.className = `rail-project-dot dot-${(index % 5) + 1}`;
-    const name = document.createElement("span");
-    name.className = "name";
-    name.textContent = projectName(workspace);
-
-    button.appendChild(dot);
-    button.appendChild(name);
-    button.addEventListener("click", () => {
-      state.activeProject = workspace;
-      renderRailProjects();
-      showView("projects");
-    });
-    row.appendChild(button);
-    list.appendChild(row);
-  });
-}
-
-/* Open a stored conversation and show its transcript. */
-async function openSession(id) {
-  try {
-    const data = await api(`/api/sessions/${encodeURIComponent(id)}`);
-    const session = data.session;
-    if (!session) return;
-    state.session = session;
-    renderSessionHeader();
-    clearChatLog();
-    for (const message of session.messages || []) {
-      appendChat(message.role === "user" ? "user" : "agent", message.content);
-    }
-    showView("chat");
-  } catch (err) {
-    toast(err.message || "that conversation could not be opened", true);
-  }
-}
-
-/* The projects screen: the folders conversations can be bound to. */
-async function openProjects() {
-  const body = $("#projects-body");
-  if (!body) return;
-  await refreshSessions();
-
-  const workspaces = state.workspaces.length
-    ? state.workspaces
-    : ["No folder added yet"];
-
-  const rows = workspaces
-    .map((path) => {
-      const sessions = state.sessions.filter((s) => s.workspace === path);
-      const list = sessions.length
-        ? sessions
-            .map(
-              (s) =>
-                `<button class="project-session" data-id="${escapeHtml(s.id)}">${escapeHtml(s.title || "Conversation")}</button>`,
-            )
-            .join("")
-        : '<p class="section-note">No conversations in this folder yet.</p>';
-      return `<section class="project">
-        <header class="project-head">
-          <strong>${escapeHtml(path.split(/[\\/]/).filter(Boolean).pop() || path)}</strong>
-          <span class="project-path">${escapeHtml(path)}</span>
-        </header>
-        ${list}
-      </section>`;
-    })
-    .join("");
-
-  body.innerHTML = `
-    <header class="view-head">
-      <h2>Projects</h2>
-      <p class="section-note">Every conversation is bound to a folder on this machine. Pick one to reopen it.</p>
-    </header>
-    <div class="project-list">${rows}</div>`;
-
-  $$(".project-session", body).forEach((button) => {
-    button.addEventListener("click", () => openSession(button.dataset.id));
-  });
-}
-
-/* The settings screen: the providers and the engines, both real. */
-async function openSettings() {
-  const body = $("#settings-body");
-  if (!body) return;
-  await Promise.all([refreshProviders(), refreshModels()]);
-
-  const connected = state.providers.filter((p) => p.connected);
-  const providerRows = state.providers.length
-    ? state.providers
-        .map((p) => {
-          const d = p.definition;
-          const state_ = p.connected ? "Connected" : "Not connected";
-          return `<div class="settings-row">
-            <div class="settings-row-main">
-              <strong>${escapeHtml(d.name)}</strong>
-              <span class="settings-row-sub">${escapeHtml(d.base_url)}</span>
-            </div>
-            <span class="settings-row-state ${p.connected ? "on" : "off"}">${state_}</span>
-          </div>`;
-        })
-        .join("")
-    : '<p class="section-note">No providers are known yet.</p>';
-
-  const engine = state.status?.engine_choice || "auto";
-  const engineRows = ["auto", "opencode", "rig"]
-    .map(
-      (choice) => `<button class="engine-choice ${engine === choice ? "active" : ""}" data-engine="${choice}">
-        ${choice === "auto" ? "Auto" : choice === "opencode" ? "OpenCode" : "Rig"}
-      </button>`,
-    )
-    .join("");
-
-  body.innerHTML = `
-    <header class="view-head">
-      <h2>Settings</h2>
-      <p class="section-note">Providers, engines and permissions. Everything here is stored in your profile on this machine.</p>
-    </header>
-
-    <section class="settings-group">
-      <h3>Providers & models</h3>
-      <div class="settings-list">${providerRows}</div>
-      <p class="section-note">${connected.length} of ${state.providers.length} providers connected.</p>
-      <button class="connect-btn" id="settings-manage-providers">Manage providers</button>
-    </section>
-
-    <section class="settings-group">
-      <h3>Engines</h3>
-      <div class="engine-choices">${engineRows}</div>
-      <p class="section-note">Auto uses OpenCode first and falls back to the in-process engine. The fallback is always shown in the status details.</p>
-    </section>
-
-    <section class="settings-group">
-      <h3>Permissions</h3>
-      <div id="settings-grants" class="settings-list"><p class="section-note">Loading grants…</p></div>
-    </section>`;
-
-  $("#settings-manage-providers")?.addEventListener("click", () => openProviderDirectory());
-
-  $$(".engine-choice", body).forEach((button) => {
-    button.addEventListener("click", async () => {
-      try {
-        await api("/api/engine/select", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ engine: button.dataset.engine }),
-        });
-        await refreshStatus();
-        openSettings();
-      } catch (err) {
-        toast(err.message || "the engine could not be changed", true);
-      }
-    });
-  });
-
-  try {
-    const grants = await api("/api/approvals/grants");
-    const list = grants.grants || [];
-    const target = $("#settings-grants");
-    if (target) {
-      target.innerHTML = list.length
-        ? list
-            .map(
-              (grant) => `<div class="settings-row">
-                <div class="settings-row-main"><strong>${escapeHtml(grant.capability || grant.action || "grant")}</strong></div>
-                <button class="connect-btn" data-revoke="${escapeHtml(grant.capability || grant.action || "")}">Revoke</button>
-              </div>`,
-            )
-            .join("")
-        : '<p class="section-note">No standing grants. Every action asks first.</p>';
-      $$("[data-revoke]", target).forEach((button) => {
-        button.addEventListener("click", async () => {
-          try {
-            await api("/api/approvals/revoke", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                project: grants.project,
-                capability: button.dataset.revoke,
-              }),
-            });
-            openSettings();
-          } catch (err) {
-            toast(err.message || "the grant could not be revoked", true);
-          }
-        });
-      });
-    }
-  } catch (err) {
-    const target = $("#settings-grants");
-    if (target) target.innerHTML = `<p class="section-note">${escapeHtml(err.message)}</p>`;
-  }
-}
-
-/* The command palette. Ctrl+K opens it, Ctrl+N starts a conversation. */
-const PALETTE_ACTIONS = [
-  { label: "New conversation", hint: "Ctrl+N", run: () => openNewChatModal() },
-  { label: "Projects", run: () => showView("projects") },
-  { label: "Board", run: () => showView("board") },
-  { label: "Tools & MCP", run: () => showView("mcp") },
-  { label: "Settings", run: () => showView("settings") },
-  { label: "Choose a model", run: () => openProviderDirectory() },
-  { label: "Voice settings", run: () => openVoicePicker() },
-  { label: "Vision and capture", run: () => openVision() },
-  { label: "Usage and budgets", run: () => openUsage() },
-  { label: "Skills", run: () => openSkills() },
-  { label: "Knowledge", run: () => openKnowledge() },
-  { label: "Migrate an existing setup", run: () => openMigration() },
-];
-
-function openPalette() {
-  modal.open(
-    "Go to",
-    `<div class="palette">
-      <input id="palette-search" class="palette-search" type="text" placeholder="Type a command…" autocomplete="off" />
-      <ul id="palette-list" class="palette-list"></ul>
-    </div>`,
-    { hideSearch: true },
-  );
-
-  const search = $("#palette-search");
-  const list = $("#palette-list");
-
-  const render = () => {
-    const needle = search.value.trim().toLowerCase();
-    const matches = PALETTE_ACTIONS.filter((action) =>
-      action.label.toLowerCase().includes(needle),
-    );
-    list.innerHTML = "";
-    if (!matches.length) {
-      const empty = document.createElement("li");
-      empty.className = "palette-empty";
-      empty.textContent = "Nothing matches that.";
-      list.appendChild(empty);
-      return;
-    }
-    matches.forEach((action, index) => {
-      const row = document.createElement("li");
-      const button = document.createElement("button");
-      button.className = "palette-item" + (index === 0 ? " active" : "");
-      button.innerHTML = `<span>${escapeHtml(action.label)}</span>${action.hint ? `<span class="palette-hint">${escapeHtml(action.hint)}</span>` : ""}`;
-      button.addEventListener("click", () => {
-        modal.close();
-        action.run();
-      });
-      row.appendChild(button);
-      list.appendChild(row);
-    });
-  };
-
-  search.addEventListener("input", render);
-  search.addEventListener("keydown", (event) => {
-    if (event.key === "Enter") {
-      const first = list.querySelector(".palette-item");
-      if (first) first.click();
-    }
-  });
-  render();
-  search.focus();
-}
-
-document.addEventListener("keydown", (event) => {
-  if (event.key === "k" && (event.ctrlKey || event.metaKey)) {
-    event.preventDefault();
-    openPalette();
-  }
-  if (event.key === "n" && (event.ctrlKey || event.metaKey)) {
-    event.preventDefault();
-    refreshSessions().then(openNewChatModal);
-  }
-});
-
-/* The quick actions and the capability buttons are gone from the shell, so
-   the old handlers for them are removed with them. */
-$$(".pill-action").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    if (btn.dataset.pill === "Take Screenshot") {
-      openVision();
-      return;
-    }
-    toast(`${btn.dataset.pill} - coming online`);
-  });
-});
-
-$("#usage-selector")?.addEventListener("click", () => openUsage());
-
-/* ------------------------------------------------------------
-   SSE telemetry
-   ------------------------------------------------------------ */
-
-function connectEvents() {
-  const source = new EventSource("/api/events");
-  source.onopen = () => {
-    /* The backend is reachable again. */
-    if (avatar.state === "error") setAvatarState("idle");
-  };
-  source.onmessage = (event) => {
-    try {
-      const data = JSON.parse(event.data);
-      if (data.type === "status") toast(data.message);
-      if (data.type === "engine_state") {
-        refreshStatus();
-        toast(`Engine: ${data.state}`);
-        if (data.state === "error" || data.state === "offline") setAvatarState("error");
-      }
-      if (data.type === "provider_health") {
-        refreshProviders();
-        refreshModels();
-      }
-      if (data.type === "skill_created") pushActivity("✦", "blue", `<b>Skill created:</b> ${escapeHtml(data.name)}`);
-      if (data.type === "memory_write") pushActivity("◉", "purple", `<b>Remembered:</b> ${escapeHtml(data.title)}`);
-      /* The backend decides the avatar state. Nothing cycles at random. */
-      if (data.type === "avatar_state") setAvatarState(data.state);
-    } catch {
-      /* ignore malformed frames */
-    }
-  };
-  source.onerror = () => {
-    source.close();
-    setAvatarState("error");
-    setTimeout(connectEvents, 4000);
-  };
 }
 
 /* ------------------------------------------------------------
-   Avatar: the 3D nano-cube face
+   The avatar
    ------------------------------------------------------------ */
 
-const avatar = {
-  /* The live avatar handle. It is never null: when the GPU cannot run
-     the face the handle is the fallback, and the stage says why instead
-     of putting a different, generic face on screen. `mode` tells the
-     two apart. */
-  three: null,
-  state: "idle",
-};
+const avatar = { three: null, state: "idle", budget: null, started: false };
 
-/* The stage explains itself when the face cannot run. There is no second
-   face: the nano-cube avatar is the only one the app has. */
 function showAvatarUnavailable(reason) {
   const notice = $("#avatar-unavailable");
   const detail = $("#avatar-unavailable-reason");
   if (detail) detail.textContent = reason || "";
   if (notice) notice.hidden = false;
-  const glCanvas = $("#avatar-webgl");
-  if (glCanvas) glCanvas.hidden = true;
+  const canvas = $("#avatar-webgl");
+  if (canvas) canvas.hidden = true;
 }
 
-/* The face is only built once the stage is on screen.
-
-   A WebGL context created inside a hidden panel is dropped by the
-   browser, and the stage would then show a failure message over a face
-   that is working. So the avatar waits for the empty state to end. */
-let avatarStarted = false;
-let avatarBudget = null;
-
+/* The face is built only when its panel is on screen. A WebGL context
+   created inside a hidden panel is dropped by the browser. */
 function ensureAvatar() {
-  if (avatarStarted) return;
-  const stageEl = $("#stage");
-  if (!stageEl) return;
-  if (!stageEl.getBoundingClientRect().height) return;
-  avatarStarted = true;
-  initAvatar(avatarBudget);
-}
-
-function initAvatar(cubeBudget) {
-  /* The nano-cube face. It always hands back a handle: when the GPU
-     cannot run it the handle is the fallback and the stage explains
-     itself. */
-  const glCanvas = $("#avatar-webgl");
-  if (glCanvas) {
-    avatar.three = createNanoCubeAvatar({
-      canvas: glCanvas,
-      container: glCanvas.parentElement,
-      /* The hardware layer decides how many cubes the machine may carry.
-         A budget of zero means the CPU-only tier, where the face is
-         skipped and the stage says so. */
-      cubeBudget,
-      onLost: (reason) => {
-        /* The GPU context went away. */
-        avatar.three = createFallbackAvatar(reason || "the GPU context was lost");
-        showAvatarUnavailable(reason || "the GPU context was lost");
-      },
-    });
-    if (avatar.three.mode === "webgl") {
-      glCanvas.hidden = false;
-    } else {
-      showAvatarUnavailable(avatar.three.error);
-    }
-  }
-}
-
-/* Route an animation state to whichever avatar is live. */
-function setAvatarState(name) {
-  avatar.state = name;
-  avatar.three?.setState(name);
-  const chip = $("#task-chip");
-  if (chip && name !== "idle") {
-    chip.textContent = name.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
-  }
-}
-
-function makeWave(canvasId, bars, colorA, colorB) {
-  const canvas = $(canvasId);
-  const ctx = canvas.getContext("2d");
-  let t = 0;
-  return function draw() {
-    t += 0.09;
-    const w = canvas.width;
-    const h = canvas.height;
-    ctx.clearRect(0, 0, w, h);
-    const energy = state.speaking ? 1 : state.listening ? 0.7 : 0.32;
-    const barWidth = w / bars;
-    for (let i = 0; i < bars; i += 1) {
-      const wave =
-        (Math.sin(t + i * 0.55) * 0.5 + 0.5) *
-        (Math.sin(t * 0.6 + i * 0.21) * 0.5 + 0.5);
-      const amp = Math.max(2, wave * h * energy);
-      const x = i * barWidth + barWidth * 0.22;
-      const grad = ctx.createLinearGradient(0, h / 2 - amp / 2, 0, h / 2 + amp / 2);
-      grad.addColorStop(0, colorA);
-      grad.addColorStop(1, colorB);
-      ctx.fillStyle = grad;
-      const bw = barWidth * 0.56;
-      const y = h / 2 - amp / 2;
-      ctx.beginPath();
-      ctx.roundRect(x, y, bw, amp, bw / 2);
-      ctx.fill();
-    }
-  };
-}
-
-const drawAgentWave = makeWave("#agent-wave", 26, "rgba(53, 230, 255, 0.95)", "rgba(139, 92, 246, 0.75)");
-const drawBubbleWave = makeWave("#bubble-wave", 30, "rgba(217, 70, 239, 0.9)", "rgba(53, 230, 255, 0.8)");
-
-/* ------------------------------------------------------------
-   Canvas: CPU / RAM meter
-   ------------------------------------------------------------ */
-
-const meter = { canvas: $("#meter"), cpu: [], ram: [] };
-
-async function sampleMeter() {
-  try {
-    const data = await api("/api/hal");
-    const memory = data.profile?.memory || data.memory;
-    if (memory) {
-      const total = memory.total_bytes || 1;
-      const available = memory.available_bytes ?? total * 0.5;
-      meter.ram.push(1 - available / total);
-      if (meter.ram.length > 40) meter.ram.shift();
-    }
-  } catch {
-    /* offline sampling */
-  }
-}
-setInterval(sampleMeter, 3000);
-
-function drawMeter() {
-  const canvas = meter.canvas;
-  const ctx = canvas.getContext("2d");
-  const w = canvas.width;
-  const h = canvas.height;
-  ctx.clearRect(0, 0, w, h);
-
-  const series = [
-    { data: meter.ram, color: "rgba(139, 92, 246, 0.85)", label: "RAM" },
-  ];
-  const barWidth = w / 40;
-  series.forEach((s, si) => {
-    s.data.forEach((v, i) => {
-      const barH = Math.max(2, v * (h - 14));
-      ctx.fillStyle = s.color;
-      ctx.globalAlpha = 0.35 + 0.5 * (i / Math.max(1, s.data.length));
-      ctx.beginPath();
-      ctx.roundRect(i * barWidth, h - barH - 12, barWidth * 0.6, barH, 2);
-      ctx.fill();
-    });
+  if (avatar.started) return;
+  const stage = $("#stage-body");
+  if (!stage || !stage.getBoundingClientRect().height) return;
+  avatar.started = true;
+  const canvas = $("#avatar-webgl");
+  if (!canvas) return;
+  avatar.three = createNanoCubeAvatar({
+    canvas,
+    container: canvas.parentElement,
+    cubeBudget: avatar.budget,
+    onLost: (reason) => {
+      avatar.three = createFallbackAvatar(reason || "the GPU context was lost");
+      showAvatarUnavailable(reason || "the GPU context was lost");
+    },
   });
-  ctx.globalAlpha = 1;
-  ctx.fillStyle = "rgba(154, 163, 199, 0.9)";
-  ctx.font = "9px Segoe UI";
-  ctx.fillText("RAM pressure (last 2 min)", 4, 9);
-}
-
-/* ------------------------------------------------------------
-   Bubble reply helper
-   ------------------------------------------------------------ */
-
-/* The last thing the avatar said. It is kept so the bubble can come back
-   when the avatar is docked again. */
-let lastBubbleReply = "";
-
-function setBubbleReply(text) {
-  const bubble = $("#bubble");
-  const holder = bubble.querySelector(".bubble-text");
-  lastBubbleReply = String(text);
-  // Built from text nodes, never innerHTML: a model reply is untrusted input.
-  holder.textContent = "";
-  const body = document.createElement("span");
-  body.textContent = String(text).slice(0, 220);
-  const tag = document.createElement("span");
-  tag.style.opacity = ".6";
-  tag.style.fontSize = "11px";
-  tag.textContent = "— XELOXY";
-  holder.appendChild(body);
-  holder.appendChild(document.createElement("br"));
-  holder.appendChild(tag);
-
-  let replay = bubble.querySelector(".bubble-speak");
-  if (!replay) {
-    replay = document.createElement("button");
-    replay.className = "bubble-speak";
-    replay.type = "button";
-    replay.title = "Speak this reply";
-    replay.textContent = "Speak";
-    replay.addEventListener("click", () => speakText(replay.dataset.text || ""));
-    bubble.appendChild(replay);
+  if (avatar.three.mode === "webgl") {
+    canvas.hidden = false;
+  } else {
+    showAvatarUnavailable(avatar.three.error);
   }
-  replay.dataset.text = String(text);
-  /* The bubble stays out of the way until there is something to say, and
-     it only appears when the avatar is docked. With the face on the
-     stage the transcript already carries the reply, and a bubble over
-     the face would only hide it. */
-  const docked = $("#view-chat")?.classList.contains("avatar-docked");
-  bubble.hidden = !docked;
 }
 
+$("#avatar-panel-toggle")?.addEventListener("click", () => {
+  const app = $("#app");
+  app.classList.toggle("avatar-collapsed");
+  if (!app.classList.contains("avatar-collapsed")) {
+    requestAnimationFrame(ensureAvatar);
+    window.dispatchEvent(new Event("resize"));
+  }
+});
+$("#avatar-panel-close")?.addEventListener("click", () => {
+  $("#app")?.classList.add("avatar-collapsed");
+});
+
 /* ------------------------------------------------------------
-   Voice engine: playback with lip sync, and recording for STT
+   The voice
    ------------------------------------------------------------ */
 
 const voice = {
   ctx: null,
   playing: false,
   frames: [],
-  frameTimer: null,
+  startAt: 0,
+  durationMs: 0,
   recorder: null,
-  recorded: [],
   stream: null,
 };
 
-function voiceContext() {
-  if (!voice.ctx) {
-    const Ctor = window.AudioContext || window.webkitAudioContext;
-    if (!Ctor) throw new Error("this browser has no Web Audio support");
-    voice.ctx = new Ctor();
-  }
-  return voice.ctx;
-}
-
-function base64ToBytes(encoded) {
-  const binary = atob(encoded);
+/* The audio comes back as 16 bit PCM, and the lip-sync frames come with it.
+   The mouth is driven from those frames, on the audio clock, so the lips
+   are in step with the sound instead of guessing at it. */
+function decodePcm(base64) {
+  const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-  return bytes;
-}
-
-function pcmToFloat(bytes) {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const view = new DataView(bytes.buffer);
   const samples = new Float32Array(Math.floor(bytes.length / 2));
   for (let i = 0; i < samples.length; i += 1) {
     samples[i] = view.getInt16(i * 2, true) / 32768;
@@ -2504,722 +2525,274 @@ function pcmToFloat(bytes) {
   return samples;
 }
 
-function int16ToBase64(samples) {
-  const bytes = new Uint8Array(samples.length * 2);
-  const view = new DataView(bytes.buffer);
-  for (let i = 0; i < samples.length; i += 1) view.setInt16(i * 2, samples[i], true);
-  let binary = "";
-  const step = 0x8000;
-  for (let i = 0; i < bytes.length; i += step) {
-    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+function audioContext() {
+  if (!voice.ctx) {
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    voice.ctx = new Ctor();
   }
-  return btoa(binary);
+  if (voice.ctx.state === "suspended") voice.ctx.resume();
+  return voice.ctx;
 }
 
-/* Speak a reply. Voice is a bonus: a failure never blocks the chat. */
+/* Speak a line, and move the mouth with it. */
 async function speakText(text) {
-  const clean = String(text || "").trim();
-  if (!clean || voice.playing) return;
+  if (!text || !text.trim()) return;
+  let data;
   try {
-    const data = await api("/api/voice/speak", {
+    data = await api("/api/voice/speak", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: clean }),
+      body: JSON.stringify({
+        text,
+        voice_id: state.settings?.voice_id || null,
+      }),
     });
-    await playAudio(data);
   } catch (err) {
-    console.warn("speak failed:", err.message);
+    toast(err.message || "the voice could not speak.", true);
+    return;
   }
+
+  const audio = data.audio || {};
+  const frames = data.frames || [];
+  const samples = decodePcm(audio.pcm_base64 || "");
+
+  const ctx = audioContext();
+  const channels = audio.channels || 1;
+  const buffer = ctx.createBuffer(channels, samples.length, audio.sample_rate || 22050);
+  for (let channel = 0; channel < channels; channel += 1) {
+    buffer.copyToChannel(samples, channel);
+  }
+  const source = ctx.createBufferSource();
+  source.buffer = buffer;
+  source.connect(ctx.destination);
+
+  voice.playing = true;
+  voice.frames = frames;
+  voice.startAt = ctx.currentTime;
+  voice.durationMs = audio.duration_ms || 0;
+  state.speaking = true;
+  avatar.three?.setState?.("speaking");
+
+  source.onended = () => {
+    voice.playing = false;
+    voice.frames = [];
+    state.speaking = false;
+    avatar.three?.setMouth?.(0, "rest");
+    avatar.three?.setState?.("idle");
+    const stage = $("#stage-body");
+    if (stage) {
+      stage.dataset.mouth = "0";
+      stage.dataset.viseme = "rest";
+    }
+  };
+  source.start();
+
+  /* The mouth follows the frames on the audio clock. Each frame says how
+     open the mouth is at that moment, and which shape it takes. */
+  const drive = () => {
+    if (!voice.playing) return;
+    const elapsed = (ctx.currentTime - voice.startAt) * 1000;
+    let frame = null;
+    for (let i = voice.frames.length - 1; i >= 0; i -= 1) {
+      if (voice.frames[i].time_ms <= elapsed) {
+        frame = voice.frames[i];
+        break;
+      }
+    }
+    if (frame) {
+      avatar.three?.setMouth?.(frame.openness, frame.viseme);
+      /* The panel carries the mouth value, so the lip sync can be seen and
+         checked without guessing. */
+      const stage = $("#stage-body");
+      if (stage) {
+        stage.dataset.mouth = String(frame.openness);
+        stage.dataset.viseme = String(frame.viseme);
+      }
+    }
+    requestAnimationFrame(drive);
+  };
+  requestAnimationFrame(drive);
 }
 
-function playAudio(data) {
-  return new Promise((resolve) => {
-    const ctx = voiceContext();
-    const samples = pcmToFloat(base64ToBytes(data.audio.pcm_base64));
-    const buffer = ctx.createBuffer(1, samples.length, data.audio.sample_rate);
-    buffer.copyToChannel(samples, 0);
-    const source = ctx.createBufferSource();
-    source.buffer = buffer;
-    source.connect(ctx.destination);
-
-    state.speaking = true;
-    voice.playing = true;
-    voice.frames = data.frames || [];
-    let index = 0;
-    const startedAt = ctx.currentTime;
-
-    const step = () => {
-      if (!voice.playing) return;
-      const elapsed = (ctx.currentTime - startedAt) * 1000;
-      while (index < voice.frames.length && voice.frames[index].time_ms <= elapsed) {
-        const frame = voice.frames[index];
-        avatar.three?.setMouth(frame.openness, frame.viseme);
-        index += 1;
-      }
-      if (elapsed < data.audio.duration_ms + 150) {
-        voice.frameTimer = requestAnimationFrame(step);
-      } else {
-        stopMouth();
-        resolve();
-      }
-    };
-
-    source.onended = () => {
-      if (voice.playing) {
-        stopMouth();
-        resolve();
-      }
-    };
-    source.start();
-    step();
-  });
-}
-
-function stopMouth() {
-  voice.playing = false;
-  state.speaking = false;
-  avatar.three?.setMouth(0, "rest");
-  /* The audio finished, so the speaking state is over. */
-  if (avatar.state === "speaking") setAvatarState("idle");
-  if (voice.frameTimer) cancelAnimationFrame(voice.frameTimer);
-  voice.frameTimer = null;
-}
-
-/* Record from the microphone and hand the audio to the server STT engine. */
-async function startRecording() {
+async function toggleListening() {
+  const button = $("#chat-mic-btn");
+  if (state.listening) {
+    stopListening();
+    return;
+  }
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const ctx = voiceContext();
-    if (ctx.state === "suspended") await ctx.resume();
-    const source = ctx.createMediaStreamSource(stream);
-    const processor = ctx.createScriptProcessor(4096, 1, 1);
-    const sink = ctx.createGain();
-    sink.gain.value = 0;
-
-    voice.recorded = [];
-    processor.onaudioprocess = (event) => {
-      const input = event.inputBuffer.getChannelData(0);
-      const pcm = new Int16Array(input.length);
-      for (let i = 0; i < input.length; i += 1) {
-        const sample = Math.max(-1, Math.min(1, input[i]));
-        pcm[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
-      }
-      voice.recorded.push(pcm);
-    };
-
-    source.connect(processor);
-    processor.connect(sink);
-    sink.connect(ctx.destination);
-    voice.recorder = { processor, source, sink };
     voice.stream = stream;
+    voice.recorder = new MediaRecorder(stream);
+    const chunks = [];
+    voice.recorder.ondataavailable = (event) => chunks.push(event.data);
+    voice.recorder.onstop = async () => {
+      const blob = new Blob(chunks, { type: "audio/webm" });
+      const text = await transcribe(blob);
+      if (text && input) {
+        input.value = `${input.value}${input.value ? " " : ""}${text}`;
+        input.focus();
+      }
+    };
+    voice.recorder.start();
     state.listening = true;
-    setAvatarState("listening");
-    setMicListening(true);
-    pushActivity("mic", "blue", "<b>Listening</b> - speak, then click the mic again");
+    button?.classList.add("active");
+    button?.setAttribute("aria-pressed", "true");
+    toast("Listening.");
   } catch (err) {
-    toast("Microphone unavailable: " + err.message, true);
-    startWebSpeech();
+    toast(err.message || "the microphone is not available.", true);
   }
 }
 
-function stopRecording() {
-  const recorder = voice.recorder;
+function stopListening() {
+  try {
+    voice.recorder?.stop();
+    voice.stream?.getTracks().forEach((track) => track.stop());
+  } catch (err) {
+    console.warn("the microphone did not close cleanly", err);
+  }
   state.listening = false;
-  if (avatar.state === "listening") setAvatarState("idle");
-  setMicListening(false);
-  if (!recorder) return;
-
-  try {
-    recorder.processor.disconnect();
-    recorder.source.disconnect();
-    recorder.sink.disconnect();
-  } catch (err) {
-    console.warn("recorder teardown", err);
-  }
-  if (voice.stream) voice.stream.getTracks().forEach((track) => track.stop());
-  voice.stream = null;
-  voice.recorder = null;
-
-  const chunks = voice.recorded;
-  voice.recorded = [];
-  const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
-  const rate = voice.ctx ? voice.ctx.sampleRate : 16_000;
-  if (total < rate / 2) {
-    toast("That was too short - hold the mic a little longer", true);
-    return;
-  }
-  const pcm = new Int16Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    pcm.set(chunk, offset);
-    offset += chunk.length;
-  }
-  transcribeAndSend(pcm, rate);
+  $("#chat-mic-btn")?.classList.remove("active");
 }
 
-async function transcribeAndSend(pcm, sampleRate) {
-  setAgentSteps([
-    { text: "Transcribing", status: "active" },
-    { text: "Sending to the STT engine", status: "pending" },
-    { text: "Waiting for text", status: "pending" },
-  ]);
+async function transcribe(blob) {
+  const form = new FormData();
+  form.append("audio", blob, "clip.webm");
   try {
-    const data = await api("/api/voice/transcribe", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pcm_base64: int16ToBase64(pcm), sample_rate: sampleRate }),
-    });
-      pushActivity("mic", "green", `<b>Heard:</b> ${escapeHtml(String(data.text).slice(0, 60))}`);
-      sendChatMessage(data.text, true);
+    const data = await api("/api/voice/transcribe", { method: "POST", body: form });
+    return data.text || "";
   } catch (err) {
-    toast(err.message, true);
-    setAgentSteps([
-      { text: "Transcription failed", status: "failed" },
-      { text: err.message.slice(0, 40), status: "failed" },
-      { text: "Type instead", status: "pending" },
-      { text: "Ready to help!", status: "pending" },
-    ]);
+    toast(err.message || "the audio could not be transcribed.", true);
+    return "";
   }
-}
-
-/* Browser speech recognition, used when no server STT voice is connected. */
-function startWebSpeech() {
-  if (!SpeechRecognition) {
-    toast("Voice input needs a connected STT voice or the Web Speech API", true);
-    return;
-  }
-  state.listening = true;
-  setMicListening(true);
-  recognition = new SpeechRecognition();
-  recognition.lang = "en-US";
-  recognition.interimResults = false;
-  recognition.onresult = (event) => {
-    const text = event.results[0][0].transcript;
-    const input = $("#chat-input");
-    if (input) input.value = text;
-    state.listening = false;
-    setMicListening(false);
-    sendChatMessage(text, true);
-  };
-  recognition.onerror = () => {
-    state.listening = false;
-    setMicListening(false);
-  };
-  recognition.start();
 }
 
 /* ------------------------------------------------------------
-   Vision: models, capture sessions, image analysis
+   The tools
    ------------------------------------------------------------ */
-
-const vision = {
-  models: [],
-  selected: null,
-  rejected: [],
-  session: null,
-  stream: null,
-  devices: [],
-  frames: [],          // base64 images waiting to be analysed
-  timer: null,
-  capturing: false,
-};
-
-function setCameraIndicator(active, label) {
-  const el = $("#camera-indicator");
-  if (!el) return;
-  el.hidden = !active;
-  if (active) {
-    const text = $("#camera-indicator-text");
-    if (text) text.textContent = label || "Camera active";
-  }
-}
-
-async function refreshVisionModels() {
-  try {
-    const data = await api("/api/vision/models");
-    vision.models = data.candidates || [];
-    vision.selected = data.selected || null;
-    vision.rejected = data.rejected || [];
-  } catch (err) {
-    toast(err.message, true);
-  }
-}
-
-async function refreshCaptureState() {
-  try {
-    const data = await api("/api/vision/capture");
-    vision.devices = data.devices || [];
-    vision.capturing = !!data.active;
-    setCameraIndicator(vision.capturing, "Capture active");
-  } catch (err) {
-    /* the capture endpoint is optional; stay quiet */
-  }
-}
-
-function bytesToBase64(bytes) {
-  let binary = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
-  }
-  return btoa(binary);
-}
-
-async function canvasToBase64(canvas) {
-  const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
-  if (!blob) return null;
-  const buffer = await blob.arrayBuffer();
-  return bytesToBase64(new Uint8Array(buffer));
-}
-
-function stopVisionStream() {
-  if (vision.timer) {
-    clearInterval(vision.timer);
-    vision.timer = null;
-  }
-  if (vision.stream) {
-    vision.stream.getTracks().forEach((track) => track.stop());
-    vision.stream = null;
-  }
-  vision.capturing = false;
-  setCameraIndicator(false);
-  if (vision.session) {
-    api("/api/vision/capture", {
-      method: "POST",
-      body: JSON.stringify({ action: "stop", session_id: vision.session.id }),
-    }).catch(() => {});
-    vision.session = null;
-  }
-}
-
-async function startCaptureSession(source, mode, deviceId) {
-  const body = {
-    action: "start",
-    source,
-    mode,
-    device_id: deviceId || null,
-    destination: "local-only",
-    retention: "ephemeral",
-    max_duration_s: 60,
-  };
-  const data = await api("/api/vision/capture", { method: "POST", body: JSON.stringify(body) });
-  vision.session = data.session;
-  return data.session;
-}
-
-async function captureCameraFrame() {
-  if (!vision.stream) return null;
-  const video = document.createElement("video");
-  video.srcObject = vision.stream;
-  video.muted = true;
-  await video.play().catch(() => {});
-  const canvas = document.createElement("canvas");
-  canvas.width = video.videoWidth || 640;
-  canvas.height = video.videoHeight || 480;
-  const ctx = canvas.getContext("2d");
-  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-  video.pause();
-  return canvasToBase64(canvas);
-}
-
-async function captureScreenFrame() {
-  if (!vision.stream) return null;
-  const video = document.createElement("video");
-  video.srcObject = vision.stream;
-  video.muted = true;
-  await video.play().catch(() => {});
-  const canvas = document.createElement("canvas");
-  canvas.width = video.videoWidth || 1280;
-  canvas.height = video.videoHeight || 720;
-  const ctx = canvas.getContext("2d");
-  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-  video.pause();
-  return canvasToBase64(canvas);
-}
-
-async function startCamera(deviceId) {
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    toast("This browser cannot open a camera", true);
-    return;
-  }
-  try {
-    const constraints = {
-      video: deviceId ? { deviceId: { exact: deviceId } } : true,
-      audio: false,
-    };
-    vision.stream = await navigator.mediaDevices.getUserMedia(constraints);
-  } catch (err) {
-    toast(`Camera permission was not granted (${err.name || err.message})`, true);
-    return;
-  }
-  await startCaptureSession("camera", "snapshot", deviceId);
-  const frame = await captureCameraFrame();
-  if (frame) {
-    vision.frames.push(frame);
-    toast("Camera frame captured");
-  }
-  stopVisionStream();
-}
-
-async function startScreen() {
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
-    toast("This browser cannot capture the screen", true);
-    return;
-  }
-  try {
-    vision.stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
-  } catch (err) {
-    toast(`Screen capture was not allowed (${err.name || err.message})`, true);
-    return;
-  }
-  await startCaptureSession("screen", "snapshot", null);
-  const frame = await captureScreenFrame();
-  if (frame) {
-    vision.frames.push(frame);
-    toast("Screen frame captured");
-  }
-  stopVisionStream();
-}
-
-async function listCameraDevices() {
-  if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return [];
-  const devices = await navigator.mediaDevices.enumerateDevices();
-  return devices
-    .filter((device) => device.kind === "videoinput")
-    .map((device, index) => ({
-      id: device.deviceId,
-      label: device.label || `Camera ${index + 1}`,
-      kind: "camera",
-    }));
-}
-
-async function analyzeImages(prompt) {
-  if (!vision.frames.length) {
-    toast("Capture or upload an image first", true);
-    return;
-  }
-  const body = {
-    prompt: prompt || "Describe what you see in this image.",
-    images: vision.frames,
-    model_id: vision.selected ? vision.selected.model_id : null,
-    source: "xeloxy-ui",
-  };
-  try {
-    const data = await api("/api/vision/analyze", { method: "POST", body: JSON.stringify(body) });
-    modal.open(
-      `Vision — ${data.model_id}`,
-      `<div class="vision-result">${escapeHtml(data.text)}</div>
-       <p class="section-note">${data.images_used} image(s), ${data.image_bytes} bytes,
-       ${data.transmitted ? "sent to the provider" : "kept on this machine"}.</p>`,
-    );
-  } catch (err) {
-    toast(err.message, true);
-  }
-}
-
-async function openVision() {
-  await refreshVisionModels();
-  await refreshCaptureState();
-  const devices = await listCameraDevices();
-
-  const modelRows = vision.models.length
-    ? vision.models
-        .map(
-          (m) => `<div class="voice-row">
-            <div class="v-meta"><strong>${escapeHtml(m.display_name)}</strong>
-              <span class="v-sub">${escapeHtml(m.model_id)} · score ${m.score.toFixed(2)} ·
-              ${m.local ? "local" : "cloud"}</span>
-            </div>
-            ${vision.selected && vision.selected.model_id === m.model_id ? '<span class="v-badge local">selected</span>' : ""}
-          </div>`,
-        )
-        .join("")
-    : '<p class="section-note">No usable vision model. Connect a provider that declares image input support.</p>';
-
-  const rejected = vision.rejected.length
-    ? `<p class="section-note">Not usable: ${vision.rejected
-        .slice(0, 6)
-        .map((r) => `${escapeHtml(r.model_id)} (${escapeHtml(r.reason)})`)
-        .join("; ")}</p>`
-    : "";
-
-  const deviceOptions = devices.length
-    ? devices
-        .map(
-          (d) =>
-            `<option value="${escapeHtml(d.id)}">${escapeHtml(d.label)}</option>`,
-        )
-        .join("")
-    : '<option value="">No camera detected</option>';
-
-  modal.open(
-    "Vision",
-    `<div class="vision-grid">
-      <section class="vision-block">
-        <h3>Vision models</h3>
-        ${modelRows}
-        ${rejected}
-      </section>
-      <section class="vision-block">
-        <h3>Capture</h3>
-        <p class="section-note">Capture is off until you start it. Frames stay on this machine unless you analyse them.</p>
-        <label class="vision-label" for="vision-device">Camera</label>
-        <select id="vision-device" class="vision-select">${deviceOptions}</select>
-        <div class="vision-actions">
-          <button class="connect-btn" id="vision-camera">Open camera</button>
-          <button class="connect-btn" id="vision-screen">Capture screen</button>
-          <button class="connect-btn" id="vision-upload">Upload image</button>
-          <button class="connect-btn danger" id="vision-stop">Stop capture</button>
-        </div>
-        <input type="file" id="vision-file" accept="image/*" hidden />
-        <p class="section-note" id="vision-frames">0 frame(s) ready</p>
-      </section>
-      <section class="vision-block">
-        <h3>Analyse</h3>
-        <input id="vision-prompt" class="vision-select" type="text" placeholder="What should XELOXY look for?" />
-        <div class="vision-actions">
-          <button class="connect-btn" id="vision-analyze">Analyse images</button>
-        </div>
-      </section>
-    </div>`,
-  );
-
-  const updateFrameCount = () => {
-    const el = $("#vision-frames");
-    if (el) el.textContent = `${vision.frames.length} frame(s) ready`;
-  };
-  updateFrameCount();
-
-  const device = $("#vision-device");
-  const cameraBtn = $("#vision-camera");
-  const screenBtn = $("#vision-screen");
-  const uploadBtn = $("#vision-upload");
-  const stopBtn = $("#vision-stop");
-  const fileInput = $("#vision-file");
-  const analyzeBtn = $("#vision-analyze");
-  const promptInput = $("#vision-prompt");
-
-  if (cameraBtn) {
-    cameraBtn.addEventListener("click", async () => {
-      await startCamera(device ? device.value : null);
-      updateFrameCount();
-    });
-  }
-  if (screenBtn) {
-    screenBtn.addEventListener("click", async () => {
-      await startScreen();
-      updateFrameCount();
-    });
-  }
-  if (uploadBtn && fileInput) {
-    uploadBtn.addEventListener("click", () => fileInput.click());
-    fileInput.addEventListener("change", async () => {
-      const file = fileInput.files && fileInput.files[0];
-      if (!file) return;
-      const buffer = await file.arrayBuffer();
-      vision.frames.push(bytesToBase64(new Uint8Array(buffer)));
-      updateFrameCount();
-      toast(`${file.name} attached`);
-    });
-  }
-  if (stopBtn) {
-    stopBtn.addEventListener("click", () => {
-      stopVisionStream();
-      updateFrameCount();
-      toast("Capture stopped");
-    });
-  }
-  if (analyzeBtn) {
-    analyzeBtn.addEventListener("click", async () => {
-      await analyzeImages(promptInput ? promptInput.value : "");
-    });
-  }
-}
-
-$("#vision-selector")?.addEventListener("click", () => openVision());
-
-/* ------------------------- connectors ------------------------- */
-
-const connectors = {
-  list: [],
-  slack: { scopes: [], minimum: [], write: [], app_configured: false },
-};
-
-async function refreshConnectors() {
-  try {
-    const data = await api("/api/connectors");
-    connectors.list = data.connectors || [];
-  } catch (err) {
-    connectors.list = [];
-  }
-}
-
-async function refreshSlackScopes() {
-  try {
-    const data = await api("/api/connectors/slack/scopes");
-    connectors.slack = {
-      scopes: data.scopes || [],
-      minimum: data.minimum || [],
-      write: data.write || [],
-      app_configured: !!data.app_configured,
-    };
-  } catch (err) {
-    connectors.slack = { scopes: [], minimum: [], write: [], app_configured: false };
-  }
-}
-
-function connectorKindLabel(kind) {
-  return kind === "native_oauth" ? "Native OAuth" : "MCP server";
-}
-
-/* ------------------------------------------------------------
-   Custom MCP servers
-   ------------------------------------------------------------ */
-
-const mcp = {
-  servers: [],
-  permissions: [],
-  networkPolicies: [],
-};
 
 async function refreshMcpServers() {
   try {
     const data = await api("/api/mcp/servers");
-    mcp.servers = data.servers || [];
+    state.mcp.servers = data.servers || [];
   } catch (err) {
-    mcp.servers = [];
-  }
-  renderMcpTag();
-}
-
-/* The card says how many MCP servers are running right now. It never
-   claims "Active" when nothing is connected. */
-function renderMcpTag() {
-  const tag = $("#mcp-active");
-  if (!tag) return;
-  const running = mcp.servers.filter((s) => s.running).length;
-  const configured = mcp.servers.length;
-  if (running > 0) {
-    tag.textContent = `${running} running`;
-    tag.classList.remove("idle");
-  } else if (configured > 0) {
-    tag.textContent = "None running";
-    tag.classList.add("idle");
-  } else {
-    tag.textContent = "None connected";
-    tag.classList.add("idle");
+    console.warn("mcp failed", err);
+    state.mcp.servers = [];
   }
 }
 
 async function refreshMcpPermissions() {
   try {
     const data = await api("/api/mcp/permissions");
-    mcp.permissions = data.permissions || [];
-    mcp.networkPolicies = data.network_policies || [];
+    state.mcp.permissions = data.permissions || [];
+    state.mcp.networkPolicies = data.network_policies || [];
   } catch (err) {
-    mcp.permissions = [];
-    mcp.networkPolicies = [];
+    state.mcp.permissions = [];
+    state.mcp.networkPolicies = [];
   }
 }
 
-/* One row per configured server.
+async function openMcpManager() {
+  await refreshMcpServers();
+  await refreshMcpPermissions();
 
-   The columns are the ones the mockup shows: Name, Type, Status and the one
-   action that makes sense for that state. The status comes from the
-   supervisor, and the wording is plain: the raw error belongs in the
-   details, not in the table. */
+  const rows = state.mcp.servers.length
+    ? state.mcp.servers.map(mcpServerRow).join("")
+    : "";
+  const table = state.mcp.servers.length
+    ? `<table class="mcp-table">
+        <thead><tr><th class="col-name">Name</th><th class="col-type">Type</th><th class="col-status">Status</th><th class="col-action"><span class="sr-only">Action</span></th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>`
+    : `<div class="panel"><p class="section-note">No MCP servers are configured yet. Add one with the panel on the right. Every new server starts with no shell, no file writes and no network grants.</p></div>`;
+
+  $("#view-mcp").innerHTML = `<div class="mcp-layout">
+      <div class="mcp-main">
+        <div class="mcp-head">
+          <div><h2>Tools &amp; MCP</h2><p class="section-note">Only servers reported by the supervisor appear here.</p></div>
+          <button class="connect-btn primary" id="mcp-add-top">Add server</button>
+        </div>
+        ${table}
+      </div>
+      <aside class="mcp-sheet" id="mcp-sheet" aria-label="Add MCP server">${mcpSheetHtml()}</aside>
+    </div>`;
+
+  wireMcpSheet();
+}
+
 function mcpServerRow(server) {
-  const state = server.state || "idle";
+  const stateName = server.state || "idle";
   const detail = server.state_detail || server.problem || "";
   const reason = server.state_reason || "";
-
-  const dotClass = {
-    connected: "ok",
-    starting: "warn",
-    needs_sign_in: "warn",
-    failed: "bad",
-  }[state] || "idle";
-
   const typeLabel = server.transport === "stdio" ? "Local process" : "Remote (URL)";
 
-  /* The status reads in plain words. Nothing here says "HTTP 401" or shows
-     a URL; that is what the details are for. */
   let statusText;
-  if (state === "connected") statusText = "Connected";
-  else if (state === "starting") statusText = "Starting";
-  else if (state === "needs_sign_in") statusText = "Needs sign-in";
-  else if (state === "failed") statusText = "Could not reach the server";
+  if (stateName === "connected") statusText = "Connected";
+  else if (stateName === "starting") statusText = "Starting";
+  else if (stateName === "needs_sign_in") statusText = "Needs sign-in";
+  else if (stateName === "failed") statusText = "Could not reach the server";
   else statusText = "Not started";
 
-  /* The action depends on what the person can do about the state. */
+  const dotClass =
+    { connected: "ok", starting: "warn", needs_sign_in: "warn", failed: "bad" }[stateName] ||
+    "idle";
+
   let actions;
-  if (state === "connected") {
+  if (stateName === "connected") {
     actions = `<button class="connect-btn" data-mcp-toggle="${escapeHtml(server.id)}">Disable</button>
       <button class="connect-btn" data-mcp-details="${escapeHtml(server.id)}">Details</button>`;
-  } else if (state === "needs_sign_in") {
+  } else if (stateName === "needs_sign_in") {
     actions = `<button class="connect-btn primary" data-mcp-signin="${escapeHtml(server.id)}">Sign in</button>
       <button class="connect-btn" data-mcp-details="${escapeHtml(server.id)}">Details</button>`;
-  } else if (state === "failed") {
+  } else if (stateName === "failed") {
     actions = `<button class="connect-btn" data-mcp-retry="${escapeHtml(server.id)}">Retry</button>
       <button class="connect-btn" data-mcp-details="${escapeHtml(server.id)}">Details</button>`;
-  } else if (state === "starting") {
-    actions = `<span class="v-sub">Starting</span>`;
+  } else if (stateName === "starting") {
+    actions = `<span class="section-note">Starting</span>`;
   } else {
     actions = `<button class="connect-btn" data-mcp-toggle="${escapeHtml(server.id)}">${
       server.enabled ? "Start" : "Enable"
     }</button>`;
   }
 
-  /* The private address rule is on by default. A server that waits for the
-     person to allow its address says so, and offers the one action that
-     allows it. */
   const needsAddress = reason === "this address is on a private network";
-  const allowAddress = needsAddress
-    ? `<button class="connect-btn" data-mcp-allow-address="${escapeHtml(server.id)}">Allow this address</button>`
-    : "";
-
-  const networkLine = server.transport === "stdio"
-    ? "No network access"
-    : server.allowed_host
-      ? `Only ${escapeHtml(server.allowed_host)}`
-      : "No network access";
-
+  const networkLine =
+    server.transport === "stdio"
+      ? "No network access"
+      : server.allowed_host
+        ? `Only ${escapeHtml(server.allowed_host)}`
+        : "No network access";
   const privateLabel = server.private_network_allowed
     ? `<span class="v-badge warn">Private network allowed</span>`
     : "";
 
-  const permissionBoxes = (mcp.permissions || [])
+  const permissionBoxes = (state.mcp.permissions || [])
     .map(
       (p) => `<label class="mcp-check">
-        <input type="checkbox" name="mcp-detail-permission" value="${escapeHtml(p.id)}"
-          data-mcp-permission-for="${escapeHtml(server.id)}"
-          ${(server.permissions || []).includes(p.id) ? "checked" : ""} />
+        <input type="checkbox" data-mcp-permission-for="${escapeHtml(server.id)}"
+          value="${escapeHtml(p.id)}" ${(server.permissions || []).includes(p.id) ? "checked" : ""} />
         <span>${escapeHtml(p.label)}</span>
       </label>`,
     )
     .join("");
 
-  const detailRow = `<tr class="mcp-detail" data-mcp-detail-for="${escapeHtml(server.id)}" hidden>
+  return `<tr data-mcp-row="${escapeHtml(server.id)}">
+      <td class="mcp-name" title="${escapeHtml(server.name)}"><span>${escapeHtml(server.name)}</span></td>
+      <td class="mcp-type" title="${escapeHtml(typeLabel)}"><span>${escapeHtml(typeLabel)}</span></td>
+      <td class="mcp-status"><span class="status-dot ${dotClass}"></span><span class="mcp-status-text">${escapeHtml(statusText)}</span></td>
+      <td class="mcp-action">${actions}</td>
+    </tr>
+    <tr class="mcp-detail" data-mcp-detail-for="${escapeHtml(server.id)}" hidden>
       <td colspan="4">
         <div class="mcp-detail-body">
           <div class="mcp-detail-line"><strong>Status</strong><span>${escapeHtml(statusText)}</span></div>
-          <div class="mcp-detail-line"><strong>Reason</strong><span>${escapeHtml(
-            detail || "The supervisor did not say why.",
-          )}</span></div>
+          <div class="mcp-detail-line"><strong>Reason</strong><span>${escapeHtml(detail || "The supervisor did not say why.")}</span></div>
           <div class="mcp-detail-line"><strong>Type</strong><span>${escapeHtml(typeLabel)}</span></div>
           <div class="mcp-detail-line"><strong>Network</strong><span>${networkLine}</span> ${privateLabel}</div>
-          ${
-            server.url
-              ? `<div class="mcp-detail-line"><strong>URL</strong><span>${escapeHtml(
-                  server.url,
-                )}</span></div>`
-              : ""
-          }
+          ${server.url ? `<div class="mcp-detail-line"><strong>URL</strong><span>${escapeHtml(server.url)}</span></div>` : ""}
           ${
             server.command
-              ? `<div class="mcp-detail-line"><strong>Command</strong><span>${escapeHtml(
-                  server.command.command,
-                )}${server.command.args?.length ? " " + escapeHtml(server.command.args.join(" ")) : ""}</span></div>`
+              ? `<div class="mcp-detail-line"><strong>Command</strong><span>${escapeHtml(server.command.command)}</span></div>`
               : ""
           }
           ${
@@ -3227,14 +2800,14 @@ function mcpServerRow(server) {
               ? ""
               : `<div class="mcp-detail-section">
                   <div class="mcp-detail-section-head">Sign-in</div>
-                  <div class="mcp-detail-line"><span>${escapeHtml(
+                  <div class="mcp-detail-line"><span>${
                     server.has_token
-                      ? `An access token is stored (${server.token_hint}).`
-                      : "No access token is stored.",
-                  )}</span></div>
+                      ? `An access token is stored (${escapeHtml(server.token_hint || "")}).`
+                      : "No access token is stored."
+                  }</span></div>
                   <div class="mcp-token-row">
-                    <input class="mcp-input" type="password" placeholder="Paste an access token"
-                      data-mcp-token-for="${escapeHtml(server.id)}" autocomplete="off" />
+                    <input type="password" placeholder="Paste an access token" autocomplete="off"
+                      data-mcp-token-for="${escapeHtml(server.id)}" />
                     <button class="connect-btn" data-mcp-save-token="${escapeHtml(server.id)}">Save token</button>
                   </div>
                   <p class="section-note">The token is stored in the protected vault on this device. It is never written to the server list, a chat or a project file.</p>
@@ -3242,61 +2815,28 @@ function mcpServerRow(server) {
           }
           <div class="mcp-detail-section">
             <div class="mcp-detail-section-head">Permissions</div>
-            <div class="mcp-permissions">${
-              permissionBoxes || '<span class="v-sub">No permissions are known.</span>'
-            }</div>
+            <div class="mcp-permissions">${permissionBoxes || '<span class="section-note">No permissions are known.</span>'}</div>
             <p class="section-note">These are what the server asks for. They are checked against each tool call, and the approval gate asks before one is used. A local server is not put in a sandbox: its process runs with your account.</p>
           </div>
           <div class="mcp-detail-actions">
-            ${allowAddress}
+            ${
+              needsAddress
+                ? `<button class="connect-btn" data-mcp-allow-address="${escapeHtml(server.id)}">Allow this address</button>`
+                : ""
+            }
             <button class="connect-btn danger" data-mcp-remove="${escapeHtml(server.id)}">Remove</button>
           </div>
         </div>
       </td>
     </tr>`;
-
-  return `<tr data-mcp-row="${escapeHtml(server.id)}">
-      <td class="mcp-name" title="${escapeHtml(server.name)}"><span>${escapeHtml(server.name)}</span></td>
-      <td class="mcp-type" title="${escapeHtml(typeLabel)}"><span>${escapeHtml(typeLabel)}</span></td>
-      <td class="mcp-status"><span class="status-dot ${dotClass}"></span><span class="mcp-status-text">${escapeHtml(statusText)}</span></td>
-      <td class="mcp-action">${actions}</td>
-    </tr>${detailRow}`;
 }
 
-/* The table the mockup shows. The supervisor is the only source of the
-   rows, so an empty table means there is nothing configured. */
-function mcpTableHtml() {
-  if (!mcp.servers.length) {
-    return `<div class="mcp-empty">
-        <p>No MCP servers are configured yet.</p>
-        <p class="section-note">Add one with the panel on the right. Every new server starts with no shell, no file writes and no network grants.</p>
-      </div>`;
-  }
-  const rows = mcp.servers.map(mcpServerRow).join("");
-  return `<table class="mcp-table">
-      <thead>
-        <tr><th class="col-name">Name</th><th class="col-type">Type</th><th class="col-status">Status</th><th class="col-action"><span class="sr-only">Action</span></th></tr>
-      </thead>
-      <tbody>${rows}</tbody>
-    </table>`;
-}
-
-/* The add-server side sheet.
-
-   The sheet follows the mockup: a name, a segmented choice between a remote
-   endpoint and a local process, only the fields that choice needs, one
-   collapsed section for a remote server, and the three actions that finish
-   the job. The permissions and the network are the app's safe defaults, not
-   something the form asks for. */
 function mcpSheetHtml() {
   return `<div class="mcp-sheet-inner">
-      <div class="mcp-sheet-title">
-        <h3>Add MCP server</h3>
-      </div>
-
+      <div class="mcp-sheet-title"><h3>Add MCP server</h3></div>
       <div class="mcp-sheet-body">
         <label class="mcp-label" for="mcp-name">Name</label>
-        <input id="mcp-name" class="mcp-input" type="text" placeholder="e.g. files" />
+        <input id="mcp-name" type="text" placeholder="e.g. files" />
 
         <span class="mcp-label">Type</span>
         <div class="segmented" id="mcp-type" role="radiogroup" aria-label="Server type">
@@ -3306,14 +2846,13 @@ function mcpSheetHtml() {
 
         <div id="mcp-remote-fields">
           <label class="mcp-label" for="mcp-url">Server URL</label>
-          <input id="mcp-url" class="mcp-input" type="text" placeholder="https://example.com/mcp" />
-
+          <input id="mcp-url" type="text" placeholder="https://example.com/mcp" />
           <p class="section-note mcp-hint">If this server needs a sign-in, open the section below before adding it.</p>
           <details class="mcp-collapse" id="mcp-oauth">
             <summary>OAuth on this device<span class="chev">+</span></summary>
             <div class="mcp-collapse-body">
               <label class="mcp-label" for="mcp-token">Access token</label>
-              <input id="mcp-token" class="mcp-input" type="password" placeholder="Paste the token" autocomplete="off" />
+              <input id="mcp-token" type="password" placeholder="Paste the token" autocomplete="off" />
               <p class="section-note">A pasted token is stored in the protected vault on this device and sent with every request. It is never written to the server list, a chat or a project file.</p>
               <p class="section-note">The browser sign-in flow, with client registration and token refresh, is not built yet. It belongs to WP-C.</p>
             </div>
@@ -3322,11 +2861,10 @@ function mcpSheetHtml() {
 
         <div id="mcp-local-fields" hidden>
           <label class="mcp-label" for="mcp-command">Command</label>
-          <input id="mcp-command" class="mcp-input" type="text" placeholder="npx -y @modelcontextprotocol/server-filesystem" />
+          <input id="mcp-command" type="text" placeholder="npx -y @modelcontextprotocol/server-filesystem" />
           <p class="section-note">The command and its arguments are kept exactly as you write them here.</p>
         </div>
       </div>
-
       <div class="mcp-sheet-footer">
         <button class="connect-btn" id="mcp-test">Test connection</button>
         <button class="connect-btn" id="mcp-cancel">Cancel</button>
@@ -3336,37 +2874,7 @@ function mcpSheetHtml() {
     </div>`;
 }
 
-/* A screen renders into its own view, not into a dialog. The dialogs are
-   for the short tasks: a picker, a confirmation, a card editor. */
-function renderView(view, html) {
-  const body = $(`#view-${view}-body`) || $(`#${view}-body`);
-  if (!body) return;
-  body.innerHTML = html;
-}
-
-async function openMcpManager() {
-  await Promise.all([refreshMcpServers(), refreshMcpPermissions()]);
-
-  renderView(
-    "mcp",
-    `<div class="mcp-layout">
-      <div class="mcp-main">
-        <header class="view-head mcp-head">
-          <div>
-            <h2>Tools &amp; MCP</h2>
-            <p class="section-note">Only servers reported by the supervisor appear here.</p>
-          </div>
-          <button class="connect-btn primary" id="mcp-add-top">Add server</button>
-        </header>
-        ${mcpTableHtml()}
-      </div>
-      <aside class="mcp-sheet" id="mcp-sheet" aria-label="Add MCP server">
-        ${mcpSheetHtml()}
-      </aside>
-    </div>`,
-  );
-
-  /* The type is a segmented choice, not a dropdown. */
+function wireMcpSheet() {
   const typeGroup = $("#mcp-type");
   const remoteFields = $("#mcp-remote-fields");
   const localFields = $("#mcp-local-fields");
@@ -3382,16 +2890,11 @@ async function openMcpManager() {
     remoteFields.hidden = local;
     localFields.hidden = !local;
   };
-
   $$("[data-mcp-type]", typeGroup).forEach((button) => {
     button.addEventListener("click", () => setType(button.dataset.mcpType));
   });
   setType("remote");
 
-  /* The body of the sheet is what the actions read.
-
-     A local server is one command line. It is split here into the command
-     and its arguments, and the registry keeps them apart. */
   const sheetBody = () => {
     const local = !remoteFields.hidden ? false : true;
     const name = $("#mcp-name").value.trim();
@@ -3410,8 +2913,6 @@ async function openMcpManager() {
     };
   };
 
-  /* Test connection. The supervisor performs the handshake against a
-     throwaway actor; nothing is added to the registry. */
   $("#mcp-test")?.addEventListener("click", async () => {
     const note = $("#mcp-note");
     const button = $("#mcp-test");
@@ -3432,8 +2933,6 @@ async function openMcpManager() {
           note.textContent = "The server answered.";
         } else if (report.state === "needs_sign_in") {
           note.textContent = "This server needs a sign-in. Paste an access token above, then test again.";
-          /* The sign-in section opens by itself, because the person has to
-             use it now. */
           const oauth = $("#mcp-oauth");
           if (oauth) oauth.open = true;
         } else {
@@ -3465,10 +2964,7 @@ async function openMcpManager() {
     }
   });
 
-  $("#mcp-add-top")?.addEventListener("click", () => {
-    $("#mcp-name")?.focus();
-    $("#mcp-name")?.scrollIntoView({ block: "center" });
-  });
+  $("#mcp-add-top")?.addEventListener("click", () => $("#mcp-name")?.focus());
 
   $("#mcp-add")?.addEventListener("click", async () => {
     const note = $("#mcp-note");
@@ -3480,10 +2976,7 @@ async function openMcpManager() {
       }
       return;
     }
-
     try {
-      /* The access token, when there is one, goes to the vault before the
-         server is added, so the very first handshake can use it. */
       const token = $("#mcp-token")?.value.trim();
       const result = await api("/api/mcp/servers", {
         method: "POST",
@@ -3509,7 +3002,6 @@ async function openMcpManager() {
     }
   });
 
-  /* The Details action opens the reason the supervisor gave. */
   $$("[data-mcp-details]").forEach((button) => {
     button.addEventListener("click", () => {
       const row = document.querySelector(
@@ -3519,21 +3011,16 @@ async function openMcpManager() {
     });
   });
 
-  /* Sign in opens the sign-in section of that server's details. */
   $$("[data-mcp-signin]").forEach((button) => {
     button.addEventListener("click", () => {
       const id = button.dataset.mcpSignin;
       const row = document.querySelector(`[data-mcp-detail-for="${CSS.escape(id)}"]`);
       if (row) row.hidden = false;
       const field = document.querySelector(`[data-mcp-token-for="${CSS.escape(id)}"]`);
-      if (field) {
-        field.focus();
-        field.scrollIntoView({ block: "center" });
-      }
+      if (field) field.focus();
     });
   });
 
-  /* The token is written to the vault and the server is asked again. */
   $$("[data-mcp-save-token]").forEach((button) => {
     button.addEventListener("click", async () => {
       const id = button.dataset.mcpSaveToken;
@@ -3561,17 +3048,14 @@ async function openMcpManager() {
     });
   });
 
-  /* Allowing one address is an explicit act, and it applies to that server
-     only. */
   $$("[data-mcp-allow-address]").forEach((button) => {
     button.addEventListener("click", async () => {
-      const id = button.dataset.mcpAllowAddress;
       button.disabled = true;
       try {
         const result = await api("/api/mcp/servers/allow-address", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id }),
+          body: JSON.stringify({ id: button.dataset.mcpAllowAddress }),
         });
         toast(result.message || "The address is allowed.");
         await openMcpManager();
@@ -3582,15 +3066,12 @@ async function openMcpManager() {
     });
   });
 
-  /* The permissions a server asks for can be changed later. */
   $$("[data-mcp-permission-for]").forEach((box) => {
     box.addEventListener("change", async () => {
       const id = box.dataset.mcpPermissionFor;
-      const server = mcp.servers.find((s) => s.id === id);
-      if (!server) return;
-      const wanted = $$(
-        `[data-mcp-permission-for="${CSS.escape(id)}"]:checked`,
-      ).map((element) => element.value);
+      const wanted = $$(`[data-mcp-permission-for="${CSS.escape(id)}"]:checked`).map(
+        (element) => element.value,
+      );
       try {
         await api("/api/mcp/servers/update", {
           method: "POST",
@@ -3604,7 +3085,6 @@ async function openMcpManager() {
     });
   });
 
-  /* Retry asks the supervisor to start the server again. */
   $$("[data-mcp-retry]").forEach((button) => {
     button.addEventListener("click", async () => {
       const id = button.dataset.mcpRetry;
@@ -3626,7 +3106,7 @@ async function openMcpManager() {
   $$("[data-mcp-toggle]").forEach((button) => {
     button.addEventListener("click", async () => {
       const id = button.dataset.mcpToggle;
-      const server = mcp.servers.find((s) => s.id === id);
+      const server = state.mcp.servers.find((s) => s.id === id);
       if (!server) return;
       try {
         await api("/api/mcp/servers/update", {
@@ -3644,7 +3124,7 @@ async function openMcpManager() {
   $$("[data-mcp-remove]").forEach((button) => {
     button.addEventListener("click", async () => {
       const id = button.dataset.mcpRemove;
-      const server = mcp.servers.find((s) => s.id === id);
+      const server = state.mcp.servers.find((s) => s.id === id);
       if (!server) return;
       if (!confirm(`Remove "${server.name}"? The server will be stopped and deleted from your profile.`)) {
         return;
@@ -3655,7 +3135,6 @@ async function openMcpManager() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ id }),
         });
-        /* The token goes with the server. */
         await api("/api/mcp/servers/credentials/remove", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -3671,537 +3150,27 @@ async function openMcpManager() {
 }
 
 /* ------------------------------------------------------------
-   The board
-   ------------------------------------------------------------ */
-
-const board = {
-  columns: [],
-  cards: [],
-};
-
-async function refreshBoard() {
-  try {
-    const data = await api("/api/board");
-    board.columns = data.columns || [];
-    board.cards = data.cards || [];
-  } catch (err) {
-    board.columns = [];
-    board.cards = [];
-  }
-}
-
-function boardCardHtml(card) {
-  const labels = (card.labels || [])
-    .map((label) => `<span class="p-tag">${escapeHtml(label)}</span>`)
-    .join("");
-  const priorityClass =
-    card.priority === "urgent" || card.priority === "high"
-      ? "high"
-      : card.priority === "normal"
-        ? "medium"
-        : "low";
-  const assignee = card.assignee
-    ? `<span class="board-card-meta-item">${escapeHtml(card.assignee)}</span>`
-    : "";
-  return `<article class="board-card" draggable="true" data-card-id="${escapeHtml(card.id)}">
-    <div class="board-card-title">${escapeHtml(card.title)}</div>
-    <div class="board-card-meta">
-      <span class="prio ${priorityClass}">${escapeHtml(card.priority_label || card.priority)}</span>
-      ${assignee}
-    </div>
-    ${labels ? `<div class="p-tags">${labels}</div>` : ""}
-  </article>`;
-}
-
-function boardColumnHtml(column) {
-  const cards = board.cards.filter((card) => card.column === column.id);
-  const body = cards.length
-    ? cards.map(boardCardHtml).join("")
-    : '<p class="board-empty">Nothing here yet.</p>';
-  return `<section class="board-col" data-column-id="${escapeHtml(column.id)}">
-    <header class="board-col-head">
-      <strong>${escapeHtml(column.title)}</strong>
-      <span class="board-col-count">${cards.length}</span>
-    </header>
-    <div class="board-cards" data-drop-column="${escapeHtml(column.id)}">${body}</div>
-    <button class="board-add" data-add-to="${escapeHtml(column.id)}">+ Add card</button>
-  </section>`;
-}
-
-async function openBoard() {
-  await refreshBoard();
-
-  const columns = board.columns
-    .map(boardColumnHtml)
-    .join("");
-
-  renderView(
-    "board",
-    `<header class="view-head">
-       <h2>Board</h2>
-       <p class="section-note">Cards are stored on this machine and survive a restart. Drag a card to another column to move it.</p>
-     </header>
-     <div class="board" id="board">${columns}</div>
-     <div class="vision-actions">
-       <input id="board-new-column" class="vision-select" type="text" placeholder="New column name" />
-       <button class="connect-btn" id="board-add-column">Add column</button>
-     </div>`,
-  );
-
-  wireBoard();
-}
-
-function wireBoard() {
-  // -- drag and drop ------------------------------------------------
-  let draggedId = null;
-
-  $$(".board-card").forEach((card) => {
-    card.addEventListener("dragstart", (e) => {
-      draggedId = card.dataset.cardId;
-      card.classList.add("dragging");
-      e.dataTransfer.effectAllowed = "move";
-      // Firefox refuses to start a drag without data.
-      e.dataTransfer.setData("text/plain", draggedId);
-    });
-    card.addEventListener("dragend", () => {
-      draggedId = null;
-      card.classList.remove("dragging");
-      $$(".board-col").forEach((col) => col.classList.remove("drop-target"));
-    });
-    card.addEventListener("click", () => openCardEditor(card.dataset.cardId));
-  });
-
-  $$("[data-drop-column]").forEach((zone) => {
-    zone.addEventListener("dragover", (e) => {
-      e.preventDefault();
-      e.dataTransfer.dropEffect = "move";
-      zone.closest(".board-col")?.classList.add("drop-target");
-    });
-    zone.addEventListener("dragleave", () => {
-      zone.closest(".board-col")?.classList.remove("drop-target");
-    });
-    zone.addEventListener("drop", async (e) => {
-      e.preventDefault();
-      zone.closest(".board-col")?.classList.remove("drop-target");
-      const id = draggedId || e.dataTransfer.getData("text/plain");
-      const column = zone.dataset.dropColumn;
-      if (!id || !column) return;
-      const card = board.cards.find((c) => c.id === id);
-      if (!card || card.column === column) return;
-      try {
-        await api("/api/board/cards/update", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id, column }),
-        });
-        await openBoard();
-      } catch (err) {
-        toast(err.message, true);
-      }
-    });
-  });
-
-  // -- add a card ----------------------------------------------------
-  $$("[data-add-to]").forEach((button) => {
-    button.addEventListener("click", () => openCardEditor(null, button.dataset.addTo));
-  });
-
-  // -- add a column --------------------------------------------------
-  const addColumn = $("#board-add-column");
-  if (addColumn) {
-    addColumn.addEventListener("click", async () => {
-      const input = $("#board-new-column");
-      const title = input.value.trim();
-      if (!title) return;
-      try {
-        await api("/api/board/columns", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ title }),
-        });
-        await openBoard();
-      } catch (err) {
-        toast(err.message, true);
-      }
-    });
-  }
-}
-
-/* The card editor. With no id it creates a card; with one it edits it. */
-function openCardEditor(id, column) {
-  const card = id ? board.cards.find((c) => c.id === id) : null;
-  const targetColumn = card?.column || column || board.columns[0]?.id || "backlog";
-  const columnOptions = board.columns
-    .map(
-      (c) =>
-        `<option value="${escapeHtml(c.id)}"${c.id === targetColumn ? " selected" : ""}>${escapeHtml(
-          c.title,
-        )}</option>`,
-    )
-    .join("");
-
-  const priorityOptions = ["low", "normal", "high", "urgent"]
-    .map(
-      (p) =>
-        `<option value="${p}"${p === (card?.priority || "normal") ? " selected" : ""}>${p}</option>`,
-    )
-    .join("");
-
-  modal.open(
-    card ? "Edit card" : "New card",
-    `<div class="vision-block">
-      <label class="vision-label" for="card-title">Title</label>
-      <input id="card-title" class="vision-select" type="text" value="${escapeHtml(card?.title || "")}" />
-      <label class="vision-label" for="card-body">Details</label>
-      <textarea id="card-body" class="vision-select" rows="4">${escapeHtml(card?.body || "")}</textarea>
-      <label class="vision-label" for="card-column">Column</label>
-      <select id="card-column" class="vision-select">${columnOptions}</select>
-      <label class="vision-label" for="card-priority">Priority</label>
-      <select id="card-priority" class="vision-select">${priorityOptions}</select>
-      <label class="vision-label" for="card-labels">Labels</label>
-      <input id="card-labels" class="vision-select" type="text" value="${escapeHtml(
-        (card?.labels || []).join(", "),
-      )}" placeholder="backend, release" />
-      <label class="vision-label" for="card-assignee">Owner</label>
-      <input id="card-assignee" class="vision-select" type="text" value="${escapeHtml(
-        card?.assignee || "",
-      )}" />
-      <div class="vision-actions">
-        <button class="connect-btn" id="card-save">${card ? "Save" : "Add card"}</button>
-        ${
-          card
-            ? '<button class="connect-btn danger" id="card-delete">Delete</button>'
-            : ""
-        }
-        <button class="connect-btn" id="card-cancel">Cancel</button>
-      </div>
-      <p class="section-note" id="card-note"></p>
-    </div>`,
-  );
-
-  /* Cancelling closes the dialog and puts the board back as it was. */
-  $("#card-cancel").addEventListener("click", () => {
-    modal.close();
-    openBoard();
-  });
-
-  $("#card-save").addEventListener("click", async () => {
-    const note = $("#card-note");
-    const title = $("#card-title").value.trim();
-    if (!title) {
-      if (note) note.textContent = "Give the card a title.";
-      return;
-    }
-    const labels = $("#card-labels")
-      .value.split(",")
-      .map((value) => value.trim())
-      .filter(Boolean);
-    const body = {
-      title,
-      body: $("#card-body").value,
-      column: $("#card-column").value,
-      priority: $("#card-priority").value,
-      labels,
-      assignee: $("#card-assignee").value.trim(),
-    };
-
-    try {
-      if (card) {
-        await api("/api/board/cards/update", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id: card.id, ...body }),
-        });
-      } else {
-        await api("/api/board/cards", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        });
-      }
-      modal.close();
-      await openBoard();
-    } catch (err) {
-      if (note) note.textContent = err.message;
-      toast(err.message, true);
-    }
-  });
-
-  const remove = $("#card-delete");
-  if (remove) {
-    remove.addEventListener("click", async () => {
-      try {
-        await api("/api/board/cards/remove", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id: card.id }),
-        });
-        modal.close();
-        await openBoard();
-      } catch (err) {
-        toast(err.message, true);
-      }
-    });
-  }
-}
-
-async function openConnectors(focus) {
-  await refreshConnectors();
-  await refreshSlackScopes();
-
-  const rows = connectors.list.length
-    ? connectors.list
-        .map((c) => {
-          const scopeTags = (c.scopes || [])
-            .map((s) => `<span class="p-tag">${escapeHtml(s)}</span>`)
-            .join("");
-          const kindBadge =
-            c.kind === "native_oauth"
-              ? '<span class="v-badge local">Native OAuth</span>'
-              : '<span class="v-badge">MCP server</span>';
-          const healthBadge = c.health
-            ? `<span class="v-badge ${c.health === "healthy" ? "local" : ""}">${escapeHtml(c.health)}</span>`
-            : "";
-          const permission = c.permission_status
-            ? `<span class="v-sub">permission: ${escapeHtml(c.permission_status)}</span>`
-            : "";
-          return `<div class="voice-row connector-row">
-            <div class="v-meta">
-              <strong>${escapeHtml(c.name)}</strong>
-              <span class="v-sub">${escapeHtml(connectorKindLabel(c.kind))}${
-                c.workspace ? " · " + escapeHtml(c.workspace) : ""
-              }</span>
-              ${c.detail ? `<span class="v-sub">${escapeHtml(c.detail)}</span>` : ""}
-              ${permission}
-              ${scopeTags ? `<div class="p-tags">${scopeTags}</div>` : ""}
-            </div>
-            <div class="connector-badges">${kindBadge}${healthBadge}</div>
-          </div>`;
-        })
-        .join("")
-    : '<p class="section-note">No connectors are configured yet.</p>';
-
-  const slack = connectors.list.find((c) => c.id === "slack");
-  const slackConnected = !!(slack && slack.connected);
-
-  const scopeRows = (connectors.slack.scopes || [])
-    .map(
-      (s) => `<div class="voice-row">
-        <div class="v-meta"><strong>${escapeHtml(s.title)}</strong>
-        <span class="v-sub">${escapeHtml(s.description)}</span></div>
-        <span class="v-badge ${s.granted ? "local" : ""}">${escapeHtml(s.id)}</span>
-      </div>`,
-    )
-    .join("");
-
-  const slackBlock = slackConnected
-    ? `<section class="vision-block">
-        <h3>Slack — native OAuth</h3>
-        <p class="section-note">Connected to ${escapeHtml(slack.workspace || "a workspace")}. Sending a message always needs an explicit approval.</p>
-        <div class="vision-actions">
-          <button class="connect-btn" id="slack-channels">Load channels</button>
-          <button class="connect-btn danger" id="slack-disconnect">Disconnect</button>
-        </div>
-        <div id="slack-channels-list"></div>
-        <label class="vision-label" for="slack-channel">Channel</label>
-        <input id="slack-channel" class="vision-select" type="text" placeholder="C0123456789" />
-        <label class="vision-label" for="slack-message">Message</label>
-        <input id="slack-message" class="vision-select" type="text" placeholder="What should XELOXY post?" />
-        <div class="vision-actions">
-          <button class="connect-btn" id="slack-send">Approve & send</button>
-        </div>
-      </section>`
-    : `<section class="vision-block">
-        <h3>Slack — native OAuth</h3>
-        <p class="section-note">XELOXY runs Slack's OAuth 2.0 installation flow itself. The token is stored in the Windows credential vault, never on disk.</p>
-        <label class="vision-label" for="slack-client-id">Client ID</label>
-        <input id="slack-client-id" class="vision-select" type="text" placeholder="1234567890.1234567890" />
-        <label class="vision-label" for="slack-client-secret">Client secret</label>
-        <input id="slack-client-secret" class="vision-select" type="password" placeholder="stored in the OS vault" />
-        <label class="vision-label" for="slack-redirect">Redirect URI</label>
-        <input id="slack-redirect" class="vision-select" type="text" placeholder="http://127.0.0.1:8080/api/connectors/slack/callback" />
-        <div class="vision-actions">
-          <button class="connect-btn" id="slack-save-app">Save application</button>
-          <button class="connect-btn" id="slack-request">Request access</button>
-        </div>
-        <p class="section-note" id="slack-authorize-note"></p>
-      </section>`;
-
-  modal.open(
-    "Connectors",
-    `<p class="section-note">Native OAuth connectors are authenticated by XELOXY itself. MCP servers are third-party processes or endpoints — they are labelled separately and never presented as native connectors.</p>
-     <div class="vision-grid">
-       <section class="vision-block">
-         <h3>Installed connectors</h3>
-         ${rows}
-       </section>
-       ${slackBlock}
-       <section class="vision-block">
-         <h3>Slack scopes</h3>
-         <p class="section-note">These are the scopes XELOXY knows about. The minimum request is read-only; sending and uploading are optional and always approval-gated.</p>
-         ${scopeRows}
-       </section>
-     </div>`,
-  );
-
-  const saveAppBtn = $("#slack-save-app");
-  if (saveAppBtn) {
-    saveAppBtn.addEventListener("click", async () => {
-      try {
-        await api("/api/connectors/slack/configure", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            client_id: $("#slack-client-id").value.trim(),
-            client_secret: $("#slack-client-secret").value,
-            redirect_uri: $("#slack-redirect").value.trim(),
-          }),
-        });
-        toast("Slack application saved to the OS vault");
-        await refreshSlackScopes();
-      } catch (err) {
-        toast(err.message, true);
-      }
-    });
-  }
-
-  const requestBtn = $("#slack-request");
-  if (requestBtn) {
-    requestBtn.addEventListener("click", async () => {
-      try {
-        const data = await api("/api/connectors/slack/authorize", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ extra_scopes: [] }),
-        });
-        const note = $("#slack-authorize-note");
-        if (note) {
-          note.textContent = "Open the authorisation page, then paste the code back here.";
-        }
-        window.open(data.authorize_url, "_blank", "noopener");
-        const code = window.prompt("Paste the authorisation code Slack gave you:");
-        if (!code) return;
-        const result = await api("/api/connectors/slack/callback", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ code: code.trim() }),
-        });
-        toast(`Slack connected to ${result.workspace}`);
-        await openConnectors(focus);
-      } catch (err) {
-        toast(err.message, true);
-      }
-    });
-  }
-
-  const channelsBtn = $("#slack-channels");
-  if (channelsBtn) {
-    channelsBtn.addEventListener("click", async () => {
-      try {
-        const data = await api("/api/connectors/slack/channels");
-        const list = $("#slack-channels-list");
-        if (list) {
-          list.innerHTML = (data.channels || [])
-            .map(
-              (c) =>
-                `<div class="voice-row"><div class="v-meta"><strong>${escapeHtml(c.name)}</strong><span class="v-sub">${escapeHtml(c.id)}${
-                  c.is_private ? " · private" : ""
-                }</span></div></div>`,
-            )
-            .join("");
-        }
-      } catch (err) {
-        toast(err.message, true);
-      }
-    });
-  }
-
-  const sendBtn = $("#slack-send");
-  if (sendBtn) {
-    sendBtn.addEventListener("click", async () => {
-      try {
-        const result = await api("/api/connectors/slack/message", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            channel: $("#slack-channel").value.trim(),
-            text: $("#slack-message").value,
-            approved: true,
-          }),
-        });
-        toast("Message posted to Slack");
-        if (result && result.message) {
-          pushActivity("✣", "purple", `<b>Posted to Slack:</b> ${escapeHtml(result.message.text || "")}`);
-        }
-      } catch (err) {
-        toast(err.message, true);
-      }
-    });
-  }
-
-  const disconnectBtn = $("#slack-disconnect");
-  if (disconnectBtn) {
-    disconnectBtn.addEventListener("click", async () => {
-      try {
-        await api("/api/connectors/slack/disconnect", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({}),
-        });
-        toast("Slack disconnected");
-        await openConnectors(focus);
-      } catch (err) {
-        toast(err.message, true);
-      }
-    });
-  }
-}
-
-/* ------------------------------------------------------------
-   Main loop
-   ------------------------------------------------------------ */
-
-function frame() {
-  drawAgentWave();
-  drawBubbleWave();
-  drawMeter();
-  requestAnimationFrame(frame);
-}
-
-/* ------------------------------------------------------------
    Boot
    ------------------------------------------------------------ */
 
 async function boot() {
-  frame();
+  clearChatLog();
+  await checkProfile();
+  await refreshSettings();
+  connectEvents();
+  /* The face is built once its panel has a box. */
+  requestAnimationFrame(ensureAvatar);
   refreshStatus();
   refreshProviders();
   refreshModels();
   refreshSessions();
-  refreshVoices();
   refreshMcpServers();
   refreshApprovals();
-  connectEvents();
+  showView("dashboard");
   setInterval(refreshStatus, 8000);
-  setInterval(refreshHal, 15000);
-  setInterval(refreshMcpServers, 15000);
   setInterval(refreshApprovals, 5000);
-  pushActivity("⚡", "blue", "<b>XELOXY online</b> - the app is running");
-
-  /* The chat view is the one the app opens on, and it opens empty: the
-     new-chat shape, with the starters and no transcript. */
-  setChatEmpty(true);
-  showView("chat");
-
-  /* The hardware layer decides how many cubes the avatar may draw, so the
-     profile is read before the 3D face is built. */
-  await refreshHal();
-  const profile = state.hal?.profile || state.hal;
-  avatarBudget = profile?.avatar_cube_budget;
-  /* The face is built when the stage is on screen. The app opens on the
-     empty state, where the stage is hidden, so this usually waits for
-     the first message. */
-  ensureAvatar();
+  setInterval(refreshSessions, 30000);
+  setInterval(refreshMcpServers, 15000);
 }
 
 boot();

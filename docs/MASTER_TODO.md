@@ -31,14 +31,23 @@ twice against the real sidecar. Screenshots in `docs/screenshots/`.
 
 ### WP-B: UI shell redo, B1 to B4, avatar — IN PROGRESS
 
+The shell is now the OpenWork desktop structure, read with REA and then
+looked at in the running application. The evidence is in
+`research/openwork-ui/`: the structure notes and the screenshots of the real
+app. The side-by-side images are in `docs/screenshots/parity/`.
+
 | Sub-step | Status | Notes |
 |---|---|---|
-| B1 shell (rail, top bar, status bar, views) | DONE | The rail carries the real wordmark, a New chat button, the nav, Pinned, Recent, Projects and the profile footer. The top bar carries the project crumb, one status chip reading "OpenCode · Model ready", and the Tasks button. The status bar carries the provider state and the profile path. All five screens switch and render real content. |
-| B2 chat (streaming, Stop, inline approval card, sessions CRUD and search, drafts) | IN PROGRESS | The inline approval card is done and was captured from a real pending request raised by the live gate (`fs_write`), with the real pending count in the Tasks badge. Streaming, Stop, session rename, search and drafts are still to do. |
-| B3 Tools & MCP plus Settings (Providers & models, Connect a provider, Local models, Permissions) | IN PROGRESS | The Tools & MCP screen has the real table and the real add-server side sheet. The provider directory modal is the Connect-a-provider screen. The settings page has Providers & models, Engines and Permissions. A separate Local models screen and a settings sub-nav are still to do. |
-| Avatar (renders at all sizes, real states, WebGL fallback) | IN PROGRESS | The face renders at 1280x720, 1000x700 and 800x600. It is now built only when its stage is on screen, because a WebGL context created in a hidden panel is dropped by the browser. The dock minimises and restores. The real states (Idle, Listening, Thinking, Speaking) are only partly wired. |
-| Narrow-layout fixes | DONE | The 1000 px composer fits on one row, the 800 px layout gives the conversation the whole width with the avatar as a fixed dock above the composer, and the rail becomes a column of real icons under 800 px. |
-| B4 mockup parity | DONE | Seven side-by-side images in `docs/screenshots/parity/`, the deviations and their reasons in `docs/UI_DECISIONS.md`, and the full report in `docs/WP_B_PARITY.md`. |
+| B1 shell (rail, top bar, status bar, views) | DONE | The OpenWork frame: a 256 px sidebar, a 40 px top bar, the content and the right panel. The rail carries the titlebar row, the brand row, New session, the navigation, the workspace groups, "Show N more" and the profile footer. |
+| B2 chat (streaming, Stop, Retry, Copy, inline approval card, sessions CRUD and search, drafts) | IN PROGRESS | The inline approval card is done and was captured from a real pending request. Stop, Retry and Copy are in the transcript. Streaming replies, session rename, pin, search and the drafts are still to do. |
+| B3 Tools & MCP plus Settings | IN PROGRESS | The MCP screen follows the mockup with the real supervisor states. The settings are the OpenWork hub with eight screens. A separate Local models screen, a pinned group and a command palette are still to do. |
+| Avatar (renders at all sizes, real states, WebGL fallback) | IN PROGRESS | The face lives in the right panel and is built only when the panel has a box. The lip sync is driven by the voice engine's viseme frames on the audio clock. The real states are partly wired. |
+| Narrow-layout fixes | DONE | The rail becomes icons, the right panel becomes a tile and the composer stacks under 640 px. |
+| B4 mockup parity | DONE | The mockup parity images are in `docs/screenshots/parity/`. The OpenWork parity images are beside them. |
+| The local profile (name, local password, local sign-in) | DONE | The name is in the profile directory, the password in the OS vault, and the app asks for the password before it opens. |
+| The workspace system | DONE | Named folders that can be added, renamed and removed. |
+| The engine update card | IN PROGRESS | The card, the mode and the note are real; the updater itself is WP-H. |
+| The voice providers | DONE | The local engines and the cloud providers are both offered, and the cloud ones ask for their key. |
 
 WP-B sub-items that are also tracked on their own:
 
@@ -89,6 +98,14 @@ MCP beyond the interface: the registry lives in the XELOXY profile, and
 `E:\XeloxyGameFactory\opencode.jsonc` is never hand-edited. The OAuth sign-in
 flow, if the MCP client cannot do it in WP-B. Kanban: dependencies, comments,
 events, runs, persistence tied to real tasks.
+
+**Study the OpenWork backend and map it onto the Rust dual engine.** The
+OpenWork renderer and its API surface were read with REA
+(`research/openwork-ui/structure.md`). Its backend — the session, task,
+artifact and extension model behind the interface — is to be studied and
+mapped onto the Rust system: the two engines (OpenCode and Rig) share one
+registry, one approval gate and one audit log, and the OpenWork features that
+fit that model are reimplemented in Rust rather than copied.
 
 ### WP-D: workspace and agent UX — OPEN
 

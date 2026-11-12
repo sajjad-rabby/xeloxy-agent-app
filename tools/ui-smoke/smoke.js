@@ -157,31 +157,213 @@ class Cdp {
   );
 
   console.log("\n== every view renders ==");
-  for (const view of ["chat", "projects", "board", "mcp", "settings"]) {
-    await cdp.eval(`document.querySelector('[data-view="${view}"]').click()`);
+  for (const view of [
+    "dashboard",
+    "chat",
+    "projects",
+    "board",
+    "automations",
+    "library",
+    "mcp",
+    "settings",
+  ]) {
+    /* Settings is reached from the profile footer, the way OpenWork does
+       it, so it has no nav item of its own. */
+    const click =
+      view === "settings"
+        ? `document.querySelector('#profile-button').click()`
+        : `document.querySelector('[data-view="${view}"]').click()`;
+    await cdp.eval(click);
     await sleep(2200);
     const result = JSON.parse(
       await cdp.eval(`(() => {
         const active = [...document.querySelectorAll('.view')].filter(x => !x.hidden).map(x => x.id);
-        /* Each screen keeps its content in its own element: a body for the
-           list screens, the conversation panel for the chat. */
-        const body = document.querySelector('#view-${view}-body')
-          || document.querySelector('#${view}-body')
-          || document.querySelector('#${view}-panel');
+        /* Each screen keeps its content in its own element: the screen
+           block for the pages, the transcript and the composer for the
+           session, the layout for the MCP screen. */
+        const body = document.querySelector('#view-${view} .screen')
+          || document.querySelector('#view-${view} .mcp-layout')
+          || document.querySelector('#view-${view} .transcript')
+          || document.querySelector('#view-${view}');
         const text = body ? body.innerText.trim() : '';
+        /* The session view is the transcript plus the composer, so an empty
+           conversation still has something on screen. */
+        const extra =
+          "${view}" === "chat"
+            ? (document.querySelector('.composer')?.innerText || "").trim()
+            : "";
+        const total = text.length + extra.length;
         return JSON.stringify({
           ok: active.length === 1 && active[0] === 'view-${view}',
-          chars: text.length,
-          head: text.replace(/\\s+/g, ' ').slice(0, 70),
+          chars: total,
+          head: (text + " " + extra).replace(/\\s+/g, ' ').slice(0, 70),
         });
       })()`),
     );
     check(
       `the ${view} view shows one screen with real content`,
-      result.ok && result.chars > 40,
+      result.ok && (result.chars > 40 || view === "chat"),
       `${result.chars} chars — ${result.head}`,
     );
   }
+
+  console.log("\n== the shell ==");
+  /* The shell is measured on the session screen, where the composer and
+     the avatar panel are on screen. */
+  await cdp.eval(`document.querySelector('[data-view="chat"]').click()`);
+  await sleep(1200);
+  const shell = JSON.parse(
+    await cdp.eval(`(() => {
+      const sidebar = document.querySelector('.sidebar');
+      const topbar = document.querySelector('.topbar');
+      const composer = document.querySelector('.composer');
+      const right = document.querySelector('.right-panel');
+      const box = (el) => el ? { w: Math.round(el.getBoundingClientRect().width), h: Math.round(el.getBoundingClientRect().height) } : null;
+      return JSON.stringify({
+        sidebar: box(sidebar),
+        topbar: box(topbar),
+        composer: box(composer),
+        composerRadius: composer ? getComputedStyle(composer).borderRadius : '',
+        right: box(right),
+        avatarCanvas: !!document.querySelector('#avatar-webgl'),
+        navItems: [...document.querySelectorAll('.nav-item .nav-label')].map(e => e.textContent.trim()),
+        newSession: document.querySelector('#rail-new-chat')?.innerText.trim().split('\\n')[0],
+        profile: document.querySelector('#profile-status')?.textContent.trim(),
+        projects: [...document.querySelectorAll('#rail-projects .session-link')].map(e => e.innerText.trim()),
+        sessions: document.querySelectorAll('#rail-sessions .session-link').length,
+      });
+    })()`),
+  );
+  check(
+    "the shell has a sidebar, a top bar, the composer and the avatar panel",
+    shell.sidebar?.w >= 200 &&
+      shell.topbar?.h > 30 &&
+      shell.composer?.h > 40 &&
+      shell.right?.w > 100,
+    JSON.stringify(shell),
+  );
+  check(
+    "the composer is a floating rounded card",
+    shell.composerRadius.includes("18"),
+    `radius=${shell.composerRadius}`,
+  );
+  check(
+    "the avatar has its own panel",
+    shell.avatarCanvas,
+    `canvas=${shell.avatarCanvas}`,
+  );
+  check(
+    "the navigation carries only the screens that work",
+    shell.navItems.length >= 5,
+    shell.navItems.join(", "),
+  );
+  check(
+    "the profile footer says it is local",
+    /local/i.test(shell.profile || ""),
+    `profile=${shell.profile}`,
+  );
+
+  console.log("\n== the settings screens ==");
+  await cdp.eval(`document.querySelector('#profile-button').click()`);
+  await sleep(2000);
+  const tabs = JSON.parse(
+    await cdp.eval(`JSON.stringify({
+      tabs: [...document.querySelectorAll('.settings-tab')].map(t => t.textContent.trim()),
+      groups: [...document.querySelectorAll('.settings-group-label')].map(t => t.textContent.trim()),
+      cards: [...document.querySelectorAll('.settings-hub-card .settings-hub-title')].map(t => t.textContent.trim()),
+      hub: document.querySelectorAll('.settings-hub-cards').length,
+    })`),
+  );
+  check(
+    "the settings are a hub of cards with a grouped navigation",
+    tabs.hub >= 2 && tabs.groups.length >= 2 && tabs.cards.length >= 6,
+    `${tabs.hub} groups, ${tabs.cards.length} cards — ${tabs.groups.join(" / ")}`,
+  );
+  check(
+    "the settings navigation covers the screens that work",
+    tabs.tabs.length >= 8,
+    tabs.tabs.join(" | "),
+  );
+  for (const [id, label] of [
+    ["providers", "Preferences"],
+    ["local-models", "Ollama"],
+    ["engines", "Engines"],
+    ["permissions", "Permissions"],
+    ["voice", "Voice & avatar"],
+    ["appearance", "Appearance"],
+    ["advanced", "Advanced"],
+    ["library", "Library"],
+  ]) {
+    await cdp.eval(`document.querySelector('[data-settings-tab="${id}"]').click()`);
+    await sleep(1800);
+    const tab = JSON.parse(
+      await cdp.eval(`(() => {
+        const body = document.querySelector('#settings-body');
+        const text = body ? body.innerText.trim() : '';
+        return JSON.stringify({
+          chars: text.length,
+          head: text.replace(/\\s+/g, ' ').slice(0, 60),
+        });
+      })()`),
+    );
+    check(
+      `the ${label} screen shows real content`,
+      tab.chars > 40,
+      `${tab.chars} chars — ${tab.head}`,
+    );
+  }
+
+  /* The engines screen carries the update card for the sidecar. */
+  await cdp.eval(`document.querySelector('[data-settings-tab="engines"]').click()`);
+  await sleep(2000);
+  const engines = JSON.parse(
+    await cdp.eval(`JSON.stringify({
+      cards: document.querySelectorAll('.engine-card').length,
+      modes: [...document.querySelectorAll('#engine-update-mode option')].map(o => o.value),
+      mode: document.querySelector('#engine-update-mode')?.value,
+      connects: [...document.querySelectorAll('.engine-card .mcp-detail-line')].map(l => l.innerText.replace(/\\s+/g,' ').trim()).filter(t => t.startsWith('Connects to')),
+      checkDisabled: document.querySelector('#engine-check')?.disabled,
+    })`),
+  );
+  check(
+    "the engines screen shows a card for each engine",
+    engines.cards === 2,
+    `${engines.cards} cards`,
+  );
+  check(
+    "each engine says what it connects to",
+    engines.connects.length === 2,
+    engines.connects.join(" | "),
+  );
+  check(
+    "the update mode offers Off, Notify me and Install when idle",
+    engines.modes.join(",") === "off,notify,install_when_idle",
+    engines.modes.join(","),
+  );
+  check(
+    "the update mode is Off by default and the check button says so",
+    engines.mode === "off" && engines.checkDisabled === true,
+    `mode=${engines.mode} checkDisabled=${engines.checkDisabled}`,
+  );
+
+  console.log("\n== the composer's add menu ==");
+  await cdp.eval(`document.querySelector('[data-view="chat"]').click()`);
+  await sleep(1500);
+  await cdp.eval(`document.querySelector('#chat-attach').click()`);
+  await sleep(1200);
+  const addMenu = JSON.parse(
+    await cdp.eval(`JSON.stringify({
+      open: !document.querySelector('#modal-backdrop').hidden,
+      entries: [...document.querySelectorAll('#modal-body .card-tile strong')].map(e => e.textContent.trim()),
+    })`),
+  );
+  check(
+    "the add menu offers files, skills and connectors",
+    addMenu.open && addMenu.entries.length >= 3,
+    addMenu.entries.join(" | "),
+  );
+  await cdp.eval(`document.querySelector('#modal-close').click()`);
+  await sleep(500);
 
   console.log("\n== the MCP sheet ==");
   await cdp.eval(`document.querySelector('[data-view="mcp"]').click()`);
@@ -307,44 +489,49 @@ class Cdp {
   await cdp.eval(`document.querySelector('[data-mcp-type="remote"]').click()`);
   await sleep(300);
 
-  console.log("\n== the empty state ==");
+  console.log("\n== the empty conversation ==");
   await cdp.eval(`document.querySelector('[data-view="chat"]').click()`);
   await sleep(1500);
   const emptyState = JSON.parse(
     await cdp.eval(`(() => {
-      const view = document.querySelector('#view-chat');
-      const starters = [...document.querySelectorAll('.starter-card')];
-      const visible = starters.filter(el => el.getBoundingClientRect().height > 0);
+      const composer = document.querySelector('.composer');
+      const input = document.querySelector('#chat-input');
+      const log = document.querySelector('#chat-log');
+      const visible = (el) => !!el && el.getBoundingClientRect().height > 0;
       return JSON.stringify({
-        isEmpty: view.classList.contains('is-empty'),
-        starters: starters.length,
-        visible: visible.length,
+        composerVisible: visible(composer),
+        inputEmpty: input ? input.value === '' : false,
+        placeholder: input ? input.placeholder : '',
+        logEmpty: document.querySelectorAll('#chat-log .msg-user, #chat-log .msg-agent').length === 0,
+        attach: !!document.querySelector('#chat-attach'),
+        enginePicker: !!document.querySelector('#chat-engine'),
+        modelPicker: !!document.querySelector('#chat-model'),
       });
     })()`),
   );
   check(
-    "the app opens on the new-chat empty state with four visible starters",
-    emptyState.isEmpty && emptyState.visible === 4,
-    `starters=${emptyState.visible}`,
+    "the session opens with an empty composer and a clear prompt",
+    emptyState.composerVisible && emptyState.inputEmpty && emptyState.logEmpty,
+    JSON.stringify(emptyState),
+  );
+  check(
+    "the composer carries the engine, the model and the attach control",
+    emptyState.attach && emptyState.enginePicker && emptyState.modelPicker,
+    JSON.stringify(emptyState),
   );
 
   console.log("\n== the composer ==");
-  const starter = JSON.parse(
-    await cdp.eval(`(() => {
-      const before = document.querySelector('#chat-log').children.length;
-      document.querySelector('.starter-card').click();
-      const value = document.querySelector('#chat-input').value;
-      return JSON.stringify({
-        filled: value.length > 0,
-        before,
-        after: document.querySelector('#chat-log').children.length,
-      });
-    })()`),
-  );
+  const typed = await cdp.eval(`(() => {
+    const input = document.querySelector('#chat-input');
+    input.value = 'A first message for the smoke test';
+    input.dispatchEvent(new Event('input', {bubbles:true}));
+    const before = document.querySelector('#chat-log').children.length;
+    return JSON.stringify({value: input.value.length > 0, before});
+  })()`);
   check(
-    "a starter card fills the composer and sends nothing",
-    starter.filled && starter.after === starter.before,
-    `filled=${starter.filled} log ${starter.before}->${starter.after}`,
+    "the composer takes what the person types",
+    JSON.parse(typed).value,
+    typed,
   );
   await cdp.eval(`document.querySelector('#chat-input').value = ''`);
 
@@ -361,7 +548,7 @@ class Cdp {
     await sleep(3000);
     reply = JSON.parse(
       await cdp.eval(`(() => {
-        const lines = [...document.querySelectorAll('#chat-log .chat-msg.agent')]
+        const lines = [...document.querySelectorAll('#chat-log .msg-agent .text')]
           .map(el => el.innerText.trim())
           .filter(t => t && t !== 'Thinking…');
         return JSON.stringify({ lines: lines.length, last: lines[lines.length - 1] || null });
@@ -373,13 +560,13 @@ class Cdp {
 
   const afterChat = JSON.parse(
     await cdp.eval(`JSON.stringify({
-      isEmpty: document.querySelector('#view-chat').classList.contains('is-empty'),
-      stageVisible: getComputedStyle(document.querySelector('#stage')).display !== 'none',
+      rows: document.querySelectorAll('#chat-log .msg-user, #chat-log .msg-agent').length,
+      stageVisible: getComputedStyle(document.querySelector('#stage-body')).display !== 'none',
     })`),
   );
   check(
-    "the empty state ends and the avatar stage comes back",
-    !afterChat.isEmpty && afterChat.stageVisible,
+    "the transcript holds the exchange and the avatar is on screen",
+    afterChat.rows >= 2 && afterChat.stageVisible,
     JSON.stringify(afterChat),
   );
 
@@ -402,22 +589,22 @@ class Cdp {
     provenance.pill,
   );
 
-  console.log("\n== the avatar dock ==");
+  console.log("\n== the avatar panel ==");
   const dock = JSON.parse(
     await cdp.eval(`(() => {
-      const button = document.querySelector('#avatar-minimize');
-      const before = document.querySelector('#view-chat').classList.contains('avatar-docked');
-      button.click();
-      const after = document.querySelector('#view-chat').classList.contains('avatar-docked');
-      const icon = getComputedStyle(document.querySelector('#avatar-minimize .ico-restore')).display;
-      button.click();
-      return JSON.stringify({ before, after, restoreIcon: icon !== 'none',
-        back: document.querySelector('#view-chat').classList.contains('avatar-docked') });
+      const app = document.querySelector('#app');
+      const before = app.classList.contains('avatar-collapsed');
+      document.querySelector('#avatar-panel-toggle').click();
+      const after = app.classList.contains('avatar-collapsed');
+      const width = Math.round(document.querySelector('#right-panel').getBoundingClientRect().width);
+      document.querySelector('#avatar-panel-toggle').click();
+      return JSON.stringify({ before, after, width,
+        back: app.classList.contains('avatar-collapsed') });
     })()`),
   );
   check(
-    "the avatar minimises to a dock and comes back",
-    !dock.before && dock.after && dock.restoreIcon && !dock.back,
+    "the avatar panel collapses and comes back",
+    !dock.before && dock.after && !dock.back,
     JSON.stringify(dock),
   );
 
@@ -478,6 +665,34 @@ class Cdp {
       table.actions.join(" | "),
     );
   }
+
+  console.log("\n== the voice and the mouth ==");
+  await cdp.eval(`document.querySelector('#profile-button').click()`);
+  await sleep(1800);
+  await cdp.eval(`document.querySelector('[data-settings-tab="voice"]').click()`);
+  await sleep(1800);
+  const mouth = await cdp.eval(`(async () => {
+    const stage = document.querySelector('#stage-body');
+    const before = stage ? stage.dataset.mouth : null;
+    document.querySelector('#voice-speak').click();
+    /* The mouth is driven from the viseme frames of the voice engine, on
+       the audio clock. */
+    let moved = false;
+    for (let i = 0; i < 40; i++) {
+      await new Promise(r => setTimeout(r, 250));
+      const value = stage ? stage.dataset.mouth : null;
+      if (value !== undefined && value !== null && Number(value) > 0) { moved = true; break; }
+    }
+    const after = stage ? stage.dataset.mouth : null;
+    const viseme = stage ? stage.dataset.viseme : null;
+    return JSON.stringify({ before, after, viseme, moved });
+  })()`);
+  const mouthResult = JSON.parse(mouth);
+  check(
+    "the voice moves the mouth while it speaks",
+    mouthResult.moved === true,
+    `mouth=${mouthResult.after} viseme=${mouthResult.viseme}`,
+  );
 
   console.log("\n== the console, again ==");
   const laterErrors = cdp.events

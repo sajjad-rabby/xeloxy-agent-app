@@ -253,3 +253,115 @@ fn a_secret_is_only_ever_shown_masked() {
     );
     assert_eq!(crate::mcp_api::masked_hint(""), "set");
 }
+
+#[tokio::test]
+async fn the_local_profile_is_stored_and_read_back() {
+    let _guard = xeloxy_security::test_support::vault_guard();
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let vault = test_vault(dir.path());
+    let paths = test_paths(dir.path());
+    let state = AppState::bootstrap_with_vault(paths.clone(), vault.clone())
+        .await
+        .expect("the state starts");
+
+    let settings = crate::settings_api::load(&state);
+    assert!(
+        settings.workspaces.is_empty(),
+        "a fresh profile has no workspaces"
+    );
+
+    let profile = crate::profile_api::load(&state);
+    assert!(profile.name.is_empty(), "a fresh profile has no name");
+
+    let file = paths.config_dir().join("profile.json");
+    assert!(
+        !file.exists(),
+        "nothing is written before the profile is set up"
+    );
+
+    /* The password goes to the vault, and the name to the file. */
+    vault
+        .store(
+            "profile/local-password",
+            "a-local-password",
+            CredentialKind::Generic,
+        )
+        .expect("the password is stored");
+    std::fs::write(
+        &file,
+        serde_json::to_string_pretty(&crate::profile_api::LocalProfile {
+            name: "Sajjad".to_string(),
+            created_at: Some("1".to_string()),
+        })
+        .expect("the profile is written"),
+    )
+    .expect("the profile file is written");
+
+    let profile = crate::profile_api::load(&state);
+    assert_eq!(profile.name, "Sajjad");
+
+    /* The password is never in the profile file. */
+    let raw = std::fs::read_to_string(&file).expect("the file is there");
+    assert!(
+        !raw.contains("a-local-password"),
+        "the password must never be in the profile file: {raw}"
+    );
+}
+
+#[tokio::test]
+async fn the_settings_round_trip_through_the_profile_directory() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let vault = test_vault(dir.path());
+    let paths = test_paths(dir.path());
+    let state = AppState::bootstrap_with_vault(paths.clone(), vault.clone())
+        .await
+        .expect("the state starts");
+
+    let mut settings = crate::settings_api::load(&state);
+    settings.theme = "light".to_string();
+    settings.speak_replies = true;
+    settings
+        .workspaces
+        .push(crate::settings_api::WorkspaceEntry {
+            id: "ws-1".to_string(),
+            name: "XELOXY app".to_string(),
+            folder: "E:\\work\\xeloxy".to_string(),
+        });
+    crate::settings_api::save(&state, &settings).expect("the settings are saved");
+
+    let read = crate::settings_api::load(&state);
+    assert_eq!(read.theme, "light");
+    assert!(read.speak_replies);
+    assert_eq!(read.workspaces.len(), 1);
+    assert_eq!(read.workspaces[0].name, "XELOXY app");
+}
+
+#[tokio::test]
+async fn the_update_mode_is_stored_and_off_means_no_request() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let vault = test_vault(dir.path());
+    let paths = test_paths(dir.path());
+    let state = AppState::bootstrap_with_vault(paths.clone(), vault.clone())
+        .await
+        .expect("the state starts");
+
+    /* The default is off, and off means the app may not look for a version. */
+    let mode = state.config.read().await.engine_update_mode;
+    assert_eq!(mode, xeloxy_core::EngineUpdateMode::Off);
+    assert!(!mode.may_check(), "Off must not allow a request");
+
+    {
+        let mut config = state.config.write().await;
+        config.engine_update_mode = xeloxy_core::EngineUpdateMode::InstallWhenIdle;
+        config.save(&paths).expect("the config is saved");
+    }
+    let mode = state.config.read().await.engine_update_mode;
+    assert!(mode.may_check(), "Install when idle may look for a version");
+
+    /* An unknown mode is refused rather than guessed. */
+    assert!(xeloxy_core::EngineUpdateMode::parse("sometimes").is_none());
+    assert_eq!(
+        xeloxy_core::EngineUpdateMode::parse("notify"),
+        Some(xeloxy_core::EngineUpdateMode::Notify)
+    );
+}

@@ -76,6 +76,57 @@ impl EngineChoice {
     }
 }
 
+/// How the app looks for a new engine version.
+///
+/// The default is `off`: the app never reaches out for an update unless the
+/// person asks for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EngineUpdateMode {
+    /// Never look for an update.
+    #[default]
+    Off,
+    /// Look for an update and say so, but never install one.
+    Notify,
+    /// Look for an update and install it when nothing is running.
+    InstallWhenIdle,
+}
+
+impl EngineUpdateMode {
+    /// Stable identifier used in the API and in the config file.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            EngineUpdateMode::Off => "off",
+            EngineUpdateMode::Notify => "notify",
+            EngineUpdateMode::InstallWhenIdle => "install_when_idle",
+        }
+    }
+
+    /// Parse an identifier.
+    pub fn parse(value: &str) -> Option<Self> {
+        Some(match value {
+            "off" => EngineUpdateMode::Off,
+            "notify" => EngineUpdateMode::Notify,
+            "install_when_idle" => EngineUpdateMode::InstallWhenIdle,
+            _ => return None,
+        })
+    }
+
+    /// The label the interface reads.
+    pub fn label(&self) -> &'static str {
+        match self {
+            EngineUpdateMode::Off => "Off",
+            EngineUpdateMode::Notify => "Notify me",
+            EngineUpdateMode::InstallWhenIdle => "Install when idle",
+        }
+    }
+
+    /// Whether looking for an update may make a network request at all.
+    pub fn may_check(&self) -> bool {
+        !matches!(self, EngineUpdateMode::Off)
+    }
+}
+
 /// Top level configuration file (`config/xeloxy.json`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppConfig {
@@ -108,6 +159,11 @@ pub struct AppConfig {
     /// Which engine runs a task.
     #[serde(default)]
     pub engine_choice: EngineChoice,
+    /// How the app looks for a new engine version.
+    ///
+    /// `off` is the default and means the app never reaches for an update.
+    #[serde(default)]
+    pub engine_update_mode: EngineUpdateMode,
     /// Enable the MCP hub.
     pub mcp_enabled: bool,
     /// Enable the memory engine.
@@ -132,6 +188,7 @@ impl Default for AppConfig {
             worker_threads: 4,
             engine_enabled: true,
             engine_choice: EngineChoice::default(),
+            engine_update_mode: EngineUpdateMode::default(),
             mcp_enabled: true,
             memory_enabled: true,
             python_enabled: true,

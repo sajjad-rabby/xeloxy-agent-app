@@ -7,12 +7,16 @@
 pub mod approval_bridge;
 pub mod board_api;
 pub mod chat;
+pub mod chat_cancel;
 pub mod connectors_api;
 pub mod engine_config;
 pub mod engine_router;
+pub mod engines_api;
 pub mod mcp_api;
+pub mod profile_api;
 pub mod readiness;
 pub mod sessions;
+pub mod settings_api;
 pub mod state;
 pub mod vision_api;
 pub mod voice_api;
@@ -142,6 +146,29 @@ pub fn router(state: SharedState) -> Router {
             post(mcp_api::clear_credential),
         )
         .route("/api/mcp/permissions", get(mcp_api::permissions))
+        .route("/api/profile", get(profile_api::show))
+        .route("/api/profile", post(profile_api::setup))
+        .route("/api/profile/signin", post(profile_api::signin))
+        .route("/api/profile/password", post(profile_api::remove_password))
+        .route("/api/engines", get(engines_api::show))
+        .route(
+            "/api/engines/update-mode",
+            post(engines_api::set_update_mode),
+        )
+        .route("/api/settings", get(settings_api::show))
+        .route("/api/settings", post(settings_api::save_settings))
+        .route(
+            "/api/settings/workspaces",
+            post(settings_api::add_workspace),
+        )
+        .route(
+            "/api/settings/workspaces/rename",
+            post(settings_api::rename_workspace),
+        )
+        .route(
+            "/api/settings/workspaces/remove",
+            post(settings_api::remove_workspace),
+        )
         .route("/api/approvals", get(list_approvals))
         .route("/api/approvals/{id}", post(answer_approval))
         .route("/api/approvals/grants", get(list_grants))
@@ -298,6 +325,14 @@ async fn three_addon(axum::extract::Path(path): axum::extract::Path<String>) -> 
 }
 
 async fn status(State(state): State<SharedState>) -> Json<Value> {
+    Json(status_payload(&state).await)
+}
+
+/// The status payload, in one place.
+///
+/// The status screen, the engines screen and the status chip all read this,
+/// so they cannot disagree about what is true.
+async fn status_payload(state: &SharedState) -> Value {
     let config = state.config.read().await;
     let router = state.router.read().await;
     let providers = router.registry().providers();
@@ -317,7 +352,7 @@ async fn status(State(state): State<SharedState>) -> Json<Value> {
     };
     let app = crate::readiness::assess(&report, connected, selected_model, config.engine_choice);
 
-    Json(json!({
+    json!({
         "product": xeloxy_core::PRODUCT_NAME,
         "tagline": xeloxy_core::PRODUCT_TAGLINE,
         "version": xeloxy_core::VERSION,
@@ -353,12 +388,13 @@ async fn status(State(state): State<SharedState>) -> Json<Value> {
         "routing_mode": config.routing_mode,
         "voice_mode": config.voice_mode,
         "engine_choice": config.engine_choice,
+        "engine_update_mode": config.engine_update_mode.as_str(),
         "providers_total": providers.len(),
         "providers_connected": connected,
         "mcp_servers": state.mcp.running_servers().len(),
         "memory_enabled": config.memory_enabled,
         "python_enabled": config.python_enabled,
-    }))
+    })
 }
 
 async fn hal(State(_state): State<SharedState>) -> Json<Value> {

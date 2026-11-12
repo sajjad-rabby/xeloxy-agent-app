@@ -1,318 +1,318 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>XELOXY — Dream • Plan • Execute</title>
-<!-- The icon is inline so the app never asks the network for one. -->
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230e1116'/%3E%3Cpath d='M16 6l8 10-8 10-8-10z' fill='%235ad1c8'/%3E%3C/svg%3E" />
-<link rel="stylesheet" href="/assets/styles.css" />
-</head>
-<body>
-<div id="app">
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>XELOXY</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b0f19'/%3E%3Cpath d='M8 9h16M8 16h16M8 23h10' stroke='%235ad1c8' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/assets/styles.css" />
+    <!-- The three.js build the nano-cube face needs. It is served from this
+         app; nothing is fetched from a network. -->
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "/assets/vendor/three.module.js"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <div id="app" class="app-frame">
+      <!-- ================= LEFT SIDEBAR ================= -->
+      <!-- The frame of the OpenWork desktop renderer: a titlebar row, the
+           brand row, the new-session action, the navigation, the scroll
+           region with the workspace groups, and the profile footer. -->
+      <nav class="sidebar" id="rail" aria-label="Main navigation">
+        <div class="sidebar-titlebar">
+          <button class="icon-btn" id="rail-collapse" title="Toggle sidebar (Ctrl+B)" aria-label="Toggle sidebar">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+          </button>
+          <div class="titlebar-history">
+            <button class="icon-btn" id="history-back" title="Back" aria-label="Back in conversation history">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+            </button>
+            <button class="icon-btn" id="history-forward" title="Forward" aria-label="Forward in conversation history">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
+            </button>
+          </div>
+        </div>
 
-  <!-- ================= NAV RAIL ================= -->
-  <!-- Only screens that actually work get a nav item. Pinned, Recent and
-       Projects come from the session store on this machine, never a mock. -->
-  <nav class="rail" id="rail" aria-label="Main navigation">
-    <div class="rail-brand">
-      <span class="rail-brand-name">XELOXY</span>
-      <button class="rail-collapse" id="rail-collapse" title="Collapse the rail" aria-label="Collapse the rail">«</button>
-    </div>
+        <div class="sidebar-brand">
+          <span class="brand-mark" aria-hidden="true">X</span>
+          <span class="brand-name" id="brand-workspace" title="This machine">XELOXY</span>
+          <div class="sidebar-actions">
+            <button class="icon-btn" id="session-search-btn" title="Search sessions (Ctrl+Shift+F)" aria-label="Search sessions">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+            </button>
+            <button class="icon-btn" id="activity-btn" title="Activity" aria-label="Activity">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 8-3 8h18s-3-1-3-8"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+              <span class="unread-dot" id="activity-unread" hidden></span>
+            </button>
+          </div>
+        </div>
 
-    <button class="rail-new-chat" id="rail-new-chat" type="button">+ New chat</button>
+        <div class="sidebar-primary">
+          <button class="sidebar-action" id="rail-new-chat" type="button">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+            <span class="flex-1">New session</span>
+            <kbd class="kbd">Ctrl+N</kbd>
+          </button>
 
-    <ul class="rail-nav">
-      <li><button class="nav-item active" data-view="chat" title="Chat" aria-label="Chat">
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-5 4V6z"/></svg>
-        <span class="nav-label">Chat</span>
-      </button></li>
-      <li><button class="nav-item" data-view="projects" title="Projects" aria-label="Projects">
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
-        <span class="nav-label">Projects</span>
-      </button></li>
-      <li><button class="nav-item" data-view="board" title="Board" aria-label="Board">
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h4v16H4zM10 4h4v10h-4zM16 4h4v13h-4z"/></svg>
-        <span class="nav-label">Board</span>
-      </button></li>
-      <li><button class="nav-item" data-view="mcp" title="Tools & MCP" aria-label="Tools and MCP">
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v6M15 3v6M7 9h10v3a5 5 0 0 1-5 5 5 5 0 0 1-5-5V9zM12 17v4"/></svg>
-        <span class="nav-label">Tools &amp; MCP</span>
-      </button></li>
-      <li><button class="nav-item" data-view="settings" title="Settings" aria-label="Settings">
-        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
-        <span class="nav-label">Settings</span>
-      </button></li>
-    </ul>
+          <ul class="nav-list">
+            <li><button class="nav-item active" data-view="dashboard" data-title="Dashboard">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+              <span class="nav-label">Dashboard</span>
+            </button></li>
+            <li><button class="nav-item" data-view="chat" data-title="Sessions">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H8l-4 4V6a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2z"/></svg>
+              <span class="nav-label">Sessions</span>
+            </button></li>
+            <li><button class="nav-item" data-view="projects" data-title="Projects">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
+              <span class="nav-label">Projects</span>
+            </button></li>
+            <li><button class="nav-item" data-view="board" data-title="Board">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h4v16H4zM10 4h4v10h-4zM16 4h4v13h-4z"/></svg>
+              <span class="nav-label">Board</span>
+            </button></li>
+            <li><button class="nav-item" data-view="automations" data-title="Automations">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+              <span class="nav-label">Automations</span>
+            </button></li>
+            <li><button class="nav-item" data-view="library" data-title="Library">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="7" height="7" rx="1.5"/><rect x="14" y="4" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M17.5 14v7M14 17.5h7"/></svg>
+              <span class="nav-label">Library</span>
+            </button></li>
+            <li><button class="nav-item" data-view="mcp" data-title="Tools & MCP">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v6M15 3v6M7 9h10v3a5 5 0 0 1-5 5 5 5 0 0 1-5-5V9zM12 17v4"/></svg>
+              <span class="nav-label">Tools &amp; MCP</span>
+            </button></li>
+          </ul>
+        </div>
 
-    <div class="rail-scroll">
-      <div id="rail-pinned-group" hidden>
-        <span class="rail-label">Pinned</span>
-        <ul class="rail-list" id="rail-pinned"></ul>
-      </div>
-
-      <span class="rail-label">Recent</span>
-      <ul class="rail-list" id="rail-sessions"></ul>
-
-      <div id="rail-projects-group" hidden>
-        <span class="rail-label">Projects</span>
-        <ul class="rail-list" id="rail-projects"></ul>
-      </div>
-    </div>
-
-    <div class="rail-foot">
-      <span class="rail-foot-orb" aria-hidden="true">◇</span>
-      <span>Local profile</span>
-    </div>
-  </nav>
-
-  <!-- ================= SHELL ================= -->
-  <div class="shell">
-
-    <!-- ---------- TOP BAR ---------- -->
-    <header class="topbar">
-      <div class="crumb" id="crumb">
-        <span id="crumb-root">Project</span>
-        <span class="crumb-sep">/</span>
-        <span id="crumb-view">…</span>
-      </div>
-
-      <div class="topbar-right">
-        <!-- The one status chip. It is bound to the readiness ladder and
-             opens the plain-language details. -->
-        <button class="status-chip" id="engine-pill" title="XELOXY Agent Engine status">
-          <span class="dot" id="engine-dot"></span>
-          <span id="engine-pill-label">XELOXY Agent Engine</span>
-          <span class="chevron">▾</span>
-        </button>
-
-        <button class="tasks-btn" id="tasks-btn" title="Tasks and activity">
-          Tasks
-          <span class="tasks-badge" id="tasks-badge" hidden>0</span>
-        </button>
-      </div>
-    </header>
-
-    <!-- ---------- VIEWS ---------- -->
-    <div class="views">
-
-      <!-- Chat: the avatar stage and the conversation share the view.
-           While the conversation is empty the view shows the new-chat
-           empty state instead, like the approved mockup. -->
-      <section class="view view-chat is-empty active" id="view-chat">
-        <main class="stage" id="stage">
-          <header class="stage-head">
-            <span class="stage-title">Avatar</span>
-          </header>
-
-          <div class="stage-body">
-            <canvas id="avatar-webgl" class="avatar-canvas" hidden></canvas>
-
-            <!-- The face is the nano-cube avatar and nothing else. If the GPU
-                 cannot run it, the stage says so instead of putting a different,
-                 generic face on screen. -->
-            <div class="avatar-unavailable" id="avatar-unavailable" hidden>
-              <strong>The nano-cube face needs WebGL.</strong>
-              <span id="avatar-unavailable-reason"></span>
-            </div>
-
-            <!-- The avatar can shrink itself to a dock above the composer so
-                 the conversation takes the stage, and it can come back. -->
-            <div class="avatar-controls" id="avatar-controls">
-              <button class="avatar-ctl" id="avatar-minimize" title="Minimise the avatar" aria-label="Minimise the avatar">
-                <svg class="ico-min" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/></svg>
-                <svg class="ico-restore" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 4h6v6"/><path d="M20 4l-7 7"/><path d="M10 20H4v-6"/><path d="M4 20l7-7"/></svg>
-              </button>
-            </div>
-
-            <!-- Reply bubble: hidden until the agent actually says something,
-                 so the avatar face stays unobstructed. -->
-            <div class="bubble" id="bubble" hidden>
-              <p class="bubble-text" id="bubble-text"></p>
-              <canvas class="bubble-wave" id="bubble-wave" width="260" height="26"></canvas>
-            </div>
+        <div class="sidebar-content" id="sidebar-content">
+          <div id="rail-pinned-group" class="sidebar-group" hidden>
+            <div class="sidebar-group-head"><span>Pinned</span></div>
+            <ul class="sidebar-list" id="rail-pinned"></ul>
           </div>
 
-          <footer class="stage-foot">
-            <span class="chip" id="task-chip">Idle</span>
-            <span class="chip ghost" id="model-chip">No model connected</span>
-          </footer>
+          <div class="sidebar-group-head workspaces-head">
+            <span>Workspaces</span>
+            <button class="icon-btn tiny" id="rail-add-project" title="Add a workspace folder" aria-label="Add a workspace folder">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+          </div>
+          <ul class="sidebar-list" id="rail-projects"></ul>
+
+          <div class="sidebar-group-head recent-head"><span>Recent</span></div>
+          <ul class="sidebar-list" id="rail-sessions"></ul>
+
+          <button class="show-more" id="rail-show-more" hidden>Show more</button>
+        </div>
+
+        <div class="sidebar-footer">
+          <button class="account-button" id="profile-button" aria-label="Local profile and settings">
+            <span class="account-avatar" id="profile-initials">SA</span>
+            <span class="account-text">
+              <span class="account-name" id="profile-name">Local profile</span>
+              <span class="account-status" id="profile-status">Local profile</span>
+            </span>
+          </button>
+          <button class="icon-btn" id="profile-more" title="Profile menu" aria-label="Profile menu">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
+          </button>
+        </div>
+      </nav>
+
+      <!-- ================= CHAT VIEWPORT ================= -->
+      <div class="chat-viewport" id="viewport">
+        <header class="topbar" id="topbar">
+          <div class="topbar-left">
+            <h1 class="topbar-title" id="topbar-title">Sessions</h1>
+            <span class="topbar-sep" id="topbar-sep">·</span>
+            <span class="topbar-workspace" id="topbar-workspace">This machine</span>
+          </div>
+          <div class="topbar-right">
+            <button class="connect-btn primary" id="topbar-action" hidden></button>
+            <button class="chip-button" id="engine-pill" title="The engine that is running">
+              <span class="dot" id="engine-dot"></span>
+              <span id="engine-pill-label">Engine</span>
+              <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>
+            </button>
+            <button class="icon-btn" id="avatar-panel-toggle" title="Show the avatar" aria-label="Show the avatar">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+            </button>
+            <button class="icon-btn" id="tasks-btn" title="Tasks and activity" aria-label="Tasks and activity">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+              <span class="tasks-badge" id="tasks-badge" hidden>0</span>
+            </button>
+          </div>
+        </header>
+
+        <main class="main" id="main">
+          <!-- ============ SESSION VIEW ============ -->
+          <section class="view view-chat" id="view-chat">
+            <div class="transcript" id="chat-log" aria-live="polite"></div>
+
+            <!-- The progress panel sits above the composer, the way the
+                 OpenWork session does it. -->
+            <div class="progress-panel" id="progress-panel" hidden>
+              <button class="progress-head" id="progress-toggle">
+                <span id="progress-label">Progress</span>
+                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>
+              </button>
+              <div class="progress-body" id="progress-body" hidden></div>
+            </div>
+
+            <!-- The composer: a floating card on a gradient scrim. -->
+            <div class="composer-scrim">
+              <div class="composer-wrap">
+                <form class="composer" id="chat-form">
+                  <div class="composer-body">
+                    <textarea id="chat-input" rows="1" placeholder="Describe your task..."></textarea>
+                  </div>
+                  <div class="composer-toolbar">
+                    <div class="composer-settings">
+                      <button type="button" class="composer-select" id="chat-engine" title="The engine that runs this task">
+                        <span id="chat-engine-label">Engine</span>
+                        <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>
+                      </button>
+                      <button type="button" class="composer-select" id="chat-model" title="Choose the model">
+                        <span id="chat-model-label">Model</span>
+                        <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>
+                      </button>
+                      <button type="button" class="composer-select" id="chat-effort-field" hidden>
+                        <span id="chat-effort-label">Effort</span>
+                        <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>
+                      </button>
+                    </div>
+                    <div class="composer-left">
+                      <input type="file" id="chat-file" hidden multiple />
+                      <button type="button" class="composer-icon" id="chat-attach" title="Add files" aria-label="Add files">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+                      </button>
+                      <button type="button" class="composer-icon" id="chat-mic-btn" title="Speak instead of typing" aria-label="Speak instead of typing" aria-pressed="false">
+                        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+                      </button>
+                    </div>
+                    <div class="composer-actions">
+                      <button type="submit" class="send-circle" id="chat-send" title="Run task" aria-label="Run task">
+                        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </section>
+
+          <!-- ============ THE OTHER SCREENS ============ -->
+          <section class="view" id="view-dashboard" hidden></section>
+          <section class="view" id="view-projects" hidden></section>
+          <section class="view" id="view-board" hidden></section>
+          <section class="view" id="view-automations" hidden></section>
+          <section class="view" id="view-library" hidden></section>
+          <section class="view" id="view-activity" hidden></section>
+          <section class="view" id="view-mcp" hidden></section>
+          <section class="view" id="view-settings" hidden></section>
         </main>
+      </div>
 
-        <aside class="chat-panel" id="chat-panel" aria-label="Conversation">
-          <header class="chat-head">
-            <div class="chat-title">
-              <strong id="chat-title-text">Conversation</strong>
-              <span class="v-sub" id="chat-subtitle">XELOXY Agent</span>
-            </div>
-            <button class="icon-btn" id="chat-new" title="Start a new conversation" aria-label="Start a new conversation">+</button>
-          </header>
-
-          <!-- What the engine actually did, in the engine's own words. -->
-          <ul class="agent-steps" id="agent-steps" hidden></ul>
-          <canvas class="agent-wave" id="agent-wave" width="220" height="26" hidden></canvas>
-
-          <!-- The new-chat empty state, from the approved mockup. The
-               starter cards only fill the composer; nothing is sent. -->
-          <div class="chat-empty-state" id="chat-empty-state">
-            <div class="empty-avatar" aria-hidden="true"></div>
-            <h1>What do you need done?</h1>
-            <button class="chip-select" id="empty-project" type="button" title="Choose the project this conversation works in">
-              Project: <span id="empty-project-name">…</span> <span class="chev">▾</span>
-            </button>
+      <!-- ================= RIGHT PANEL: THE AVATAR ================= -->
+      <!-- The avatar is XELOXY's own. It lives in the right panel, which is
+           the OpenWork workspace panel: small when collapsed, the full face
+           when expanded. -->
+      <aside class="right-panel" id="right-panel" aria-label="The avatar">
+        <div class="right-panel-head">
+          <span class="right-panel-title">Avatar</span>
+          <button class="icon-btn tiny" id="avatar-panel-close" title="Collapse the avatar panel" aria-label="Collapse the avatar panel">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 18l6-6-6-6"/></svg>
+          </button>
+        </div>
+        <div class="stage-body" id="stage-body">
+          <canvas id="avatar-webgl" class="avatar-canvas" hidden></canvas>
+          <div class="avatar-unavailable" id="avatar-unavailable" hidden>
+            <strong>The nano-cube face needs WebGL.</strong>
+            <span id="avatar-unavailable-reason"></span>
           </div>
-
-          <div class="chat-log" id="chat-log"></div>
-
-          <div class="chat-starters" id="chat-starters">
-            <button class="starter-card" type="button" data-prompt="Plan this goal and break it into tasks on the Board: ">
-              <strong>Plan a project</strong><span>Break a goal into tasks on the Board</span>
-            </button>
-            <button class="starter-card" type="button" data-prompt="Work in my project folder. Here is what I need: ">
-              <strong>Write or fix code</strong><span>Work in a project folder, with approvals</span>
-            </button>
-            <button class="starter-card" type="button" data-prompt="Draft a document about: ">
-              <strong>Draft a document</strong><span>Write and edit text files</span>
-            </button>
-            <button class="starter-card" type="button" data-prompt="Summarize this file: ">
-              <strong>Summarize a file</strong><span>Attach a file and ask questions</span>
-            </button>
+          <div class="bubble" id="bubble" hidden>
+            <p class="bubble-text" id="bubble-text"></p>
           </div>
-          <p class="empty-note" id="chat-empty-note">Starter prompts fill the composer. Nothing is sent until you press send.</p>
-
-          <form class="chat-compose" id="chat-form">
-            <textarea id="chat-input" class="chat-input" rows="2" placeholder="Message XELOXY…" autocomplete="off"></textarea>
-            <div class="compose-chips">
-              <button class="compose-icon" id="chat-attach" type="button" title="Attach a file path to the message" aria-label="Attach a file path to the message">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
-              </button>
-              <input type="file" id="chat-file" hidden />
-              <button class="compose-icon mic-btn" id="chat-mic-btn" type="button" title="Toggle voice input" aria-label="Toggle voice input">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8">
-                  <rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>
-                </svg>
-                <span class="mic-ring"></span>
-              </button>
-              <span class="spacer"></span>
-              <select id="chat-model" class="chip-select" title="Choose the model for this conversation">
-                <option value="auto">Auto (best model)</option>
-              </select>
-              <label class="chip-select" id="chat-effort-field" hidden>
-                <span class="chat-model-label">Effort</span>
-                <select id="chat-effort" title="Reasoning effort">
-                  <option value="">Default</option>
-                  <option value="low">Low</option>
-                  <option value="medium">Medium</option>
-                  <option value="high">High</option>
-                </select>
-              </label>
-              <select id="chat-engine" class="chip-select" title="Choose the engine that runs this task">
-                <option value="auto">Engine: Auto</option>
-                <option value="opencode">Engine: OpenCode</option>
-                <option value="rig">Engine: Rig (experimental)</option>
-              </select>
-              <button class="send-btn" id="chat-send" type="submit" title="Send">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M12 19V5"/><path d="M5 12l7-7 7 7"/>
-                </svg>
-              </button>
-            </div>
-          </form>
-        </aside>
-      </section>
-
-      <!-- Projects: real workspaces from the session store. -->
-      <section class="view" id="view-projects" hidden>
-        <div class="view-body" id="projects-body"></div>
-      </section>
-
-      <!-- Board: the kanban board, rendered in place. -->
-      <section class="view" id="view-board" hidden>
-        <div class="view-body" id="board-body"></div>
-      </section>
-
-      <!-- Tools & MCP: real servers from the profile. -->
-      <section class="view" id="view-mcp" hidden>
-        <div class="view-body" id="mcp-body"></div>
-      </section>
-
-      <!-- Settings: providers, engines, migration. -->
-      <section class="view" id="view-settings" hidden>
-        <div class="view-body" id="settings-body"></div>
-      </section>
+        </div>
+        <div class="right-panel-foot">
+          <span class="chip" id="task-chip">Idle</span>
+          <span class="chip ghost" id="model-chip">No model connected</span>
+        </div>
+      </aside>
     </div>
 
-    <!-- ---------- STATUS BAR ---------- -->
-    <footer class="statusbar">
-      <span id="statusbar-provider">Provider: checking…</span>
-      <span class="statusbar-sep"></span>
-      <span id="statusbar-profile"></span>
-    </footer>
-  </div>
-
-  <!-- ---------- TASKS DRAWER ---------- -->
-  <aside class="tasks-drawer" id="tasks-drawer" hidden aria-label="Tasks and activity">
-    <header class="drawer-head">
-      <strong>Tasks & activity</strong>
-      <button class="icon-btn" id="tasks-close" title="Close the drawer" aria-label="Close the drawer">×</button>
-    </header>
-    <canvas class="meter" id="meter" width="220" height="46"></canvas>
-    <ul class="activity" id="activity">
-      <li class="activity-empty" id="activity-empty">Nothing has happened yet. Real replies and real tool calls show up here.</li>
-    </ul>
-  </aside>
-
-  <!-- ---------- STATUS DETAILS ---------- -->
-  <!-- Opens from the status chip. Every line comes from real state. -->
-  <div class="status-details" id="status-details" hidden>
-    <div class="status-row ok" id="system-status-row"><span class="badge-ico" id="system-status-ico">✓</span><span id="system-status-text">Checking the system…</span></div>
-    <div class="status-row"><span class="badge-ico purple">◈</span><span>Local Agent: <b id="engine-state">Starting…</b></span></div>
-    <div class="status-row"><span class="badge-ico cyan">▣</span><span id="gpu-badge">Detecting GPU…</span></div>
-    <!-- The model the user chose, and the model that actually answered.
-         When they differ, the difference is shown rather than hidden. -->
-    <div class="status-row"><span class="badge-ico">◈</span><span>Model chosen: <b id="status-model-chosen">Auto</b></span></div>
-    <div class="status-row"><span class="badge-ico green">✓</span><span>Model used: <b id="status-model-used">No reply yet</b></span></div>
-    <button class="detail-row" id="model-selector" type="button" title="Connect a provider and choose a model">
-      <span class="badge-ico">◈</span><span id="model-selector-label">Any LLM via API</span><span class="chevron">›</span>
-    </button>
-    <button class="detail-row" id="voice-selector" type="button" title="Choose the voice stack">
-      <span class="badge-ico">◉</span><span id="voice-selector-label">Auto-Best Voice LLM + TTS</span><span class="chevron">›</span>
-    </button>
-    <button class="detail-row" id="vision-selector" type="button" title="Vision models, camera and screen capture">
-      <span class="badge-ico cyan">▣</span><span id="vision-selector-label">Vision</span><span class="chevron">›</span>
-    </button>
-    <button class="detail-row" id="usage-selector" type="button" title="Provider usage, budgets and circuit breakers">
-      <span class="badge-ico green">Σ</span><span id="usage-selector-label">Usage</span><span class="chevron">›</span>
-    </button>
-    <button class="detail-row" id="migrate-btn" type="button" title="Bring an existing setup into XELOXY">
-      <span class="badge-ico purple">⇄</span><span>Migrate existing setup</span><span class="chevron">›</span>
-    </button>
-  </div>
-
-  <!-- Unmistakable indicator while the camera or screen is being captured -->
-  <div class="camera-indicator" id="camera-indicator" hidden>
-    <span class="cam-dot"></span>
-    <span id="camera-indicator-text">Camera active</span>
-  </div>
-
-  <!-- ================= MODALS ================= -->
-  <div class="modal-backdrop" id="modal-backdrop" hidden>
-    <div class="modal" role="dialog" aria-modal="true">
-      <header class="modal-head">
-        <h2 id="modal-title">Provider Directory</h2>
-        <input id="modal-search" class="modal-search" type="text" placeholder="Search…" />
-        <button class="modal-close" id="modal-close">×</button>
+    <!-- ================= PANELS AND DIALOGS ================= -->
+    <aside class="tasks-drawer" id="tasks-drawer" hidden aria-label="Tasks and activity">
+      <header class="drawer-head">
+        <h2>Activity</h2>
+        <button class="icon-btn" id="tasks-close" title="Close" aria-label="Close">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+        </button>
       </header>
-      <div class="modal-body" id="modal-body"></div>
+      <div class="drawer-body" id="tasks-body"></div>
+    </aside>
+
+    <aside class="status-details" id="status-details" hidden aria-label="Engine details">
+      <div id="status-details-body"></div>
+    </aside>
+
+    <div class="modal-backdrop" id="modal-backdrop" hidden>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+        <header class="modal-head">
+          <h2 id="modal-title">Title</h2>
+          <button class="icon-btn" id="modal-close" title="Close" aria-label="Close">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
+        </header>
+        <div class="modal-body" id="modal-body"></div>
+      </div>
     </div>
-  </div>
 
-  <div class="toast-stack" id="toasts"></div>
-</div>
+    <!-- ================= THE LOCAL PROFILE GATE ================= -->
+    <!-- XELOXY has no cloud account. The first run asks for a name and,
+         optionally, a password; after that the app asks for the password
+         before it opens. Everything stays on this machine. -->
+    <div class="gate" id="gate" hidden>
+      <div class="gate-card">
+        <div class="gate-brand">
+          <span class="brand-mark" aria-hidden="true">X</span>
+          <span class="brand-name">XELOXY</span>
+        </div>
+        <h1 id="gate-title">Your local profile</h1>
+        <p class="section-note" id="gate-note">
+          This profile stays on this machine. Nothing is sent anywhere.
+        </p>
 
-<script type="importmap">
-{"imports":{"three":"/assets/vendor/three.module.js"}}
-</script>
-<script type="module" src="/assets/app.js"></script>
-</body>
+        <div id="gate-setup-fields">
+          <label class="mcp-label" for="gate-name">Your name</label>
+          <input id="gate-name" type="text" placeholder="e.g. Sajjad" autocomplete="name" />
+          <label class="mcp-label" for="gate-password">A password for this machine (optional)</label>
+          <input id="gate-password" type="password" placeholder="Leave it empty to open without one" autocomplete="new-password" />
+          <p class="section-note" style="margin-top:8px">
+            The password is kept by the operating system's credential store, never in a file the app owns.
+          </p>
+        </div>
+
+        <div id="gate-signin-fields" hidden>
+          <label class="mcp-label" for="gate-signin-password">Password</label>
+          <input id="gate-signin-password" type="password" autocomplete="current-password" />
+        </div>
+
+        <p class="section-note" id="gate-error" style="margin-top:10px;color:var(--danger)"></p>
+        <div class="gate-actions">
+          <button class="connect-btn primary" id="gate-submit">Continue</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="camera-indicator" id="camera-indicator" hidden></div>
+    <div class="toasts" id="toasts"></div>
+
+    <script type="module" src="/assets/app.js"></script>
+  </body>
 </html>

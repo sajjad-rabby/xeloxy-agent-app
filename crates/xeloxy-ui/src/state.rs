@@ -35,6 +35,8 @@ pub struct AppState {
     pub board: BoardStore,
     /// The conversations and the workspaces they are bound to.
     pub sessions: RwLock<SessionStore>,
+    /// The runs that are in flight, so a message can be stopped.
+    pub chat_cancels: crate::chat_cancel::ChatCancels,
     /// Camera and screen capture sessions. Off until the user starts one.
     pub capture: RwLock<CaptureRegistry>,
     /// Providers whose model list has already been asked for.
@@ -182,6 +184,7 @@ impl AppState {
             migration,
             board,
             sessions: RwLock::new(sessions),
+            chat_cancels: crate::chat_cancel::ChatCancels::default(),
             capture: RwLock::new(CaptureRegistry::new()),
             discovered: RwLock::new(std::collections::HashSet::new()),
             started_at: Instant::now(),

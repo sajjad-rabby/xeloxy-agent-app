@@ -27,7 +27,7 @@ Goal: a standard, uncluttered, user-friendly desktop AI app where every visible 
 - Keep the existing nano-cube avatar. Init never returns null. If WebGL fails, show the portrait image. The stage shows real states (Idle, Listening, Thinking, Speaking) driven by real events.
 
 7. DO NOT
-- Copy Hermes or OpenWork code, assets, strings or pixel layout. Use marketing-style card grids. Show always-green indicators, seeded activity or sample data. Store tokens in localStorage. Show nav for unfinished features. Redesign the avatar.
+- Copy Hermes or OpenWork **code, assets, strings or icons**. Hermes UI is not copied at all; it contributes features and behaviour only. The OpenWork **structure** is the shell reference under section 16, and the engine-version surfaces listed in section 17 are excluded.
 
 8. ACCEPTANCE FOR EVERY UI PACKAGE
 - Screenshots from the real Tauri WebView2 at 1280x720, 1000x700 and 800x600; minimize and restore; empty states; an error state; the approval card; the MCP sheet; the model picker; the effort menu open; a model with no effort control. No console errors. Without screenshots the package is not done.
@@ -85,3 +85,72 @@ Never add: nav for unfinished features, dummy data, network calls or telemetry w
 - Changing the model resets an unsupported effort to that model's default with a short notice. The send-time refusal stays as a backstop and gets its own error kind (not NoModel) with a Fix action.
 - Pending approvals survive restart: on startup, list pending sidecar permissions and re-present them; show the count in the Tasks badge; an expired or abandoned request is shown as such.
 - Revocation truth: prove with a test that revoking a grant makes the NEXT matching request ask again, including grants given through the sidecar's "always" reply. If the sidecar keeps its own approval memory, revoke must clear it, or the UI must say it cannot.
+
+16. THE OPENWORK STRUCTURE (the shell reference, from WP-B version 3)
+The shell is built on the structure of the OpenWork desktop renderer, which was
+read with REA and recorded in `research/openwork-ui/structure.md`, and then
+looked at directly in the running application, whose screenshots are in
+`research/openwork-ui/`. The structure, the layout and the interaction model
+are followed. No OpenWork source code, asset, string or icon is copied, and no
+Hermes UI is copied at all; Hermes contributes features and behaviour only.
+- The frame: a 256 px left sidebar (48 px as icons), a 40 px top bar, the
+  content in the middle and a right panel that is 72 px collapsed and 320 px
+  expanded. The content background is the OpenWork radial wash over the
+  surface colour.
+- The sidebar, top to bottom: the titlebar row with the sidebar toggle and
+  the history buttons; the brand row with the mark, the workspace name, the
+  session search and the activity bell; "New session" with its shortcut; the
+  primary navigation; the scroll region with Pinned, the workspace groups and
+  the "Show N more" affordance; the profile footer.
+- The top bar: the screen title and the workspace breadcrumb on the left, the
+  action of the screen on the right, then the status chip and the panel
+  toggles.
+- The composer: a floating card, 18 px corners, one pixel border, no shadow,
+  on a gradient scrim, at most 800 px wide. The body holds the text; the
+  toolbar has a settings row (the engine, the model and the effort) above a
+  row with the attachment button and the 36 px stop/send circle.
+- The transcript: at most 3xl wide and centred; the person's message is a
+  right-aligned rounded bubble; the answer is plain text; a tool step is a
+  left rail with a verb and the file; the progress panel above the composer
+  reads "Progress · N".
+- The settings: a hub page of cards, grouped into Workspace and Global, with
+  a grouped navigation on the left. The cards open the screens: Preferences,
+  Permissions, Library, Advanced, Engines, Ollama, Appearance and Voice &
+  avatar.
+- The screens: Dashboard, Sessions, Projects, Board, Automations, Library,
+  Tools & MCP and the settings. A screen that has no real data shows the
+  OpenWork empty card: an icon, a headline, a line of explanation and one
+  action.
+- The design tokens are OpenWork's: the slate scale, the `dls-*` layer, the
+  16 px and 24 px radii, a 13 px body and a near-black accent. The teal of
+  the earlier mockup is gone.
+- XELOXY keeps its own identity and its own screens: the avatar stage, the
+  dual engine (Rig and OpenCode), the Kanban board, the MCP manager, the
+  providers, the local profile and the approval gate.
+- The avatar lives in the right panel: the full face when the panel is
+  expanded, a small tile when it is collapsed. It is never removed.
+
+17. WHAT IS DELIBERATELY NOT TAKEN FROM OPENWORK
+OpenWork can migrate an OpenCode V1 chat history to V2. XELOXY has two
+engines, not two versions of one engine, so that whole family of surfaces is
+excluded: the upgrade notice toast, the "Upgrade chats?" consent dialog, the
+migration progress dialog, the "Migrating chats to OpenCode v2" banner, the
+"Stop tasks and switch" engine-switch prompt, the Settings -> Advanced
+"OpenCode v1 / OpenCode v2 (preview)" selector, the command-palette entries
+`opencode.switch-v1`, `opencode.switch-v2` and `opencode.migrate-v2`, and the
+"Upgraded to OpenCode v2" toast. XELOXY's engine switch is a choice between
+Rig and OpenCode and never a version migration. The eval browser, the
+OpenWork Cloud sign-in, the organisation picker and the cloud account panels
+are excluded as well: XELOXY has a local profile and every byte stays on this
+machine.
+
+18. THE LOCAL PROFILE
+- The profile footer shows the local profile: the name the person chose, and
+  "Local profile" as the second line, never a cloud account.
+- The first run asks for a name and a password. The password is stored as a
+  salted hash in the OS vault, never in the config file and never in the
+  browser.
+- The sign-in screen is local: the profile name and the password, with the
+  app usable offline. There is no cloud sign-in and no sign-in code.
+- Everything the app stores, the conversations, the board, the settings, the
+  providers, stays in the profile directory on this machine.
