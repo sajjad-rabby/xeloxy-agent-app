@@ -306,6 +306,10 @@ async fn the_local_profile_is_stored_and_read_back() {
         !raw.contains("a-local-password"),
         "the password must never be in the profile file: {raw}"
     );
+
+    /* The credential this test created is removed again, so the store does
+       not collect entries from every run. */
+    let _ = vault.delete("profile/local-password");
 }
 
 #[tokio::test]
