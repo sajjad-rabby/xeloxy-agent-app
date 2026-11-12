@@ -76,6 +76,9 @@ The script prints one line per check and exits `0` when every check passes and
   and the actions, it filters as you type, Enter runs the selected entry,
   Ctrl+N opens the new-session dialog, and Ctrl+Shift+F opens the session
   search the rail button promises.
+- **The room comes back as it was left**: the stage is still minimized after
+  the page is opened again, the top bar names the project that is open, and the
+  project that was open last is the one that opens now.
 
 ## Fixtures
 
@@ -96,3 +99,6 @@ Neither has any dependency, so the test needs nothing installed.
   matters.
 - The chat check needs an engine that can answer. Without one it fails with
   "a message gets a reply from the engine", which is the honest result.
+- The stage is remembered between runs, so the test puts it back the way it
+  is normally used before it measures anything. A test that depends on what
+  the last run left behind is not a test.

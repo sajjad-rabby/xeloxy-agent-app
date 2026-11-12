@@ -54,6 +54,15 @@ pub struct AppSettings {
     /// The named folders.
     #[serde(default)]
     pub workspaces: Vec<WorkspaceEntry>,
+    /// Whether the avatar stage is minimized to its small tile.
+    ///
+    /// The stage is part of the room, so it comes back the way it was
+    /// left rather than the way it was first seen.
+    #[serde(default)]
+    pub stage_collapsed: bool,
+    /// The project that was open last.
+    #[serde(default)]
+    pub last_project: Option<String>,
 }
 
 fn default_theme() -> String {
@@ -79,6 +88,8 @@ impl Default for AppSettings {
             default_request_policy: default_policy(),
             speak_replies: false,
             workspaces: Vec::new(),
+            stage_collapsed: false,
+            last_project: None,
         }
     }
 }
@@ -145,6 +156,12 @@ pub struct SaveSettingsRequest {
     /// Whether a reply is spoken out loud.
     #[serde(default)]
     pub speak_replies: Option<bool>,
+    /// Whether the avatar stage is minimized.
+    #[serde(default)]
+    pub stage_collapsed: Option<bool>,
+    /// The project that was open last.
+    #[serde(default)]
+    pub last_project: Option<String>,
 }
 
 fn apply(settings: &mut AppSettings, request: SaveSettingsRequest) -> Result<(), String> {
@@ -180,6 +197,19 @@ fn apply(settings: &mut AppSettings, request: SaveSettingsRequest) -> Result<(),
             return Err(format!("`{policy}` is not a request policy."));
         }
         settings.default_request_policy = policy;
+    }
+    if let Some(collapsed) = request.stage_collapsed {
+        settings.stage_collapsed = collapsed;
+    }
+    if let Some(project) = request.last_project {
+        // An empty name means "no project", which is a real answer and
+        // not a missing one.
+        let project = project.trim().to_string();
+        settings.last_project = if project.is_empty() {
+            None
+        } else {
+            Some(project)
+        };
     }
     Ok(())
 }
@@ -325,6 +355,11 @@ pub async fn remove_workspace(
 ) -> Response {
     let mut settings = load(&state);
     let before = settings.workspaces.len();
+    let removed = settings
+        .workspaces
+        .iter()
+        .find(|entry| entry.id == request.id)
+        .map(|entry| entry.folder.clone());
     settings.workspaces.retain(|entry| entry.id != request.id);
     if settings.workspaces.len() == before {
         return (
@@ -332,6 +367,13 @@ pub async fn remove_workspace(
             Json(json!({ "error": "There is no workspace with that id." })),
         )
             .into_response();
+    }
+    /* A project that is no longer there is not remembered as the one that
+    was open last. */
+    if let Some(folder) = removed {
+        if settings.last_project.as_deref() == Some(folder.as_str()) {
+            settings.last_project = None;
+        }
     }
     if let Err(err) = save(&state, &settings) {
         return (
@@ -348,4 +390,74 @@ pub async fn remove_workspace(
         })),
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The stage and the last project are remembered, so the room comes
+    /// back the way it was left.
+    #[test]
+    fn the_stage_and_the_last_project_are_remembered() {
+        let mut settings = AppSettings::default();
+        assert!(!settings.stage_collapsed);
+        assert!(settings.last_project.is_none());
+
+        apply(
+            &mut settings,
+            SaveSettingsRequest {
+                theme: None,
+                accent: None,
+                voice_id: None,
+                avatar_enabled: None,
+                default_request_policy: None,
+                speak_replies: None,
+                stage_collapsed: Some(true),
+                last_project: Some("E:\\Xeloxy Agent APP".to_string()),
+            },
+        )
+        .expect("the stage and the project are ordinary settings");
+
+        assert!(settings.stage_collapsed);
+        assert_eq!(
+            settings.last_project.as_deref(),
+            Some("E:\\Xeloxy Agent APP")
+        );
+    }
+
+    /// An empty project name means "no project", not a missing value.
+    #[test]
+    fn an_empty_project_name_clears_the_last_project() {
+        let mut settings = AppSettings {
+            last_project: Some("E:\\Xeloxy".to_string()),
+            ..AppSettings::default()
+        };
+
+        apply(
+            &mut settings,
+            SaveSettingsRequest {
+                theme: None,
+                accent: None,
+                voice_id: None,
+                avatar_enabled: None,
+                default_request_policy: None,
+                speak_replies: None,
+                stage_collapsed: None,
+                last_project: Some("   ".to_string()),
+            },
+        )
+        .expect("an empty name is allowed");
+
+        assert!(settings.last_project.is_none());
+    }
+
+    /// A settings file written before these fields existed still loads.
+    #[test]
+    fn an_older_settings_file_still_loads() {
+        let older = r#"{"theme":"dark","accent":"teal"}"#;
+        let settings: AppSettings = serde_json::from_str(older).expect("the old file parses");
+        assert!(!settings.stage_collapsed);
+        assert!(settings.last_project.is_none());
+    }
 }

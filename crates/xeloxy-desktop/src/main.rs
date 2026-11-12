@@ -10,13 +10,32 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::sync::Arc;
+mod window_state;
 
-use tauri::{WebviewUrl, WebviewWindowBuilder};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tauri::{PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use xeloxy_core::{AppConfig, XeloxyPaths};
+
+use window_state::{WindowState, DEFAULT_HEIGHT, DEFAULT_WIDTH};
 
 /// The window title shown in the task bar.
 const WINDOW_TITLE: &str = "XELOXY";
+
+/// How long the window waits after the last move before it writes where it
+/// was. A drag sends a move for every pixel, and the file is written once
+/// the person lets go.
+const WRITE_AFTER: Duration = Duration::from_millis(600);
+
+/// What the window remembers while it is open.
+#[derive(Debug, Clone, Copy)]
+struct Remembered {
+    /// Counts the changes, so only the last one writes.
+    generation: u64,
+    /// The size and the place.
+    state: WindowState,
+}
 
 fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
@@ -52,26 +71,173 @@ fn main() -> anyhow::Result<()> {
             tracing::info!(target: "xeloxy::desktop", "the desktop shell opens {url}");
 
             // The server runs beside the window for the life of the app.
+            let paths_for_server = paths.clone();
             tauri::async_runtime::spawn(async move {
-                if let Err(err) = run_server(listener, paths).await {
+                if let Err(err) = run_server(listener, paths_for_server).await {
                     tracing::error!(target: "xeloxy::desktop", "the UI server stopped: {err}");
                 }
             });
 
-            WebviewWindowBuilder::new(&handle, "main", WebviewUrl::External(url.parse()?))
-                .title(WINDOW_TITLE)
-                .inner_size(1280.0, 820.0)
-                // The narrow layout has to be reachable, so the window is
-                // allowed to go below the width the three-column layout
-                // needs.
-                .min_inner_size(640.0, 480.0)
-                .resizable(true)
-                .data_directory(webview_data)
-                .build()?;
+            let window = build_window(&handle, &paths, webview_data, url.parse()?)?;
+            remember_the_window(&window, paths);
             Ok(())
         })
         .run(tauri::generate_context!())
         .map_err(|err| anyhow::anyhow!("the desktop shell failed: {err}"))
+}
+
+/// Open the window at the size and the place it was left at.
+///
+/// A place on a screen that is no longer there is dropped: the window
+/// opens at the size it had, in the place the system gives it, rather
+/// than off the edge of a monitor that was unplugged.
+fn build_window(
+    handle: &tauri::AppHandle,
+    paths: &XeloxyPaths,
+    webview_data: std::path::PathBuf,
+    url: tauri::Url,
+) -> anyhow::Result<tauri::WebviewWindow> {
+    let saved = window_state::load(paths);
+
+    let mut builder = WebviewWindowBuilder::new(handle, "main", WebviewUrl::External(url))
+        .title(WINDOW_TITLE)
+        .inner_size(DEFAULT_WIDTH as f64, DEFAULT_HEIGHT as f64)
+        // The narrow layout has to be reachable, so the window is
+        // allowed to go below the width the three-column layout
+        // needs.
+        .min_inner_size(640.0, 480.0)
+        .resizable(true)
+        .data_directory(webview_data);
+
+    if let Some(state) = saved {
+        let (width, height) = state.size();
+        builder = builder.inner_size(width, height);
+
+        if let Some((x, y)) = state.place() {
+            let screens: Vec<window_state::Screen> = handle
+                .available_monitors()
+                .unwrap_or_default()
+                .iter()
+                .map(|monitor| window_state::Screen {
+                    x: monitor.position().x,
+                    y: monitor.position().y,
+                    width: monitor.size().width,
+                    height: monitor.size().height,
+                })
+                .collect();
+            if window_state::place_is_visible(&screens, x as i32, y as i32) {
+                builder = builder.position(x, y);
+            } else {
+                tracing::info!(
+                    target: "xeloxy::desktop",
+                    "the place the window was left at is not on a screen any more, so it opens where the system puts it"
+                );
+            }
+        }
+    }
+
+    Ok(builder.build()?)
+}
+
+/// Keep the window's size and place up to date, and write them down.
+///
+/// The write waits for the person to stop moving the window, so a drag
+/// does not write a file for every pixel it travels.
+fn remember_the_window(window: &tauri::WebviewWindow, paths: XeloxyPaths) {
+    let remembered: Arc<Mutex<Option<Remembered>>> = Arc::new(Mutex::new(None));
+
+    /* The window as it opened is the first thing worth remembering, so
+    the file exists from the first run and not only after the person
+    has moved the window. */
+    let size = window.inner_size().ok();
+    let position = window.outer_position().ok();
+    remember(&paths, &remembered, position, size);
+
+    let for_events = Arc::clone(&remembered);
+    let paths_for_events = paths.clone();
+    window.on_window_event(move |event| match event {
+        WindowEvent::Moved(position) => {
+            remember(&paths_for_events, &for_events, Some(*position), None);
+        }
+        WindowEvent::Resized(size) => {
+            remember(&paths_for_events, &for_events, None, Some(*size));
+        }
+        WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => {
+            write_now(&paths_for_events, &for_events);
+        }
+        _ => {}
+    });
+}
+
+/// Note where the window is now, and arrange for it to be written down.
+fn remember(
+    paths: &XeloxyPaths,
+    remembered: &Arc<Mutex<Option<Remembered>>>,
+    position: Option<PhysicalPosition<i32>>,
+    size: Option<PhysicalSize<u32>>,
+) {
+    let generation = {
+        let mut guard = remembered.lock().unwrap_or_else(|err| err.into_inner());
+        let mut entry = guard.unwrap_or(Remembered {
+            generation: 0,
+            state: WindowState::default(),
+        });
+        entry.generation += 1;
+        if let Some(position) = position {
+            entry.state.x = Some(position.x);
+            entry.state.y = Some(position.y);
+        }
+        if let Some(size) = size {
+            entry.state.width = size.width;
+            entry.state.height = size.height;
+        }
+        let generation = entry.generation;
+        *guard = Some(entry);
+        generation
+    };
+
+    let paths = paths.clone();
+    let remembered = Arc::clone(remembered);
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(WRITE_AFTER).await;
+        write_if_unchanged(&paths, &remembered, generation);
+    });
+}
+
+/// Write the state, unless something moved the window again in the
+/// meantime. The newer change has its own writer.
+fn write_if_unchanged(
+    paths: &XeloxyPaths,
+    remembered: &Arc<Mutex<Option<Remembered>>>,
+    generation: u64,
+) {
+    let guard = remembered.lock().unwrap_or_else(|err| err.into_inner());
+    let Some(entry) = guard.as_ref() else { return };
+    if entry.generation != generation {
+        return;
+    }
+    let state = entry.state;
+    drop(guard);
+    write_state(paths, &state);
+}
+
+/// Write the state as it is now.
+fn write_now(paths: &XeloxyPaths, remembered: &Arc<Mutex<Option<Remembered>>>) {
+    let guard = remembered.lock().unwrap_or_else(|err| err.into_inner());
+    let Some(entry) = guard.as_ref() else { return };
+    let state = entry.state;
+    drop(guard);
+    write_state(paths, &state);
+}
+
+/// Put the state in the profile directory.
+fn write_state(paths: &XeloxyPaths, state: &WindowState) {
+    if let Err(err) = window_state::save(paths, state) {
+        tracing::warn!(
+            target: "xeloxy::desktop",
+            "the window state could not be written: {err}"
+        );
+    }
 }
 
 /// Boot the shared state and serve the UI until the window closes.

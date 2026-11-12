@@ -149,6 +149,24 @@ class Cdp {
     }
   }
 
+  /* The stage is remembered between runs, so an earlier run may have left
+     it minimized. The room is put back the way it is normally used before
+     anything is measured, and the wait is for the app to finish booting,
+     because the boot is what restores the stage. */
+  await cdp.eval(`(async () => {
+    for (let i = 0; i < 60; i++) {
+      const dashboard = document.querySelector('#view-dashboard');
+      if (dashboard && !dashboard.hidden) break;
+      await new Promise(r => setTimeout(r, 250));
+    }
+    const app = document.querySelector('#app');
+    if (app.classList.contains('avatar-collapsed')) {
+      document.querySelector('#avatar-panel-toggle').click();
+    }
+    return true;
+  })()`);
+  await sleep(1200);
+
   const consoleErrors = cdp.events
     .filter(
       (e) =>
@@ -913,6 +931,11 @@ class Cdp {
   const dock = JSON.parse(
     await cdp.eval(`(() => {
       const app = document.querySelector('#app');
+      /* The stage is put back first, so the measurement does not depend on
+         what an earlier run left behind. */
+      if (app.classList.contains('avatar-collapsed')) {
+        document.querySelector('#avatar-panel-toggle').click();
+      }
       const before = app.classList.contains('avatar-collapsed');
       document.querySelector('#avatar-panel-toggle').click();
       const after = app.classList.contains('avatar-collapsed');
@@ -970,6 +993,74 @@ class Cdp {
       collapsed.canvasWidth <= collapsed.panelWidth &&
       collapsed.panelWidth <= 80,
     JSON.stringify(collapsed),
+  );
+
+  console.log("\n== the room comes back as it was left ==");
+  /* The stage and the project are part of the room, so they come back the
+     way they were left rather than the way they were first seen. */
+  await cdp.eval(`(() => {
+    const app = document.querySelector('#app');
+    if (!app.classList.contains('avatar-collapsed')) {
+      document.querySelector('#avatar-panel-toggle').click();
+    }
+    return true;
+  })()`);
+  await sleep(1400);
+  await cdp.send("Page.reload", { ignoreCache: true });
+  await sleep(9000);
+  const stageBack = JSON.parse(
+    await cdp.eval(`JSON.stringify({
+      collapsed: document.querySelector('#app')?.classList.contains('avatar-collapsed'),
+    })`),
+  );
+  check(
+    "the stage is still minimized after the page is opened again",
+    stageBack.collapsed === true,
+    JSON.stringify(stageBack),
+  );
+  /* Put the stage back, so the rest of the test sees the room as it is
+     normally used. */
+  await cdp.eval(`(() => {
+    const app = document.querySelector('#app');
+    if (app.classList.contains('avatar-collapsed')) {
+      document.querySelector('#avatar-panel-toggle').click();
+    }
+    return true;
+  })()`);
+  await sleep(1400);
+
+  const project = JSON.parse(
+    await cdp.eval(`(() => {
+      const link = document.querySelector('#rail-projects .session-link');
+      if (!link) return JSON.stringify({ error: 'no project in the rail' });
+      const name = link.querySelector('.label')?.textContent || '';
+      link.click();
+      return JSON.stringify({ name });
+    })()`),
+  );
+  await sleep(1800);
+  const breadcrumb = JSON.parse(
+    await cdp.eval(`JSON.stringify({
+      top: document.querySelector('#topbar-workspace')?.textContent,
+    })`),
+  );
+  check(
+    "the top bar names the project that is open",
+    !!project.name && breadcrumb.top === project.name,
+    JSON.stringify({ project: project.name, top: breadcrumb.top }),
+  );
+
+  await cdp.send("Page.reload", { ignoreCache: true });
+  await sleep(9000);
+  const projectBack = JSON.parse(
+    await cdp.eval(`JSON.stringify({
+      top: document.querySelector('#topbar-workspace')?.textContent,
+    })`),
+  );
+  check(
+    "the project that was open last is the one that opens now",
+    !!project.name && projectBack.top === project.name,
+    JSON.stringify({ project: project.name, top: projectBack.top }),
   );
 
   console.log("\n== the approval gate ==");

@@ -332,6 +332,21 @@ function projectName(workspace) {
   return parts[parts.length - 1] || String(workspace);
 }
 
+/* The top bar says which project is open. When there is none, it says
+   whose machine this is, which is the truth at that moment. */
+function showActiveProject() {
+  const topWorkspace = $("#topbar-workspace");
+  if (!topWorkspace) return;
+  const project = state.activeProject;
+  if (project) {
+    topWorkspace.textContent = projectName(project);
+    topWorkspace.title = project;
+  } else {
+    topWorkspace.textContent = state.profile?.name || "This machine";
+    topWorkspace.title = state.profile?.name || "This machine";
+  }
+}
+
 function renderRail() {
   const sessions = $("#rail-sessions");
   if (sessions) {
@@ -401,8 +416,13 @@ function renderRail() {
       label.textContent = projectName(workspace);
       label.title = workspace;
       link.append(dot, label);
-      link.addEventListener("click", () => {
+      link.addEventListener("click", async () => {
         state.activeProject = workspace;
+        showActiveProject();
+        /* The project is remembered, so the app opens where it was left.
+           The save is awaited, so the screen that opens next reads the
+           project that was just chosen and not the one before it. */
+        await saveSettings({ last_project: workspace });
         showView("projects");
       });
       row.appendChild(link);
@@ -449,8 +469,7 @@ function renderRail() {
     workspaceName.textContent = state.profile?.name || "XELOXY";
     workspaceName.title = state.profile?.name || "This machine";
   }
-  const topWorkspace = $("#topbar-workspace");
-  if (topWorkspace) topWorkspace.textContent = state.profile?.name || "This machine";
+  showActiveProject();
 }
 
 /* ------------------------------------------------------------
@@ -2093,6 +2112,13 @@ async function refreshSettings() {
     document
       .querySelector("#app")
       ?.classList.toggle("avatar-hidden", state.settings.avatar_enabled === false);
+    /* The stage comes back the way it was left. */
+    document
+      .querySelector("#app")
+      ?.classList.toggle("avatar-collapsed", state.settings.stage_collapsed === true);
+    /* The project that was open last is the one that opens now. */
+    state.activeProject = state.settings.last_project || null;
+    showActiveProject();
   } catch (err) {
     console.warn("settings failed", err);
   }
@@ -2386,6 +2412,10 @@ async function openProjects() {
   await refreshSettings();
   const registry = state.settings?.workspaces || [];
   const known = new Set(registry.map((entry) => entry.folder));
+  /* The project that was open last says so, so the screen and the top
+     bar agree about where the person is. */
+  const openMark = (folder) =>
+    folder === state.activeProject ? `<span class="chip">Open</span>` : "";
   const folders = [
     ...registry.map(
       (entry) =>
@@ -2393,6 +2423,7 @@ async function openProjects() {
           <strong>${escapeHtml(entry.name)}</strong>
           <span>${escapeHtml(entry.folder)}</span>
           <span>${state.sessions.filter((s) => s.workspace === entry.folder).length} conversations</span>
+          ${openMark(entry.folder)}
           <div class="engine-update-actions">
             <button class="connect-btn" data-workspace-rename="${escapeHtml(entry.id)}">Rename</button>
             <button class="connect-btn danger" data-workspace-remove="${escapeHtml(entry.id)}">Remove</button>
@@ -2406,6 +2437,7 @@ async function openProjects() {
           <strong>${escapeHtml(projectName(folder))}</strong>
           <span>${escapeHtml(folder)}</span>
           <span>${state.sessions.filter((s) => s.workspace === folder).length} conversations</span>
+          ${openMark(folder)}
         </div>`,
       ),
   ];
@@ -3097,9 +3129,13 @@ $("#avatar-panel-toggle")?.addEventListener("click", () => {
     requestAnimationFrame(ensureAvatar);
     window.dispatchEvent(new Event("resize"));
   }
+  /* The stage is part of the room, so it comes back the way it was left. */
+  saveSettings({ stage_collapsed: app.classList.contains("avatar-collapsed") });
 });
 $("#avatar-panel-close")?.addEventListener("click", () => {
-  $("#app")?.classList.add("avatar-collapsed");
+  const app = $("#app");
+  app?.classList.add("avatar-collapsed");
+  saveSettings({ stage_collapsed: true });
 });
 
 /* ------------------------------------------------------------
