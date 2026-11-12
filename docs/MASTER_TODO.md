@@ -5,7 +5,7 @@ still open. It is updated at every commit. The source of truth for the UI is
 `docs/UI_SPEC.md`; the record of UI decisions is `docs/UI_DECISIONS.md`; the
 evidence matrix is `BUILD_STATUS.md`.
 
-Last updated: 2026-11-11, at the WP-B safety-net commit.
+Last updated: 2026-11-12, at the WP-B mockup-parity commit.
 
 ## Status legend
 
@@ -33,12 +33,12 @@ twice against the real sidecar. Screenshots in `docs/screenshots/`.
 
 | Sub-step | Status | Notes |
 |---|---|---|
-| B1 shell (rail, top bar, status bar, views) | IN PROGRESS | Shell restructure builds, runs and passes a CDP smoke test. Mockup parity work continues. |
-| B2 chat (streaming, Stop, inline approval card, sessions CRUD and search, drafts) | OPEN | |
-| B3 Tools & MCP plus Settings (Providers & models, Connect a provider, Local models, Permissions) | OPEN | |
-| Avatar (renders at all sizes, real states, WebGL fallback) | OPEN | Renders at 1280x720, 1000x700 and 800x600 in the WP-A screenshots. Real states and the fallback wording are still to do. |
-| Narrow-layout fixes | OPEN | 1000 px composer collapse, 800 px avatar overlap and 800 px top-bar overflow are the known defects. |
-| B4 mockup parity | OPEN | Seven screens, side-by-side comparison images. |
+| B1 shell (rail, top bar, status bar, views) | DONE | The rail carries the real wordmark, a New chat button, the nav, Pinned, Recent, Projects and the profile footer. The top bar carries the project crumb, one status chip reading "OpenCode · Model ready", and the Tasks button. The status bar carries the provider state and the profile path. All five screens switch and render real content. |
+| B2 chat (streaming, Stop, inline approval card, sessions CRUD and search, drafts) | IN PROGRESS | The inline approval card is done and was captured from a real pending request raised by the live gate (`fs_write`), with the real pending count in the Tasks badge. Streaming, Stop, session rename, search and drafts are still to do. |
+| B3 Tools & MCP plus Settings (Providers & models, Connect a provider, Local models, Permissions) | IN PROGRESS | The Tools & MCP screen has the real table and the real add-server side sheet. The provider directory modal is the Connect-a-provider screen. The settings page has Providers & models, Engines and Permissions. A separate Local models screen and a settings sub-nav are still to do. |
+| Avatar (renders at all sizes, real states, WebGL fallback) | IN PROGRESS | The face renders at 1280x720, 1000x700 and 800x600. It is now built only when its stage is on screen, because a WebGL context created in a hidden panel is dropped by the browser. The dock minimises and restores. The real states (Idle, Listening, Thinking, Speaking) are only partly wired. |
+| Narrow-layout fixes | DONE | The 1000 px composer fits on one row, the 800 px layout gives the conversation the whole width with the avatar as a fixed dock above the composer, and the rail becomes a column of real icons under 800 px. |
+| B4 mockup parity | DONE | Seven side-by-side images in `docs/screenshots/parity/`, the deviations and their reasons in `docs/UI_DECISIONS.md`, and the full report in `docs/WP_B_PARITY.md`. |
 
 WP-B sub-items that are also tracked on their own:
 
@@ -47,11 +47,11 @@ WP-B sub-items that are also tracked on their own:
 | Remove voice, vision and usage pills from the top bar; move that information into the status chip details | DONE | The pills are gone from the top bar. Voice, vision, usage and migration are rows inside the status chip details panel. |
 | Prove the model chosen in the UI is the model used for chat, shown in status details and telemetry | DONE | The frontend now sends the chosen model and effort with every message. The status details show "Model chosen" and "Model used" side by side, and the run binding records the model in telemetry. Verified live: chosen "Nemotron 3.5 Super VL 120B (NIM)", used "nvidia/nemotron-3.5-super-vl-120b-a12b". |
 | First-run setup (welcome, connect a provider, pick model and effort, live test) | OPEN | |
-| Empty states with one clear action | OPEN | |
-| Toasts | OPEN | |
+| Empty states with one clear action | IN PROGRESS | The new-chat empty state is done: the heading, the project chip, the four starter cards and the note, all on real data. A "no provider connected" empty state is still to do. |
+| Toasts | IN PROGRESS | Toasts exist and are used for background results, but none was captured from a live action in this package. |
 | Remember window size, position, minimized-stage state and last project | OPEN | |
 | Ctrl+K command palette and Ctrl+N new chat | OPEN | The palette and the shortcut exist in the shell; they are not yet in the mockup's visual language and are not yet covered by a screenshot. |
-| Bundle Inter locally or use system-ui; no remote fonts, scripts or images | OPEN | The app currently loads no remote font. The decision between bundling Inter and using system-ui is still open. |
+| Bundle Inter locally or use system-ui; no remote fonts, scripts or images | DONE | The `system-ui` stack is used. Nothing is fetched from a remote host; the favicon is an inline data-URI SVG and the select arrows are inline data-URI SVG. |
 | Section 15 honesty items (effort notice for OpenCode, effort reset on model change, pending approvals survive restart, revocation truth test) | OPEN | |
 
 ### WP-C: MCP completion and Kanban — OPEN

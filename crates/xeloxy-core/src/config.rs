@@ -41,6 +41,10 @@ pub enum EngineChoice {
     #[default]
     Auto,
     /// Always use the supervised OpenCode server.
+    /// The name is spelled the same way in the API, in the config file and in
+    /// the telemetry. `open_code` is still read, so profiles written by an
+    /// earlier build keep loading.
+    #[serde(rename = "opencode", alias = "open_code")]
     OpenCode,
     /// Always use the in-process Rig agent.
     Rig,

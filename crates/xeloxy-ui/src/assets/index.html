@@ -12,26 +12,57 @@
 <div id="app">
 
   <!-- ================= NAV RAIL ================= -->
-  <!-- Only screens that actually work get a nav item. Recent sessions
-       come from the session store on this machine, never a mock. -->
+  <!-- Only screens that actually work get a nav item. Pinned, Recent and
+       Projects come from the session store on this machine, never a mock. -->
   <nav class="rail" id="rail" aria-label="Main navigation">
     <div class="rail-brand">
-      <div class="brand-mark" aria-hidden="true"><span class="diamond"></span></div>
       <span class="rail-brand-name">XELOXY</span>
       <button class="rail-collapse" id="rail-collapse" title="Collapse the rail" aria-label="Collapse the rail">«</button>
     </div>
 
+    <button class="rail-new-chat" id="rail-new-chat" type="button">+ New chat</button>
+
     <ul class="rail-nav">
-      <li><button class="nav-item active" data-view="chat"><span class="ico">⌘</span><span class="nav-label">Chat</span></button></li>
-      <li><button class="nav-item" data-view="projects"><span class="ico">▤</span><span class="nav-label">Projects</span></button></li>
-      <li><button class="nav-item" data-view="board"><span class="ico">▦</span><span class="nav-label">Board</span></button></li>
-      <li><button class="nav-item" data-view="mcp"><span class="ico">⌥</span><span class="nav-label">Tools &amp; MCP</span></button></li>
-      <li><button class="nav-item" data-view="settings"><span class="ico">⚙</span><span class="nav-label">Settings</span></button></li>
+      <li><button class="nav-item active" data-view="chat" title="Chat" aria-label="Chat">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-5 4V6z"/></svg>
+        <span class="nav-label">Chat</span>
+      </button></li>
+      <li><button class="nav-item" data-view="projects" title="Projects" aria-label="Projects">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
+        <span class="nav-label">Projects</span>
+      </button></li>
+      <li><button class="nav-item" data-view="board" title="Board" aria-label="Board">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h4v16H4zM10 4h4v10h-4zM16 4h4v13h-4z"/></svg>
+        <span class="nav-label">Board</span>
+      </button></li>
+      <li><button class="nav-item" data-view="mcp" title="Tools & MCP" aria-label="Tools and MCP">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v6M15 3v6M7 9h10v3a5 5 0 0 1-5 5 5 5 0 0 1-5-5V9zM12 17v4"/></svg>
+        <span class="nav-label">Tools &amp; MCP</span>
+      </button></li>
+      <li><button class="nav-item" data-view="settings" title="Settings" aria-label="Settings">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
+        <span class="nav-label">Settings</span>
+      </button></li>
     </ul>
 
-    <div class="rail-sessions">
-      <span class="rail-label">Recent sessions</span>
-      <ul id="rail-sessions"></ul>
+    <div class="rail-scroll">
+      <div id="rail-pinned-group" hidden>
+        <span class="rail-label">Pinned</span>
+        <ul class="rail-list" id="rail-pinned"></ul>
+      </div>
+
+      <span class="rail-label">Recent</span>
+      <ul class="rail-list" id="rail-sessions"></ul>
+
+      <div id="rail-projects-group" hidden>
+        <span class="rail-label">Projects</span>
+        <ul class="rail-list" id="rail-projects"></ul>
+      </div>
+    </div>
+
+    <div class="rail-foot">
+      <span class="rail-foot-orb" aria-hidden="true">◇</span>
+      <span>Local profile</span>
     </div>
   </nav>
 
@@ -40,10 +71,10 @@
 
     <!-- ---------- TOP BAR ---------- -->
     <header class="topbar">
-      <div class="crumb">
-        <span id="crumb-project">XELOXY</span>
+      <div class="crumb" id="crumb">
+        <span id="crumb-root">Project</span>
         <span class="crumb-sep">/</span>
-        <span id="crumb-view">Chat</span>
+        <span id="crumb-view">…</span>
       </div>
 
       <div class="topbar-right">
@@ -65,41 +96,47 @@
     <!-- ---------- VIEWS ---------- -->
     <div class="views">
 
-      <!-- Chat: the avatar stage and the conversation share the view. -->
-      <section class="view view-chat active" id="view-chat">
+      <!-- Chat: the avatar stage and the conversation share the view.
+           While the conversation is empty the view shows the new-chat
+           empty state instead, like the approved mockup. -->
+      <section class="view view-chat is-empty active" id="view-chat">
         <main class="stage" id="stage">
-          <canvas id="avatar-webgl" class="avatar-canvas" hidden></canvas>
+          <header class="stage-head">
+            <span class="stage-title">Avatar</span>
+          </header>
 
-          <!-- The face is the nano-cube avatar and nothing else. If the GPU
-               cannot run it, the stage says so instead of putting a different,
-               generic face on screen. -->
-          <div class="avatar-unavailable" id="avatar-unavailable" hidden>
-            <strong>The nano-cube face needs WebGL.</strong>
-            <span id="avatar-unavailable-reason"></span>
+          <div class="stage-body">
+            <canvas id="avatar-webgl" class="avatar-canvas" hidden></canvas>
+
+            <!-- The face is the nano-cube avatar and nothing else. If the GPU
+                 cannot run it, the stage says so instead of putting a different,
+                 generic face on screen. -->
+            <div class="avatar-unavailable" id="avatar-unavailable" hidden>
+              <strong>The nano-cube face needs WebGL.</strong>
+              <span id="avatar-unavailable-reason"></span>
+            </div>
+
+            <!-- The avatar can shrink itself to a dock above the composer so
+                 the conversation takes the stage, and it can come back. -->
+            <div class="avatar-controls" id="avatar-controls">
+              <button class="avatar-ctl" id="avatar-minimize" title="Minimise the avatar" aria-label="Minimise the avatar">
+                <svg class="ico-min" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14"/></svg>
+                <svg class="ico-restore" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 4h6v6"/><path d="M20 4l-7 7"/><path d="M10 20H4v-6"/><path d="M4 20l7-7"/></svg>
+              </button>
+            </div>
+
+            <!-- Reply bubble: hidden until the agent actually says something,
+                 so the avatar face stays unobstructed. -->
+            <div class="bubble" id="bubble" hidden>
+              <p class="bubble-text" id="bubble-text"></p>
+              <canvas class="bubble-wave" id="bubble-wave" width="260" height="26"></canvas>
+            </div>
           </div>
 
-          <!-- Avatar controls. The avatar can shrink itself to a dock above
-               the composer so the conversation takes the stage, and it can
-               come back. -->
-          <div class="avatar-controls" id="avatar-controls">
-            <button class="avatar-ctl" id="avatar-minimize" title="Minimise the avatar" aria-label="Minimise the avatar">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8">
-                <path d="M5 12h14"/>
-              </svg>
-            </button>
-          </div>
-
-          <!-- Reply bubble: hidden until the agent actually says something,
-               so the avatar face stays unobstructed. -->
-          <div class="bubble" id="bubble" hidden>
-            <p class="bubble-text" id="bubble-text"></p>
-            <canvas class="bubble-wave" id="bubble-wave" width="260" height="26"></canvas>
-          </div>
-
-          <div class="stage-caption">
+          <footer class="stage-foot">
             <span class="chip" id="task-chip">Idle</span>
             <span class="chip ghost" id="model-chip">No model connected</span>
-          </div>
+          </footer>
         </main>
 
         <aside class="chat-panel" id="chat-panel" aria-label="Conversation">
@@ -115,35 +152,71 @@
           <ul class="agent-steps" id="agent-steps" hidden></ul>
           <canvas class="agent-wave" id="agent-wave" width="220" height="26" hidden></canvas>
 
-          <div class="chat-log" id="chat-log">
-            <p class="chat-empty">Ask XELOXY to plan, build or explain something. The transcript stays on this machine.</p>
+          <!-- The new-chat empty state, from the approved mockup. The
+               starter cards only fill the composer; nothing is sent. -->
+          <div class="chat-empty-state" id="chat-empty-state">
+            <div class="empty-avatar" aria-hidden="true"></div>
+            <h1>What do you need done?</h1>
+            <button class="chip-select" id="empty-project" type="button" title="Choose the project this conversation works in">
+              Project: <span id="empty-project-name">…</span> <span class="chev">▾</span>
+            </button>
           </div>
 
+          <div class="chat-log" id="chat-log"></div>
+
+          <div class="chat-starters" id="chat-starters">
+            <button class="starter-card" type="button" data-prompt="Plan this goal and break it into tasks on the Board: ">
+              <strong>Plan a project</strong><span>Break a goal into tasks on the Board</span>
+            </button>
+            <button class="starter-card" type="button" data-prompt="Work in my project folder. Here is what I need: ">
+              <strong>Write or fix code</strong><span>Work in a project folder, with approvals</span>
+            </button>
+            <button class="starter-card" type="button" data-prompt="Draft a document about: ">
+              <strong>Draft a document</strong><span>Write and edit text files</span>
+            </button>
+            <button class="starter-card" type="button" data-prompt="Summarize this file: ">
+              <strong>Summarize a file</strong><span>Attach a file and ask questions</span>
+            </button>
+          </div>
+          <p class="empty-note" id="chat-empty-note">Starter prompts fill the composer. Nothing is sent until you press send.</p>
+
           <form class="chat-compose" id="chat-form">
-            <button class="mic-btn mic-btn-small" id="chat-mic-btn" type="button" title="Toggle voice input">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8">
-                <rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>
-              </svg>
-              <span class="mic-ring"></span>
-            </button>
             <textarea id="chat-input" class="chat-input" rows="2" placeholder="Message XELOXY…" autocomplete="off"></textarea>
-            <select id="chat-model" class="chip-select" title="Choose the model for this conversation">
-              <option value="auto">Auto (best model)</option>
-            </select>
-            <label class="chip-select" id="chat-effort-field" hidden>
-              <span class="chat-model-label">Effort</span>
-              <select id="chat-effort" title="Reasoning effort">
-                <option value="">Default</option>
-                <option value="low">Low</option>
-                <option value="medium">Medium</option>
-                <option value="high">High</option>
+            <div class="compose-chips">
+              <button class="compose-icon" id="chat-attach" type="button" title="Attach a file path to the message" aria-label="Attach a file path to the message">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+              </button>
+              <input type="file" id="chat-file" hidden />
+              <button class="compose-icon mic-btn" id="chat-mic-btn" type="button" title="Toggle voice input" aria-label="Toggle voice input">
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>
+                </svg>
+                <span class="mic-ring"></span>
+              </button>
+              <span class="spacer"></span>
+              <select id="chat-model" class="chip-select" title="Choose the model for this conversation">
+                <option value="auto">Auto (best model)</option>
               </select>
-            </label>
-            <button class="send-btn" id="chat-send" type="submit" title="Send">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M12 19V5"/><path d="M5 12l7-7 7 7"/>
-              </svg>
-            </button>
+              <label class="chip-select" id="chat-effort-field" hidden>
+                <span class="chat-model-label">Effort</span>
+                <select id="chat-effort" title="Reasoning effort">
+                  <option value="">Default</option>
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                </select>
+              </label>
+              <select id="chat-engine" class="chip-select" title="Choose the engine that runs this task">
+                <option value="auto">Engine: Auto</option>
+                <option value="opencode">Engine: OpenCode</option>
+                <option value="rig">Engine: Rig (experimental)</option>
+              </select>
+              <button class="send-btn" id="chat-send" type="submit" title="Send">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M12 19V5"/><path d="M5 12l7-7 7 7"/>
+                </svg>
+              </button>
+            </div>
           </form>
         </aside>
       </section>
@@ -180,7 +253,7 @@
   <!-- ---------- TASKS DRAWER ---------- -->
   <aside class="tasks-drawer" id="tasks-drawer" hidden aria-label="Tasks and activity">
     <header class="drawer-head">
-      <strong>Tasks &amp; activity</strong>
+      <strong>Tasks & activity</strong>
       <button class="icon-btn" id="tasks-close" title="Close the drawer" aria-label="Close the drawer">×</button>
     </header>
     <canvas class="meter" id="meter" width="220" height="46"></canvas>

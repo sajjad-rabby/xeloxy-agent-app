@@ -57,6 +57,12 @@ const state = {
   lastUsedEngine: null,
   /* The screen the rail is showing. */
   view: "chat",
+  /* The engine the person chose for this task, and the project the
+     conversation is bound to. */
+  engineChoice: "auto",
+  activeProject: null,
+  /* The requests that are waiting for a person. */
+  approvals: [],
 };
 
 /* ------------------------------------------------------------
@@ -182,6 +188,42 @@ async function refreshUsage() {
    Rendering
    ------------------------------------------------------------ */
 
+/* The name of the engine that is really running.
+
+   The choice says which engine was asked for; the binary says which one
+   answered. When the choice is Auto, the binary is the honest answer. */
+function engineName(s) {
+  const engine = s?.engine || {};
+  const choice = (s?.engine_choice || "").toLowerCase();
+  if (choice === "opencode" || choice === "open_code") return "OpenCode";
+  if (choice === "rig") return "Rig";
+  const binary = engine.binary || "";
+  if (binary) {
+    const stem = binary.replace(/\\/g, "/").split("/").pop() || "";
+    const name = stem.replace(/\.exe$/i, "");
+    if (name) {
+      if (name.toLowerCase() === "opencode") return "OpenCode";
+      return name.charAt(0).toUpperCase() + name.slice(1);
+    }
+  }
+  return "Agent Engine";
+}
+
+/* The project a conversation belongs to. The name is the folder's own
+   name, so it is never invented. */
+function projectName(workspace) {
+  if (!workspace) return "";
+  const parts = String(workspace).replace(/[\\/]+$/, "").split(/[\\/]/);
+  return parts[parts.length - 1] || String(workspace);
+}
+
+/* The project the conversation is bound to right now. */
+function currentProjectName() {
+  const workspace =
+    state.session?.workspace || state.activeProject || state.workspaces[0] || "";
+  return projectName(workspace) || "No project";
+}
+
 function renderStatus() {
   const s = state.status;
   if (!s) return;
@@ -193,7 +235,11 @@ function renderStatus() {
   // shown as unknown rather than guessed at.
   const engineState = engine.state || "stopped";
   const online = engineState === "model_ready";
-  dot.classList.toggle("off", !online);
+  /* The dot is paired with the label beside it, so the colour only says
+     "look at the words" and never carries the meaning on its own. */
+  const broken = engineState === "failed" || engineState === "stopped";
+  dot.classList.toggle("off", broken);
+  dot.classList.toggle("warn", !online && !broken);
 
   const labels = {
     model_ready: "Ready",
@@ -217,7 +263,10 @@ function renderStatus() {
 
   const pillLabel = $("#engine-pill-label");
   if (pillLabel) {
-    pillLabel.textContent = online ? "XELOXY Agent Engine" : `XELOXY Agent Engine · ${label}`;
+    /* The chip names the engine that is actually running and where it sits
+       on the readiness ladder. The engine's own label is used when it has
+       one, because that is the engine speaking about itself. */
+    pillLabel.textContent = `${engineName(s)} · ${engine.label || label}`;
   }
 
   const pill = $("#engine-pill");
@@ -228,10 +277,22 @@ function renderStatus() {
       : `XELOXY Agent Engine — ${label}`;
   }
 
-  $("#model-chip").textContent =
-    s.providers_connected > 0
-      ? `${s.providers_connected}/${s.providers_total} providers connected`
-      : "No provider connected";
+  /* The chip under the avatar names the model that is in use, because
+     that is the fact a person checks before trusting an answer. */
+  const modelChip = $("#model-chip");
+  if (modelChip) {
+    const active = engine.active_model || "";
+    const known = state.modelOptions.find((m) => m.id === active);
+    /* The provider prefix is cut because the model id already says it, and
+       the chip is short. The whole id stays in the tooltip. */
+    const short = active.includes("/") ? active.split("/").slice(1).join("/") : active;
+    modelChip.textContent =
+      (known ? known.display_name : short) ||
+      (s.providers_connected > 0 ? "Auto-routing" : "No provider connected");
+    modelChip.title = active
+      ? `The model in use: ${active}`
+      : `${s.providers_connected} of ${s.providers_total} providers connected`;
+  }
 
   /* The summary line says what is actually true. It never claims that
      everything is online when the app cannot answer yet. */
@@ -255,6 +316,7 @@ function renderStatus() {
 
   renderStatusDetails();
   renderStatusBar();
+  renderEngineSelect();
 }
 
 /* The details behind the one status chip.
@@ -301,19 +363,23 @@ function renderStatusBar() {
   const provider = $("#statusbar-provider");
   if (provider) {
     if (!s) {
-      provider.textContent = "Provider: checking…";
+      provider.textContent = "Checking the provider…";
     } else {
       const connected = s.providers_connected || 0;
-      const total = s.providers_total || 0;
-      const routing = s.routing_mode === "manual" ? "manual" : "auto";
-      provider.textContent = `Provider: ${connected}/${total} connected · routing ${routing}`;
+      provider.textContent = connected
+        ? "Provider connected"
+        : "No provider connected";
+      provider.title = `${connected} of ${s.providers_total || 0} providers connected · routing ${
+        s.routing_mode === "manual" ? "manual" : "auto"
+      }`;
     }
   }
 
   const profile = $("#statusbar-profile");
   if (profile) {
-    const workspace = state.session?.workspace || "";
-    profile.textContent = workspace ? `Profile: ${workspace}` : "Profile: this machine";
+    const workspace =
+      state.session?.workspace || state.activeProject || state.workspaces[0] || "";
+    profile.textContent = workspace ? `Profile ${workspace}` : "Profile this machine";
     profile.title = workspace;
   }
 }
@@ -358,6 +424,14 @@ function renderModelChip() {
   renderStatus();
 }
 
+/* The short name of a provider, so the composer can say where a model
+   runs without repeating the whole name. */
+function providerShort(name) {
+  const words = String(name || "").trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return "";
+  return words.length > 1 ? words[words.length - 1] : words[0];
+}
+
 /* The model picker in the conversation panel.
    The models are grouped by provider, because a model name alone does not
    say where it runs. */
@@ -398,7 +472,9 @@ function renderModelSelect() {
     for (const model of models) {
       const option = document.createElement("option");
       option.value = model.id;
-      option.textContent = model.display_name || model.model;
+      /* The closed picker shows where the model runs, because that is the
+         part a model name does not carry. */
+      option.textContent = `${providerShort(provider)} · ${model.display_name || model.model}`;
       group.appendChild(option);
     }
     select.appendChild(group);
@@ -452,6 +528,34 @@ function renderEffortSelect() {
   select.title = "Reasoning effort";
 }
 
+/* The engine picker in the composer. It shows the choice that is saved on
+   this machine, so the person can see which engine will answer. */
+function renderEngineSelect() {
+  const select = $("#chat-engine");
+  if (!select) return;
+  const choice = (state.status?.engine_choice || state.engineChoice || "auto").toLowerCase();
+  /* The API and the config file spell the choice the same way, and an
+     older profile may still carry the other spelling. */
+  state.engineChoice = choice === "open_code" ? "opencode" : choice;
+
+  const options = [
+    ["auto", "Auto"],
+    ["opencode", "OpenCode"],
+    ["rig", "Rig (experimental)"],
+  ];
+  select.innerHTML = "";
+  for (const [value, label] of options) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = label;
+    select.appendChild(option);
+  }
+  select.value = options.some(([value]) => value === state.engineChoice)
+    ? state.engineChoice
+    : "auto";
+  select.title = "Choose the engine that runs this task";
+}
+
 /* ------------------------- conversations ------------------------- */
 
 /* The conversations and the folders they can be bound to. */
@@ -461,6 +565,10 @@ async function refreshSessions() {
     state.sessions = data.sessions || [];
     state.workspaces = data.workspaces || [];
     renderRailSessions();
+    /* The project a conversation belongs to is only known once the store
+       has answered, so the crumb and the status bar wait for it. */
+    renderCrumb();
+    renderStatusBar();
   } catch (err) {
     console.warn("sessions failed", err);
   }
@@ -623,8 +731,24 @@ async function createSession() {
 /* Empty the transcript, so a new conversation starts clean. */
 function clearChatLog() {
   if (!chatLog) return;
-  chatLog.innerHTML =
-    '<p class="chat-empty">Ask XELOXY to plan, build or explain something. The transcript stays on this machine.</p>';
+  chatLog.innerHTML = "";
+  setChatEmpty(true);
+}
+
+/* The empty state and the conversation are two shapes of the same screen.
+   The avatar stage only comes back when there is something to read, so a
+   new conversation is not crowded by a face that has nothing to say. */
+function setChatEmpty(empty) {
+  const view = $("#view-chat");
+  if (!view) return;
+  view.classList.toggle("is-empty", !!empty);
+  const project = $("#empty-project-name");
+  if (project) project.textContent = currentProjectName();
+  /* The canvas has to be told that its box changed, or the drawing keeps
+     the old size and the face is cropped. */
+  window.dispatchEvent(new Event("resize"));
+  /* The stage is on screen now, so the face can be built. */
+  if (!empty) requestAnimationFrame(ensureAvatar);
 }
 
 /* Keep the transcript on disk, so the conversation survives a restart. */
@@ -754,15 +878,19 @@ async function openProviderDirectory(filter = "") {
       const tags = [
         d.local ? '<span class="p-tag local">local</span>' : "",
         d.voice_capable ? '<span class="p-tag voice">voice</span>' : "",
-        ...(d.tags || []).slice(0, 2).map((t) => `<span class="p-tag">${t}</span>`),
+        ...(d.tags || [])
+          /* A tag that the flags already say is not shown twice. */
+          .filter((t) => !(d.local && t === "local") && !(d.voice_capable && t === "voice"))
+          .slice(0, 2)
+          .map((t) => `<span class="p-tag">${escapeHtml(t)}</span>`),
       ].join("");
       const btn = p.connected
         ? `<button class="connect-btn connected disconnect" data-id="${d.id}" data-action="disconnect">✓ Connected — click to disconnect</button>`
         : `<button class="connect-btn" data-id="${d.id}" data-action="connect">Connect</button>`;
       const key = p.masked_key ? `<div class="p-meta">key ${p.masked_key}</div>` : "";
       return `<div class="provider-card">
-        <div class="p-name">${d.name}</div>
-        <div class="p-meta">${d.base_url}</div>
+        <div class="p-name">${escapeHtml(d.name)}</div>
+        <div class="p-meta">${escapeHtml(d.base_url)}</div>
         ${key}
         <div class="p-tags">${tags}</div>
         ${btn}
@@ -818,6 +946,81 @@ $("#chat-model")?.addEventListener("change", (event) => {
 
 $("#chat-effort")?.addEventListener("change", (event) => {
   selectModel(state.selectedModel, event.target.value || null);
+});
+
+/* The engine picker in the composer. The choice is saved on the machine,
+   so the next task starts with the same engine. */
+$("#chat-engine")?.addEventListener("change", async (event) => {
+  const engine = event.target.value;
+  try {
+    await api("/api/engine/select", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ engine }),
+    });
+    state.engineChoice = engine;
+    await refreshStatus();
+    renderStatus();
+    renderStatusBar();
+  } catch (err) {
+    toast(err.message || "the engine could not be changed", true);
+    renderStatus();
+  }
+});
+
+/* The rail's new chat button starts a clean conversation. */
+$("#rail-new-chat")?.addEventListener("click", async () => {
+  await refreshSessions();
+  openNewChatModal();
+});
+
+/* The starter cards fill the composer. They never send anything by
+   themselves, so the person always sees what is about to go out. */
+$$(".starter-card").forEach((card) => {
+  card.addEventListener("click", () => {
+    const input = $("#chat-input");
+    if (!input) return;
+    input.value = card.dataset.prompt || "";
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  });
+});
+
+/* The project chip in the empty state opens the project list, because the
+   project is chosen there. */
+$("#empty-project")?.addEventListener("click", () => showView("projects"));
+
+/* The attach button reads a file from this machine and puts its text in
+   the composer. There is no upload service and no path is invented: the
+   person sees the text before it is sent and can edit it. */
+const ATTACH_LIMIT_BYTES = 256 * 1024;
+
+$("#chat-attach")?.addEventListener("click", () => $("#chat-file")?.click());
+
+$("#chat-file")?.addEventListener("change", async (event) => {
+  const file = event.target.files?.[0];
+  event.target.value = "";
+  if (!file) return;
+  if (file.size > ATTACH_LIMIT_BYTES) {
+    toast(
+      `${file.name} is ${Math.round(file.size / 1024)} KB. The limit for one file is 256 KB.`,
+      true,
+    );
+    return;
+  }
+  let text;
+  try {
+    text = await file.text();
+  } catch (err) {
+    toast(`${file.name} could not be read as text.`, true);
+    return;
+  }
+  const input = $("#chat-input");
+  if (!input) return;
+  const block = `File: ${file.name}\n${text}`;
+  input.value = input.value ? `${input.value}\n\n${block}` : block;
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
 });
 $("#modal-search").addEventListener("input", (e) => {
   const needle = e.target.value.trim().toLowerCase();
@@ -1041,6 +1244,99 @@ async function sendChatMessage(text, spoken = false) {
 }
 
 /* ------------------------------------------------------------
+   Approvals
+   ------------------------------------------------------------ */
+
+/* A request that needs a person is shown in the conversation with the
+   three answers the gate understands. Nothing is answered on the
+   person's behalf. */
+function approvalCard(item) {
+  const card = document.createElement("div");
+  card.className = "approval-card";
+  card.dataset.approval = item.id;
+
+  const title = document.createElement("strong");
+  title.className = "approval-title";
+  title.textContent = item.summary || item.capability || "A request needs your answer";
+
+  const detail = document.createElement("div");
+  detail.className = "approval-detail";
+  detail.textContent =
+    item.detail || `${item.capability}${item.project ? ` · ${item.project}` : ""}`;
+
+  const actions = document.createElement("div");
+  actions.className = "approval-actions";
+
+  const answers = [
+    ["once", "Allow once", "primary"],
+    ["always", "Always for this project", ""],
+    ["reject", "Deny", "danger"],
+  ];
+  for (const [answer, label, kind] of answers) {
+    const button = document.createElement("button");
+    button.className = kind ? `connect-btn ${kind}` : "connect-btn";
+    button.textContent = label;
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      try {
+        await api(`/api/approvals/${encodeURIComponent(item.id)}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ answer }),
+        });
+        card.remove();
+        await refreshApprovals();
+      } catch (err) {
+        button.disabled = false;
+        toast(err.message || "the answer did not reach the gate", true);
+      }
+    });
+    actions.appendChild(button);
+  }
+
+  card.appendChild(title);
+  card.appendChild(detail);
+  card.appendChild(actions);
+  return card;
+}
+
+/* The pending requests, read from the gate. The badge counts them, and
+   the cards are put in the transcript so they are answered where the
+   work is. */
+async function refreshApprovals() {
+  let pending = [];
+  try {
+    const data = await api("/api/approvals");
+    pending = data.pending || [];
+  } catch (err) {
+    console.warn("the pending requests could not be read", err);
+    return;
+  }
+  state.approvals = pending;
+
+  const badge = $("#tasks-badge");
+  if (badge) {
+    badge.textContent = String(pending.length);
+    badge.hidden = pending.length === 0;
+  }
+
+  if (!chatLog) return;
+  const shown = new Set(pending.map((item) => item.id));
+  /* A request that was answered elsewhere leaves the transcript. */
+  $$(".approval-card", chatLog).forEach((card) => {
+    if (!shown.has(card.dataset.approval)) card.remove();
+  });
+  for (const item of pending) {
+    if (chatLog.querySelector(`.approval-card[data-approval="${CSS.escape(item.id)}"]`)) continue;
+    /* A request that needs an answer is something to read, so the empty
+       state ends even if no message was sent yet. */
+    setChatEmpty(false);
+    chatLog.appendChild(approvalCard(item));
+    chatLog.scrollTop = chatLog.scrollHeight;
+  }
+}
+
+/* ------------------------------------------------------------
    Avatar: minimise, expand, and the conversation panel
    ------------------------------------------------------------ */
 
@@ -1063,10 +1359,14 @@ function setAvatarMinimized(minimized) {
   if (button) {
     button.title = minimized ? "Expand the avatar" : "Minimise the avatar";
     button.setAttribute("aria-label", button.title);
-    button.innerHTML = minimized
-      ? '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14"/><path d="M5 12h14"/></svg>'
-      : '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12h14"/></svg>';
+    /* The icon shows the action that is still available, so the button
+       never has to be read twice. */
+    button.classList.toggle("is-docked", minimized);
   }
+  /* The bubble belongs to the docked avatar: with the face on the stage
+     the transcript carries the reply. */
+  const bubble = $("#bubble");
+  if (bubble) bubble.hidden = !(minimized && lastBubbleReply);
   // The canvas has to be told that its box changed, or the drawing
   // keeps the old size and the face is cropped.
   window.dispatchEvent(new Event("resize"));
@@ -1093,6 +1393,8 @@ function appendChat(role, text) {
   if (!chatLog) return;
   const empty = chatLog.querySelector(".chat-empty");
   if (empty) empty.remove();
+  /* The first line of a conversation ends the empty state. */
+  setChatEmpty(false);
 
   const row = document.createElement("div");
   row.className = `chat-msg ${role}`;
@@ -1437,6 +1739,30 @@ const VIEW_TITLES = {
   settings: "Settings",
 };
 
+/* The crumb says where the person is. On the conversation it names the
+   project the work belongs to; on the other screens it names the
+   screen, because there is no project to name. */
+function renderCrumb() {
+  const crumb = $("#crumb");
+  const crumbRoot = $("#crumb-root");
+  const crumbView = $("#crumb-view");
+  if (!crumb || !crumbRoot || !crumbView) return;
+  const view = state.view || "chat";
+  if (view === "chat") {
+    crumb.classList.remove("plain");
+    crumbRoot.textContent = "Project";
+    crumbView.textContent = currentProjectName();
+    /* The empty state carries the same project name, so both places
+       agree with the store. */
+    const emptyProject = $("#empty-project-name");
+    if (emptyProject) emptyProject.textContent = currentProjectName();
+  } else {
+    crumb.classList.add("plain");
+    crumbRoot.textContent = "XELOXY";
+    crumbView.textContent = VIEW_TITLES[view] || "";
+  }
+}
+
 function showView(view) {
   if (!VIEW_TITLES[view]) return;
   state.view = view;
@@ -1449,8 +1775,10 @@ function showView(view) {
     item.classList.toggle("active", item.dataset.view === view);
   });
 
-  const crumb = $("#crumb-view");
-  if (crumb) crumb.textContent = VIEW_TITLES[view];
+  /* The crumb is refreshed here and whenever the projects change, because
+     the project a conversation belongs to is only known once the store has
+     answered. */
+  renderCrumb();
 
   /* Each screen loads its own data when it is opened, so what is on screen
      is what the store holds right now. */
@@ -1509,54 +1837,113 @@ function toggleTasks(force) {
 $("#tasks-btn")?.addEventListener("click", () => toggleTasks());
 $("#tasks-close")?.addEventListener("click", () => toggleTasks(false));
 
-/* The recent sessions in the rail come from the session store. */
+/* The rail lists the conversations and the projects that are on this
+   machine. Nothing in it is a sample: every row comes from the store. */
 function renderRailSessions() {
   const list = $("#rail-sessions");
-  if (!list) return;
-  list.innerHTML = "";
+  if (list) {
+    list.innerHTML = "";
 
-  if (!state.sessions.length) {
-    const empty = document.createElement("li");
-    empty.className = "rail-session-empty";
-    empty.textContent = "No conversations yet";
-    list.appendChild(empty);
-    return;
+    if (!state.sessions.length) {
+      const empty = document.createElement("li");
+      empty.className = "rail-empty";
+      empty.textContent = "No conversations yet";
+      list.appendChild(empty);
+    }
+
+    for (const session of state.sessions.slice(0, 12)) {
+      const row = document.createElement("li");
+      row.className = "rail-row";
+
+      const open = document.createElement("button");
+      open.className = "rail-session";
+      open.textContent = session.title || "Conversation";
+      open.title = session.workspace || "";
+      open.addEventListener("click", () => openSession(session.id));
+      row.appendChild(open);
+
+      const remove = document.createElement("button");
+      remove.className = "rail-session-remove";
+      remove.textContent = "×";
+      remove.title = "Delete this conversation";
+      remove.setAttribute("aria-label", `Delete ${session.title || "conversation"}`);
+      remove.addEventListener("click", async () => {
+        try {
+          await api(`/api/sessions/${encodeURIComponent(session.id)}`, { method: "DELETE" });
+          await refreshSessions();
+          renderRailSessions();
+          if (state.session && state.session.id === session.id) {
+            state.session = null;
+            clearChatLog();
+            renderSessionHeader();
+          }
+        } catch (err) {
+          toast(err.message || "the conversation could not be deleted", true);
+        }
+      });
+      row.appendChild(remove);
+
+      list.appendChild(row);
+    }
   }
 
-  for (const session of state.sessions.slice(0, 12)) {
-    const row = document.createElement("li");
-    row.className = "rail-session";
+  renderRailPinned();
+  renderRailProjects();
+}
 
+/* Pinned conversations sit above the recent list. The store has no pin
+   flag yet, so the group only appears when there is something pinned. */
+function renderRailPinned() {
+  const group = $("#rail-pinned-group");
+  const list = $("#rail-pinned");
+  if (!group || !list) return;
+  const pinned = (state.sessions || []).filter((session) => session.pinned);
+  group.hidden = pinned.length === 0;
+  list.innerHTML = "";
+  for (const session of pinned) {
+    const row = document.createElement("li");
+    row.className = "rail-row";
     const open = document.createElement("button");
-    open.className = "rail-session-open";
+    open.className = "rail-session";
     open.textContent = session.title || "Conversation";
-    open.title = session.workspace || "";
     open.addEventListener("click", () => openSession(session.id));
     row.appendChild(open);
-
-    const remove = document.createElement("button");
-    remove.className = "rail-session-remove";
-    remove.textContent = "×";
-    remove.title = "Delete this conversation";
-    remove.setAttribute("aria-label", `Delete ${session.title || "conversation"}`);
-    remove.addEventListener("click", async () => {
-      try {
-        await api(`/api/sessions/${encodeURIComponent(session.id)}`, { method: "DELETE" });
-        await refreshSessions();
-        renderRailSessions();
-        if (state.session && state.session.id === session.id) {
-          state.session = null;
-          clearChatLog();
-          renderSessionHeader();
-        }
-      } catch (err) {
-        toast(err.message || "the conversation could not be deleted", true);
-      }
-    });
-    row.appendChild(remove);
-
     list.appendChild(row);
   }
+}
+
+/* The projects are the folders conversations can be bound to. The dot
+   colour only separates the rows; it does not mean anything. */
+function renderRailProjects() {
+  const group = $("#rail-projects-group");
+  const list = $("#rail-projects");
+  if (!group || !list) return;
+  const workspaces = state.workspaces || [];
+  group.hidden = workspaces.length === 0;
+  list.innerHTML = "";
+  workspaces.forEach((workspace, index) => {
+    const row = document.createElement("li");
+    row.className = "rail-row";
+    const button = document.createElement("button");
+    button.className = "rail-project";
+    button.title = workspace;
+
+    const dot = document.createElement("span");
+    dot.className = `rail-project-dot dot-${(index % 5) + 1}`;
+    const name = document.createElement("span");
+    name.className = "name";
+    name.textContent = projectName(workspace);
+
+    button.appendChild(dot);
+    button.appendChild(name);
+    button.addEventListener("click", () => {
+      state.activeProject = workspace;
+      renderRailProjects();
+      showView("projects");
+    });
+    row.appendChild(button);
+    list.appendChild(row);
+  });
 }
 
 /* Open a stored conversation and show its transcript. */
@@ -1887,6 +2274,23 @@ function showAvatarUnavailable(reason) {
   if (glCanvas) glCanvas.hidden = true;
 }
 
+/* The face is only built once the stage is on screen.
+
+   A WebGL context created inside a hidden panel is dropped by the
+   browser, and the stage would then show a failure message over a face
+   that is working. So the avatar waits for the empty state to end. */
+let avatarStarted = false;
+let avatarBudget = null;
+
+function ensureAvatar() {
+  if (avatarStarted) return;
+  const stageEl = $("#stage");
+  if (!stageEl) return;
+  if (!stageEl.getBoundingClientRect().height) return;
+  avatarStarted = true;
+  initAvatar(avatarBudget);
+}
+
 function initAvatar(cubeBudget) {
   /* The nano-cube face. It always hands back a handle: when the GPU
      cannot run it the handle is the fallback and the stage explains
@@ -2010,9 +2414,14 @@ function drawMeter() {
    Bubble reply helper
    ------------------------------------------------------------ */
 
+/* The last thing the avatar said. It is kept so the bubble can come back
+   when the avatar is docked again. */
+let lastBubbleReply = "";
+
 function setBubbleReply(text) {
   const bubble = $("#bubble");
   const holder = bubble.querySelector(".bubble-text");
+  lastBubbleReply = String(text);
   // Built from text nodes, never innerHTML: a model reply is untrusted input.
   holder.textContent = "";
   const body = document.createElement("span");
@@ -2036,8 +2445,12 @@ function setBubbleReply(text) {
     bubble.appendChild(replay);
   }
   replay.dataset.text = String(text);
-  // The bubble stays out of the way until there is something to say.
-  bubble.hidden = false;
+  /* The bubble stays out of the way until there is something to say, and
+     it only appears when the avatar is docked. With the face on the
+     stage the transcript already carries the reply, and a bubble over
+     the face would only hide it. */
+  const docked = $("#view-chat")?.classList.contains("avatar-docked");
+  bubble.hidden = !docked;
 }
 
 /* ------------------------------------------------------------
@@ -3446,20 +3859,28 @@ async function boot() {
   refreshSessions();
   refreshVoices();
   refreshMcpServers();
+  refreshApprovals();
   connectEvents();
   setInterval(refreshStatus, 8000);
   setInterval(refreshHal, 15000);
   setInterval(refreshMcpServers, 15000);
+  setInterval(refreshApprovals, 5000);
   pushActivity("⚡", "blue", "<b>XELOXY online</b> - the app is running");
 
-  /* The chat view is the one the app opens on. */
+  /* The chat view is the one the app opens on, and it opens empty: the
+     new-chat shape, with the starters and no transcript. */
+  setChatEmpty(true);
   showView("chat");
 
   /* The hardware layer decides how many cubes the avatar may draw, so the
      profile is read before the 3D face is built. */
   await refreshHal();
   const profile = state.hal?.profile || state.hal;
-  initAvatar(profile?.avatar_cube_budget);
+  avatarBudget = profile?.avatar_cube_budget;
+  /* The face is built when the stage is on screen. The app opens on the
+     empty state, where the stage is hidden, so this usually waits for
+     the first message. */
+  ensureAvatar();
 }
 
 boot();
