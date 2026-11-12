@@ -78,8 +78,8 @@ fn main() -> anyhow::Result<()> {
                 }
             });
 
-            let window = build_window(&handle, &paths, webview_data, url.parse()?)?;
-            remember_the_window(&window, paths);
+            let (window, opened) = build_window(&handle, &paths, webview_data, url.parse()?)?;
+            remember_the_window(&window, paths, opened);
             Ok(())
         })
         .run(tauri::generate_context!())
@@ -91,13 +91,19 @@ fn main() -> anyhow::Result<()> {
 /// A place on a screen that is no longer there is dropped: the window
 /// opens at the size it had, in the place the system gives it, rather
 /// than off the edge of a monitor that was unplugged.
+///
+/// The state the window was opened with is returned as well, so the file
+/// holds what was asked for rather than what the system reported before
+/// the window had been laid out.
 fn build_window(
     handle: &tauri::AppHandle,
     paths: &XeloxyPaths,
     webview_data: std::path::PathBuf,
     url: tauri::Url,
-) -> anyhow::Result<tauri::WebviewWindow> {
-    let saved = window_state::load(paths);
+) -> anyhow::Result<(tauri::WebviewWindow, WindowState)> {
+    /* A state written while the window was minimized says nothing about
+    where the window should open, so it is not used. */
+    let saved = window_state::load(paths).filter(|state| !state.is_minimized());
 
     let mut builder = WebviewWindowBuilder::new(handle, "main", WebviewUrl::External(url))
         .title(WINDOW_TITLE)
@@ -109,9 +115,13 @@ fn build_window(
         .resizable(true)
         .data_directory(webview_data);
 
+    let mut opened = WindowState::default();
+
     if let Some(state) = saved {
         let (width, height) = state.size();
         builder = builder.inner_size(width, height);
+        opened.width = width as u32;
+        opened.height = height as u32;
 
         if let Some((x, y)) = state.place() {
             let screens: Vec<window_state::Screen> = handle
@@ -127,6 +137,8 @@ fn build_window(
                 .collect();
             if window_state::place_is_visible(&screens, x as i32, y as i32) {
                 builder = builder.position(x, y);
+                opened.x = Some(x as i32);
+                opened.y = Some(y as i32);
             } else {
                 tracing::info!(
                     target: "xeloxy::desktop",
@@ -136,22 +148,22 @@ fn build_window(
         }
     }
 
-    Ok(builder.build()?)
+    Ok((builder.build()?, opened))
 }
 
 /// Keep the window's size and place up to date, and write them down.
 ///
 /// The write waits for the person to stop moving the window, so a drag
 /// does not write a file for every pixel it travels.
-fn remember_the_window(window: &tauri::WebviewWindow, paths: XeloxyPaths) {
-    let remembered: Arc<Mutex<Option<Remembered>>> = Arc::new(Mutex::new(None));
+fn remember_the_window(window: &tauri::WebviewWindow, paths: XeloxyPaths, opened: WindowState) {
+    let remembered: Arc<Mutex<Option<Remembered>>> = Arc::new(Mutex::new(Some(Remembered {
+        generation: 0,
+        state: opened,
+    })));
 
-    /* The window as it opened is the first thing worth remembering, so
-    the file exists from the first run and not only after the person
-    has moved the window. */
-    let size = window.inner_size().ok();
-    let position = window.outer_position().ok();
-    remember(&paths, &remembered, position, size);
+    /* The file exists from the first run, so the window opens where it
+    was left even if the app is closed before anything moves it. */
+    write_state(&paths, &opened);
 
     let for_events = Arc::clone(&remembered);
     let paths_for_events = paths.clone();
@@ -183,14 +195,14 @@ fn remember(
             state: WindowState::default(),
         });
         entry.generation += 1;
-        if let Some(position) = position {
-            entry.state.x = Some(position.x);
-            entry.state.y = Some(position.y);
-        }
-        if let Some(size) = size {
-            entry.state.width = size.width;
-            entry.state.height = size.height;
-        }
+        /* A minimized window reports no size and a place far off the
+        screen. Keeping that would open the next window at no size
+        and nowhere, so the last real size and place are kept. */
+        window_state::observe(
+            &mut entry.state,
+            position.map(|position| (position.x, position.y)),
+            size.map(|size| (size.width, size.height)),
+        );
         let generation = entry.generation;
         *guard = Some(entry);
         generation

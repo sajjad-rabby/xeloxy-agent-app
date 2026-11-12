@@ -23,6 +23,13 @@ pub const MIN_WIDTH: u32 = 640;
 /// The smallest the window is allowed to be.
 pub const MIN_HEIGHT: u32 = 480;
 
+/// Where Windows puts a window that is minimized.
+///
+/// A minimized window has no place and no size, and the system says so
+/// with this edge and with a size of zero. Writing either of them down
+/// would open the next window nowhere, at no size at all.
+pub const MINIMIZED_EDGE: i32 = -32000;
+
 /// The window's size and place, in physical pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct WindowState {
@@ -73,6 +80,48 @@ impl WindowState {
         match (self.x, self.y) {
             (Some(x), Some(y)) => Some((x as f64, y as f64)),
             _ => None,
+        }
+    }
+
+    /// Whether this state describes a window that was minimized.
+    ///
+    /// Such a state is not a place to go back to, so it is ignored when
+    /// the window opens.
+    pub fn is_minimized(&self) -> bool {
+        is_minimized_size(self.width, self.height)
+            || self
+                .x
+                .zip(self.y)
+                .is_some_and(|(x, y)| is_minimized_position(x, y))
+    }
+}
+
+/// Whether a size is the one a minimized window reports.
+pub fn is_minimized_size(width: u32, height: u32) -> bool {
+    width == 0 || height == 0
+}
+
+/// Whether a place is the one a minimized window reports.
+pub fn is_minimized_position(x: i32, y: i32) -> bool {
+    x <= MINIMIZED_EDGE || y <= MINIMIZED_EDGE
+}
+
+/// Note where the window is now, leaving out what a minimized window says.
+///
+/// A minimized window reports no size and a place far off the screen.
+/// Keeping that would open the next window at no size and nowhere, so
+/// the last place and size the window really had are kept instead.
+pub fn observe(state: &mut WindowState, position: Option<(i32, i32)>, size: Option<(u32, u32)>) {
+    if let Some((x, y)) = position {
+        if !is_minimized_position(x, y) {
+            state.x = Some(x);
+            state.y = Some(y);
+        }
+    }
+    if let Some((width, height)) = size {
+        if !is_minimized_size(width, height) {
+            state.width = width;
+            state.height = height;
         }
     }
 }
@@ -211,6 +260,70 @@ mod tests {
             y: None,
         };
         assert_eq!(tiny.size(), (MIN_WIDTH as f64, MIN_HEIGHT as f64));
+    }
+
+    /// A minimized window has no size and no place.
+    #[test]
+    fn a_minimized_window_has_no_size_and_no_place() {
+        assert!(is_minimized_size(0, 0));
+        assert!(is_minimized_size(1280, 0));
+        assert!(!is_minimized_size(1280, 749));
+
+        assert!(is_minimized_position(MINIMIZED_EDGE, MINIMIZED_EDGE));
+        assert!(!is_minimized_position(26, 0));
+        assert!(!is_minimized_position(0, 26));
+    }
+
+    /// A state that was written while the window was minimized is not a
+    /// place to go back to.
+    #[test]
+    fn a_state_written_while_the_window_was_minimized_is_not_used() {
+        let minimized = WindowState {
+            width: 0,
+            height: 0,
+            x: Some(MINIMIZED_EDGE),
+            y: Some(MINIMIZED_EDGE),
+        };
+        assert!(minimized.is_minimized());
+
+        let ordinary = WindowState {
+            width: 1280,
+            height: 749,
+            x: Some(26),
+            y: Some(0),
+        };
+        assert!(!ordinary.is_minimized());
+    }
+
+    /// A minimized window does not change what is remembered.
+    #[test]
+    fn a_minimized_window_does_not_change_what_is_remembered() {
+        let mut state = WindowState {
+            width: 1280,
+            height: 749,
+            x: Some(26),
+            y: Some(0),
+        };
+        observe(
+            &mut state,
+            Some((MINIMIZED_EDGE, MINIMIZED_EDGE)),
+            Some((0, 0)),
+        );
+        assert_eq!(state.width, 1280);
+        assert_eq!(state.height, 749);
+        assert_eq!(state.x, Some(26));
+        assert_eq!(state.y, Some(0));
+    }
+
+    /// A window that really moved or changed size is remembered.
+    #[test]
+    fn a_window_that_moved_is_remembered() {
+        let mut state = WindowState::default();
+        observe(&mut state, Some((104, 40)), Some((1440, 900)));
+        assert_eq!(state.width, 1440);
+        assert_eq!(state.height, 900);
+        assert_eq!(state.x, Some(104));
+        assert_eq!(state.y, Some(40));
     }
 
     /// A name for the temporary directory, without pulling in a dependency.
