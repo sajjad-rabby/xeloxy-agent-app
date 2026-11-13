@@ -4,17 +4,23 @@
 //! its own, so the agent runs under XELOXY's rules instead of inheriting
 //! another application's configuration from the environment.
 //!
-//! Two things are in the file:
+//! Three things are in the file:
 //!
 //! * the permission rules, so a tool that wants to write or run a command
 //!   asks the shared gate first. The gate is the only thing that can allow
 //!   it, and the answer is recorded in one audit log.
 //! * XELOXY's own agent, so the sidecar answers as XELOXY.
+//! * the providers XELOXY has connected, so the sidecar can serve them
+//!   without reading another application's configuration.
+//!
+//! The provider keys are not in the file. The file names the environment
+//! variable the key is handed to the sidecar in, and the supervisor gives
+//! the child process that variable. The secret is never written down.
 
 use std::path::{Path, PathBuf};
 
-use serde_json::{json, Value};
-use xeloxy_core::XeloxyPaths;
+use serde_json::{json, Map, Value};
+use xeloxy_core::{ApiStyle, ModelDefinition, ProviderDefinition, XeloxyPaths};
 
 /// The agent the sidecar runs as.
 pub const AGENT_NAME: &str = "xeloxy";
@@ -51,6 +57,116 @@ pub fn config() -> Value {
     })
 }
 
+/// The environment variable a provider's key is handed to the sidecar in.
+pub fn provider_env_name(provider_id: &str) -> String {
+    let mut name = String::from("XELOXY_PROVIDER_");
+    for character in provider_id.chars() {
+        if character.is_ascii_alphanumeric() {
+            name.push(character.to_ascii_uppercase());
+        } else {
+            name.push('_');
+        }
+    }
+    name
+}
+
+/// The OpenCode package a provider's wire protocol is spoken with.
+///
+/// A provider whose protocol has no package here is left out of the
+/// sidecar's configuration rather than named wrongly: a wrong package would
+/// fail at the first request instead of at the start.
+fn npm_package(style: ApiStyle) -> Option<&'static str> {
+    match style {
+        ApiStyle::OpenAiCompatible | ApiStyle::NvidiaNim | ApiStyle::MiniMax | ApiStyle::Ollama => {
+            Some("@ai-sdk/openai-compatible")
+        }
+        ApiStyle::Anthropic => Some("@ai-sdk/anthropic"),
+        ApiStyle::Gemini => Some("@ai-sdk/google"),
+        ApiStyle::Custom => None,
+    }
+}
+
+/// The providers the sidecar is told about.
+///
+/// Only the providers XELOXY has connected are named, because a provider
+/// without a key would be offered and then fail. The key itself is not in
+/// the file: the file names the environment variable it is handed to the
+/// sidecar in.
+pub fn provider_block(
+    providers: &[ProviderDefinition],
+    models: &[ModelDefinition],
+    connected: &[String],
+) -> Value {
+    let mut block = Map::new();
+    for provider in providers {
+        if !connected.iter().any(|id| id == &provider.id) {
+            continue;
+        }
+        let Some(npm) = npm_package(provider.api_style) else {
+            continue;
+        };
+        let provider_id = xeloxy_core::api_provider_id(&provider.id);
+        let mut entries = Map::new();
+        for model in models
+            .iter()
+            .filter(|model| model.provider_id == provider.id)
+        {
+            let (api_provider, api_model) = model.api_model();
+            entries.insert(
+                api_model.clone(),
+                json!({
+                    "name": model.display_name,
+                    "id": format!("{api_provider}/{api_model}"),
+                }),
+            );
+        }
+        if entries.is_empty() {
+            continue;
+        }
+        block.insert(
+            provider_id.to_string(),
+            json!({
+                "npm": npm,
+                "name": provider.name,
+                "options": {
+                    "baseURL": provider.base_url,
+                    "apiKey": format!("{{env:{}}}", provider_env_name(&provider.id)),
+                },
+                "models": Value::Object(entries),
+            }),
+        );
+    }
+    Value::Object(block)
+}
+
+/// The configuration the sidecar is given, with the providers in it.
+pub fn config_with_providers(
+    providers: &[ProviderDefinition],
+    models: &[ModelDefinition],
+    connected: &[String],
+) -> Value {
+    let mut value = config();
+    let block = provider_block(providers, models, connected);
+    if !block.as_object().is_some_and(|map| map.is_empty()) {
+        value["provider"] = block;
+    }
+    value
+}
+
+/// The environment variables the sidecar is given for the provider keys.
+pub fn provider_env(
+    providers: &[ProviderDefinition],
+    keys: &dyn Fn(&str) -> Option<String>,
+) -> Vec<(String, String)> {
+    providers
+        .iter()
+        .filter_map(|provider| {
+            let key = keys(&provider.id)?;
+            Some((provider_env_name(&provider.id), key))
+        })
+        .collect()
+}
+
 /// Where the configuration is written.
 pub fn config_path(paths: &XeloxyPaths) -> PathBuf {
     paths.config_dir().join("engine").join("opencode.json")
@@ -60,13 +176,19 @@ pub fn config_path(paths: &XeloxyPaths) -> PathBuf {
 ///
 /// The file is written on every start, so a change to XELOXY's rules reaches
 /// the sidecar without a manual step. It holds no secret: the provider keys
-/// stay in the credential vault.
-pub fn write(paths: &XeloxyPaths) -> std::io::Result<PathBuf> {
+/// stay in the credential vault and are handed to the sidecar through the
+/// environment.
+pub fn write(
+    paths: &XeloxyPaths,
+    providers: &[ProviderDefinition],
+    models: &[ModelDefinition],
+    connected: &[String],
+) -> std::io::Result<PathBuf> {
     let path = config_path(paths);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let text = serde_json::to_string_pretty(&config())
+    let text = serde_json::to_string_pretty(&config_with_providers(providers, models, connected))
         .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
     std::fs::write(&path, text)?;
     Ok(path)
@@ -123,8 +245,97 @@ mod tests {
         let dir = tempfile::tempdir().expect("a temporary directory");
         let paths = XeloxyPaths::new(dir.path().join("profile"));
         paths.ensure().expect("the profile is created");
-        let path = write(&paths).expect("the configuration is written");
+        let path = write(&paths, &[], &[], &[]).expect("the configuration is written");
         assert!(is_ours(&path));
+    }
+
+    fn nvidia() -> ProviderDefinition {
+        ProviderDefinition {
+            id: "nvidia-nim".to_string(),
+            name: "NVIDIA NIM".to_string(),
+            kind: xeloxy_core::ProviderKind::Cloud,
+            base_url: "https://integrate.api.nvidia.com/v1".to_string(),
+            env_key: Some("NVIDIA_API_KEY".to_string()),
+            api_style: ApiStyle::NvidiaNim,
+            docs_url: None,
+            priority: 1,
+            tags: Vec::new(),
+            supports_vision: false,
+            supports_tools: true,
+            supports_streaming: true,
+            local: false,
+            voice_capable: false,
+        }
+    }
+
+    fn nemotron() -> ModelDefinition {
+        ModelDefinition {
+            id: "nvidia-nim/nvidia/nemotron-3.5-lightning-30b-a3b".to_string(),
+            provider_id: "nvidia-nim".to_string(),
+            model: "nvidia/nemotron-3.5-lightning-30b-a3b".to_string(),
+            display_name: "Nemotron 3.5 Lightning".to_string(),
+            context_window: 262_144,
+            cost_tier: xeloxy_core::CostTier::Free,
+            ttft_ms: 100,
+            capabilities: Vec::new(),
+            effort_levels: Vec::new(),
+            voice_capable: false,
+            tts_capable: false,
+            stt_capable: false,
+            local: false,
+        }
+    }
+
+    #[test]
+    fn a_connected_provider_is_named_for_the_sidecar() {
+        let block = provider_block(&[nvidia()], &[nemotron()], &["nvidia-nim".to_string()]);
+        let provider = &block["nvidia"];
+        assert_eq!(provider["npm"], "@ai-sdk/openai-compatible");
+        assert_eq!(
+            provider["options"]["baseURL"],
+            "https://integrate.api.nvidia.com/v1"
+        );
+        assert_eq!(
+            provider["models"]["nemotron-3.5-lightning-30b-a3b"]["id"],
+            "nvidia/nemotron-3.5-lightning-30b-a3b"
+        );
+    }
+
+    #[test]
+    fn a_provider_that_is_not_connected_is_not_named() {
+        let block = provider_block(&[nvidia()], &[nemotron()], &[]);
+        assert!(block.as_object().is_some_and(|map| map.is_empty()));
+    }
+
+    #[test]
+    fn the_provider_key_is_named_by_its_variable_and_never_written() {
+        let block = provider_block(&[nvidia()], &[nemotron()], &["nvidia-nim".to_string()]);
+        assert_eq!(
+            block["nvidia"]["options"]["apiKey"],
+            "{env:XELOXY_PROVIDER_NVIDIA_NIM}"
+        );
+        let text = serde_json::to_string(&block).unwrap();
+        assert!(!text.contains("nvapi-"));
+    }
+
+    #[test]
+    fn the_key_is_handed_over_in_the_environment() {
+        let env = provider_env(&[nvidia()], &|id: &str| {
+            (id == "nvidia-nim").then(|| "secret-key".to_string())
+        });
+        assert_eq!(
+            env,
+            vec![(
+                "XELOXY_PROVIDER_NVIDIA_NIM".to_string(),
+                "secret-key".to_string()
+            )]
+        );
+    }
+
+    #[test]
+    fn a_provider_without_a_key_is_not_handed_over() {
+        let env = provider_env(&[nvidia()], &|_| None);
+        assert!(env.is_empty());
     }
 
     #[test]

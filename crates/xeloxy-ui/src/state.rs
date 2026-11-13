@@ -100,8 +100,24 @@ impl AppState {
         // The sidecar is given XELOXY's own configuration, so it runs under
         // XELOXY's permission rules and as XELOXY's agent instead of
         // inheriting another application's configuration from the
-        // environment.
-        let engine_config_path = match crate::engine_config::write(&paths) {
+        // environment. The providers XELOXY has connected are named in it,
+        // and their keys are handed to the sidecar through the environment.
+        let connected: Vec<String> = router
+            .registry()
+            .connected()
+            .into_iter()
+            .map(|provider| provider.definition.id)
+            .collect();
+        let provider_env =
+            crate::engine_config::provider_env(router.registry().catalog(), &|id: &str| {
+                router.registry().api_key(id)
+            });
+        let engine_config_path = match crate::engine_config::write(
+            &paths,
+            router.registry().catalog(),
+            router.registry().models(),
+            &connected,
+        ) {
             Ok(path) => Some(path),
             Err(err) => {
                 tracing::warn!(
@@ -115,6 +131,14 @@ impl AppState {
             EngineConfig {
                 port: config.engine_port,
                 config_path: engine_config_path,
+                // The sidecar keeps its database, its log and its snapshots in
+                // one data directory, and reads its configuration from
+                // another. Both are given to it under the XELOXY profile, so
+                // it neither reads another application's configuration nor
+                // writes into another application's database.
+                data_dir: Some(paths.config_dir().join("engine").join("data")),
+                config_home: Some(paths.config_dir().join("engine").join("config")),
+                provider_env,
                 ..Default::default()
             },
             bus.clone(),

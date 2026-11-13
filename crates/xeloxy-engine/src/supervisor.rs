@@ -114,11 +114,18 @@ pub struct EngineSupervisor {
     /// probe should ask for, so `model_ready` means the model XELOXY would
     /// actually use answered.
     probe_model: Arc<RwLock<Option<(String, String)>>>,
+    /// The environment variables the sidecar is given.
+    ///
+    /// The provider keys live here rather than in the configuration file, so
+    /// a key can be handed to the sidecar without being written down. The
+    /// set changes when a provider is connected, so it is behind a lock.
+    provider_env: Arc<RwLock<Vec<(String, String)>>>,
 }
 
 impl EngineSupervisor {
     pub fn new(config: EngineConfig, bus: EventBus) -> Self {
         let port = config.port;
+        let provider_env = config.provider_env.clone();
         Self {
             config,
             port: AtomicU16::new(port),
@@ -131,7 +138,17 @@ impl EngineSupervisor {
             restarts: Arc::new(AtomicU32::new(0)),
             vault: CredentialVault::new(),
             probe_model: Arc::new(RwLock::new(None)),
+            provider_env: Arc::new(RwLock::new(provider_env)),
         }
+    }
+
+    /// The environment variables the sidecar is given.
+    ///
+    /// The provider keys are handed to the child process. They are never
+    /// written to a file: the configuration names the variable, not the
+    /// secret.
+    pub async fn set_provider_env(&self, env: Vec<(String, String)>) {
+        *self.provider_env.write().await = env;
     }
 
     /// The model the readiness probe asks for.
@@ -292,6 +309,28 @@ impl EngineSupervisor {
         // environment.
         if let Some(config_path) = &self.config.config_path {
             command.env("OPENCODE_CONFIG", config_path);
+        }
+
+        // The sidecar keeps its database, its log and its snapshots in one
+        // data directory, and reads its configuration from another. Both are
+        // given to it here, under the XELOXY profile, so it neither reads
+        // another application's configuration nor writes into another
+        // application's database. The database is the important one: the
+        // schema in a shared file belongs to whichever build wrote it last,
+        // and a sidecar that expects a table the file does not have fails
+        // every request that reads it.
+        if let Some(data_dir) = &self.config.data_dir {
+            command.env("XDG_DATA_HOME", data_dir);
+        }
+        if let Some(config_home) = &self.config.config_home {
+            command.env("XDG_CONFIG_HOME", config_home);
+        }
+
+        // The provider keys are handed to the child process. The
+        // configuration names the variable, so the secret is never written
+        // to a file.
+        for (name, value) in self.provider_env.read().await.iter() {
+            command.env(name, value);
         }
 
         if let Some(workdir) = &self.config.workdir {

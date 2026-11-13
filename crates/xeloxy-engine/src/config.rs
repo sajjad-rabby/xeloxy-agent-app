@@ -16,6 +16,26 @@ pub struct EngineConfig {
     /// its own, so the sidecar runs under XELOXY's rules and does not
     /// inherit another application's configuration from the environment.
     pub config_path: Option<PathBuf>,
+    /// The sidecar's own data directory (`XDG_DATA_HOME`).
+    ///
+    /// OpenCode keeps its database, its log and its snapshots in one data
+    /// directory. Two applications that share it share one SQLite file, and
+    /// the schema in that file belongs to whichever build wrote it last. The
+    /// sidecar is given its own directory under the XELOXY profile, so it
+    /// cannot be broken by another application's database and cannot break
+    /// that application's database either.
+    pub data_dir: Option<PathBuf>,
+    /// The sidecar's own configuration directory (`XDG_CONFIG_HOME`).
+    ///
+    /// Without it the sidecar reads the configuration of whatever else is
+    /// installed on the machine: another application's providers, skills and
+    /// servers. XELOXY's own configuration is the only one it should read.
+    pub config_home: Option<PathBuf>,
+    /// Environment variables the sidecar is given, e.g. the provider keys.
+    ///
+    /// The keys are handed to the child process and are never written to a
+    /// file: the configuration names the variable, not the secret.
+    pub provider_env: Vec<(String, String)>,
     pub startup_timeout_ms: u64,
     pub max_restarts: u32,
     pub heartbeat_ms: u64,
@@ -29,6 +49,9 @@ impl Default for EngineConfig {
             hostname: "127.0.0.1".to_string(),
             workdir: None,
             config_path: None,
+            data_dir: None,
+            config_home: None,
+            provider_env: Vec::new(),
             // The last readiness rung sends a real model request, and a
             // cold provider can take the better part of a minute to answer
             // it. The timeout has to cover that request, not just the

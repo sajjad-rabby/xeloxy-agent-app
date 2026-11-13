@@ -1106,6 +1106,47 @@ async fn connect_provider(
                 0
             };
 
+            // The sidecar is given the provider keys through the environment,
+            // so a provider that is connected now needs the sidecar to start
+            // again with the key in hand. The configuration is rewritten
+            // first, so the sidecar reads the provider the moment it starts.
+            let (providers, models, connected, provider_env) = {
+                let registry = router.registry();
+                let connected: Vec<String> = registry
+                    .connected()
+                    .into_iter()
+                    .map(|provider| provider.definition.id)
+                    .collect();
+                let provider_env =
+                    crate::engine_config::provider_env(registry.catalog(), &|id: &str| {
+                        registry.api_key(id)
+                    });
+                (
+                    registry.catalog().to_vec(),
+                    registry.models().to_vec(),
+                    connected,
+                    provider_env,
+                )
+            };
+            if let Err(err) =
+                crate::engine_config::write(&state.paths, &providers, &models, &connected)
+            {
+                tracing::warn!(
+                    target: "xeloxy::ui",
+                    "the engine configuration could not be rewritten: {err}"
+                );
+            }
+            state.engine.set_provider_env(provider_env).await;
+            let engine = state.engine.clone();
+            tokio::spawn(async move {
+                if let Err(err) = engine.restart().await {
+                    tracing::warn!(
+                        target: "xeloxy::ui",
+                        "the sidecar did not start again after the provider was connected: {err}"
+                    );
+                }
+            });
+
             (
                 StatusCode::OK,
                 Json(json!({

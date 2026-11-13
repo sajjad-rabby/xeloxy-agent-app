@@ -58,13 +58,11 @@ pub async fn show(State(state): State<SharedState>) -> Json<Value> {
             .get("server_version")
             .and_then(Value::as_str)
             .map(|value| value.to_string()),
-        source: "XELOXY-managed copy".to_string(),
+        source: opencode_source(engine.get("binary").and_then(Value::as_str)),
         connects_to: "Your connected providers over HTTPS, through the supervised sidecar."
             .to_string(),
         status: if ready { "Running" } else { "Not running" }.to_string(),
-        update_note:
-            "Updated by XELOXY itself, from the project's own release channel. Never from another installation."
-                .to_string(),
+        update_note: opencode_update_note(engine.get("binary").and_then(Value::as_str)),
         rollback_possible: false,
     };
 
@@ -94,6 +92,70 @@ pub async fn show(State(state): State<SharedState>) -> Json<Value> {
             "note": "The updater itself is built in WP-H. Until then XELOXY never reaches for a version, whatever the mode says.",
         },
     }))
+}
+
+/// Where the sidecar binary comes from, in the person's words.
+///
+/// The binary is not always XELOXY's own copy. Until WP-H ships one, the
+/// sidecar is the binary the OpenWork app installed, and the screen says so
+/// rather than claiming a copy XELOXY does not have.
+fn opencode_source(binary: Option<&str>) -> String {
+    match binary {
+        Some(path) if is_xeloxy_copy(path) => "XELOXY-managed copy".to_string(),
+        Some(_) => "The sidecar binary the OpenWork app installed".to_string(),
+        None => "The sidecar binary, not yet reported".to_string(),
+    }
+}
+
+/// How the sidecar is updated, in the person's words.
+fn opencode_update_note(binary: Option<&str>) -> String {
+    match binary {
+        Some(path) if is_xeloxy_copy(path) => {
+            "Updated by XELOXY itself, from the project's own release channel. Never from another installation."
+                .to_string()
+        }
+        Some(_) => {
+            "The binary is the one the OpenWork app installed. XELOXY runs it with its own data, configuration and credentials, and ships its own copy in WP-H."
+                .to_string()
+        }
+        None => "The updater itself is built in WP-H. Until then XELOXY never reaches for a version, whatever the mode says."
+            .to_string(),
+    }
+}
+
+/// Whether the binary at this path is the copy XELOXY manages.
+fn is_xeloxy_copy(path: &str) -> bool {
+    let lower = path.to_lowercase();
+    lower.contains("xeloxy-rust") || lower.contains("\\xeloxy\\")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_screen_does_not_claim_a_copy_xeloxy_does_not_have() {
+        let source = opencode_source(Some(
+            r"C:\Users\Sajjad\AppData\Local\Programs\@openworkdesktop\resources\sidecars\opencode.exe",
+        ));
+        assert!(source.contains("OpenWork"));
+        assert!(!source.contains("XELOXY-managed"));
+    }
+
+    #[test]
+    fn a_copy_under_the_xeloxy_root_is_named_as_xeloxys_own() {
+        let source = opencode_source(Some(r"E:\XELOXY-Rust\app\engines\opencode.exe"));
+        assert_eq!(source, "XELOXY-managed copy");
+    }
+
+    #[test]
+    fn the_update_note_names_the_binary_that_is_really_in_use() {
+        let note = opencode_update_note(Some(
+            r"C:\Users\Sajjad\AppData\Local\Programs\@openworkdesktop\resources\sidecars\opencode.exe",
+        ));
+        assert!(note.contains("OpenWork"));
+        assert!(note.contains("WP-H"));
+    }
 }
 
 /// What the person sends to change the update mode.

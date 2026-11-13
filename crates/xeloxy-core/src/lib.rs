@@ -20,9 +20,9 @@ pub use paths::{
 };
 pub use process::HideConsole;
 pub use types::{
-    ApiStyle, AudioChunk, ChatMessage, ConnectedProvider, CostTier, GpuBackend, HealthReport,
-    HealthState, ImagePart, ModelDefinition, ProviderDefinition, ProviderKind, RouteDecision,
-    TaskClass, Viseme, VisemeFrame, VoiceProfile, VoiceSelection,
+    api_provider_id, ApiStyle, AudioChunk, ChatMessage, ConnectedProvider, CostTier, GpuBackend,
+    HealthReport, HealthState, ImagePart, ModelDefinition, ProviderDefinition, ProviderKind,
+    RouteDecision, TaskClass, Viseme, VisemeFrame, VoiceProfile, VoiceSelection,
 };
 pub use util::{clamp01, env_var, format_ms, has_env, mask_key, now_ms, slugify, truncate};
 

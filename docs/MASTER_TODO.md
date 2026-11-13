@@ -5,7 +5,7 @@ still open. It is updated at every commit. The source of truth for the UI is
 `docs/UI_SPEC.md`; the record of UI decisions is `docs/UI_DECISIONS.md`; the
 evidence matrix is `BUILD_STATUS.md`.
 
-Last updated: 2026-11-12, at the WP-B mockup-parity commit.
+Last updated: 2026-11-13, at the sidecar isolation commit.
 
 ## Status legend
 
@@ -65,6 +65,8 @@ WP-B sub-items that are also tracked on their own:
 | Ctrl+K command palette and Ctrl+N new chat | OPEN | The palette and the shortcut exist in the shell and are covered by the smoke test; they are not yet in the mockup's visual language and are not yet covered by a screenshot. |
 | Bundle Inter locally or use system-ui; no remote fonts, scripts or images | DONE | The `system-ui` stack is used. Nothing is fetched from a remote host; the favicon is an inline data-URI SVG and the select arrows are inline data-URI SVG. |
 | Section 15 honesty items (effort notice for OpenCode, effort reset on model change, pending approvals survive restart, revocation truth test) | DONE | The effort chip says that OpenCode does not apply effort. Changing the model re-checks the level and resets it with a notice, and a level asked for by name is refused with its own error kind. A request that was waiting when the app was closed is shown again, named as abandoned. Withdrawing a grant deletes the sidecar's own saved permission, and the answer says what happened there. |
+| The sidecar has its own data and configuration, separate from the OpenWork sidecar | DONE | The sidecar is started with `XDG_DATA_HOME` and `XDG_CONFIG_HOME` pointing inside the XELOXY profile, so it owns its database and its configuration instead of sharing the 4.53 GB OpenCode data directory with the OpenWork app. The provider keys are handed over in the environment and never written down. The v2 prompt route answers now: HTTP 200 in 10 ms. The cause, the evidence and the fix are in `docs/SIDECAR_ISOLATION.md`. |
+| The WP-B checkpoint report | DONE | `docs/WP_B_CHECKPOINT.md` names each item with its evidence or says "not done": the session rename, pin, search and delete confirmation are done and captured; the OpenWork extraction is in `research/openwork-ui/` and not in `docs/openwork-ui/`; `OPENWORK_EXCLUSIONS.md` and `LICENSE_NOTE.md` are not written; the responsive pass, the first-run flow, a live error state and the lip-sync frames are done and captured. |
 
 WP-B, the MCP add-server sheet and the server table (version 3 decisions):
 
@@ -81,16 +83,16 @@ WP-B, the MCP add-server sheet and the server table (version 3 decisions):
 | Table: fixed columns, no wrapping names or types, plain status text, one page title | DONE | The status column holds no raw HTTP status, URL or transport error. |
 | Row actions by status: Connected, Needs sign-in, Failed, Starting | DONE | Disable and Details, Sign in and Details, Retry and Details, and a Starting label with no button. |
 | `allow_private` only in the throwaway profile, never as a default and never in shipped config | DONE | The default refuses a private address, and a test proves it. The fixture profile is the only place the address is allowed. |
-| Rust tests for every new endpoint and logic change | DONE | 731 passed, 0 failed, 2 ignored. |
+| Rust tests for every new endpoint and logic change | DONE | 789 passed, 0 failed, 2 ignored. |
 
 WP-B, the engines screen and the update card (version 3, added later):
 
 | Item | Status | Notes |
 |---|---|---|
-| Settings -> Engines: one card per engine, with a one-line note of what it connects to | OPEN | The note names the destination: the OpenCode sidecar, the connected providers over HTTPS. |
+| Settings -> Engines: one card per engine, with a one-line note of what it connects to | DONE | The note names the destination: the OpenCode sidecar, the connected providers over HTTPS. The OpenCode card names the binary that is really in use: until WP-H ships a copy, that is the sidecar the OpenWork app installed, and the card says so instead of claiming a XELOXY-managed copy. |
 | The OpenCode update card: installed version, source, status, update mode (Off / Notify me / Install when idle), Check for updates, last checked, available version, Install update, previous versions with Roll back | OPEN | The layout and honest states are built in WP-B. The behaviour is WP-H. |
 | The Rig card: built-in version, "Updated with XELOXY releases", compatibility status | OPEN | Rig is not a separate program. |
-| The status chip details show the engine version in use | OPEN | |
+| The status chip details show the engine version in use | DONE | The details panel reads "Version 1.18.30" for the sidecar, next to the state, the model chosen, the model used, the transport and the reason. `docs/screenshots/wp-b-engine-details.png`. |
 | Settings -> Permissions: an Outbound connections list (connected providers, added MCP servers, the updater host) | OPEN | Real data only, with an empty state. |
 | ARCHITECTURE.md: a table of every outbound destination per component, who controls each one and where the person sees it | OPEN | |
 | UI_DECISIONS.md: where the "Permissions & network" row in the add sheet came from, and that the Rig adapter has no bearing on it | OPEN | |
@@ -206,8 +208,8 @@ Ctrl+Alt+Space note, `REFERENCE_ANALYSIS.md`, `INSTALLATION.md`,
 - No Hermes or OpenWork code, assets, strings or pixel layout. No tokens in
   localStorage.
 - WebView2 data directory on E:. Nothing new written to C:.
-- XELOXY's OpenCode sidecar uses its own port, credentials and workdir, separate
-  from the OpenWork sidecar.
+- XELOXY's OpenCode sidecar uses its own port, credentials, workdir, data
+  directory and configuration, separate from the OpenWork sidecar.
 - Never write to `D:\Xeloxy`. Keep `E:\Xeloxy` as it is.
 - No install or data removal before the replacement passes smoke tests. The C:
   cleanup is last and needs approval of the exact list.
