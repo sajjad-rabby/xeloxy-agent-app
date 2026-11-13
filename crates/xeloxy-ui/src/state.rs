@@ -60,6 +60,11 @@ pub struct AppState {
     /// The canonical store. Tasks, conversations, runs and events live here
     /// so both engines write to the same place.
     pub store: TaskStore,
+    /// The sign-ins that are waiting for the person.
+    ///
+    /// The entry is the proof key of the flow. It is held in memory only, so
+    /// a sign-in that is never finished leaves nothing behind.
+    pub oauth_pending: RwLock<std::collections::HashMap<String, crate::mcp_api::PendingSignIn>>,
 }
 
 impl AppState {
@@ -225,6 +230,7 @@ impl AppState {
             approvals,
             approval_bridge,
             store,
+            oauth_pending: RwLock::new(std::collections::HashMap::new()),
         })
     }
 

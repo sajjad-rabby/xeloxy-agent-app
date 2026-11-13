@@ -1320,6 +1320,81 @@ class Cdp {
     JSON.stringify(follows),
   );
 
+  console.log("\n== the board ==");
+  await cdp.eval(`document.querySelector('[data-view="board"]').click()`);
+  await sleep(1600);
+  const board = JSON.parse(
+    await cdp.eval(`(async () => {
+      /* The card is made through the interface, so the whole path is tried:
+         the button, the dialog, the API and the board that comes back. */
+      document.querySelector('#board-add-card').click();
+      await new Promise(r => setTimeout(r, 500));
+      const title = document.querySelector('[data-new-card-title]');
+      if (!title) return JSON.stringify({ error: 'no new card dialog' });
+      title.value = 'Smoke test card';
+      document.querySelector('[data-new-card-save]').click();
+      await new Promise(r => setTimeout(r, 1400));
+
+      const card = document.querySelector('[data-board-card]');
+      if (!card) return JSON.stringify({ error: 'no card on the board' });
+      const id = card.dataset.boardCard;
+      const cardTitle = card.querySelector('strong')?.textContent || '';
+      card.click();
+      await new Promise(r => setTimeout(r, 900));
+
+      const body = document.querySelector('#modal-body');
+      /* The headings are shown in capitals, and innerText carries the
+         rendered form, so the text is compared in lower case. */
+      const text = (body?.innerText || '').toLowerCase();
+      const panel = {
+        title: document.querySelector('#modal-title')?.textContent || '',
+        column: !!document.querySelector('[data-board-column]'),
+        commentBox: !!document.querySelector('[data-board-comment-input]'),
+        waitsFor: text.includes('waits for'),
+        task: text.includes('task'),
+        history: text.includes('history'),
+      };
+
+      /* A comment is posted through the interface. */
+      const input = document.querySelector('[data-board-comment-input]');
+      if (input) {
+        input.value = 'A note from the smoke test';
+        document.querySelector('[data-board-comment-send]').click();
+        await new Promise(r => setTimeout(r, 1400));
+      }
+      const posted = (document.querySelector('#modal-body')?.innerText || '').includes(
+        'A note from the smoke test',
+      );
+
+      document.querySelector('#modal-close')?.click();
+      /* The card is taken off the board again, so the next run starts with
+         the board it found. */
+      await fetch('/api/board/cards/remove', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id }),
+      });
+
+      return JSON.stringify({ id, cardTitle, panel, posted });
+    })()`),
+  );
+  check(
+    "a card can be made on the board",
+    !board.error && board.cardTitle === "Smoke test card",
+    board.error || board.cardTitle,
+  );
+  check(
+    "a card opens with its column, its dependencies, its task and its history",
+    board.panel &&
+      board.panel.column &&
+      board.panel.commentBox &&
+      board.panel.waitsFor &&
+      board.panel.task &&
+      board.panel.history,
+    JSON.stringify(board.panel),
+  );
+  check("a comment can be posted on a card", board.posted === true);
+
   console.log("\n== the console, again ==");
   const laterErrors = cdp.events
     .filter((e) => e.method === "Runtime.consoleAPICalled" && e.params.type === "error")

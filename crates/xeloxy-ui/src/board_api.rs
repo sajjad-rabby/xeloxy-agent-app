@@ -12,7 +12,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use xeloxy_tasks::board::{BoardCard, BoardColumn, BoardEvent, Priority};
+use xeloxy_tasks::board::{BoardCard, BoardColumn, BoardComment, BoardEvent, Priority};
 
 use crate::state::SharedState;
 
@@ -33,6 +33,12 @@ pub struct CreateCardRequest {
     pub assignee: Option<String>,
     #[serde(default)]
     pub due_at: Option<i64>,
+    /// The cards this card waits for.
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+    /// The task this card stands for.
+    #[serde(default)]
+    pub task_id: Option<String>,
 }
 
 /// Change a card.
@@ -57,12 +63,206 @@ pub struct UpdateCardRequest {
     /// Where the card sits in its column.
     #[serde(default)]
     pub order: Option<u32>,
+    /// The cards this card waits for. An empty list clears them.
+    #[serde(default)]
+    pub depends_on: Option<Vec<String>>,
+    /// The task this card stands for.
+    #[serde(default)]
+    pub task_id: Option<String>,
 }
 
 /// Remove a card.
 #[derive(Debug, Deserialize)]
 pub struct RemoveCardRequest {
     pub id: String,
+}
+
+/// Add a comment to a card.
+#[derive(Debug, Deserialize)]
+pub struct AddCommentRequest {
+    pub card_id: String,
+    pub body: String,
+    #[serde(default)]
+    pub author: Option<String>,
+}
+
+/// Remove a comment.
+#[derive(Debug, Deserialize)]
+pub struct RemoveCommentRequest {
+    pub id: String,
+}
+
+/// Set the cards a card waits for.
+#[derive(Debug, Deserialize)]
+pub struct SetDependenciesRequest {
+    pub card_id: String,
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+}
+
+/// Add a comment to a card.
+pub async fn add_comment(
+    State(state): State<SharedState>,
+    Json(request): Json<AddCommentRequest>,
+) -> Response {
+    let body = request.body.trim();
+    if body.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Write something before posting the comment." })),
+        )
+            .into_response();
+    }
+
+    let Ok(Some(card)) = state.board.card(&request.card_id) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "That card is not on the board." })),
+        )
+            .into_response();
+    };
+
+    let comment = BoardComment::new(
+        card.id.clone(),
+        request.author.unwrap_or_else(|| "You".to_string()),
+        body,
+    );
+
+    if let Err(err) = state.board.add_comment(&comment) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("The comment could not be saved: {err}") })),
+        )
+            .into_response();
+    }
+
+    let _ = state.board.record(BoardEvent {
+        card_id: card.id.clone(),
+        action: "commented".to_string(),
+        from_column: Some(card.column.clone()),
+        to_column: Some(card.column.clone()),
+        at: comment.at,
+        detail: Some(comment.body.clone()),
+    });
+
+    (
+        StatusCode::CREATED,
+        Json(json!({
+            "ok": true,
+            "id": comment.id,
+            "comment": {
+                "id": comment.id,
+                "author": comment.author,
+                "body": comment.body,
+                "at": comment.at,
+            },
+            "message": "The comment was added.",
+        })),
+    )
+        .into_response()
+}
+
+/// Remove a comment.
+pub async fn remove_comment(
+    State(state): State<SharedState>,
+    Json(request): Json<RemoveCommentRequest>,
+) -> Response {
+    match state.board.remove_comment(&request.id) {
+        Ok(true) => (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "message": "The comment was removed." })),
+        )
+            .into_response(),
+        Ok(false) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "That comment is not on the board." })),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("The comment could not be removed: {err}") })),
+        )
+            .into_response(),
+    }
+}
+
+/// Set the cards a card waits for.
+pub async fn set_dependencies(
+    State(state): State<SharedState>,
+    Json(request): Json<SetDependenciesRequest>,
+) -> Response {
+    let Ok(Some(mut card)) = state.board.card(&request.card_id) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "That card is not on the board." })),
+        )
+            .into_response();
+    };
+
+    if let Err(reason) = validate_dependencies(&state, &card.id, &request.depends_on) {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": reason }))).into_response();
+    }
+
+    card.depends_on = request.depends_on.clone();
+    card.updated_at = chrono::Utc::now().timestamp_millis();
+
+    if let Err(err) = state.board.put_card(&card) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("The card could not be saved: {err}") })),
+        )
+            .into_response();
+    }
+
+    let _ = state.board.record(BoardEvent {
+        card_id: card.id.clone(),
+        action: "dependencies".to_string(),
+        from_column: Some(card.column.clone()),
+        to_column: Some(card.column.clone()),
+        at: card.updated_at,
+        detail: Some(format!("{} dependencies", card.depends_on.len())),
+    });
+
+    let blocking = state.board.blocking_dependencies(&card).unwrap_or_default();
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "depends_on": card.depends_on,
+            "blocking": blocking,
+            "message": "The dependencies were saved.",
+        })),
+    )
+        .into_response()
+}
+
+/// Check that every dependency names a card that exists.
+fn validate_dependencies(
+    state: &SharedState,
+    card_id: &str,
+    depends_on: &[String],
+) -> Result<(), String> {
+    for dependency_id in depends_on {
+        if dependency_id == card_id {
+            return Err("A card cannot wait for itself.".to_string());
+        }
+        match state.board.card(dependency_id) {
+            Ok(Some(_)) => {}
+            Ok(None) => return Err(format!("There is no card named `{dependency_id}`.")),
+            Err(err) => return Err(format!("The dependencies could not be read: {err}")),
+        }
+    }
+    Ok(())
+}
+
+/// Check that a task exists before a card points at it.
+fn validate_task(state: &SharedState, task_id: &str) -> Result<(), String> {
+    match state.store.get_task(task_id) {
+        Ok(Some(_)) => Ok(()),
+        Ok(None) => Err(format!("There is no task named `{task_id}`.")),
+        Err(err) => Err(format!("The task could not be read: {err}")),
+    }
 }
 
 /// Add a column.
@@ -90,6 +290,7 @@ pub async fn board(State(state): State<SharedState>) -> Json<Value> {
                 "title": column.title,
                 "order": column.order,
                 "accepts_cards": column.accepts_cards,
+                "finished": column.finished,
                 "count": cards.iter().filter(|card| card.column == column.id).count(),
             })
         })
@@ -98,6 +299,8 @@ pub async fn board(State(state): State<SharedState>) -> Json<Value> {
     let cards: Vec<Value> = cards
         .iter()
         .map(|card| {
+            let blocking = state.board.blocking_dependencies(card).unwrap_or_default();
+            let comments = state.board.comments(&card.id).unwrap_or_default();
             json!({
                 "id": card.id,
                 "title": card.title,
@@ -111,11 +314,129 @@ pub async fn board(State(state): State<SharedState>) -> Json<Value> {
                 "updated_at": card.updated_at,
                 "due_at": card.due_at,
                 "order": card.order,
+                "depends_on": card.depends_on,
+                "blocking": blocking,
+                "comment_count": comments.len(),
+                "task": task_summary(&state, card.task_id.as_deref()),
             })
         })
         .collect();
 
     Json(json!({ "columns": columns, "cards": cards }))
+}
+
+/// One card with everything the board knows about it.
+pub async fn card_detail(
+    State(state): State<SharedState>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> Response {
+    let Some(card) = state.board.card(&id).unwrap_or(None) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "That card is not on the board." })),
+        )
+            .into_response();
+    };
+
+    let dependencies: Vec<Value> = card
+        .depends_on
+        .iter()
+        .filter_map(|dependency_id| state.board.card(dependency_id).unwrap_or(None))
+        .map(|dependency| {
+            let finished = state
+                .board
+                .column_is_finished(&dependency.column)
+                .unwrap_or(false);
+            json!({
+                "id": dependency.id,
+                "title": dependency.title,
+                "column": dependency.column,
+                "finished": finished,
+            })
+        })
+        .collect();
+
+    let comments: Vec<Value> = state
+        .board
+        .comments(&card.id)
+        .unwrap_or_default()
+        .iter()
+        .map(|comment| {
+            json!({
+                "id": comment.id,
+                "author": comment.author,
+                "body": comment.body,
+                "at": comment.at,
+            })
+        })
+        .collect();
+
+    let events: Vec<Value> = state
+        .board
+        .history(&card.id)
+        .unwrap_or_default()
+        .iter()
+        .map(|event| {
+            json!({
+                "action": event.action,
+                "from_column": event.from_column,
+                "to_column": event.to_column,
+                "at": event.at,
+                "detail": event.detail,
+            })
+        })
+        .collect();
+
+    let blocking = state.board.blocking_dependencies(&card).unwrap_or_default();
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "card": {
+                "id": card.id,
+                "title": card.title,
+                "body": card.body,
+                "column": card.column,
+                "priority": card.priority.as_str(),
+                "priority_label": card.priority.label(),
+                "labels": card.labels,
+                "assignee": card.assignee,
+                "created_at": card.created_at,
+                "updated_at": card.updated_at,
+                "due_at": card.due_at,
+                "order": card.order,
+                "depends_on": card.depends_on,
+                "blocking": blocking,
+                "task": task_summary(&state, card.task_id.as_deref()),
+            },
+            "dependencies": dependencies,
+            "comments": comments,
+            "events": events,
+        })),
+    )
+        .into_response()
+}
+
+/// The task a card stands for, in the few fields the board shows.
+fn task_summary(state: &SharedState, task_id: Option<&str>) -> Value {
+    let Some(task_id) = task_id else {
+        return Value::Null;
+    };
+    let Ok(Some(task)) = state.store.get_task(task_id) else {
+        return Value::Null;
+    };
+    json!({
+        "id": task.id,
+        "title": task.title,
+        "state": task.state.as_str(),
+        "model": task.model,
+        "agent": task.agent,
+        "attempts": task.attempts,
+        "max_attempts": task.max_attempts,
+        "session_id": task.session_id,
+        "error": task.error,
+        "updated_at": task.updated_at,
+    })
 }
 
 /// The history of one card.
@@ -199,6 +520,18 @@ pub async fn create_card(
     card.assignee = request.assignee;
     card.due_at = request.due_at;
     card.order = state.board.next_order(&card.column).unwrap_or(0);
+
+    if let Err(reason) = validate_dependencies(&state, &card.id, &request.depends_on) {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": reason }))).into_response();
+    }
+    card.depends_on = request.depends_on;
+
+    if let Some(task_id) = request.task_id {
+        if let Err(reason) = validate_task(&state, &task_id) {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "error": reason }))).into_response();
+        }
+        card.task_id = Some(task_id);
+    }
 
     if let Err(err) = state.board.put_card(&card) {
         return (
@@ -289,7 +622,42 @@ pub async fn update_card(
     if let Some(order) = request.order {
         card.order = order;
     }
+    if let Some(depends_on) = &request.depends_on {
+        if let Err(reason) = validate_dependencies(&state, &card.id, depends_on) {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "error": reason }))).into_response();
+        }
+        card.depends_on = depends_on.clone();
+    }
+    if let Some(task_id) = &request.task_id {
+        if let Err(reason) = validate_task(&state, task_id) {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "error": reason }))).into_response();
+        }
+        card.task_id = Some(task_id.clone());
+    }
     card.updated_at = chrono::Utc::now().timestamp_millis();
+
+    // A card cannot be finished while it still waits for something. The
+    // refusal names the blocker, so the person knows what to clear first.
+    if state
+        .board
+        .column_is_finished(&card.column)
+        .unwrap_or(false)
+    {
+        let blocking = state.board.blocking_dependencies(&card).unwrap_or_default();
+        if !blocking.is_empty() {
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({
+                    "error": format!(
+                        "This card still waits for {}.",
+                        blocking.join(", ")
+                    ),
+                    "blocking": blocking,
+                })),
+            )
+                .into_response();
+        }
+    }
 
     if let Err(err) = state.board.put_card(&card) {
         return (
@@ -369,6 +737,7 @@ pub async fn add_column(
         title: title.to_string(),
         order: columns.len() as u32,
         accepts_cards: true,
+        finished: false,
     };
 
     if let Err(err) = state.board.add_column(column) {
@@ -431,11 +800,253 @@ fn slugify(title: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::AppState;
+    use std::sync::Arc;
+    use xeloxy_core::XeloxyPaths;
+    use xeloxy_security::CredentialVault;
 
     #[test]
     fn a_column_title_becomes_a_safe_id() {
         assert_eq!(slugify("In review"), "in-review");
         assert_eq!(slugify("  Done  "), "done");
         assert_eq!(slugify("!!!"), "column");
+    }
+
+    /// A state with a throwaway profile and a vault only this test uses.
+    async fn test_state(dir: &std::path::Path) -> SharedState {
+        let prefix = format!("XELOXY-test-{}/", uuid::Uuid::new_v4());
+        let vault = CredentialVault::with_prefix_and_index_dir(prefix, dir.join("vault-index"));
+        let paths = XeloxyPaths::new(dir.join("profile"));
+        Arc::new(
+            AppState::bootstrap_with_vault(paths, vault)
+                .await
+                .expect("the state starts"),
+        )
+    }
+
+    /// A card on the board, with its id.
+    async fn add_card(state: &SharedState, title: &str, column: &str) -> String {
+        let response = create_card(
+            State(state.clone()),
+            Json(CreateCardRequest {
+                title: title.to_string(),
+                body: String::new(),
+                column: column.to_string(),
+                priority: None,
+                labels: Vec::new(),
+                assignee: None,
+                due_at: None,
+                depends_on: Vec::new(),
+                task_id: None,
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let card = state
+            .board
+            .cards()
+            .unwrap_or_default()
+            .into_iter()
+            .find(|card| card.title == title)
+            .expect("the card was saved");
+        card.id
+    }
+
+    #[tokio::test]
+    async fn a_card_cannot_be_finished_while_it_waits_for_something() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let state = test_state(dir.path()).await;
+
+        let first = add_card(&state, "Write the spec", "backlog").await;
+        let second = add_card(&state, "Build it", "progress").await;
+
+        let response = set_dependencies(
+            State(state.clone()),
+            Json(SetDependenciesRequest {
+                card_id: second.clone(),
+                depends_on: vec![first.clone()],
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let response = update_card(
+            State(state.clone()),
+            Json(UpdateCardRequest {
+                id: second.clone(),
+                title: None,
+                body: None,
+                column: Some("done".to_string()),
+                priority: None,
+                labels: None,
+                assignee: None,
+                due_at: None,
+                order: None,
+                depends_on: None,
+                task_id: None,
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+
+        // The card stayed where it was.
+        let card = state.board.card(&second).unwrap().unwrap();
+        assert_eq!(card.column, "progress");
+    }
+
+    #[tokio::test]
+    async fn a_card_can_be_finished_once_the_dependency_is_finished() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let state = test_state(dir.path()).await;
+
+        let first = add_card(&state, "Write the spec", "backlog").await;
+        let second = add_card(&state, "Build it", "progress").await;
+
+        set_dependencies(
+            State(state.clone()),
+            Json(SetDependenciesRequest {
+                card_id: second.clone(),
+                depends_on: vec![first.clone()],
+            }),
+        )
+        .await;
+
+        update_card(
+            State(state.clone()),
+            Json(UpdateCardRequest {
+                id: first.clone(),
+                title: None,
+                body: None,
+                column: Some("done".to_string()),
+                priority: None,
+                labels: None,
+                assignee: None,
+                due_at: None,
+                order: None,
+                depends_on: None,
+                task_id: None,
+            }),
+        )
+        .await;
+
+        let response = update_card(
+            State(state.clone()),
+            Json(UpdateCardRequest {
+                id: second.clone(),
+                title: None,
+                body: None,
+                column: Some("done".to_string()),
+                priority: None,
+                labels: None,
+                assignee: None,
+                due_at: None,
+                order: None,
+                depends_on: None,
+                task_id: None,
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_dependency_must_name_a_card_that_exists() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let state = test_state(dir.path()).await;
+        let card = add_card(&state, "Build it", "progress").await;
+
+        let response = set_dependencies(
+            State(state.clone()),
+            Json(SetDependenciesRequest {
+                card_id: card.clone(),
+                depends_on: vec!["crd_missing".to_string()],
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+        // A card cannot wait for itself.
+        let response = set_dependencies(
+            State(state.clone()),
+            Json(SetDependenciesRequest {
+                card_id: card.clone(),
+                depends_on: vec![card.clone()],
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn a_comment_is_stored_and_read_back_with_the_card() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let state = test_state(dir.path()).await;
+        let card = add_card(&state, "Discussed", "backlog").await;
+
+        let response = add_comment(
+            State(state.clone()),
+            Json(AddCommentRequest {
+                card_id: card.clone(),
+                body: "The first note".to_string(),
+                author: Some("Sajjad".to_string()),
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+
+        let comments = state.board.comments(&card).unwrap();
+        assert_eq!(comments.len(), 1);
+        assert_eq!(comments[0].body, "The first note");
+        assert_eq!(comments[0].author, "Sajjad");
+    }
+
+    #[tokio::test]
+    async fn an_empty_comment_is_refused() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let state = test_state(dir.path()).await;
+        let card = add_card(&state, "Discussed", "backlog").await;
+
+        let response = add_comment(
+            State(state.clone()),
+            Json(AddCommentRequest {
+                card_id: card,
+                body: "   ".to_string(),
+                author: None,
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn the_board_reports_the_finished_column_and_the_blockers() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let state = test_state(dir.path()).await;
+        let first = add_card(&state, "Write the spec", "backlog").await;
+        let second = add_card(&state, "Build it", "progress").await;
+
+        set_dependencies(
+            State(state.clone()),
+            Json(SetDependenciesRequest {
+                card_id: second.clone(),
+                depends_on: vec![first.clone()],
+            }),
+        )
+        .await;
+
+        let payload = board(State(state.clone())).await.0;
+        let columns = payload["columns"].as_array().expect("the columns");
+        let done = columns
+            .iter()
+            .find(|column| column["id"] == "done")
+            .expect("the done column");
+        assert_eq!(done["finished"], true);
+
+        let cards = payload["cards"].as_array().expect("the cards");
+        let card = cards
+            .iter()
+            .find(|card| card["id"] == second.as_str())
+            .expect("the card");
+        assert_eq!(card["blocking"][0], "Write the spec");
     }
 }

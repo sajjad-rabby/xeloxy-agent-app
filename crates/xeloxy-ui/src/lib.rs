@@ -146,6 +146,11 @@ pub fn router(state: SharedState) -> Router {
             "/api/mcp/servers/credentials/remove",
             post(mcp_api::clear_credential),
         )
+        .route(
+            "/api/mcp/servers/{id}/oauth/start",
+            post(mcp_api::start_oauth),
+        )
+        .route("/api/mcp/oauth/callback", get(mcp_api::oauth_callback))
         .route("/api/mcp/permissions", get(mcp_api::permissions))
         .route("/api/profile", get(profile_api::show))
         .route("/api/profile", post(profile_api::setup))
@@ -179,10 +184,17 @@ pub fn router(state: SharedState) -> Router {
         .route("/api/board/cards", post(board_api::create_card))
         .route("/api/board/cards/update", post(board_api::update_card))
         .route("/api/board/cards/remove", post(board_api::remove_card))
+        .route("/api/board/cards/{id}", get(board_api::card_detail))
         .route(
             "/api/board/cards/{id}/history",
             get(board_api::card_history),
         )
+        .route("/api/board/comments", post(board_api::add_comment))
+        .route(
+            "/api/board/comments/remove",
+            post(board_api::remove_comment),
+        )
+        .route("/api/board/dependencies", post(board_api::set_dependencies))
         .route("/api/board/columns", post(board_api::add_column))
         .route("/api/board/columns/remove", post(board_api::remove_column))
         .route(

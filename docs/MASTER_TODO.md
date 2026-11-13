@@ -5,7 +5,7 @@ still open. It is updated at every commit. The source of truth for the UI is
 `docs/UI_SPEC.md`; the record of UI decisions is `docs/UI_DECISIONS.md`; the
 evidence matrix is `BUILD_STATUS.md`.
 
-Last updated: 2026-11-13, at the sidecar isolation commit.
+Last updated: 2026-11-13, at the WP-C commit.
 
 ## Status legend
 
@@ -77,13 +77,13 @@ WP-B, the MCP add-server sheet and the server table (version 3 decisions):
 | Safe defaults on every new server, the origin derived from the URL, private addresses blocked until the person allows one | DONE | The backend decides the defaults and ignores what the form sends. A refused server is recorded and reports the reason. |
 | Details view with a Permissions section, the real allowed host, the amber "Private network allowed" label, no network toggle for a local server | DONE | The details panel spans the table width under its row. |
 | State plainly what is ENFORCED for a local server and what is only RECORDED and checked at call time | DONE | The table is in `docs/UI_DECISIONS.md`, and the details panel says a local server is not put in a sandbox. |
-| OAuth section: the fields the client can really use | DONE | The section holds the access token, which is stored in the vault and sent with every request. The Client ID, Client secret and Scopes fields are hidden because the MCP crate has no OAuth client; the browser flow belongs to WP-C. |
+| OAuth section: the fields the client can really use | DONE | The section holds the access token, which is stored in the vault and sent with every request. The Client ID, Client secret and Scopes fields stay hidden: the OAuth client in WP-C registers itself with the server and asks for the scopes it needs, so there is nothing for the person to type. |
 | Test connection detects a sign-in requirement | DONE | The probe performs the real handshake against a throwaway actor; a 401 is reported as Needs sign-in and the sign-in section opens by itself. |
 | Optional Environment variables row for a local server, vault-stored and masked | OPEN | Deferred: the vault can hold it, but nothing in the MCP transport reads an environment map yet. |
 | Table: fixed columns, no wrapping names or types, plain status text, one page title | DONE | The status column holds no raw HTTP status, URL or transport error. |
 | Row actions by status: Connected, Needs sign-in, Failed, Starting | DONE | Disable and Details, Sign in and Details, Retry and Details, and a Starting label with no button. |
 | `allow_private` only in the throwaway profile, never as a default and never in shipped config | DONE | The default refuses a private address, and a test proves it. The fixture profile is the only place the address is allowed. |
-| Rust tests for every new endpoint and logic change | DONE | 789 passed, 0 failed, 2 ignored. |
+| Rust tests for every new endpoint and logic change | DONE | 810 passed, 0 failed, 2 ignored. |
 
 WP-B, the engines screen and the update card (version 3, added later):
 
@@ -97,7 +97,7 @@ WP-B, the engines screen and the update card (version 3, added later):
 | ARCHITECTURE.md: a table of every outbound destination per component, who controls each one and where the person sees it | OPEN | |
 | UI_DECISIONS.md: where the "Permissions & network" row in the add sheet came from, and that the Rig adapter has no bearing on it | OPEN | |
 
-### WP-C: MCP completion and Kanban — OPEN
+### WP-C: MCP completion and Kanban — DONE
 
 MCP beyond the interface: the registry lives in the XELOXY profile, and
 `E:\XeloxyGameFactory\opencode.jsonc` is never hand-edited. The OAuth sign-in
@@ -110,7 +110,25 @@ OpenWork renderer and its API surface were read with REA
 artifact and extension model behind the interface — is to be studied and
 mapped onto the Rust system: the two engines (OpenCode and Rig) share one
 registry, one approval gate and one audit log, and the OpenWork features that
-fit that model are reimplemented in Rust rather than copied.
+fit that model are reimplemented in Rust rather than copied. The map is
+`docs/WP_C_MAPPING.md`; the checkpoint is `docs/WP_C_CHECKPOINT.md`.
+
+| Item | Status | Notes |
+|---|---|---|
+| MCP OAuth client: find the authorization server from the protected resource metadata | DONE | `crates/xeloxy-mcp/src/oauth.rs` reads the protected resource metadata, then the authorization server metadata, and falls back to the OpenID configuration path. A server that publishes none is refused with a named reason. |
+| Register this app as a client when the server allows it | DONE | RFC 7591 dynamic registration. The client id and secret stay in the session; the person is not asked for them. |
+| Sign the request with PKCE (S256) | DONE | The code challenge is base64url(SHA256) and matches the RFC 7636 test vector. |
+| Trade the code for a token, and refresh it | DONE | The token set holds the access token, the refresh token and the expiry. A refresh uses the refresh token and returns a new set. |
+| The app's own sign-in route and callback | DONE | `POST /api/mcp/servers/{id}/oauth/start` opens the browser at the authorization URL; `GET /api/mcp/oauth/callback` takes the code back. The callback accepts a loopback host only. |
+| The token goes to the vault, and the server is asked again | DONE | The access token is stored as `mcp/{id}/access_token` and the refresh token as `mcp/{id}/refresh_token`; the supervisor is reconciled with the new credential. |
+| The interface starts the flow instead of asking for a token | DONE | The Sign in button posts to the start route and opens the browser. The manual token field stays as the fallback for a server that runs no authorization flow. |
+| Kanban: a card carries the cards it waits for | DONE | `depends_on` on the card, checked on create and on update. A card cannot wait for itself, and an unknown card id is refused. |
+| Kanban: a card cannot enter a finished column while a dependency is open | DONE | The move is refused with 409 and the refusal names the blocking card. A dependency that no longer exists is not treated as a blocker. |
+| Kanban: comments on a card | DONE | Comments live in their own redb table, are listed newest first, and can be removed. |
+| Kanban: a card can stand for a real task | DONE | `task_id` links the card to a task in the task store; the board shows the task state and the card panel shows the task. |
+| The card panel shows the whole card | DONE | Body, column, dependencies, linked task, comments and history, with a comment box. The board's top action is New card. |
+| Tests | DONE | 6 new tests in `xeloxy-tasks`, 6 in the board API, 6 in the MCP OAuth crate and 3 in the MCP UI API. The workspace is 810 passed, 0 failed, 2 ignored, and the UI smoke suite is 81/81. |
+| The OpenWork backend study | CARRIED GAP | The renderer and its API surface were read and the model is mapped in `docs/WP_C_MAPPING.md`. The backend study itself (session, task, artifact and extension model) is not finished and moves to WP-D. |
 
 ### WP-D: workspace and agent UX — OPEN
 

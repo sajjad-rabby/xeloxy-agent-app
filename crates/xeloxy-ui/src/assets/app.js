@@ -294,7 +294,7 @@ function showView(view) {
       dashboard: ["+ Add to dashboard", null],
       automations: ["+ New Automation", null],
       projects: ["+ Add workspace", () => $("#add-workspace")?.click()],
-      board: ["+ New column", null],
+      board: ["+ New card", () => $("#board-add-card")?.click()],
       library: ["+ Install a skill", null],
       mcp: ["+ Add server", () => $("#mcp-add-top")?.click()],
     }[view];
@@ -2566,31 +2566,300 @@ async function openBoard() {
   const columns = state.board.columns || [];
   const cards = state.board.cards || [];
   const body = columns.length
-    ? columns
-        .map((column) => {
-          const items = cards.filter((card) => card.column === column.id);
-          return `<div class="panel"><h3>${escapeHtml(column.name)}</h3>${
-            items.length
-              ? items
-                  .map(
-                    (card) =>
-                      `<div class="card-tile" style="margin-bottom:6px"><strong>${escapeHtml(
-                        card.title,
-                      )}</strong><span>${escapeHtml(card.detail || "")}</span></div>`,
-                  )
-                  .join("")
-              : `<p class="section-note">Nothing here yet.</p>`
-          }</div>`;
-        })
-        .join("")
+    ? `<div class="board-columns">${columns.map(boardColumn).join("")}</div>`
     : `<p class="section-note">The board has no columns yet.</p>`;
   screenHtml(
     "board",
     `<div class="screen-head">
        <div><h2>Board</h2><p class="section-note">Cards are stored on this machine and survive a restart.</p></div>
+       <button class="connect-btn primary" id="board-add-card">New card</button>
      </div>
      ${body}`,
   );
+  wireBoard();
+  $("#board-add-card")?.addEventListener("click", openNewBoardCard);
+}
+
+function openNewBoardCard() {
+  const columns = state.board.columns || [];
+  modal.open(
+    "New card",
+    `<div class="board-detail">
+      <div class="board-detail-section">
+        <h4>Title</h4>
+        <input type="text" placeholder="What needs doing" data-new-card-title />
+      </div>
+      <div class="board-detail-section">
+        <h4>Description</h4>
+        <textarea rows="4" placeholder="The details" data-new-card-body></textarea>
+      </div>
+      <div class="board-detail-section">
+        <h4>Column</h4>
+        <select data-new-card-column>
+          ${columns
+            .map(
+              (column) =>
+                `<option value="${escapeHtml(column.id)}">${escapeHtml(
+                  column.title || column.id,
+                )}</option>`,
+            )
+            .join("")}
+        </select>
+      </div>
+      <div class="board-detail-section">
+        <button class="connect-btn primary" data-new-card-save>Add card</button>
+      </div>
+    </div>`,
+  );
+
+  $("[data-new-card-save]")?.addEventListener("click", async () => {
+    const title = ($("[data-new-card-title]")?.value || "").trim();
+    if (!title) {
+      toast("Give the card a title.", true);
+      return;
+    }
+    try {
+      await api("/api/board/cards", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title,
+          body: $("[data-new-card-body]")?.value || "",
+          column: $("[data-new-card-column]")?.value || "",
+        }),
+      });
+      modal.close();
+      toast("The card was added.");
+      await openBoard();
+    } catch (err) {
+      toast(err.message || "The card could not be added.", true);
+    }
+  });
+}
+
+function boardColumn(column) {
+  const cards = (state.board.cards || []).filter((card) => card.column === column.id);
+  const title = column.title || column.name || column.id;
+  return `<div class="panel"><h3>${escapeHtml(title)}${
+    column.finished ? ` <span class="v-badge local">Finished</span>` : ""
+  }</h3>${
+    cards.length
+      ? cards.map(boardCardTile).join("")
+      : `<p class="section-note">Nothing here yet.</p>`
+  }</div>`;
+}
+
+function boardCardTile(card) {
+  const blocking = card.blocking || [];
+  const task = card.task;
+  const badges = [];
+  if (blocking.length) {
+    badges.push(
+      `<span class="v-badge warn">Waits for ${escapeHtml(blocking.join(", "))}</span>`,
+    );
+  }
+  if (card.comment_count) {
+    badges.push(
+      `<span class="v-badge">${card.comment_count} comment${
+        card.comment_count === 1 ? "" : "s"
+      }</span>`,
+    );
+  }
+  if (task) {
+    badges.push(`<span class="v-badge">Task: ${escapeHtml(task.state || "linked")}</span>`);
+  }
+  if (card.priority_label) {
+    badges.push(`<span class="v-badge">${escapeHtml(card.priority_label)}</span>`);
+  }
+  return `<button class="card-tile board-card" data-board-card="${escapeHtml(card.id)}">
+      <strong>${escapeHtml(card.title)}</strong>
+      <span>${escapeHtml(card.body || "")}</span>
+      ${
+        badges.length
+          ? `<span class="board-card-meta">${badges.join(" ")}</span>`
+          : ""
+      }
+    </button>`;
+}
+
+function wireBoard() {
+  document.querySelectorAll("[data-board-card]").forEach((button) => {
+    button.addEventListener("click", () => openBoardCard(button.dataset.boardCard));
+  });
+}
+
+async function openBoardCard(cardId) {
+  let detail;
+  try {
+    detail = await api(`/api/board/cards/${encodeURIComponent(cardId)}`);
+  } catch (err) {
+    toast(err.message || "The card could not be opened.", true);
+    return;
+  }
+
+  const card = detail.card || {};
+  const columns = state.board.columns || [];
+  const dependencies = detail.dependencies || [];
+  const comments = detail.comments || [];
+  const events = detail.events || [];
+  const task = card.task;
+
+  const dependencyRows = dependencies.length
+    ? dependencies
+        .map(
+          (dependency) => `<label class="board-dep">
+            <input type="checkbox" data-board-dep="${escapeHtml(dependency.id)}" checked />
+            <span>${escapeHtml(dependency.title)}</span>
+            ${
+              dependency.finished
+                ? `<span class="v-badge local">Finished</span>`
+                : `<span class="v-badge warn">Open</span>`
+            }
+          </label>`,
+        )
+        .join("")
+    : `<p class="section-note">This card waits for nothing.</p>`;
+
+  const commentRows = comments.length
+    ? comments
+        .map(
+          (comment) => `<div class="board-comment">
+            <div class="board-comment-meta">${escapeHtml(comment.author || "Someone")}</div>
+            <div>${escapeHtml(comment.body)}</div>
+          </div>`,
+        )
+        .join("")
+    : `<p class="section-note">No comments yet.</p>`;
+
+  const historyRows = events.length
+    ? events
+        .slice()
+        .reverse()
+        .slice(0, 8)
+        .map(
+          (event) => `<div class="board-comment-meta">${escapeHtml(
+            event.action,
+          )}${event.to_column ? ` → ${escapeHtml(event.to_column)}` : ""}</div>`,
+        )
+        .join("")
+    : `<p class="section-note">Nothing has happened to this card yet.</p>`;
+
+  modal.open(
+    card.title || "Card",
+    `<div class="board-detail">
+      <div class="board-detail-section">
+        <div>${escapeHtml(card.body || "This card has no description.")}</div>
+        ${
+          card.blocking && card.blocking.length
+            ? `<p class="section-note">This card still waits for ${escapeHtml(
+                card.blocking.join(", "),
+              )}.</p>`
+            : ""
+        }
+      </div>
+      <div class="board-detail-section">
+        <h4>Column</h4>
+        <select data-board-column>
+          ${columns
+            .map(
+              (column) =>
+                `<option value="${escapeHtml(column.id)}" ${
+                  column.id === card.column ? "selected" : ""
+                }>${escapeHtml(column.title || column.id)}</option>`,
+            )
+            .join("")}
+        </select>
+      </div>
+      <div class="board-detail-section">
+        <h4>Waits for</h4>
+        ${dependencyRows}
+      </div>
+      <div class="board-detail-section">
+        <h4>Task</h4>
+        ${
+          task
+            ? `<div class="board-comment-meta">${escapeHtml(task.title || task.id)}</div>
+               <div>State: ${escapeHtml(task.state || "unknown")}${
+                 task.model ? ` · Model: ${escapeHtml(task.model)}` : ""
+               }</div>`
+            : `<p class="section-note">This card is not linked to a task.</p>`
+        }
+      </div>
+      <div class="board-detail-section">
+        <h4>Comments</h4>
+        ${commentRows}
+        <div class="board-comment-row">
+          <input type="text" placeholder="Write a comment" data-board-comment-input />
+          <button class="connect-btn primary" data-board-comment-send>Post</button>
+        </div>
+      </div>
+      <div class="board-detail-section">
+        <h4>History</h4>
+        ${historyRows}
+      </div>
+    </div>`,
+  );
+
+  const columnSelect = $("[data-board-column]");
+  columnSelect?.addEventListener("change", async () => {
+    try {
+      await api("/api/board/cards/update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: card.id, column: columnSelect.value }),
+      });
+      toast("The card was moved.");
+      modal.close();
+      await openBoard();
+    } catch (err) {
+      toast(err.message || "The card could not be moved.", true);
+    }
+  });
+
+  document.querySelectorAll("[data-board-dep]").forEach((box) => {
+    box.addEventListener("change", async () => {
+      const wanted = [];
+      document.querySelectorAll("[data-board-dep]").forEach((other) => {
+        if (other.checked) wanted.push(other.dataset.boardDep);
+      });
+      try {
+        await api("/api/board/dependencies", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ card_id: card.id, depends_on: wanted }),
+        });
+        toast("The dependencies were saved.");
+        await openBoardCard(card.id);
+      } catch (err) {
+        toast(err.message || "The dependencies could not be saved.", true);
+      }
+    });
+  });
+
+  const commentInput = $("[data-board-comment-input]");
+  const sendButton = $("[data-board-comment-send]");
+  const sendComment = async () => {
+    const body = (commentInput?.value || "").trim();
+    if (!body) {
+      toast("Write something before posting the comment.", true);
+      return;
+    }
+    try {
+      await api("/api/board/comments", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ card_id: card.id, body }),
+      });
+      await openBoardCard(card.id);
+      await openBoard();
+    } catch (err) {
+      toast(err.message || "The comment could not be posted.", true);
+    }
+  };
+  sendButton?.addEventListener("click", sendComment);
+  commentInput?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") sendComment();
+  });
 }
 
 async function refreshBoard() {
@@ -3528,6 +3797,7 @@ function mcpServerRow(server) {
                     <button class="connect-btn" data-mcp-save-token="${escapeHtml(server.id)}">Save token</button>
                   </div>
                   <p class="section-note">The token is stored in the protected vault on this device. It is never written to the server list, a chat or a project file.</p>
+                  <p class="section-note">Use <strong>Sign in</strong> to let the server ask for the token itself. Pasting one by hand is the way out when the server does not offer a sign-in.</p>
                 </div>`
           }
           <div class="mcp-detail-section">
@@ -3729,12 +3999,24 @@ function wireMcpSheet() {
   });
 
   $$("[data-mcp-signin]").forEach((button) => {
-    button.addEventListener("click", () => {
+    button.addEventListener("click", async () => {
       const id = button.dataset.mcpSignin;
-      const row = document.querySelector(`[data-mcp-detail-for="${CSS.escape(id)}"]`);
-      if (row) row.hidden = false;
-      const field = document.querySelector(`[data-mcp-token-for="${CSS.escape(id)}"]`);
-      if (field) field.focus();
+      button.disabled = true;
+      try {
+        const result = await api(`/api/mcp/servers/${encodeURIComponent(id)}/oauth/start`, {
+          method: "POST",
+        });
+        if (result.authorization_url) {
+          window.open(result.authorization_url, "_blank", "noopener");
+          toast("Finish the sign-in in your browser, then come back here.");
+        } else {
+          toast(result.message || "The sign-in could not be started.", true);
+        }
+      } catch (err) {
+        toast(err.message || "The sign-in could not be started.", true);
+      } finally {
+        button.disabled = false;
+      }
     });
   });
 

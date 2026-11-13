@@ -17,12 +17,13 @@
 //!    written before the running servers are reconciled, so a crash between
 //!    the two leaves the file consistent with what the user asked for.
 
-use axum::extract::State;
-use axum::http::StatusCode;
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use xeloxy_mcp::oauth::{OAuthClient, PendingAuthorization};
 use xeloxy_mcp::permissions::{endpoint_authority, endpoint_host, McpPermission, NetworkPolicy};
 use xeloxy_mcp::registry::{McpOrigin, McpRegistry, McpServerConfig};
 use xeloxy_mcp::supervisor::{classify_start_failure, McpServerState, McpServerStatus};
@@ -835,6 +836,439 @@ pub async fn permissions() -> Json<Value> {
 /// The registry as it is on disk, used by the tests and by diagnostics.
 pub fn registry_from_disk(path: &std::path::Path) -> McpRegistry {
     McpRegistry::load(path).unwrap_or_default()
+}
+
+// ---------------------------------------------------------------- sign-in
+
+/// A sign-in that is waiting for the person to finish it.
+#[derive(Debug, Clone)]
+pub struct PendingSignIn {
+    /// The server the sign-in is for.
+    pub server_id: String,
+    /// The flow itself.
+    pub pending: PendingAuthorization,
+}
+
+/// The vault entry that holds the refresh token of one server.
+pub fn refresh_token_name(server_id: &str) -> String {
+    format!("mcp/{server_id}/refresh_token")
+}
+
+/// The address the browser comes back to after the person signed in.
+///
+/// The host comes from the request the app itself received, and it has to be
+/// a loopback address: the sign-in never leaves this machine.
+fn redirect_uri(headers: &HeaderMap) -> Option<String> {
+    let host = headers.get(axum::http::header::HOST)?.to_str().ok()?;
+    let authority = host.split(':').next().unwrap_or(host);
+    if !matches!(authority, "127.0.0.1" | "localhost" | "[::1]") {
+        return None;
+    }
+    Some(format!("http://{host}/api/mcp/oauth/callback"))
+}
+
+/// Start a sign-in for one server.
+///
+/// The person opens the returned address in their own browser. The app keeps
+/// the proof key in memory until the code comes back.
+pub async fn start_oauth(
+    State(state): State<SharedState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let registry = state.mcp.registry();
+    let Some(config) = registry.get(&id).cloned() else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": format!("No MCP server named `{id}`.") })),
+        )
+            .into_response();
+    };
+
+    let Some(url) = config.endpoint().map(|url| url.to_string()) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "A local server has no sign-in." })),
+        )
+            .into_response();
+    };
+
+    let Some(redirect) = redirect_uri(&headers) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "The sign-in address is not on this machine." })),
+        )
+            .into_response();
+    };
+
+    let client = OAuthClient::new();
+    let pending = match client.start(&url, "XELOXY", &redirect, None).await {
+        Ok(pending) => pending,
+        Err(err) => {
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({ "error": format!("The sign-in could not be started: {err}") })),
+            )
+                .into_response();
+        }
+    };
+
+    let authorization_url = pending.authorization_url.clone();
+    let state_value = pending.state.clone();
+    state.oauth_pending.write().await.insert(
+        state_value,
+        PendingSignIn {
+            server_id: id.clone(),
+            pending,
+        },
+    );
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "authorization_url": authorization_url,
+            "message": "Open the address to sign in.",
+        })),
+    )
+        .into_response()
+}
+
+/// The query the authorization server sends back.
+#[derive(Debug, Deserialize)]
+pub struct OAuthCallbackQuery {
+    #[serde(default)]
+    pub code: Option<String>,
+    #[serde(default)]
+    pub state: Option<String>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+/// The browser lands here after the person signed in.
+///
+/// The code is traded for a token, the token goes to the vault, and the server
+/// is asked again with the new credential.
+pub async fn oauth_callback(
+    State(state): State<SharedState>,
+    Query(query): Query<OAuthCallbackQuery>,
+) -> Response {
+    if let Some(error) = &query.error {
+        return oauth_page(
+            StatusCode::BAD_REQUEST,
+            "The sign-in did not finish",
+            &format!("The server said: {error}"),
+        );
+    }
+
+    let Some(code) = query.code else {
+        return oauth_page(
+            StatusCode::BAD_REQUEST,
+            "The sign-in did not finish",
+            "The server did not send a code back.",
+        );
+    };
+
+    let Some(state_value) = query.state else {
+        return oauth_page(
+            StatusCode::BAD_REQUEST,
+            "The sign-in did not finish",
+            "The server did not send the proof of the sign-in back.",
+        );
+    };
+
+    let pending = state.oauth_pending.write().await.remove(&state_value);
+
+    let Some(pending) = pending else {
+        return oauth_page(
+            StatusCode::BAD_REQUEST,
+            "The sign-in did not finish",
+            "This sign-in is not one this app started. Start it again from the server list.",
+        );
+    };
+
+    let client = OAuthClient::new();
+    let tokens = match client.exchange(&pending.pending, &code).await {
+        Ok(tokens) => tokens,
+        Err(err) => {
+            return oauth_page(
+                StatusCode::BAD_GATEWAY,
+                "The sign-in did not finish",
+                &format!("The code could not be traded for a token: {err}"),
+            );
+        }
+    };
+
+    let name = token_name(&pending.server_id);
+    if let Err(err) = state.vault.store(
+        &name,
+        &tokens.access_token,
+        xeloxy_security::CredentialKind::OAuthToken,
+    ) {
+        return oauth_page(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "The sign-in did not finish",
+            &format!("The token could not be stored: {err}"),
+        );
+    }
+
+    if let Some(refresh) = &tokens.refresh_token {
+        let _ = state.vault.store(
+            &refresh_token_name(&pending.server_id),
+            refresh,
+            xeloxy_security::CredentialKind::OAuthToken,
+        );
+    }
+
+    /* The server is asked again, so the new token is used right away. */
+    if let Err(err) = state.mcp.reconcile().await {
+        tracing::warn!(target: "xeloxy::ui", "MCP reconcile failed: {err}");
+    }
+
+    oauth_page(
+        StatusCode::OK,
+        "You are signed in",
+        "The token is stored in the protected vault on this device. You can close this tab and go back to XELOXY.",
+    )
+}
+
+/// The small page the browser shows after a sign-in.
+fn oauth_page(status: StatusCode, title: &str, message: &str) -> Response {
+    let body = format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>{title}</title>\
+         <style>body{{font-family:system-ui,sans-serif;margin:4rem auto;max-width:34rem;line-height:1.5}}\
+         h1{{font-size:1.4rem}}p{{color:#444}}</style></head>\
+         <body><h1>{title}</h1><p>{message}</p></body></html>"
+    );
+    (
+        status,
+        [(axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        body,
+    )
+        .into_response()
+}
+
+#[cfg(test)]
+mod oauth_tests {
+    use super::*;
+    use crate::state::AppState;
+    use axum::extract::Form;
+    use axum::routing::{get, post};
+    use axum::Router;
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+    use xeloxy_core::XeloxyPaths;
+    use xeloxy_security::CredentialVault;
+
+    /// A fake authorization server.
+    #[derive(Clone)]
+    struct FakeState {
+        base: String,
+        token_requests: Arc<Mutex<Vec<HashMap<String, String>>>>,
+    }
+
+    async fn protected_resource(State(state): State<FakeState>) -> Json<Value> {
+        Json(json!({ "authorization_servers": [state.base] }))
+    }
+
+    async fn authorization_server(State(state): State<FakeState>) -> Json<Value> {
+        Json(json!({
+            "issuer": state.base,
+            "authorization_endpoint": format!("{}/authorize", state.base),
+            "token_endpoint": format!("{}/token", state.base),
+            "registration_endpoint": format!("{}/register", state.base),
+            "code_challenge_methods_supported": ["S256"],
+        }))
+    }
+
+    async fn register() -> Json<Value> {
+        Json(json!({ "client_id": "test-client" }))
+    }
+
+    async fn token(
+        State(state): State<FakeState>,
+        Form(form): Form<HashMap<String, String>>,
+    ) -> Json<Value> {
+        state
+            .token_requests
+            .lock()
+            .expect("the lock")
+            .push(form.clone());
+        Json(json!({
+            "access_token": "test-access-token",
+            "refresh_token": "test-refresh-token",
+            "token_type": "Bearer",
+            "expires_in": 3600,
+        }))
+    }
+
+    async fn start_fake_server() -> (String, Arc<Mutex<Vec<HashMap<String, String>>>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("the fake server binds");
+        let address = listener.local_addr().expect("the address");
+        let base = format!("http://{address}");
+        let token_requests = Arc::new(Mutex::new(Vec::new()));
+        let state = FakeState {
+            base: base.clone(),
+            token_requests: token_requests.clone(),
+        };
+        let app = Router::new()
+            .route(
+                "/.well-known/oauth-protected-resource",
+                get(protected_resource),
+            )
+            .route(
+                "/.well-known/oauth-authorization-server",
+                get(authorization_server),
+            )
+            .route("/register", post(register))
+            .route("/token", post(token))
+            .with_state(state);
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        (base, token_requests)
+    }
+
+    /// A state with a throwaway profile and a vault only this test uses.
+    async fn test_state(dir: &std::path::Path) -> SharedState {
+        let prefix = format!("XELOXY-test-{}/", uuid::Uuid::new_v4());
+        let vault = CredentialVault::with_prefix_and_index_dir(prefix, dir.join("vault-index"));
+        let paths = XeloxyPaths::new(dir.join("profile"));
+        Arc::new(
+            AppState::bootstrap_with_vault(paths, vault)
+                .await
+                .expect("the state starts"),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_stores_the_token_in_the_vault() {
+        let _guard = xeloxy_security::test_support::vault_guard();
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let state = test_state(dir.path()).await;
+        let (base, requests) = start_fake_server().await;
+
+        let mut registry = state.mcp.registry();
+        registry.add(McpServerConfig {
+            id: "cloud".to_string(),
+            name: "Cloud".to_string(),
+            transport: TransportKind::Http {
+                url: format!("{base}/mcp"),
+            },
+            enabled: true,
+            permissions: Vec::new(),
+            network: NetworkPolicy::PublicOnly,
+            origin: McpOrigin::UserConfigured,
+            reviewed: true,
+            read_only_tools: Vec::new(),
+        });
+        state.mcp.set_registry(registry);
+
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::HOST,
+            "127.0.0.1:9999".parse().expect("the host"),
+        );
+
+        let response = start_oauth(State(state.clone()), Path("cloud".to_string()), headers).await;
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let body = response_body(response).await;
+        let authorization_url = body["authorization_url"]
+            .as_str()
+            .expect("the sign-in address")
+            .to_string();
+        assert!(authorization_url.contains("code_challenge_method=S256"));
+
+        /* The proof key of the flow comes back with the code. */
+        let state_value = state
+            .oauth_pending
+            .read()
+            .await
+            .keys()
+            .next()
+            .cloned()
+            .expect("the sign-in is waiting");
+
+        let response = oauth_callback(
+            State(state.clone()),
+            Query(OAuthCallbackQuery {
+                code: Some("the-code".to_string()),
+                state: Some(state_value),
+                error: None,
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let stored = state
+            .vault
+            .load(&token_name("cloud"))
+            .expect("the token is in the vault");
+        assert_eq!(stored.into_value(), "test-access-token");
+
+        let sent = requests.lock().expect("the lock").clone();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].get("code").map(String::as_str), Some("the-code"));
+    }
+
+    #[tokio::test]
+    async fn a_callback_without_a_known_proof_is_refused() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let state = test_state(dir.path()).await;
+
+        let response = oauth_callback(
+            State(state.clone()),
+            Query(OAuthCallbackQuery {
+                code: Some("the-code".to_string()),
+                state: Some("not-a-known-sign-in".to_string()),
+                error: None,
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_that_is_not_on_this_machine_is_refused() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let state = test_state(dir.path()).await;
+
+        let mut registry = state.mcp.registry();
+        registry.add(McpServerConfig {
+            id: "cloud".to_string(),
+            name: "Cloud".to_string(),
+            transport: TransportKind::Http {
+                url: "https://example.test/mcp".to_string(),
+            },
+            enabled: true,
+            permissions: Vec::new(),
+            network: NetworkPolicy::PublicOnly,
+            origin: McpOrigin::UserConfigured,
+            reviewed: true,
+            read_only_tools: Vec::new(),
+        });
+        state.mcp.set_registry(registry);
+
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::HOST,
+            "example.test".parse().expect("the host"),
+        );
+
+        let response = start_oauth(State(state.clone()), Path("cloud".to_string()), headers).await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    /// Read the JSON body of a response.
+    async fn response_body(response: Response) -> Value {
+        let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .expect("the body");
+        serde_json::from_slice(&bytes).expect("the body is JSON")
+    }
 }
 
 #[cfg(test)]

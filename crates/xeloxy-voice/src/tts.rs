@@ -21,43 +21,29 @@ const NVIDIA_SYNTHESIZE_URL: &str = "https://877104f7-e885-42b9-8de8-f6e4c630396
 /// that its own schema allows, so the documented default is used.
 const NVIDIA_SAMPLE_RATE: &str = "22050";
 
-/// A Python helper that drives the Windows SAPI voices through `pyttsx3`.
+/// A helper that drives the Windows SAPI voices through `System.Speech`.
 ///
 /// The text arrives on stdin and the rendered audio is written to the WAV
-/// file named by the first argument.
+/// file named by the `XELOXY_SAPI_OUT` environment variable. The path is
+/// passed that way, because a path with a space in it would need quoting in
+/// a command line.
 ///
 /// XELOXY's avatar is a young woman, so the voice is one too. The system
 /// default is usually a man's voice, so a female voice is chosen when the
 /// machine has one. The choice falls back to the default rather than
 /// failing, because a voice that speaks is better than no voice at all.
-const SAPI_SCRIPT: &str = r#"
-import sys
-import pyttsx3
-
-out_path = sys.argv[1]
-text = sys.stdin.read()
-engine = pyttsx3.init()
-engine.setProperty("rate", 175)
-
-FEMALE_NAMES = ("zira", "hazel", "sonia", "aria", "jenny", "samantha", "susan", "heera", "kate")
-voices = engine.getProperty("voices") or []
-chosen = None
-for voice in voices:
-    if (getattr(voice, "gender", "") or "").strip().lower() == "female":
-        chosen = voice
-        break
-if chosen is None:
-    for voice in voices:
-        name = (getattr(voice, "name", "") or "").lower()
-        if any(tag in name for tag in FEMALE_NAMES):
-            chosen = voice
-            break
-if chosen is not None:
-    engine.setProperty("voice", chosen.id)
-
-engine.save_to_file(text, out_path)
-engine.runAndWait()
-"#;
+///
+/// The helper is Windows PowerShell rather than Python: the `pyttsx3` route
+/// writes an empty file on machines whose speech stack is configured in a
+/// way that library cannot drive, and a voice that renders nothing is the
+/// same as no voice at all.
+const SAPI_COMMAND: &str = "Add-Type -AssemblyName System.Speech; \
+$s=New-Object System.Speech.Synthesis.SpeechSynthesizer; \
+$v=$s.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.VoiceInfo.Gender -eq 'Female' } | Select-Object -First 1; \
+if ($v) { $s.SelectVoice($v.VoiceInfo.Name) }; \
+$s.SetOutputToWaveFile($env:XELOXY_SAPI_OUT); \
+$s.Speak([Console]::In.ReadToEnd()); \
+$s.Dispose()";
 
 /// Text to speech engine.
 pub struct TtsEngine {
@@ -327,23 +313,26 @@ impl TtsEngine {
         Ok(chunk(base64_encode(&output.stdout)))
     }
 
-    /// Windows SAPI through `pyttsx3`: an offline voice that needs no key.
+    /// Windows SAPI through `System.Speech`: an offline voice that needs no
+    /// key and no Python.
     ///
     /// The helper writes a WAV file, which is read back, downmixed and
     /// resampled to the standard output rate.
     async fn synthesize_sapi(&self, voice: &VoiceProfile, text: &str) -> Result<AudioChunk> {
-        let python =
-            find_on_path(&["python", "python.exe", "python3", "python3.exe"]).ok_or_else(|| {
-                XeloxyError::Voice(
-                    "python is not on PATH, so the SAPI voice cannot run".to_string(),
-                )
-            })?;
+        let powershell = find_on_path(&["powershell", "powershell.exe"]).ok_or_else(|| {
+            XeloxyError::Voice(
+                "Windows PowerShell is not on PATH, so the SAPI voice cannot run".to_string(),
+            )
+        })?;
         let wav_path = std::env::temp_dir().join(format!("xeloxy-sapi-{}.wav", unique_suffix()));
 
-        let mut child = tokio::process::Command::new(&python)
-            .arg("-c")
-            .arg(SAPI_SCRIPT)
-            .arg(&wav_path)
+        let mut child = tokio::process::Command::new(&powershell)
+            .arg("-NoProfile")
+            .arg("-ExecutionPolicy")
+            .arg("Bypass")
+            .arg("-Command")
+            .arg(SAPI_COMMAND)
+            .env("XELOXY_SAPI_OUT", &wav_path)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())

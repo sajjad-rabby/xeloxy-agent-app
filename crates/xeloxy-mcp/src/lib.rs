@@ -6,6 +6,7 @@
 
 pub mod capabilities;
 pub mod guard;
+pub mod oauth;
 pub mod permissions;
 pub mod protocol;
 pub mod registry;
@@ -16,6 +17,7 @@ pub mod transport;
 
 pub use capabilities::{CapabilityHub, CapabilityMatch, CapabilityOrigin, SkillDescriptor};
 pub use guard::{guard_text, guard_value, scan_value, GuardReport};
+pub use oauth::{AuthorizationServer, OAuthClient, PendingAuthorization, TokenSet};
 pub use permissions::{
     endpoint_authority, endpoint_host, ensure_declared, host_matches, is_private_address,
     validate_origin, validate_origin_resolved, McpConfigError, McpPermission, NetworkPolicy,

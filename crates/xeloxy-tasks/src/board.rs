@@ -18,6 +18,7 @@ use xeloxy_core::{Result, XeloxyError};
 const CARDS: TableDefinition<&str, &[u8]> = TableDefinition::new("board_cards");
 const COLUMNS: TableDefinition<&str, &[u8]> = TableDefinition::new("board_columns");
 const EVENTS: TableDefinition<&str, &[u8]> = TableDefinition::new("board_events");
+const COMMENTS: TableDefinition<&str, &[u8]> = TableDefinition::new("board_comments");
 
 /// The columns a new board starts with.
 pub const DEFAULT_COLUMNS: &[(&str, &str)] = &[
@@ -80,6 +81,13 @@ pub struct BoardColumn {
     /// Whether the column accepts new cards.
     #[serde(default = "default_true")]
     pub accepts_cards: bool,
+    /// Whether the column holds finished work.
+    ///
+    /// A card whose dependency is not finished cannot be moved into a
+    /// finished column, so the board says what is in the way instead of
+    /// letting the order of the columns lie about it.
+    #[serde(default)]
+    pub finished: bool,
 }
 
 fn default_true() -> bool {
@@ -117,6 +125,18 @@ pub struct BoardCard {
     /// Where the card sits among its column, top to bottom.
     #[serde(default)]
     pub order: u32,
+    /// The cards this card waits for.
+    ///
+    /// The ids are card ids. A dependency that is not finished keeps this
+    /// card out of a finished column.
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+    /// The task this card stands for, when it stands for one.
+    ///
+    /// The task lives in the task store, so the card can show the state of
+    /// the work the engines are actually doing.
+    #[serde(default)]
+    pub task_id: Option<String>,
 }
 
 impl BoardCard {
@@ -135,6 +155,41 @@ impl BoardCard {
             updated_at: now,
             due_at: None,
             order: 0,
+            depends_on: Vec::new(),
+            task_id: None,
+        }
+    }
+}
+
+/// A comment on a card.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BoardComment {
+    /// Stable id, e.g. `cmt_...`.
+    pub id: String,
+    /// The card the comment belongs to.
+    pub card_id: String,
+    /// Who wrote it.
+    #[serde(default)]
+    pub author: String,
+    /// What it says.
+    pub body: String,
+    /// When it was written, in epoch milliseconds.
+    pub at: i64,
+}
+
+impl BoardComment {
+    /// A new comment on a card.
+    pub fn new(
+        card_id: impl Into<String>,
+        author: impl Into<String>,
+        body: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: format!("cmt_{}", uuid::Uuid::new_v4().simple()),
+            card_id: card_id.into(),
+            author: author.into(),
+            body: body.into(),
+            at: chrono::Utc::now().timestamp_millis(),
         }
     }
 }
@@ -196,6 +251,7 @@ impl BoardStore {
             write.open_table(CARDS).map_err(db_error)?;
             write.open_table(COLUMNS).map_err(db_error)?;
             write.open_table(EVENTS).map_err(db_error)?;
+            write.open_table(COMMENTS).map_err(db_error)?;
         }
         write.commit().map_err(db_error)?;
 
@@ -223,6 +279,7 @@ impl BoardStore {
                 title: (*title).to_string(),
                 order: order as u32,
                 accepts_cards: true,
+                finished: *id == "done",
             })?;
         }
         Ok(())
@@ -403,6 +460,83 @@ impl BoardStore {
         events.sort_by_key(|event| event.at);
         Ok(events)
     }
+
+    // -- dependencies ----------------------------------------------------
+
+    /// Whether a column holds finished work.
+    ///
+    /// A column that is not on the board is not finished, so a card in an
+    /// unknown column is never treated as done.
+    pub fn column_is_finished(&self, column_id: &str) -> Result<bool> {
+        Ok(self
+            .columns()?
+            .into_iter()
+            .find(|column| column.id == column_id)
+            .map(|column| column.finished)
+            .unwrap_or(false))
+    }
+
+    /// The dependencies of a card that are not finished yet.
+    ///
+    /// The titles are returned, because the person reads the title and not
+    /// the id. A dependency that no longer exists is not a blocker.
+    pub fn blocking_dependencies(&self, card: &BoardCard) -> Result<Vec<String>> {
+        let mut blocking = Vec::new();
+        for dependency in &card.depends_on {
+            let Some(other) = self.card(dependency)? else {
+                continue;
+            };
+            if !self.column_is_finished(&other.column)? {
+                blocking.push(other.title);
+            }
+        }
+        Ok(blocking)
+    }
+
+    // -- comments --------------------------------------------------------
+
+    /// The comments on one card, oldest first.
+    pub fn comments(&self, card_id: &str) -> Result<Vec<BoardComment>> {
+        let read = self.db.begin_read().map_err(db_error)?;
+        let table = read.open_table(COMMENTS).map_err(db_error)?;
+        let mut comments = Vec::new();
+        for entry in table.iter().map_err(db_error)? {
+            let (_, value) = entry.map_err(db_error)?;
+            let comment: BoardComment =
+                serde_json::from_slice(value.value()).map_err(serde_error)?;
+            if comment.card_id == card_id {
+                comments.push(comment);
+            }
+        }
+        comments.sort_by_key(|comment| comment.at);
+        Ok(comments)
+    }
+
+    /// Add a comment to a card.
+    pub fn add_comment(&self, comment: &BoardComment) -> Result<()> {
+        let bytes = serde_json::to_vec(comment).map_err(serde_error)?;
+        let write = self.db.begin_write().map_err(db_error)?;
+        {
+            write
+                .open_table(COMMENTS)
+                .map_err(db_error)?
+                .insert(comment.id.as_str(), bytes.as_slice())
+                .map_err(db_error)?;
+        }
+        write.commit().map_err(db_error)
+    }
+
+    /// Remove a comment.
+    pub fn remove_comment(&self, id: &str) -> Result<bool> {
+        let write = self.db.begin_write().map_err(db_error)?;
+        let removed = {
+            let mut table = write.open_table(COMMENTS).map_err(db_error)?;
+            let outcome = table.remove(id).map_err(db_error)?.is_some();
+            outcome
+        };
+        write.commit().map_err(db_error)?;
+        Ok(removed)
+    }
 }
 
 fn db_error<E: std::fmt::Display>(error: E) -> XeloxyError {
@@ -530,5 +664,82 @@ mod tests {
             assert_eq!(Priority::parse(priority.as_str()), Some(priority));
         }
         assert_eq!(Priority::parse("nonsense"), None);
+    }
+
+    #[test]
+    fn the_done_column_holds_finished_work() {
+        let (_dir, store) = store();
+        assert!(store.column_is_finished("done").unwrap());
+        assert!(!store.column_is_finished("backlog").unwrap());
+        assert!(!store.column_is_finished("nowhere").unwrap());
+    }
+
+    #[test]
+    fn a_dependency_that_is_not_finished_blocks_the_card() {
+        let (_dir, store) = store();
+        let first = BoardCard::new("Write the spec", "backlog");
+        store.put_card(&first).unwrap();
+        let mut second = BoardCard::new("Build it", "progress");
+        second.depends_on = vec![first.id.clone()];
+        store.put_card(&second).unwrap();
+
+        let blocking = store.blocking_dependencies(&second).unwrap();
+        assert_eq!(blocking, vec!["Write the spec".to_string()]);
+
+        let mut finished = first.clone();
+        finished.column = "done".to_string();
+        store.put_card(&finished).unwrap();
+        assert!(store.blocking_dependencies(&second).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_dependency_that_is_gone_is_not_a_blocker() {
+        let (_dir, store) = store();
+        let mut card = BoardCard::new("Build it", "progress");
+        card.depends_on = vec!["crd_gone".to_string()];
+        store.put_card(&card).unwrap();
+        assert!(store.blocking_dependencies(&card).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_comment_is_stored_with_its_card_and_reads_in_order() {
+        let (_dir, store) = store();
+        let card = BoardCard::new("Discussed", "backlog");
+        store.put_card(&card).unwrap();
+
+        let mut first = BoardComment::new(&card.id, "Sajjad", "First note");
+        first.at = 1_000;
+        let mut second = BoardComment::new(&card.id, "XELOXY", "Second note");
+        second.at = 2_000;
+        store.add_comment(&first).unwrap();
+        store.add_comment(&second).unwrap();
+
+        let comments = store.comments(&card.id).unwrap();
+        assert_eq!(comments.len(), 2);
+        assert_eq!(comments[0].body, "First note");
+        assert_eq!(comments[1].author, "XELOXY");
+        assert!(store.comments("crd_other").unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_comment_can_be_removed() {
+        let (_dir, store) = store();
+        let card = BoardCard::new("Discussed", "backlog");
+        store.put_card(&card).unwrap();
+        let comment = BoardComment::new(&card.id, "Sajjad", "A note");
+        store.add_comment(&comment).unwrap();
+        assert!(store.remove_comment(&comment.id).unwrap());
+        assert!(!store.remove_comment(&comment.id).unwrap());
+        assert!(store.comments(&card.id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_card_carries_the_task_it_stands_for() {
+        let (_dir, store) = store();
+        let mut card = BoardCard::new("Ship the installer", "progress");
+        card.task_id = Some("tsk_123".to_string());
+        store.put_card(&card).unwrap();
+        let read = store.card(&card.id).unwrap().unwrap();
+        assert_eq!(read.task_id.as_deref(), Some("tsk_123"));
     }
 }
