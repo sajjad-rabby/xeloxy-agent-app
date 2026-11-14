@@ -11,12 +11,13 @@ use futures_util::StreamExt;
 use rig::agent::{Agent, AgentBuilder, AgentRun, MultiTurnStreamItem};
 use rig::completion::Usage;
 use rig::driver::DynModel;
+use rig::message::{DocumentSourceKind, Image, ImageMediaType, MimeType, Text, UserContent};
 use rig::operation::Completion;
 use rig::tool::DynamicTool;
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
-use xeloxy_core::EngineChoice;
+use xeloxy_core::{EngineChoice, ImagePart};
 
 use crate::choice::ResolvedEngine;
 use crate::error::RigError;
@@ -68,6 +69,25 @@ impl Default for RigEngineConfig {
 
 /// How many model calls a run may make unless the caller says otherwise.
 pub const DEFAULT_MAX_TURNS: usize = 8;
+
+/// The parts of one user message.
+///
+/// The words always come first, so a model reads them before it looks at
+/// the picture. The image is the frame the camera saw, and it travels as
+/// base64 in the shape the provider expects.
+fn message_parts(prompt: &str, image: Option<&ImagePart>) -> Vec<UserContent> {
+    let mut parts = vec![UserContent::Text(Text::new(prompt))];
+    let Some(image) = image else {
+        return parts;
+    };
+    parts.push(UserContent::Image(Image {
+        data: DocumentSourceKind::base64(image.base64.clone()),
+        media_type: ImageMediaType::from_mime_type(&image.mime_type),
+        detail: None,
+        native: None,
+    }));
+    parts
+}
 
 /// The provider parameters that carry the reasoning effort.
 ///
@@ -197,6 +217,19 @@ impl RigEngine {
         self.drive(prompt, None).await
     }
 
+    /// Run a prompt to completion, with an image the model can look at.
+    ///
+    /// The image travels as a second part of the same user message, so the
+    /// model reads the words and looks at the picture in one turn.
+    pub async fn run_with_image(
+        &self,
+        prompt: &str,
+        image: &ImagePart,
+    ) -> Result<RigOutcome, RigError> {
+        self.drive_parts(message_parts(prompt, Some(image)), None)
+            .await
+    }
+
     /// Run a prompt, stopping when the token is cancelled.
     ///
     /// A cancelled run reports the cancellation as an error. It is never
@@ -218,22 +251,31 @@ impl RigEngine {
         &self,
         prompt: &str,
         cancel: Option<CancellationToken>,
-        mut on_delta: F,
+        on_delta: F,
     ) -> Result<RigOutcome, RigError>
     where
         F: FnMut(&str) + Send,
     {
-        let started = Instant::now();
-        let mut builder = self.agent.prompt(prompt).max_turns(self.config.max_turns);
-        if let Some(effort) = self.config.effort.as_deref().filter(|e| !e.is_empty()) {
-            builder =
-                builder.merge_additional_params(effort_params(&self.config.transport, effort));
-        }
-        let mut stream = builder.stream();
-        let outcome = self
-            .collect(&mut stream, cancel, Some(&mut on_delta))
-            .await?;
-        Ok(self.finish(outcome, started))
+        self.stream_parts(message_parts(prompt, None), cancel, on_delta)
+            .await
+    }
+
+    /// Run a prompt with an image, reporting each text fragment as it arrives.
+    ///
+    /// This is the run a message takes when the camera is on: the words the
+    /// person typed and the frame the camera saw travel together.
+    pub async fn run_streaming_with_image<F>(
+        &self,
+        prompt: &str,
+        image: &ImagePart,
+        cancel: Option<CancellationToken>,
+        on_delta: F,
+    ) -> Result<RigOutcome, RigError>
+    where
+        F: FnMut(&str) + Send,
+    {
+        self.stream_parts(message_parts(prompt, Some(image)), cancel, on_delta)
+            .await
     }
 
     /// Resume a run that was suspended earlier.
@@ -272,14 +314,46 @@ impl RigEngine {
         prompt: &str,
         cancel: Option<CancellationToken>,
     ) -> Result<RigOutcome, RigError> {
+        self.drive_parts(message_parts(prompt, None), cancel).await
+    }
+
+    /// Run a message that is made of parts, with or without an image.
+    async fn drive_parts(
+        &self,
+        parts: Vec<UserContent>,
+        cancel: Option<CancellationToken>,
+    ) -> Result<RigOutcome, RigError> {
         let started = Instant::now();
-        let mut builder = self.agent.prompt(prompt).max_turns(self.config.max_turns);
+        let mut builder = self.agent.prompt(parts).max_turns(self.config.max_turns);
         if let Some(effort) = self.config.effort.as_deref().filter(|e| !e.is_empty()) {
             builder =
                 builder.merge_additional_params(effort_params(&self.config.transport, effort));
         }
         let mut stream = builder.stream();
         let outcome = self.collect(&mut stream, cancel, None).await?;
+        Ok(self.finish(outcome, started))
+    }
+
+    /// Run a message that is made of parts, reporting each fragment.
+    async fn stream_parts<F>(
+        &self,
+        parts: Vec<UserContent>,
+        cancel: Option<CancellationToken>,
+        mut on_delta: F,
+    ) -> Result<RigOutcome, RigError>
+    where
+        F: FnMut(&str) + Send,
+    {
+        let started = Instant::now();
+        let mut builder = self.agent.prompt(parts).max_turns(self.config.max_turns);
+        if let Some(effort) = self.config.effort.as_deref().filter(|e| !e.is_empty()) {
+            builder =
+                builder.merge_additional_params(effort_params(&self.config.transport, effort));
+        }
+        let mut stream = builder.stream();
+        let outcome = self
+            .collect(&mut stream, cancel, Some(&mut on_delta))
+            .await?;
         Ok(self.finish(outcome, started))
     }
 

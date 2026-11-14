@@ -17,13 +17,13 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
-use xeloxy_core::{AppEvent, AvatarState, RoutingMode};
+use xeloxy_core::{AppEvent, AvatarState, ImagePart, RoutingMode};
 use xeloxy_engine::Readiness;
 use xeloxy_rig::{build_model, RigEngine, RigEngineConfig, RigPermissionHook, ToolCapabilities};
 use xeloxy_security::{ApprovalGate, PermissionSet};
 use xeloxy_tasks::RunBinding;
 
-use crate::engine_router;
+use crate::engine_router::{self, EngineSelection};
 use crate::readiness::EnginePath;
 use crate::state::SharedState;
 
@@ -48,6 +48,13 @@ pub struct ChatRequest {
     /// to the reply that finishes.
     #[serde(default)]
     pub run_id: Option<String>,
+    /// A frame from the camera, base64 encoded.
+    ///
+    /// The interface sends the frame the camera saw while it is on, so a
+    /// model that can see looks at the picture and reads the words in the
+    /// same turn.
+    #[serde(default)]
+    pub image: Option<String>,
 }
 
 /// What the chat path did.
@@ -73,6 +80,13 @@ pub struct ChatReply {
     /// The engine's own session id, kept as adapter metadata.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub engine_session: Option<String>,
+    /// A plain note about the camera frame, when one came with the message.
+    ///
+    /// The frame travels only when the model can see it and the engine can
+    /// carry it. When it cannot, the message still goes and this says why,
+    /// so nobody is told the agent looked when it did not.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
 }
 
 /// Why a message could not be answered.
@@ -89,6 +103,12 @@ pub enum ChatError {
     /// is about the request and not about the service.
     #[error("{0}")]
     Effort(String),
+    /// The message carries a camera frame and no model can see it.
+    ///
+    /// This is about the request and not about the service: the picture is
+    /// real, and no connected model in the catalogue accepts image input.
+    #[error("{0}")]
+    Vision(String),
     #[error("the engine could not serve the message: {0}")]
     Engine(String),
     #[error("the conversation could not be stored: {0}")]
@@ -155,6 +175,50 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
         _ => None,
     };
 
+    // A frame from the camera rides along with the message.
+    //
+    // The frame needs a model that can see it, so the picture decides the
+    // model when the message did not already name one. When the person
+    // named a model that cannot see, the frame is not sent and the reason
+    // is in the note: the message is still answered, and nothing pretends
+    // the agent looked.
+    let mut frame = match request.image.as_deref().map(str::trim) {
+        Some(encoded) if !encoded.is_empty() => match xeloxy_vision::image::validate_one(encoded) {
+            Ok(image) => Some(ImagePart::new(
+                image.format.mime_type().to_string(),
+                encoded.to_string(),
+            )),
+            Err(err) => {
+                return Err(ChatError::Vision(format!(
+                    "the camera frame could not be read: {err}"
+                )))
+            }
+        },
+        _ => None,
+    };
+
+    let mut note = None;
+    let mut chosen = chosen;
+    if frame.is_some() {
+        let router = state.router.read().await;
+        let (model, refusal) = vision_choice(router.registry(), chosen.as_deref());
+        match model {
+            Some(model_id) => {
+                if chosen.is_none() {
+                    chosen = Some(model_id);
+                }
+            }
+            None => {
+                // The picture cannot be seen by anything. The message still
+                // goes, without the frame, and the note says so.
+                note = Some(format!(
+                    "The camera frame was not sent: {refusal}. The answer comes from the words alone."
+                ));
+                frame = None;
+            }
+        }
+    }
+
     // The conversation is XELOXY's own. It is created before the message is
     // sent, so a failed run still leaves the user's words in the history.
     let conversation_id = match request.conversation.as_deref() {
@@ -174,13 +238,34 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
     let engine_state = state.engine.readiness();
     let rig_ready = rig_is_ready(state, chosen.as_deref()).await;
     let task = xeloxy_router::classify(&prompt);
-    let selection = engine_router::select_for_task(
+    let mut selection = engine_router::select_for_task(
         engine_choice,
         engine_state,
         rig_ready,
         task,
         effort.is_some(),
     );
+
+    // A frame needs an engine that can carry one. The sidecar's prompt
+    // contract is text only, so the in-process engine is the one that can
+    // hand a picture to a model. When the engine that was asked for cannot,
+    // the frame is not sent and the note says so.
+    if frame.is_some() && selection.engine == EnginePath::OpenCode {
+        if rig_ready {
+            selection = EngineSelection {
+                engine: EnginePath::Rig,
+                preferred: selection.preferred,
+                reason: "a camera frame needs the in-process engine, which is the one that can carry an image".to_string(),
+                fallback: true,
+            };
+        } else {
+            frame = None;
+            note = Some(
+                "The camera frame was not sent: the OpenCode engine cannot carry an image and the in-process engine is not serving."
+                    .to_string(),
+            );
+        }
+    }
 
     state.bus.publish(AppEvent::AvatarState {
         state: AvatarState::Thinking,
@@ -195,6 +280,7 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
                 chosen.as_deref(),
                 effort.as_deref(),
                 request.run_id.as_deref(),
+                frame.as_ref(),
             )
             .await
         }
@@ -253,7 +339,57 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
         transport: outcome.transport,
         duration_ms: started.elapsed().as_millis() as u64,
         engine_session: outcome.engine_session,
+        note,
     })
+}
+
+/// The model that can see the camera frame, and why not when none can.
+///
+/// A frame needs a model that declares image input and a provider that is
+/// connected with a key. When the person named one, that model is the only
+/// candidate: a message that asked for a model gets that model or a reason.
+/// When the message named none, the best model that can see is chosen.
+///
+/// The reason is one sentence. The catalogue holds a hundred models and a
+/// list of all of them says nothing about this message.
+fn vision_choice(
+    registry: &xeloxy_router::ProviderRegistry,
+    chosen: Option<&str>,
+) -> (Option<String>, String) {
+    let route = xeloxy_vision::routing::route(registry, chosen);
+    if let Some(candidate) = route.selected {
+        return (Some(candidate.model_id), String::new());
+    }
+
+    // The model the person asked for, and why it cannot see.
+    if let Some(model_id) = chosen {
+        if let Some(rejected) = route
+            .rejected
+            .iter()
+            .find(|entry| entry.model_id == model_id)
+        {
+            let name = registry
+                .model(model_id)
+                .map(|model| model.display_name.clone())
+                .unwrap_or_else(|| model_id.to_string());
+            return (
+                None,
+                format!(
+                    "`{name}` cannot see images: {}",
+                    xeloxy_vision::routing::explain(&rejected.reason)
+                ),
+            );
+        }
+    }
+
+    // Nothing at all can see. The count says more than a hundred names.
+    (
+        None,
+        format!(
+            "no connected model accepts images ({} were looked at)",
+            route.rejected.len()
+        ),
+    )
 }
 
 /// What one run produced.
@@ -364,6 +500,7 @@ async fn run_on_rig(
     chosen_model: Option<&str>,
     effort: Option<&str>,
     run_id: Option<&str>,
+    frame: Option<&ImagePart>,
 ) -> Result<RunOutcome, ChatError> {
     let (definition, model_definition, key) = {
         let router = state.router.read().await;
@@ -408,10 +545,27 @@ async fn run_on_rig(
     };
 
     let engine = RigEngine::new(model, hook, Vec::new(), config);
-    let outcome = match run_id {
-        Some(run_id) => {
+    let outcome = match (run_id, frame) {
+        // The picture rides along with the words, so the model reads both in
+        // one turn.
+        (Some(run_id), Some(image)) => {
             // The fragments go to the interface as they arrive. They are
-            // provisional; the finished text below is the answer.
+            // provisional: the finished text below is the answer.
+            let bus = state.bus.clone();
+            let run_id = run_id.to_string();
+            engine
+                .run_streaming_with_image(prompt, image, None, move |text| {
+                    bus.publish(AppEvent::ChatDelta {
+                        run_id: run_id.clone(),
+                        text: text.to_string(),
+                    });
+                })
+                .await
+                .map_err(|err| ChatError::Engine(err.to_string()))?
+        }
+        (Some(run_id), None) => {
+            // The fragments go to the interface as they arrive. They are
+            // provisional: the finished text below is the answer.
             let bus = state.bus.clone();
             let run_id = run_id.to_string();
             engine
@@ -424,11 +578,16 @@ async fn run_on_rig(
                 .await
                 .map_err(|err| ChatError::Engine(err.to_string()))?
         }
-        None => engine
+        (None, Some(image)) => engine
+            .run_with_image(prompt, image)
+            .await
+            .map_err(|err| ChatError::Engine(err.to_string()))?,
+        (None, None) => engine
             .run(prompt)
             .await
             .map_err(|err| ChatError::Engine(err.to_string()))?,
     };
+
     if let Some(run_id) = run_id {
         state.bus.publish(AppEvent::ChatDone {
             run_id: run_id.to_string(),
@@ -468,5 +627,53 @@ mod tests {
         let registry = ProviderRegistry::new();
         assert!(sidecar_model_ref(&registry, Some("nope/nothing")).is_none());
         assert!(sidecar_model_ref(&registry, None).is_none());
+    }
+
+    /// A registry with one connected model that can see, and one that cannot.
+    fn registry_with_a_vision_model() -> ProviderRegistry {
+        let mut registry = ProviderRegistry::new();
+        registry
+            .connect("nvidia-nim", Some("key".to_string()))
+            .expect("the provider connects");
+        registry
+    }
+
+    #[test]
+    fn a_frame_picks_a_model_that_can_see_it() {
+        let registry = registry_with_a_vision_model();
+        let (model, refusal) = vision_choice(&registry, None);
+        assert!(model.is_some(), "no model was chosen: {refusal}");
+        let model = model.expect("a model was chosen");
+        assert!(
+            registry
+                .model(&model)
+                .map(|model| model.supports(xeloxy_core::TaskClass::VisionAnalysis))
+                .unwrap_or(false),
+            "the chosen model {model} cannot see"
+        );
+    }
+
+    #[test]
+    fn a_frame_with_nothing_that_can_see_it_is_refused_with_a_reason() {
+        // A registry with no connected provider cannot see anything.
+        let registry = ProviderRegistry::new();
+        let (model, refusal) = vision_choice(&registry, None);
+        assert!(model.is_none(), "a model was chosen anyway");
+        assert!(
+            !refusal.is_empty(),
+            "the refusal does not say why the frame cannot be sent"
+        );
+    }
+
+    #[test]
+    fn a_frame_the_person_named_a_model_for_keeps_that_model() {
+        let registry = registry_with_a_vision_model();
+        let (model, refusal) = vision_choice(&registry, Some("nvidia-nim/nemotron-3.5-super-vl"));
+        assert!(model.is_some(), "the named model was refused: {refusal}");
+        assert_eq!(
+            model.as_deref(),
+            Some("nvidia-nim/nemotron-3.5-super-vl"),
+            "a model the person named was moved"
+        );
     }
 }

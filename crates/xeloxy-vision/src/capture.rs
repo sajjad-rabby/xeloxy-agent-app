@@ -100,7 +100,13 @@ impl RetentionPolicy {
 }
 
 /// The permission state of a capture session.
+///
+/// The wire form is the same as [`CaptureState::as_str`], so the interface
+/// and the backend agree on the word for a state. Without it the state
+/// arrives as `AwaitingPermission` and the consent the person gave is
+/// never seen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum CaptureState {
     /// Created but not yet granted.
     AwaitingPermission,

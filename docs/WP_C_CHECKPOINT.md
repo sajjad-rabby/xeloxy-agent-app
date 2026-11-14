@@ -5,8 +5,8 @@ Branch: `wip/phase0-2026-11-07`
 Build: the **release** build, `target/release/xeloxy-desktop.exe`, real Tauri
 WebView2, profile `E:\XELOXY-Rust\profile-wpc`.
 Gate: `cargo fmt --all` clean, `cargo clippy --workspace --all-targets` clean,
-`cargo test --workspace` **810 passed, 0 failed, 2 ignored**, UI smoke
-**81/81 checks passed**.
+`cargo test --workspace` **822 passed, 0 failed, 2 ignored**, UI smoke
+**85/85 checks passed**.
 
 WP-C had two halves: the Kanban board was a picture of a board, and the MCP
 client could not sign in to a server that runs an authorization flow. Both are
@@ -56,6 +56,25 @@ that was not done says so in plain words.
 | The model is mapped onto the Rust system | **done** | `docs/WP_C_MAPPING.md`: what OpenWork's session, message, todo, event, permission, MCP server, skill, integration, artifact and extension are, and where each one lives in XELOXY. Nothing was copied; the model was reimplemented in Rust. |
 | The backend study itself | **not done** | The renderer was read; the backend behind it (the session, task, artifact and extension model) was not studied in full. It moves to WP-D. |
 
+## The camera
+
+The webcam on this machine is a **Logi C270 HD WebCam**. It was not working,
+and four separate defects stood between it and the app. All four are fixed and
+proven against the real camera.
+
+| Item | Status | Evidence |
+|---|---|---|
+| The backend learns which cameras exist | **done** | The browser is the only part of the app that can open a camera, so it reports the cameras it can see and the registry holds them. A capture that names a camera the registry has not heard of is refused. Before this, every capture was refused with 400 and the camera could never open. |
+| The consent the person gives is seen | **done** | `CaptureState` reached the interface as `AwaitingPermission` while the code compared it with `awaiting-permission`, so the consent branch never ran and the camera could never be granted. The state now travels under the same word everywhere, and a test pins it. |
+| The webview's own prompt is answered | **done** | WebView2 puts up a camera prompt that cannot be styled and, on a machine where nobody is watching the window, is never answered: the request waits for ever and the camera never opens. The desktop shell now answers the request itself, and the app asks in its own dialog. |
+| The model the person picked can see | **done** | The whole NVIDIA catalogue is reachable through two providers, and when a provider reported a model the catalogue already described, discovery described it from nothing. The second copy carried no curated capability, so the model the person picked could not see even though the curated entry for the same model can. A discovered model now keeps what the catalogue says about it. |
+| The frame travels with the message | **done** | A chat message carries the frame the camera read last. The Rig adapter sends the picture and the words as one message, and the chat path routes a message with a frame to a model that declares image input. |
+| The agent can see through the camera | **done, proven** | **Nemotron 3.5 Super VL** was asked what was in the picture and answered *"A black tufted bench covered in crumpled clothing sits against a beige wall decorated with four small framed pictures and a light switch"*. That is what the camera saw. |
+| A model that cannot see is told so | **done** | The frame is not sent to it, and the answer carries one sentence naming the model and the reason. Nothing pretends the agent looked. |
+
+The camera is closed when the person turns it off, when the window goes away
+and when the app closes, so the light on the camera goes out with the app.
+
 ## Not done, and why
 
 - A live OAuth sign-in against a real MCP provider. There are no provider
@@ -79,11 +98,11 @@ that was not done says so in plain words.
 |---|---|
 | `cargo fmt --all` | clean |
 | `cargo clippy --workspace --all-targets -- -D warnings` | clean |
-| `cargo test --workspace` | 810 passed, 0 failed, 2 ignored |
+| `cargo test --workspace` | 822 passed, 0 failed, 2 ignored |
 | `cargo build --release -p xeloxy-desktop` | built |
-| `node tools/ui-smoke/smoke.js --port 9222` | 81/81 checks passed |
+| `node tools/ui-smoke/smoke.js --port 9222` | 85/85 checks passed |
 
-Per crate: router 93, ui 107, voice 77, mcp 63, hal 54, workspace 54, security
-57, connectors 41, tasks 46, engine 39, migrate 34, rig 31, vision 31, installer
+Per crate: router 94, ui 115, voice 77, mcp 63, hal 54, workspace 54, security
+57, connectors 41, tasks 46, engine 39, migrate 34, rig 33, vision 32, installer
 28, memory 25, core 15, desktop 10, py 4, plus 1 doc test. The two ignored tests
 are the ones that need hardware.

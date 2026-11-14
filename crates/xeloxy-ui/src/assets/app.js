@@ -60,9 +60,15 @@ const state = {
   savedDraft: "",
   /* The steps of the run in flight, for the progress panel. */
   steps: [],
-  /* The camera, with the face. */
+/* The camera, with the face. */
   capturing: false,
   captureSessionId: null,
+  /* The open camera stream and the timer that reads its frames. */
+  cameraStream: null,
+  cameraTimer: null,
+  /* The last frame the camera read, and the element that reads it. */
+  cameraFrame: null,
+  cameraVideo: null,
   /* The message in flight: its id and the row the live fragments write into. */
   activeRun: null,
 };
@@ -107,8 +113,45 @@ const modal = {
   close() {
     $("#modal-backdrop").hidden = true;
     $("#modal-body").innerHTML = "";
+    /* A dialog that is closed without an answer counts as "no". */
+    const onClose = modal.onClose;
+    modal.onClose = null;
+    onClose?.();
   },
+  /* Set while a question is waiting for an answer. */
+  onClose: null,
 };
+
+/* Ask the person in the app's own dialog, and wait for the answer.
+   The promise settles once: a click answers it, and closing the dialog
+   any other way answers "no". */
+function askInModal(title, html, allowLabel) {
+  return new Promise((resolve) => {
+    const answer = (value) => {
+      modal.onClose = null;
+      resolve(value);
+    };
+    modal.onClose = () => answer(false);
+    modal.open(
+      title,
+      `${html}
+       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">
+         <button class="connect-btn" id="ask-no">Not now</button>
+         <button class="connect-btn" id="ask-yes">${allowLabel}</button>
+       </div>`,
+    );
+    $("#ask-no")?.addEventListener("click", () => {
+      modal.onClose = null;
+      modal.close();
+      answer(false);
+    });
+    $("#ask-yes")?.addEventListener("click", () => {
+      modal.onClose = null;
+      modal.close();
+      answer(true);
+    });
+  });
+}
 
 $("#modal-close")?.addEventListener("click", () => modal.close());
 $("#modal-backdrop")?.addEventListener("click", (event) => {
@@ -1060,6 +1103,10 @@ async function sendChatMessage(text) {
     if (state.session?.id) body.conversation = state.session.id;
     if (state.selectedModel) body.model = state.selectedModel;
     if (state.selectedEffort) body.effort = state.selectedEffort;
+    /* The camera is the agent's eyes: while it is on, the frame it read
+       last rides along with the message, so a model that can see looks at
+       the picture and reads the words in the same turn. */
+    if (state.capturing && state.cameraFrame) body.image = state.cameraFrame;
     const data = await api("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1072,6 +1119,9 @@ async function sendChatMessage(text) {
        Object]" and loses the model that answered. */
     const result = data.reply && typeof data.reply === "object" ? data.reply : data;
     const reply = typeof result.reply === "string" ? result.reply : "(no reply)";
+    /* When the frame could not be sent, the reason is shown, so nobody
+       is told the agent looked when it did not. */
+    if (result.note) toast(result.note);
     state.lastUsedModel = result.model || null;
     state.lastUsedEngine = result.engine || null;
     appendMessage("agent", reply);
@@ -3377,63 +3427,102 @@ function ensureAvatar() {
   }
 }
 
+/* What to say when the hardware cannot be opened.
+
+ The browser's own words are short and technical: "NotReadableError:
+ Device in use". The person is told what happened and what it means, and
+ the app keeps its own voice. */
+function hardwareRefusal(error, what) {
+const name = error?.name || "";
+if (name === "NotAllowedError") {
+  return `The ${what} was not allowed.`;
+}
+if (name === "NotFoundError") {
+  return `There is no ${what} on this machine.`;
+}
+if (name === "NotReadableError") {
+  return `The ${what} is in use by another application.`;
+}
+if (name === "OverconstrainedError") {
+  return `That ${what} could not be opened.`;
+}
+return `The ${what} could not be opened.`;
+}
+
 /* The camera, with the face.
 
    The webcam is the avatar's eyes: the person looks through the camera and
    the face sees it. The capture never leaves the machine unless the person
    sends it somewhere.
 
-   The backend owns the consent: a capture starts in `awaiting-permission`
-   and only runs once the person grants it. The app asks, then grants or
-   denies with the session id the backend handed back. */
+   The person is asked in the app's own dialog, and the camera is only
+   opened after they said yes. The backend owns the record of that consent:
+   the session starts in `awaiting-permission` and only runs once it is
+   granted.
+
+   The webview is the only part of the application that can open a camera,
+   so it reports the cameras it can see to the backend before a session
+   starts, and it sends the frames it reads from the camera back to the
+   backend, so the session counts what it really captured. */
 async function toggleCamera() {
   const button = $("#avatar-camera-btn");
   const indicator = $("#camera-indicator");
   if (state.capturing) {
-    if (state.captureSessionId) {
-      try {
-        await api("/api/vision/capture", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ action: "stop", session_id: state.captureSessionId }),
-        });
-      } catch (err) {
-        toast(err.message || "the capture could not be stopped.", true);
-      }
-    }
-    state.capturing = false;
-    state.captureSessionId = null;
-    button?.classList.remove("active");
-    if (indicator) indicator.hidden = true;
+    await stopCamera();
+    return;
+  }
+
+  const allowed = await askInModal(
+    "Allow the camera?",
+    '<p class="section-note">The camera is the face\'s eyes: the face looks through it. Frames stay on this machine unless you send them somewhere.</p>',
+    "Allow the camera",
+  );
+  if (!allowed) {
     toast("The camera is off.");
     return;
   }
 
+  let stream = null;
   try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: true });
+    const track = stream.getVideoTracks()[0];
+    const settings = track?.getSettings?.() || {};
+
+    /* The backend is told which cameras exist, so a capture that names a
+       camera it has not heard of is refused. */
+    const seen = await navigator.mediaDevices.enumerateDevices();
+    const cameras = seen
+      .filter((device) => device.kind === "videoinput")
+      .map((device) => ({ id: device.deviceId, label: device.label || "The camera" }));
+    if (cameras.length === 0) {
+      cameras.push({
+        id: settings.deviceId || "camera",
+        label: track?.label || "The camera",
+      });
+    }
+    await api("/api/vision/devices", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ devices: cameras }),
+    });
+
     const started = await api("/api/vision/capture", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "start", source: "camera", mode: "snapshot" }),
+      body: JSON.stringify({
+        action: "start",
+        source: "camera",
+        mode: "snapshot",
+        device_id: settings.deviceId || cameras[0].id,
+      }),
     });
     const session = started.session || {};
     const sessionId = session.id || null;
     state.captureSessionId = sessionId;
 
     if (session.state === "awaiting-permission") {
-      const allowed = confirm(
-        "The camera is the face's eyes. Frames stay on this machine. Allow the camera?",
-      );
-      if (!allowed) {
-        if (sessionId) {
-          await api("/api/vision/capture", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ action: "deny", session_id: sessionId }),
-          });
-        }
-        state.captureSessionId = null;
-        return;
-      }
+      /* The person already said yes in the dialog above, so the backend is
+         told the consent it is waiting for. */
       const granted = await api("/api/vision/capture", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -3442,29 +3531,139 @@ async function toggleCamera() {
       const after = granted.session || {};
       if (after.state !== "active") {
         state.captureSessionId = null;
+        stopCameraStream(stream);
         toast("The camera did not start.", true);
         return;
       }
     } else if (session.state !== "active") {
       state.captureSessionId = null;
+      stopCameraStream(stream);
       toast("The camera is not available.", true);
       return;
     }
 
     state.capturing = true;
+    state.cameraStream = stream;
     button?.classList.add("active");
     if (indicator) {
       indicator.hidden = false;
       indicator.textContent = "The camera is on. The face is looking.";
     }
     toast("The camera is on.");
+    startCameraFrames(stream, sessionId);
   } catch (err) {
     state.captureSessionId = null;
-    toast(err.message || "the camera is not available.", true);
+    stopCameraStream(stream);
+    toast(hardwareRefusal(err, "camera"), true);
   }
 }
 
+/* Release the camera. The light on the camera goes out with the track. */
+function stopCameraStream(stream) {
+  const tracks = stream?.getTracks?.() || [];
+  for (const track of tracks) {
+    try {
+      track.stop();
+    } catch (err) {
+      /* The track is already gone, which is the state we wanted. */
+    }
+  }
+}
+
+/* Read frames from the camera and send them to the backend, so the session
+   counts what it really captured. One frame a second is enough to prove the
+   camera is live and to keep the count honest. */
+function startCameraFrames(stream, sessionId) {
+  const video = document.createElement("video");
+  video.srcObject = stream;
+  video.muted = true;
+  video.play().catch(() => {});
+  state.cameraVideo = video;
+
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d");
+
+  const timer = setInterval(async () => {
+    if (!state.capturing || !sessionId) {
+      clearInterval(timer);
+      return;
+    }
+    const image = readCameraFrame(video, canvas, context);
+    if (!image) return;
+    /* The frame the chat path sends is the one the camera read last. */
+    state.cameraFrame = image;
+    try {
+      await api("/api/vision/frame", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: sessionId, image }),
+      });
+    } catch (err) {
+      /* A frame that cannot be sent is not worth interrupting the session
+         for; the next one may go through. */
+    }
+  }, 1000);
+
+  state.cameraTimer = timer;
+}
+
+/* The current picture of the camera, as base64 JPEG.
+   An empty string means the camera has not produced a frame yet. */
+function readCameraFrame(video, canvas, context) {
+  if (!video || !video.videoWidth || !video.videoHeight) return "";
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
+  context.drawImage(video, 0, 0);
+  try {
+    return canvas.toDataURL("image/jpeg", 0.7).split(",")[1] || "";
+  } catch (err) {
+    return "";
+  }
+}
+
+/* Turn the camera off and end the session on the backend. */
+async function stopCamera() {
+  if (state.cameraTimer) {
+    clearInterval(state.cameraTimer);
+    state.cameraTimer = null;
+  }
+  stopCameraStream(state.cameraStream);
+  state.cameraStream = null;
+  state.cameraFrame = null;
+  state.cameraVideo = null;
+
+  try {
+    /* Every session is ended, not only the one this page remembers: a
+       session left over from a reloaded page would keep the camera lit
+       with no way to turn it off. */
+    await api("/api/vision/capture", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "stop-all" }),
+    });
+  } catch (err) {
+    toast(err.message || "the capture could not be stopped.", true);
+  }
+  state.capturing = false;
+  state.captureSessionId = null;
+  $("#avatar-camera-btn")?.classList.remove("active");
+  const indicator = $("#camera-indicator");
+  if (indicator) indicator.hidden = true;
+  toast("The camera is off.");
+}
+
 $("#avatar-camera-btn")?.addEventListener("click", () => toggleCamera());
+
+/* The camera is released when the page goes away, so the light on the
+   camera does not stay on after the window is closed. */
+window.addEventListener("pagehide", () => {
+  stopCameraStream(state.cameraStream);
+  state.cameraStream = null;
+  if (state.cameraTimer) {
+    clearInterval(state.cameraTimer);
+    state.cameraTimer = null;
+  }
+});
 
 $("#avatar-panel-toggle")?.addEventListener("click", () => {
   const app = $("#app");
@@ -3606,6 +3805,15 @@ async function toggleListening() {
     stopListening();
     return;
   }
+  const allowed = await askInModal(
+    "Allow the microphone?",
+    '<p class="section-note">The microphone is only heard while the app is listening. Nothing is recorded unless you press Listen.</p>',
+    "Allow the microphone",
+  );
+  if (!allowed) {
+    toast("The microphone is off.");
+    return;
+  }
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     voice.stream = stream;
@@ -3626,7 +3834,7 @@ async function toggleListening() {
     button?.setAttribute("aria-pressed", "true");
     toast("Listening.");
   } catch (err) {
-    toast(err.message || "the microphone is not available.", true);
+    toast(hardwareRefusal(err, "microphone"), true);
   }
 }
 

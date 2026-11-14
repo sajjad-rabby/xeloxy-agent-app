@@ -1395,6 +1395,99 @@ class Cdp {
   );
   check("a comment can be posted on a card", board.posted === true);
 
+  console.log("\n== the camera ==");
+  /* The camera is real hardware on this machine, and it can be busy: a
+     video call in another program takes it. The check opens the camera the
+     way the app does, and reports either what the camera did or what the
+     app said when it could not have it. */
+  const camera = JSON.parse(
+    await cdp.eval(`(async () => {
+      const button = document.querySelector("#avatar-camera-btn");
+      if (!button) return JSON.stringify({ error: "no camera button" });
+
+      /* The consent is asked in the app's own dialog. */
+      button.click();
+      await new Promise(r => setTimeout(r, 900));
+      const dialog = document.querySelector("#modal-backdrop");
+      if (!dialog || dialog.hidden) {
+        return JSON.stringify({ error: "no consent dialog" });
+      }
+      document.querySelector("#ask-yes")?.click();
+
+      /* The app's answer is on screen for a few seconds, so it is read
+         while it is there. */
+      const toasts = new Set();
+      const indicator = document.querySelector("#camera-indicator");
+      let on = { hidden: indicator ? indicator.hidden : null, text: "" };
+      for (let i = 0; i < 30; i++) {
+        await new Promise(r => setTimeout(r, 200));
+        for (const t of document.querySelectorAll("#toasts .toast")) {
+          toasts.add(t.textContent);
+        }
+        on = {
+          hidden: indicator ? indicator.hidden : null,
+          text: indicator ? indicator.textContent : "",
+        };
+        if (on.hidden === false) break;
+      }
+
+      /* The app reads a frame from the camera a second after it is
+         turned on, so the check waits for the count to move. */
+      let frames = 0;
+      for (let i = 0; i < 25; i++) {
+        const status = await fetch("/api/vision/capture").then(r => r.json());
+        const sessions = status.sessions || [];
+        frames = sessions.reduce((sum, s) => sum + (s.frames_captured || 0), 0);
+        if (frames > 0) break;
+        await new Promise(r => setTimeout(r, 400));
+      }
+
+      /* The camera is closed again, and the light goes out with it. */
+      button.click();
+      await new Promise(r => setTimeout(r, 2000));
+      const after = await fetch("/api/vision/capture").then(r => r.json());
+      const still = (after.sessions || []).some(s => s.state === "active");
+
+      return JSON.stringify({
+        devices: status.devices || [],
+        frames,
+        on,
+        still,
+        toasts: [...toasts],
+      });
+    })()`),
+  );
+
+  check(
+    "the camera is asked for in the app's own dialog",
+    !camera.error,
+    camera.error || "the dialog was shown",
+  );
+  /* The camera is either on, with a frame read from it, or another program
+     is holding it and the app said so in plain words. Both are the app
+     behaving correctly; only the first one means the hardware was free. */
+  const busy =
+    (camera.toasts || []).some((t) => /in use by another application/i.test(t));
+  check(
+    "the camera is on, or the app says another application is holding it",
+    camera.on && camera.on.hidden === false && /camera is on/i.test(camera.on.text || "")
+      ? true
+      : busy,
+    busy
+      ? `another application is holding the camera: ${(camera.toasts || []).join(", ")}`
+      : JSON.stringify(camera.on),
+  );
+  check(
+    "a frame is really read from the camera",
+    camera.frames >= 1 || busy,
+    busy ? "skipped: the camera was held by another application" : `frames=${camera.frames}`,
+  );
+  check(
+    "the camera is off again when the person turns it off",
+    camera.still === false,
+    `still capturing=${camera.still}`,
+  );
+
   console.log("\n== the console, again ==");
   const laterErrors = cdp.events
     .filter((e) => e.method === "Runtime.consoleAPICalled" && e.params.type === "error")

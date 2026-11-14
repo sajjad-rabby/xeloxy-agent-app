@@ -302,6 +302,26 @@ fn capture_is_off_until_a_session_is_started() {
     assert!(registry.sessions().is_empty());
 }
 
+/// The state has to reach the interface as the same word the backend uses.
+///
+/// The interface asks for the camera, reads the state of the session and
+/// grants the consent when the session is waiting for it. A state that
+/// arrives as `AwaitingPermission` is never matched, and the consent the
+/// person gave is thrown away.
+#[test]
+fn a_capture_state_has_the_same_word_on_the_wire_as_in_the_code() {
+    for state in [
+        CaptureState::AwaitingPermission,
+        CaptureState::Active,
+        CaptureState::Stopped,
+        CaptureState::Denied,
+        CaptureState::Unavailable,
+    ] {
+        let wire = serde_json::to_string(&state).expect("the state is json");
+        assert_eq!(wire, format!("\"{}\"", state.as_str()));
+    }
+}
+
 #[test]
 fn a_camera_session_needs_a_known_device() {
     let mut registry = CaptureRegistry::new();

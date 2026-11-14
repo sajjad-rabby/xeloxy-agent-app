@@ -126,6 +126,8 @@ pub fn router(state: SharedState) -> Router {
         .route("/api/voice/transcribe", post(voice_api::transcribe))
         .route("/api/vision/models", get(vision_api::models))
         .route("/api/vision/analyze", post(vision_api::analyze_images))
+        .route("/api/vision/devices", post(vision_api::devices))
+        .route("/api/vision/frame", post(vision_api::frame))
         .route("/api/vision/capture", get(vision_api::capture_status))
         .route("/api/vision/capture", post(vision_api::capture))
         .route("/api/connectors", get(connectors_api::list))
@@ -1813,6 +1815,9 @@ struct ChatBody {
     /// A caller-chosen id, so live fragments match the reply that finishes.
     #[serde(default)]
     run_id: Option<String>,
+    /// A frame from the camera, base64 encoded.
+    #[serde(default)]
+    image: Option<String>,
 }
 
 /// Send a message and get the answer.
@@ -1826,6 +1831,7 @@ async fn chat(State(state): State<SharedState>, Json(request): Json<ChatBody>) -
         model: request.model,
         effort: request.effort,
         run_id: request.run_id,
+        image: request.image,
     };
 
     match crate::chat::handle(&state, request).await {
@@ -1842,6 +1848,8 @@ async fn chat(State(state): State<SharedState>, Json(request): Json<ChatBody>) -
                 // The model is there and working; the request asked for
                 // something it does not take.
                 crate::chat::ChatError::Effort(_) => StatusCode::BAD_REQUEST,
+                // The picture cannot be sent, for the same reason.
+                crate::chat::ChatError::Vision(_) => StatusCode::BAD_REQUEST,
                 crate::chat::ChatError::Engine(_) => StatusCode::BAD_GATEWAY,
                 crate::chat::ChatError::Store(_) => StatusCode::INTERNAL_SERVER_ERROR,
             };

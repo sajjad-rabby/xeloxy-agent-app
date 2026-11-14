@@ -11,11 +11,98 @@ use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
 use xeloxy_vision::{
-    analyze, routing, CaptureError, CaptureMode, CaptureRequest, CaptureSource, CaptureState,
-    FrameDestination, RetentionPolicy,
+    analyze, image, routing, CaptureDevice, CaptureError, CaptureMode, CaptureRequest,
+    CaptureSource, CaptureState, FrameDestination, RetentionPolicy,
 };
 
 use crate::state::SharedState;
+
+/// `POST /api/vision/devices`
+///
+/// The cameras the browser can open, as the browser reports them.
+///
+/// The webview is the only part of the application that can open a camera,
+/// so it is the part that reports the devices. The registry learns them here
+/// and refuses a capture that names a camera it has not been told about.
+#[derive(Debug, Deserialize)]
+pub struct DevicesBody {
+    #[serde(default)]
+    pub devices: Vec<DeviceEntry>,
+}
+
+/// One camera the browser can open.
+#[derive(Debug, Deserialize)]
+pub struct DeviceEntry {
+    /// The id the browser gave the camera.
+    pub id: String,
+    /// The name the browser shows for it.
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+/// Record the cameras the browser can open.
+pub async fn devices(State(state): State<SharedState>, Json(body): Json<DevicesBody>) -> Response {
+    let devices: Vec<CaptureDevice> = body
+        .devices
+        .into_iter()
+        .filter(|device| !device.id.trim().is_empty())
+        .map(|device| CaptureDevice {
+            id: device.id,
+            label: device.label.unwrap_or_default(),
+            kind: CaptureSource::Camera,
+        })
+        .collect();
+
+    let count = devices.len();
+    state.capture.write().await.set_devices(devices);
+
+    (StatusCode::OK, Json(json!({"ok": true, "devices": count}))).into_response()
+}
+
+/// `POST /api/vision/frame`
+///
+/// One frame from a running capture session.
+///
+/// The frame is validated before it is counted, so a session only reports
+/// frames that were really images. The bytes are not kept unless the
+/// session asked for that.
+#[derive(Debug, Deserialize)]
+pub struct FrameBody {
+    /// The session the frame belongs to.
+    pub session_id: String,
+    /// The frame, as base64.
+    pub image: String,
+}
+
+/// Count one frame against a capture session.
+pub async fn frame(State(state): State<SharedState>, Json(body): Json<FrameBody>) -> Response {
+    let image = match image::validate_one(&body.image) {
+        Ok(image) => image,
+        Err(err) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"ok": false, "error": err.to_string()})),
+            )
+                .into_response()
+        }
+    };
+
+    let mut registry = state.capture.write().await;
+    match registry.record_frame(&body.session_id, false) {
+        Ok(session) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "frames_captured": session.frames_captured,
+                "bytes": image.byte_len,
+                "width": image.width,
+                "height": image.height,
+            })),
+        )
+            .into_response(),
+        Err(err) => capture_error(&err),
+    }
+}
 
 /// `GET /api/vision/models`
 ///
@@ -223,6 +310,13 @@ pub async fn capture(State(state): State<SharedState>, Json(body): Json<CaptureB
                 Err(error) => capture_error(&error),
             }
         }
+        /* Every session, not only the one the caller remembers.
+        A page that is reloaded loses the session it started, and the
+        camera it opened would stay lit with no way to turn it off. */
+        "stop-all" => {
+            let stopped = registry.stop_all("stopped by the user");
+            capture_ok(json!({"ok": true, "stopped": stopped}))
+        }
         other => (
             StatusCode::BAD_REQUEST,
             Json(json!({
@@ -273,4 +367,240 @@ fn capture_error(error: &CaptureError) -> Response {
 /// The state a capture session is in, for the UI indicator.
 pub fn is_capturing(state: &CaptureState) -> bool {
     state.is_capturing()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::AppState;
+    use std::sync::Arc;
+    use xeloxy_core::XeloxyPaths;
+    use xeloxy_security::CredentialVault;
+
+    /// A state with a throwaway profile and a vault only this test uses.
+    async fn test_state(dir: &std::path::Path) -> SharedState {
+        let prefix = format!("XELOXY-test-{}/", uuid::Uuid::new_v4());
+        let vault = CredentialVault::with_prefix_and_index_dir(prefix, dir.join("vault-index"));
+        let paths = XeloxyPaths::new(dir.join("profile"));
+        Arc::new(
+            AppState::bootstrap_with_vault(paths, vault)
+                .await
+                .expect("the state starts"),
+        )
+    }
+
+    /// A one pixel JPEG, which is a real image the validator accepts.
+    fn a_jpeg() -> String {
+        // The smallest JPEG that still carries a frame: SOI, APP0, a
+        // quantisation table, a frame header and EOI.
+        let bytes: Vec<u8> = vec![
+            0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0x00, 0x01, 0x01, 0x00,
+            0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xdb, 0x00, 0x43, 0x00, 0x08, 0x06, 0x06,
+            0x07, 0x06, 0x05, 0x08, 0x07, 0x07, 0x07, 0x09, 0x09, 0x08, 0x0a, 0x0c, 0x14, 0x0d,
+            0x0c, 0x0b, 0x0b, 0x0c, 0x19, 0x12, 0x13, 0x0f, 0x14, 0x1d, 0x1a, 0x1f, 0x1e, 0x1d,
+            0x1a, 0x1c, 0x1c, 0x20, 0x24, 0x2e, 0x27, 0x20, 0x22, 0x2c, 0x23, 0x1c, 0x1c, 0x28,
+            0x37, 0x29, 0x2c, 0x30, 0x31, 0x34, 0x34, 0x34, 0x1f, 0x27, 0x39, 0x3d, 0x38, 0x32,
+            0x3c, 0x2e, 0x33, 0x34, 0x32, 0xff, 0xc0, 0x00, 0x0b, 0x08, 0x00, 0x01, 0x00, 0x01,
+            0x01, 0x01, 0x11, 0x00, 0xff, 0xc4, 0x00, 0x1f, 0x00, 0x00, 0x01, 0x05, 0x01, 0x01,
+            0x01, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x02,
+            0x01, 0x03, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01, 0xff, 0xd9,
+        ];
+        image::base64_encode(&bytes)
+    }
+
+    #[tokio::test]
+    async fn the_browser_tells_the_backend_which_cameras_exist() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let state = test_state(dir.path()).await;
+
+        let response = devices(
+            State(state.clone()),
+            Json(DevicesBody {
+                devices: vec![
+                    DeviceEntry {
+                        id: "cam-0".to_string(),
+                        label: Some("Logi C270 HD WebCam".to_string()),
+                    },
+                    DeviceEntry {
+                        id: String::new(),
+                        label: None,
+                    },
+                ],
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+
+        // The camera with no id is not a camera, so it is dropped.
+        let devices = state.capture.read().await.devices().to_vec();
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].id, "cam-0");
+        assert_eq!(devices[0].label, "Logi C270 HD WebCam");
+    }
+
+    #[tokio::test]
+    async fn a_capture_names_a_camera_the_backend_knows() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let state = test_state(dir.path()).await;
+
+        devices(
+            State(state.clone()),
+            Json(DevicesBody {
+                devices: vec![DeviceEntry {
+                    id: "cam-0".to_string(),
+                    label: Some("Logi C270 HD WebCam".to_string()),
+                }],
+            }),
+        )
+        .await;
+
+        let response = capture(
+            State(state.clone()),
+            Json(CaptureBody {
+                action: "start".to_string(),
+                source: Some(CaptureSource::Camera),
+                mode: Some(CaptureMode::Snapshot),
+                device_id: Some("cam-0".to_string()),
+                interval_ms: None,
+                max_duration_s: None,
+                destination: None,
+                retention: None,
+                model_id: None,
+                session_id: None,
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_capture_that_names_an_unknown_camera_is_refused() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let state = test_state(dir.path()).await;
+
+        let response = capture(
+            State(state.clone()),
+            Json(CaptureBody {
+                action: "start".to_string(),
+                source: Some(CaptureSource::Camera),
+                mode: Some(CaptureMode::Snapshot),
+                device_id: Some("cam-nobody-has".to_string()),
+                interval_ms: None,
+                max_duration_s: None,
+                destination: None,
+                retention: None,
+                model_id: None,
+                session_id: None,
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn a_frame_is_counted_against_a_running_session() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let state = test_state(dir.path()).await;
+
+        devices(
+            State(state.clone()),
+            Json(DevicesBody {
+                devices: vec![DeviceEntry {
+                    id: "cam-0".to_string(),
+                    label: Some("Logi C270 HD WebCam".to_string()),
+                }],
+            }),
+        )
+        .await;
+
+        let started = capture(
+            State(state.clone()),
+            Json(CaptureBody {
+                action: "start".to_string(),
+                source: Some(CaptureSource::Camera),
+                mode: Some(CaptureMode::Snapshot),
+                device_id: Some("cam-0".to_string()),
+                interval_ms: None,
+                max_duration_s: None,
+                destination: None,
+                retention: None,
+                model_id: None,
+                session_id: None,
+            }),
+        )
+        .await;
+        let body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(started.into_body(), usize::MAX)
+                .await
+                .expect("the body is read"),
+        )
+        .expect("the body is json");
+        let session_id = body["session"]["id"]
+            .as_str()
+            .expect("the session id")
+            .to_string();
+
+        // The session has to be granted before it counts frames.
+        let refused = frame(
+            State(state.clone()),
+            Json(FrameBody {
+                session_id: session_id.clone(),
+                image: a_jpeg(),
+            }),
+        )
+        .await;
+        assert_eq!(refused.status(), StatusCode::CONFLICT);
+
+        capture(
+            State(state.clone()),
+            Json(CaptureBody {
+                action: "grant".to_string(),
+                source: None,
+                mode: None,
+                device_id: None,
+                interval_ms: None,
+                max_duration_s: None,
+                destination: None,
+                retention: None,
+                model_id: None,
+                session_id: Some(session_id.clone()),
+            }),
+        )
+        .await;
+
+        let counted = frame(
+            State(state.clone()),
+            Json(FrameBody {
+                session_id: session_id.clone(),
+                image: a_jpeg(),
+            }),
+        )
+        .await;
+        assert_eq!(counted.status(), StatusCode::OK);
+
+        let session = state
+            .capture
+            .read()
+            .await
+            .session(&session_id)
+            .cloned()
+            .expect("the session");
+        assert_eq!(session.frames_captured, 1);
+    }
+
+    #[tokio::test]
+    async fn a_frame_that_is_not_an_image_is_refused() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let state = test_state(dir.path()).await;
+
+        let response = frame(
+            State(state.clone()),
+            Json(FrameBody {
+                session_id: "capture-1".to_string(),
+                image: image::base64_encode(b"not an image at all"),
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
 }

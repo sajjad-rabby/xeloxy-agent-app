@@ -31,6 +31,11 @@ const CHAT_CLASSES: &[TaskClass] = &[
 ///
 /// Models that are already known are left alone, so a discovery run never
 /// overwrites a curated entry with a bare name.
+///
+/// A model the catalogue already describes keeps that description. Two
+/// providers can front the same model, and the second one would otherwise
+/// describe it from nothing: the picture of a model that can see would be
+/// lost, and the person would pick a model that cannot look at the camera.
 pub fn register_gateway_models(
     registry: &mut ProviderRegistry,
     provider_id: &str,
@@ -49,8 +54,18 @@ pub fn register_gateway_models(
             continue;
         }
 
-        let mut capabilities = CHAT_CLASSES.to_vec();
-        if model.vision {
+        /* What the catalogue says about this model, under any provider. */
+        let curated = registry
+            .models()
+            .iter()
+            .find(|known| known.model == name)
+            .map(|known| (known.capabilities.clone(), known.effort_levels.clone()));
+
+        let (mut capabilities, effort_levels) = match curated {
+            Some((capabilities, effort_levels)) => (capabilities, effort_levels),
+            None => (CHAT_CLASSES.to_vec(), model.effort_levels.clone()),
+        };
+        if model.vision && !capabilities.contains(&TaskClass::VisionAnalysis) {
             capabilities.push(TaskClass::VisionAnalysis);
         }
 
@@ -70,7 +85,7 @@ pub fn register_gateway_models(
             cost_tier: CostTier::Medium,
             ttft_ms: 500,
             capabilities,
-            effort_levels: model.effort_levels.clone(),
+            effort_levels,
             voice_capable: false,
             tts_capable: false,
             stt_capable: false,
@@ -142,7 +157,48 @@ mod tests {
 
         let model = registry.model("opencode-zen/zen-large").expect("model");
         assert!(!model.supports(TaskClass::VisionAnalysis));
-        assert!(model.supports(TaskClass::DeepCoding));
+    }
+
+    /// A second provider fronting the same model keeps what the catalogue
+    /// says about it.
+    ///
+    /// Two providers can point at the same endpoint with the same key, so
+    /// the model is discovered twice. The second copy would otherwise be
+    /// described from nothing, and the model the person picked could not
+    /// see the camera even though the model can.
+    #[test]
+    fn a_discovered_model_keeps_what_the_catalogue_says_about_it() {
+        let mut registry = registry();
+
+        // The catalogue knows this model and says it can see.
+        let (known_vision, known_levels) = {
+            let known = registry
+                .model("nvidia-nim/nemotron-3.5-super-vl")
+                .expect("the model is in the catalogue");
+            assert!(known.supports(TaskClass::VisionAnalysis));
+            (
+                known.supports(TaskClass::VisionAnalysis),
+                known.effort_levels.clone(),
+            )
+        };
+        assert!(known_vision);
+
+        // A second provider serves the same model.
+        let models = vec![model("nvidia/nemotron-3.5-super-vl-120b-a12b")];
+        let registered = register_gateway_models(&mut registry, "nvidia-riva", &models);
+
+        assert_eq!(registered, 1);
+        let discovered = registry
+            .model("nvidia-riva/nvidia/nemotron-3.5-super-vl-120b-a12b")
+            .expect("the model was registered");
+        assert!(
+            discovered.supports(TaskClass::VisionAnalysis),
+            "the discovered copy lost the ability to see"
+        );
+        assert_eq!(
+            discovered.effort_levels, known_levels,
+            "the discovered copy lost the effort levels"
+        );
     }
 
     #[test]

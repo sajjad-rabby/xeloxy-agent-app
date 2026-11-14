@@ -127,7 +127,7 @@ fit that model are reimplemented in Rust rather than copied. The map is
 | Kanban: comments on a card | DONE | Comments live in their own redb table, are listed newest first, and can be removed. |
 | Kanban: a card can stand for a real task | DONE | `task_id` links the card to a task in the task store; the board shows the task state and the card panel shows the task. |
 | The card panel shows the whole card | DONE | Body, column, dependencies, linked task, comments and history, with a comment box. The board's top action is New card. |
-| Tests | DONE | 6 new tests in `xeloxy-tasks`, 6 in the board API, 6 in the MCP OAuth crate and 3 in the MCP UI API. The workspace is 810 passed, 0 failed, 2 ignored, and the UI smoke suite is 81/81. |
+| Tests | DONE | 6 new tests in `xeloxy-tasks`, 6 in the board API, 6 in the MCP OAuth crate, 3 in the MCP UI API, 2 in the Rig adapter and 3 in the chat path. The workspace is 822 passed, 0 failed, 2 ignored, and the UI smoke suite is 85/85. |
 | The OpenWork backend study | CARRIED GAP | The renderer and its API surface were read and the model is mapped in `docs/WP_C_MAPPING.md`. The backend study itself (session, task, artifact and extension model) is not finished and moves to WP-D. |
 
 ### WP-D: workspace and agent UX — OPEN
@@ -140,7 +140,7 @@ inbox.
 Python audit gaps: the environment allowlist for the voice helpers, the SAPI
 timeout, `python_enabled` enforced, and plugin execution either wired or
 disabled. The sidecar uses the vault key, not the global NVIDIA key.
-Prompt-injection coverage. Camera and screen consent. Speech-avatar sync.
+Prompt-injection coverage. Screen capture and its consent. Speech-avatar sync. The camera is done: the webcam opens against the real hardware, the consent is asked in the app's own dialog, and the frame travels with a chat message to a model that can see it.
 Memory governance.
 
 ### WP-F: integrations — OPEN
@@ -213,7 +213,8 @@ Ctrl+Alt+Space note, `REFERENCE_ANALYSIS.md`, `INSTALLATION.md`,
 | Item | Status | Notes |
 |---|---|---|
 | Slack OAuth credentials | NEEDS USER | Only if a Slack MCP server is wanted. Slack is reached through MCP, not as a separate feature. |
-| Webcam and Arc A380 hardware tests | NEEDS USER | The person has to be present. |
+| Webcam hardware test | DONE | The Logi C270 HD WebCam on this machine was opened by the app, read at 640x480 and closed again, and a vision model was given a frame and described the scene. |
+| Arc A380 hardware test | NEEDS USER | The person has to be present. |
 | The C: cleanup | APPROVED, DEFERRED | The exact list is in `docs/C_CLEANUP.md`. The removal runs after the WP-H reinstall passes its smoke tests. |
 | The Credential Manager test entries | DONE | The seven test entries were removed on 2026-11-12. The three real entries were checked and kept. |
 

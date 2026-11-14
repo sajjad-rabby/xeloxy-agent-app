@@ -898,7 +898,7 @@ pub fn default_catalog() -> Vec<ProviderDefinition> {
         94,
         &["tts", "voice"],
     )));
-    catalog.push(voice(p(
+    catalog.push(voice(vision(p(
         "nvidia-riva",
         "NVIDIA Riva",
         ProviderKind::Cloud,
@@ -906,8 +906,8 @@ pub fn default_catalog() -> Vec<ProviderDefinition> {
         Some("NVIDIA_API_KEY"),
         ApiStyle::NvidiaNim,
         95,
-        &["tts", "stt", "voice"],
-    )));
+        &["tts", "stt", "voice", "vision"],
+    ))));
 
     // ---- Local speech engines ----------------------------------------------
     catalog.push(voice(local(p(

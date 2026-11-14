@@ -15,6 +15,7 @@ mod window_state;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use tauri::webview::{PermissionKind, PermissionResponse};
 use tauri::{PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use xeloxy_core::{AppConfig, XeloxyPaths};
 
@@ -113,7 +114,18 @@ fn build_window(
         // needs.
         .min_inner_size(640.0, 480.0)
         .resizable(true)
-        .data_directory(webview_data);
+        .data_directory(webview_data)
+        /* The camera and the microphone are asked for in the app's own
+        dialog, not by the webview. Without a handler here, WebView2
+        puts up its own prompt, which cannot be styled and, on a
+        machine where nobody is watching the window, is never
+        answered: the request then waits for ever and the camera never
+        opens. The app asks first, so the webview is told the
+        hardware is available. */
+        .on_permission_request(|_, kind| match kind {
+            PermissionKind::Camera | PermissionKind::Microphone => PermissionResponse::Allow,
+            _ => PermissionResponse::Default,
+        });
 
     let mut opened = WindowState::default();
 

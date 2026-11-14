@@ -625,3 +625,70 @@ async fn the_fragments_stream_in_order_and_the_final_text_wins() {
     assert!(!got.is_empty(), "no fragments arrived");
     assert_eq!(got.concat(), "the file says hello");
 }
+
+/// The camera frame reaches the model with the words.
+///
+/// The picture and the question travel as one message, so a model that can
+/// see looks at the frame and reads the question in the same turn.
+#[tokio::test]
+async fn an_image_travels_with_the_prompt() {
+    let dir = tempfile::tempdir().unwrap();
+    let audit = audit_log(dir.path());
+
+    let model = MockCompletionModel::from_stream_turns([[
+        MockStreamEvent::text("I can see you"),
+        MockStreamEvent::final_response(Usage::default()),
+    ]])
+    .erase();
+
+    let engine = RigEngine::new(
+        model,
+        hook(
+            PermissionSet::default_agent(),
+            "read_file",
+            Capability::FsRead,
+            &audit,
+        ),
+        Vec::new(),
+        config(),
+    );
+
+    let image = xeloxy_core::ImagePart::new("image/jpeg", "aW1hZ2U=");
+    let outcome = engine
+        .run_with_image("can you see me?", &image)
+        .await
+        .expect("the run succeeds");
+    assert_eq!(outcome.text, "I can see you");
+}
+
+/// A picture without words is still a message.
+#[tokio::test]
+async fn an_image_alone_is_a_message() {
+    let dir = tempfile::tempdir().unwrap();
+    let audit = audit_log(dir.path());
+
+    let model = MockCompletionModel::from_stream_turns([[
+        MockStreamEvent::text("a room"),
+        MockStreamEvent::final_response(Usage::default()),
+    ]])
+    .erase();
+
+    let engine = RigEngine::new(
+        model,
+        hook(
+            PermissionSet::default_agent(),
+            "read_file",
+            Capability::FsRead,
+            &audit,
+        ),
+        Vec::new(),
+        config(),
+    );
+
+    let image = xeloxy_core::ImagePart::new("image/jpeg", "aW1hZ2U=");
+    let outcome = engine
+        .run_with_image("", &image)
+        .await
+        .expect("the run succeeds");
+    assert_eq!(outcome.text, "a room");
+}
