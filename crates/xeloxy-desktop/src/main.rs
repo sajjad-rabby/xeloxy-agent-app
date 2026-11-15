@@ -73,13 +73,18 @@ fn main() -> anyhow::Result<()> {
 
             // The server runs beside the window for the life of the app.
             let paths_for_server = paths.clone();
+            /* The gate is shared: the interface opens it when the person
+            agrees, and the shell asks it before it lets the webview open
+            the hardware. */
+            let gate = xeloxy_core::HardwareGate::new();
+            let gate_for_server = gate.clone();
             tauri::async_runtime::spawn(async move {
-                if let Err(err) = run_server(listener, paths_for_server).await {
+                if let Err(err) = run_server(listener, paths_for_server, gate_for_server).await {
                     tracing::error!(target: "xeloxy::desktop", "the UI server stopped: {err}");
                 }
             });
 
-            let (window, opened) = build_window(&handle, &paths, webview_data, url.parse()?)?;
+            let (window, opened) = build_window(&handle, &paths, webview_data, url.parse()?, gate)?;
             remember_the_window(&window, paths, opened);
             Ok(())
         })
@@ -101,12 +106,13 @@ fn build_window(
     paths: &XeloxyPaths,
     webview_data: std::path::PathBuf,
     url: tauri::Url,
+    gate: xeloxy_core::HardwareGate,
 ) -> anyhow::Result<(tauri::WebviewWindow, WindowState)> {
     /* A state written while the window was minimized says nothing about
     where the window should open, so it is not used. */
     let saved = window_state::load(paths).filter(|state| !state.is_minimized());
 
-    let mut builder = WebviewWindowBuilder::new(handle, "main", WebviewUrl::External(url))
+    let mut builder = WebviewWindowBuilder::new(handle, "main", WebviewUrl::External(url.clone()))
         .title(WINDOW_TITLE)
         .inner_size(DEFAULT_WIDTH as f64, DEFAULT_HEIGHT as f64)
         // The narrow layout has to be reachable, so the window is
@@ -120,11 +126,27 @@ fn build_window(
         puts up its own prompt, which cannot be styled and, on a
         machine where nobody is watching the window, is never
         answered: the request then waits for ever and the camera never
-        opens. The app asks first, so the webview is told the
-        hardware is available. */
-        .on_permission_request(|_, kind| match kind {
-            PermissionKind::Camera | PermissionKind::Microphone => PermissionResponse::Allow,
-            _ => PermissionResponse::Default,
+        opens.
+        The handler answers "yes" only when two things hold: the page
+        asking is the app's own page, and the person has already agreed
+        in the app. Anything else is refused, so a page that got into
+        the webview cannot open the hardware behind the app's back. */
+        .on_permission_request(move |webview, kind| {
+            let requested = webview.url().ok();
+            let allowed = match kind {
+                PermissionKind::Camera => {
+                    gate.camera_allowed() && is_app_origin(requested.as_ref(), &url)
+                }
+                PermissionKind::Microphone => {
+                    gate.microphone_allowed() && is_app_origin(requested.as_ref(), &url)
+                }
+                _ => false,
+            };
+            if allowed {
+                PermissionResponse::Allow
+            } else {
+                PermissionResponse::Deny
+            }
         });
 
     let mut opened = WindowState::default();
@@ -161,6 +183,24 @@ fn build_window(
     }
 
     Ok((builder.build()?, opened))
+}
+
+/// Whether a page asking for hardware is the app's own page.
+///
+/// The app is served from one loopback address, and the webview only ever
+/// shows that address. A page from anywhere else is refused, so a page
+/// that found its way into the webview cannot open the camera or the
+/// microphone behind the app's back.
+///
+/// The scheme, the host and the port all have to match. A different port
+/// on the same machine is a different origin and is not the app.
+fn is_app_origin(requested: Option<&tauri::Url>, app: &tauri::Url) -> bool {
+    let Some(requested) = requested else {
+        return false;
+    };
+    requested.scheme() == app.scheme()
+        && requested.host_str() == app.host_str()
+        && requested.port_or_known_default() == app.port_or_known_default()
 }
 
 /// Keep the window's size and place up to date, and write them down.
@@ -265,11 +305,15 @@ fn write_state(paths: &XeloxyPaths, state: &WindowState) {
 }
 
 /// Boot the shared state and serve the UI until the window closes.
-async fn run_server(listener: tokio::net::TcpListener, paths: XeloxyPaths) -> anyhow::Result<()> {
+async fn run_server(
+    listener: tokio::net::TcpListener,
+    paths: XeloxyPaths,
+    gate: xeloxy_core::HardwareGate,
+) -> anyhow::Result<()> {
     paths.ensure()?;
     let config = AppConfig::load(&paths)?;
 
-    let state = xeloxy_ui::state::AppState::bootstrap(paths).await?;
+    let state = xeloxy_ui::state::AppState::bootstrap_with_gate(paths, gate).await?;
     let shared = Arc::new(state);
 
     // The engine is the agent that answers. It is optional, and the
@@ -328,4 +372,48 @@ fn root_paths() -> XeloxyPaths {
         return XeloxyPaths::new(path);
     }
     XeloxyPaths::user_root()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_app_origin;
+
+    fn url(text: &str) -> tauri::Url {
+        text.parse().expect("a valid url")
+    }
+
+    #[test]
+    fn the_apps_own_page_is_the_apps_own_origin() {
+        let app = url("http://127.0.0.1:51234");
+        assert!(is_app_origin(Some(&url("http://127.0.0.1:51234")), &app));
+    }
+
+    #[test]
+    fn a_path_on_the_apps_page_is_still_the_apps_origin() {
+        let app = url("http://127.0.0.1:51234");
+        assert!(is_app_origin(
+            Some(&url("http://127.0.0.1:51234/settings")),
+            &app
+        ));
+    }
+
+    #[test]
+    fn another_page_on_the_same_machine_is_refused() {
+        let app = url("http://127.0.0.1:51234");
+        assert!(!is_app_origin(Some(&url("http://127.0.0.1:51235")), &app));
+        assert!(!is_app_origin(Some(&url("http://localhost:51234")), &app));
+    }
+
+    #[test]
+    fn a_page_from_the_internet_is_refused() {
+        let app = url("http://127.0.0.1:51234");
+        assert!(!is_app_origin(Some(&url("https://example.com")), &app));
+        assert!(!is_app_origin(Some(&url("http://example.com:51234")), &app));
+    }
+
+    #[test]
+    fn a_page_that_is_not_known_is_refused() {
+        let app = url("http://127.0.0.1:51234");
+        assert!(!is_app_origin(None, &app));
+    }
 }

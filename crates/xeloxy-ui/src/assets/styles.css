@@ -1258,7 +1258,55 @@ input, select, textarea {
   color: var(--dls-text-secondary);
   font-size: var(--fs-small);
   text-align: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
+
+/* The way out of the consent, next to the note that says what it allows. */
+.camera-revoke {
+  border: 1px solid var(--dls-border);
+  background: transparent;
+  color: var(--dls-text-secondary);
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: var(--fs-small);
+  cursor: pointer;
+}
+.camera-revoke:hover { background: var(--dls-hover); color: var(--dls-text-primary); }
+
+/* The frame that rides along with the next message, shown above the
+   composer so the person can see it and take it off. */
+.composer-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px 16px 0;
+}
+.attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--dls-border);
+  background: var(--dls-active);
+  color: var(--dls-text-secondary);
+  font-size: var(--fs-small);
+}
+.attachment-remove {
+  border: 0;
+  background: transparent;
+  color: var(--dls-text-secondary);
+  font-size: 15px;
+  line-height: 1;
+  padding: 0 3px;
+  cursor: pointer;
+  border-radius: 999px;
+}
+.attachment-remove:hover { background: var(--dls-hover); color: var(--dls-text-primary); }
 
 /* ------------------------------------------------------------
    The settings screens

@@ -19,8 +19,8 @@ pub mod routing;
 
 pub use analyze::{AnalyzeError, AnalyzeRequest, AnalyzeResult};
 pub use capture::{
-    CaptureDevice, CaptureError, CaptureMode, CaptureRegistry, CaptureRequest, CaptureSession,
-    CaptureSource, CaptureState, FrameDestination, RetentionPolicy,
+    CaptureConsent, CaptureDevice, CaptureError, CaptureMode, CaptureRegistry, CaptureRequest,
+    CaptureSession, CaptureSource, CaptureState, FrameDestination, RetentionPolicy,
 };
 pub use image::{ImageError, ImageFormat, ValidatedImage};
 pub use routing::{VisionCandidate, VisionRejection, VisionRoute};

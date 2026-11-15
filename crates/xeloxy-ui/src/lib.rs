@@ -12,6 +12,7 @@ pub mod connectors_api;
 pub mod engine_config;
 pub mod engine_router;
 pub mod engines_api;
+pub mod hardware_api;
 pub mod mcp_api;
 pub mod profile_api;
 pub mod readiness;
@@ -125,11 +126,15 @@ pub fn router(state: SharedState) -> Router {
         .route("/api/voice/speak", post(voice_api::speak))
         .route("/api/voice/transcribe", post(voice_api::transcribe))
         .route("/api/vision/models", get(vision_api::models))
+        .route("/api/vision/destination", get(vision_api::destination))
         .route("/api/vision/analyze", post(vision_api::analyze_images))
         .route("/api/vision/devices", post(vision_api::devices))
         .route("/api/vision/frame", post(vision_api::frame))
         .route("/api/vision/capture", get(vision_api::capture_status))
         .route("/api/vision/capture", post(vision_api::capture))
+        .route("/api/hardware", get(hardware_api::status))
+        .route("/api/hardware/camera", post(hardware_api::camera))
+        .route("/api/hardware/microphone", post(hardware_api::microphone))
         .route("/api/connectors", get(connectors_api::list))
         .route("/api/mcp/servers", get(mcp_api::list))
         .route("/api/mcp/servers", post(mcp_api::add))

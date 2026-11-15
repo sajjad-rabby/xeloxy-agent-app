@@ -197,11 +197,36 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
         _ => None,
     };
 
+    // A frame may only travel while a consent stands.
+    //
+    // The interface asks before the first frame leaves the machine, and the
+    // answer is kept with the capture session. A frame that arrives without
+    // a live consent is refused here, so the rule holds even if the
+    // interface is bypassed.
+    if frame.is_some() {
+        let capture = state.capture.read().await;
+        let allowed = capture.sessions().iter().any(|session| {
+            session
+                .consent
+                .as_ref()
+                .map(|c| c.is_live())
+                .unwrap_or(false)
+        });
+        if !allowed {
+            return Err(ChatError::Vision(
+                "the camera frame was not sent: the camera consent has been withdrawn.".to_string(),
+            ));
+        }
+    }
+
     let mut note = None;
     let mut chosen = chosen;
     if frame.is_some() {
         let router = state.router.read().await;
-        let (model, refusal) = vision_choice(router.registry(), chosen.as_deref());
+        /* The "keep the frames on this machine" setting decides whether a
+        model that runs elsewhere may see the frame at all. */
+        let local_only = crate::settings_api::load(state).keep_frames_on_device;
+        let (model, refusal) = vision_choice_with(router.registry(), chosen.as_deref(), local_only);
         match model {
             Some(model_id) => {
                 if chosen.is_none() {
@@ -352,11 +377,17 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
 ///
 /// The reason is one sentence. The catalogue holds a hundred models and a
 /// list of all of them says nothing about this message.
-fn vision_choice(
+/// The model that can see the camera frame, with the local-only rule.
+///
+/// `local_only` is the "keep the frames on this machine" setting: when it
+/// is on, a model that runs elsewhere is not a candidate, so the frame
+/// stays here and the reply says why.
+fn vision_choice_with(
     registry: &xeloxy_router::ProviderRegistry,
     chosen: Option<&str>,
+    local_only: bool,
 ) -> (Option<String>, String) {
-    let route = xeloxy_vision::routing::route(registry, chosen);
+    let route = xeloxy_vision::routing::route_with(registry, chosen, local_only);
     if let Some(candidate) = route.selected {
         return (Some(candidate.model_id), String::new());
     }
@@ -641,7 +672,7 @@ mod tests {
     #[test]
     fn a_frame_picks_a_model_that_can_see_it() {
         let registry = registry_with_a_vision_model();
-        let (model, refusal) = vision_choice(&registry, None);
+        let (model, refusal) = vision_choice_with(&registry, None, false);
         assert!(model.is_some(), "no model was chosen: {refusal}");
         let model = model.expect("a model was chosen");
         assert!(
@@ -657,7 +688,7 @@ mod tests {
     fn a_frame_with_nothing_that_can_see_it_is_refused_with_a_reason() {
         // A registry with no connected provider cannot see anything.
         let registry = ProviderRegistry::new();
-        let (model, refusal) = vision_choice(&registry, None);
+        let (model, refusal) = vision_choice_with(&registry, None, false);
         assert!(model.is_none(), "a model was chosen anyway");
         assert!(
             !refusal.is_empty(),
@@ -668,7 +699,8 @@ mod tests {
     #[test]
     fn a_frame_the_person_named_a_model_for_keeps_that_model() {
         let registry = registry_with_a_vision_model();
-        let (model, refusal) = vision_choice(&registry, Some("nvidia-nim/nemotron-3.5-super-vl"));
+        let (model, refusal) =
+            vision_choice_with(&registry, Some("nvidia-nim/nemotron-3.5-super-vl"), false);
         assert!(model.is_some(), "the named model was refused: {refusal}");
         assert_eq!(
             model.as_deref(),

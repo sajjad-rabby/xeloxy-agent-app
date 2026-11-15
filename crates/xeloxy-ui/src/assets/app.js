@@ -69,6 +69,13 @@ const state = {
   /* The last frame the camera read, and the element that reads it. */
   cameraFrame: null,
   cameraVideo: null,
+  /* Where the frames go, as the consent named it. */
+  cameraDestination: null,
+  /* True while the person may send frames. A revoked consent stops the
+     frames from riding along with a message. */
+  cameraConsentLive: false,
+  /* True when the person took the frame off the next message. */
+  cameraDetached: false,
   /* The message in flight: its id and the row the live fragments write into. */
   activeRun: null,
 };
@@ -1105,8 +1112,12 @@ async function sendChatMessage(text) {
     if (state.selectedEffort) body.effort = state.selectedEffort;
     /* The camera is the agent's eyes: while it is on, the frame it read
        last rides along with the message, so a model that can see looks at
-       the picture and reads the words in the same turn. */
-    if (state.capturing && state.cameraFrame) body.image = state.cameraFrame;
+       the picture and reads the words in the same turn. The frame only
+       travels while the consent stands and the person has not taken it
+       off. */
+    if (state.capturing && state.cameraFrame && state.cameraConsentLive && !state.cameraDetached) {
+      body.image = state.cameraFrame;
+    }
     const data = await api("/api/chat", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -2051,6 +2062,15 @@ async function settingsVoice(body) {
       </label>
       <p class="section-note" style="margin-top:10px">The nano-cube face is the app's own. It needs WebGL; without it the panel says so instead of putting another face on screen.</p>
       <p class="section-note">When the face speaks, the mouth is driven by the viseme frames of the voice engine, on the audio clock, so the lips are in step with the sound.</p>
+    </div>
+    <div class="panel">
+      <h3>Camera</h3>
+      <label class="mcp-check">
+        <input type="checkbox" id="keep-frames-on-device" ${settings.keep_frames_on_device ? "checked" : ""} />
+        <span>Keep camera frames on this device</span>
+      </label>
+      <p class="section-note" style="margin-top:10px">With this on, only a model that runs on this machine may see a camera frame. A frame that would leave the machine is not sent, and the reply says so rather than pretending the agent looked.</p>
+      <p class="section-note">With this off, the frame goes to the provider the consent named, which is shown when the camera is turned on.</p>
     </div>`;
 
   $("#voice-select")?.addEventListener("change", async (event) => {
@@ -2064,6 +2084,14 @@ async function settingsVoice(body) {
   $("#avatar-enabled")?.addEventListener("change", async (event) => {
     await saveSettings({ avatar_enabled: event.target.checked });
     $("#app")?.classList.toggle("avatar-hidden", !event.target.checked);
+  });
+  $("#keep-frames-on-device")?.addEventListener("change", async (event) => {
+    await saveSettings({ keep_frames_on_device: event.target.checked });
+    toast(
+      event.target.checked
+        ? "Camera frames will stay on this machine."
+        : "Camera frames may go to the provider the consent names.",
+    );
   });
   $("#voice-speak")?.addEventListener("click", async () => {
     await speakText("This is how XELOXY speaks. The mouth follows the sound.");
@@ -3464,6 +3492,47 @@ return `The ${what} could not be opened.`;
    so it reports the cameras it can see to the backend before a session
    starts, and it sends the frames it reads from the camera back to the
    backend, so the session counts what it really captured. */
+/* Where a camera frame would go if one were sent now.
+   The backend knows the model that would take it and the provider behind
+   that model, so the consent can name both. */
+async function cameraDestination() {
+  try {
+    const destination = await api("/api/vision/destination");
+    return destination || {};
+  } catch (err) {
+    return {};
+  }
+}
+
+/* The wording of the consent.
+   The person is told the provider by name and whether the frames stay on
+   this machine, because that is the question the consent is about. */
+function cameraConsentText(destination) {
+  const where = destination.available
+    ? destination.local
+      ? `Frames stay on this machine: <strong>${escapeHtml(destination.provider || "the local model")}</strong> runs here.`
+      : `Frames are sent to <strong>${escapeHtml(destination.provider || "a provider")}</strong>, outside this machine.`
+    : `No connected model can see images right now, so frames would stay on this machine.`;
+
+  return (
+    `<p class="section-note">The camera is the face's eyes: the face looks through it.</p>` +
+    `<p class="section-note">${where}</p>` +
+    `<p class="section-note">You can stop sending frames at any time, and the camera is off when you close the app.</p>`
+  );
+}
+
+/* The note under the face, saying what the camera is doing and where the
+   frames go. */
+function cameraIndicatorText(destination) {
+  if (!destination || !destination.available) {
+    return "The camera is on. The face is looking. No model can see the frames.";
+  }
+  if (destination.local) {
+    return `The camera is on. The face is looking. Frames stay on this machine (${destination.provider}).`;
+  }
+  return `The camera is on. The face is looking. Frames go to ${destination.provider}.`;
+}
+
 async function toggleCamera() {
   const button = $("#avatar-camera-btn");
   const indicator = $("#camera-indicator");
@@ -3472,9 +3541,12 @@ async function toggleCamera() {
     return;
   }
 
+  /* The consent has to name where the frames go, so the destination is
+     asked for before the question is put. */
+  const destination = await cameraDestination();
   const allowed = await askInModal(
     "Allow the camera?",
-    '<p class="section-note">The camera is the face\'s eyes: the face looks through it. Frames stay on this machine unless you send them somewhere.</p>',
+    cameraConsentText(destination),
     "Allow the camera",
   );
   if (!allowed) {
@@ -3484,15 +3556,22 @@ async function toggleCamera() {
 
   let stream = null;
   try {
+    /* The shell only lets the webview open the camera while this gate is
+       open, and the webview asks for the hardware before the capture
+       session exists. The person has already agreed in the dialog above,
+       so the gate is opened before the camera is asked for. */
+    await setCameraConsent(true);
     stream = await navigator.mediaDevices.getUserMedia({ video: true });
     const track = stream.getVideoTracks()[0];
     const settings = track?.getSettings?.() || {};
 
     /* The backend is told which cameras exist, so a capture that names a
-       camera it has not heard of is refused. */
+       camera it has not heard of is refused. A camera that has not been
+       opened yet has no id of its own, and an empty id cannot be named,
+       so those are left out. */
     const seen = await navigator.mediaDevices.enumerateDevices();
     const cameras = seen
-      .filter((device) => device.kind === "videoinput")
+      .filter((device) => device.kind === "videoinput" && device.deviceId)
       .map((device) => ({ id: device.deviceId, label: device.label || "The camera" }));
     if (cameras.length === 0) {
       cameras.push({
@@ -3506,6 +3585,14 @@ async function toggleCamera() {
       body: JSON.stringify({ devices: cameras }),
     });
 
+    /* The capture names the camera the backend was told about.
+       The track carries its own device id, and that id is not always one
+       of the enumerated cameras: a stream that did not come from a camera
+       has an id of its own. Sending it would name a camera the backend
+       has not heard of, and the capture would be refused. */
+    const deviceId =
+      cameras.find((camera) => camera.id === settings.deviceId)?.id || cameras[0].id;
+
     const started = await api("/api/vision/capture", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -3513,7 +3600,7 @@ async function toggleCamera() {
         action: "start",
         source: "camera",
         mode: "snapshot",
-        device_id: settings.deviceId || cameras[0].id,
+        device_id: deviceId,
       }),
     });
     const session = started.session || {};
@@ -3522,38 +3609,54 @@ async function toggleCamera() {
 
     if (session.state === "awaiting-permission") {
       /* The person already said yes in the dialog above, so the backend is
-         told the consent it is waiting for. */
+         told the consent it is waiting for. The destination goes with it,
+         so the session's record says where the frames go. */
       const granted = await api("/api/vision/capture", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "grant", session_id: sessionId }),
+        body: JSON.stringify({
+          action: "grant",
+          session_id: sessionId,
+          provider_id: destination.available ? destination.provider_id : null,
+          provider: destination.available ? destination.provider : null,
+          local: destination.available ? Boolean(destination.local) : true,
+        }),
       });
       const after = granted.session || {};
       if (after.state !== "active") {
         state.captureSessionId = null;
         stopCameraStream(stream);
+        await setCameraConsent(false);
         toast("The camera did not start.", true);
         return;
       }
     } else if (session.state !== "active") {
       state.captureSessionId = null;
       stopCameraStream(stream);
+      await setCameraConsent(false);
       toast("The camera is not available.", true);
       return;
     }
 
     state.capturing = true;
     state.cameraStream = stream;
+    state.cameraDestination = destination;
+    state.cameraConsentLive = true;
+    state.cameraDetached = false;
     button?.classList.add("active");
     if (indicator) {
       indicator.hidden = false;
-      indicator.textContent = "The camera is on. The face is looking.";
+      const text = $("#camera-indicator-text");
+      if (text) text.textContent = cameraIndicatorText(destination);
     }
     toast("The camera is on.");
     startCameraFrames(stream, sessionId);
   } catch (err) {
     state.captureSessionId = null;
     stopCameraStream(stream);
+    /* The camera did not open, so the shell stops letting the webview
+       open it. */
+    await setCameraConsent(false);
     toast(hardwareRefusal(err, "camera"), true);
   }
 }
@@ -3592,6 +3695,7 @@ function startCameraFrames(stream, sessionId) {
     if (!image) return;
     /* The frame the chat path sends is the one the camera read last. */
     state.cameraFrame = image;
+    showCameraAttachment();
     try {
       await api("/api/vision/frame", {
         method: "POST",
@@ -3631,6 +3735,10 @@ async function stopCamera() {
   state.cameraStream = null;
   state.cameraFrame = null;
   state.cameraVideo = null;
+  state.cameraDestination = null;
+  state.cameraConsentLive = false;
+  state.cameraDetached = false;
+  hideCameraAttachment();
 
   try {
     /* Every session is ended, not only the one this page remembers: a
@@ -3644,6 +3752,9 @@ async function stopCamera() {
   } catch (err) {
     toast(err.message || "the capture could not be stopped.", true);
   }
+  /* The camera is closed, so the shell stops letting the webview open
+     it. */
+  await setCameraConsent(false);
   state.capturing = false;
   state.captureSessionId = null;
   $("#avatar-camera-btn")?.classList.remove("active");
@@ -3652,7 +3763,70 @@ async function stopCamera() {
   toast("The camera is off.");
 }
 
+/* The frame that rides along with the next message, shown above the
+   composer so the person can see it and take it off. */
+function showCameraAttachment() {
+  const wrap = $("#composer-attachments");
+  if (!wrap) return;
+  const text = $("#camera-attachment-text");
+  if (text) {
+    const destination = state.cameraDestination;
+    if (destination?.available && !destination.local) {
+      text.textContent = `Camera frame attached, goes to ${destination.provider}`;
+    } else {
+      text.textContent = "Camera frame attached, stays on this machine";
+    }
+  }
+  wrap.hidden = false;
+}
+
+function hideCameraAttachment() {
+  const wrap = $("#composer-attachments");
+  if (wrap) wrap.hidden = true;
+}
+
+/* Take the frame off the next message without turning the camera off.
+   The camera keeps running; the picture just does not travel. */
+function detachCameraFrame() {
+  state.cameraDetached = true;
+  hideCameraAttachment();
+  toast("The camera frame will not be sent with the next message.");
+}
+
+/* Withdraw the consent for this session.
+   The camera keeps running, but no frame may be sent from it again. */
+async function revokeCameraConsent() {
+  const sessionId = state.captureSessionId;
+  state.cameraConsentLive = false;
+  state.cameraDetached = true;
+  hideCameraAttachment();
+
+  if (sessionId) {
+    try {
+      await api("/api/vision/capture", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "revoke", session_id: sessionId }),
+      });
+    } catch (err) {
+      toast(err.message || "The consent could not be withdrawn.", true);
+      return;
+    }
+  }
+
+  /* The consent is gone, so the shell stops letting the webview open the
+     camera. The camera keeps running for now, but nothing new may be
+     opened behind the app's back. */
+  await setCameraConsent(false);
+
+  const text = $("#camera-indicator-text");
+  if (text) text.textContent = "The camera is on. Frames are not being sent.";
+  toast("Camera frames are no longer sent.");
+}
+
 $("#avatar-camera-btn")?.addEventListener("click", () => toggleCamera());
+$("#camera-revoke")?.addEventListener("click", () => revokeCameraConsent());
+$("#camera-detach")?.addEventListener("click", () => detachCameraFrame());
 
 /* The camera is released when the page goes away, so the light on the
    camera does not stay on after the window is closed. */
@@ -3799,6 +3973,38 @@ async function speakText(text) {
   requestAnimationFrame(drive);
 }
 
+/* Tell the backend what the person agreed to about the camera.
+   The desktop shell asks that backend before it lets the webview open the
+   camera, so the gate is opened before the hardware is asked for. */
+async function setCameraConsent(allowed) {
+  try {
+    await api("/api/hardware/camera", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ allowed }),
+    });
+  } catch (err) {
+    /* The gate stays as it was; the hardware request will be refused and
+       the person is told the camera did not open. */
+  }
+}
+
+/* Tell the backend what the person agreed to about the microphone.
+   The desktop shell asks that backend before it lets the webview open the
+   microphone, so the gate is opened before the hardware is asked for. */
+async function setMicrophoneConsent(allowed) {
+  try {
+    await api("/api/hardware/microphone", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ allowed }),
+    });
+  } catch (err) {
+    /* The gate stays as it was; the hardware request will be refused and
+       the person is told the microphone did not open. */
+  }
+}
+
 async function toggleListening() {
   const button = $("#chat-mic-btn");
   if (state.listening) {
@@ -3812,9 +4018,14 @@ async function toggleListening() {
   );
   if (!allowed) {
     toast("The microphone is off.");
+    await setMicrophoneConsent(false);
     return;
   }
   try {
+    /* The shell only lets the webview open the microphone while this gate
+       is open, so the consent is recorded before the hardware is asked
+       for. */
+    await setMicrophoneConsent(true);
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     voice.stream = stream;
     voice.recorder = new MediaRecorder(stream);
@@ -3847,6 +4058,9 @@ function stopListening() {
   }
   state.listening = false;
   $("#chat-mic-btn")?.classList.remove("active");
+  /* The microphone is closed, so the shell stops letting the webview open
+     it. */
+  setMicrophoneConsent(false);
 }
 
 async function transcribe(blob) {

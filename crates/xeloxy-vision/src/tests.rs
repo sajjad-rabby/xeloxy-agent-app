@@ -296,6 +296,59 @@ fn a_local_vision_model_outranks_a_remote_one() {
 }
 
 #[test]
+fn the_local_only_rule_leaves_out_a_model_that_runs_elsewhere() {
+    let mut registry = registry_with(
+        vec![
+            model("remote", "remote-prov", true, false),
+            model("local", "local-prov", true, true),
+        ],
+        vec![
+            provider("remote-prov", true, false),
+            provider("local-prov", true, true),
+        ],
+    );
+    registry.set_connected("remote-prov", true);
+    registry
+        .connect("remote-prov", Some("secret".into()))
+        .unwrap();
+    registry.set_connected("local-prov", true);
+    registry
+        .connect("local-prov", Some("secret".into()))
+        .unwrap();
+
+    let route = routing::route_with(&registry, None, true);
+    assert_eq!(route.selected.unwrap().model_id, "local");
+    assert!(
+        route
+            .rejected
+            .iter()
+            .any(|entry| entry.model_id == "remote" && entry.reason == VisionRejection::NotLocal),
+        "the remote model is left out with the reason"
+    );
+}
+
+#[test]
+fn the_local_only_rule_leaves_nothing_when_no_local_model_exists() {
+    let mut registry = registry_with(
+        vec![model("remote", "remote-prov", true, false)],
+        vec![provider("remote-prov", true, false)],
+    );
+    registry.set_connected("remote-prov", true);
+    registry
+        .connect("remote-prov", Some("secret".into()))
+        .unwrap();
+
+    let route = routing::route_with(&registry, None, true);
+    assert!(route.selected.is_none());
+    assert_eq!(route.rejected.len(), 1);
+    assert_eq!(route.rejected[0].reason, VisionRejection::NotLocal);
+    assert!(
+        routing::explain(&route.rejected[0].reason).contains("stay here"),
+        "the reason says the frames would leave the machine"
+    );
+}
+
+#[test]
 fn capture_is_off_until_a_session_is_started() {
     let registry = CaptureRegistry::new();
     assert!(!registry.any_capturing());
@@ -552,4 +605,118 @@ async fn an_analysis_without_a_usable_model_is_refused() {
     .await
     .unwrap_err();
     assert!(matches!(error, AnalyzeError::NoUsableModel { .. }));
+}
+
+/// A consent that names a provider and says whether it runs here.
+fn consent(provider_id: &str, local: bool) -> CaptureConsent {
+    CaptureConsent {
+        provider_id: provider_id.to_string(),
+        provider: provider_id.to_string(),
+        local,
+        granted_at: 1,
+        withdrawn_at: None,
+    }
+}
+
+fn camera_request() -> CaptureRequest {
+    CaptureRequest {
+        source: CaptureSource::Camera,
+        mode: CaptureMode::Snapshot,
+        device_id: Some("cam-0".into()),
+        interval_ms: None,
+        max_duration_s: Some(30),
+        destination: FrameDestination::LocalOnly,
+        retention: RetentionPolicy::Ephemeral,
+        model_id: None,
+    }
+}
+
+fn registry_with_a_camera() -> CaptureRegistry {
+    let mut registry = CaptureRegistry::new();
+    registry.set_devices(vec![CaptureDevice {
+        id: "cam-0".into(),
+        label: "Logi C270".into(),
+        kind: CaptureSource::Camera,
+    }]);
+    registry
+}
+
+#[test]
+fn a_grant_records_where_the_frames_go() {
+    let mut registry = registry_with_a_camera();
+    let session = registry.start(camera_request()).unwrap();
+    registry
+        .grant_consent(&session.id, consent("nvidia-nim", false))
+        .unwrap();
+    let stored = registry.session(&session.id).unwrap();
+    let recorded = stored.consent.as_ref().expect("the consent is recorded");
+    assert_eq!(recorded.provider_id, "nvidia-nim");
+    assert!(!recorded.local);
+    assert!(recorded.is_live());
+}
+
+#[test]
+fn a_local_provider_is_recorded_as_staying_on_this_machine() {
+    let mut registry = registry_with_a_camera();
+    let session = registry.start(camera_request()).unwrap();
+    registry
+        .grant_consent(&session.id, consent("ollama", true))
+        .unwrap();
+    let stored = registry.session(&session.id).unwrap();
+    assert!(stored.consent.as_ref().unwrap().local);
+}
+
+#[test]
+fn a_session_without_a_consent_may_not_send_frames() {
+    let mut registry = registry_with_a_camera();
+    let session = registry.start(camera_request()).unwrap();
+    registry.grant(&session.id).unwrap();
+    assert!(!registry.may_send(&session.id));
+}
+
+#[test]
+fn a_session_with_a_live_consent_may_send_frames() {
+    let mut registry = registry_with_a_camera();
+    let session = registry.start(camera_request()).unwrap();
+    registry
+        .grant_consent(&session.id, consent("nvidia-nim", false))
+        .unwrap();
+    registry.grant(&session.id).unwrap();
+    assert!(registry.may_send(&session.id));
+}
+
+#[test]
+fn withdrawing_the_consent_stops_the_session_and_its_frames() {
+    let mut registry = registry_with_a_camera();
+    let session = registry.start(camera_request()).unwrap();
+    registry
+        .grant_consent(&session.id, consent("nvidia-nim", false))
+        .unwrap();
+    registry.grant(&session.id).unwrap();
+    let withdrawn = registry.withdraw_consent(&session.id).unwrap();
+    assert_eq!(withdrawn.state, CaptureState::Stopped);
+    assert!(!withdrawn.consent.as_ref().unwrap().is_live());
+    assert!(!registry.may_send(&session.id));
+}
+
+#[test]
+fn withdrawing_a_consent_that_was_never_given_is_refused() {
+    let mut registry = registry_with_a_camera();
+    let session = registry.start(camera_request()).unwrap();
+    assert_eq!(
+        registry.withdraw_consent(&session.id).unwrap_err(),
+        CaptureError::NoConsent
+    );
+}
+
+#[test]
+fn withdrawing_a_consent_twice_is_harmless() {
+    let mut registry = registry_with_a_camera();
+    let session = registry.start(camera_request()).unwrap();
+    registry
+        .grant_consent(&session.id, consent("nvidia-nim", false))
+        .unwrap();
+    registry.withdraw_consent(&session.id).unwrap();
+    let again = registry.withdraw_consent(&session.id).unwrap();
+    assert_eq!(again.state, CaptureState::Stopped);
 }

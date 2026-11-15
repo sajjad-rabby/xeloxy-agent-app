@@ -175,6 +175,35 @@ pub struct CaptureSession {
     pub frames_retained: u32,
     /// Set when the session stopped, explaining why.
     pub stop_reason: Option<String>,
+    /// What the person was told before they allowed the camera.
+    ///
+    /// The consent names the destination, so the record says where the frames
+    /// go and whether that is this machine or somewhere else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub consent: Option<CaptureConsent>,
+}
+
+/// What the person agreed to when they allowed the camera.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CaptureConsent {
+    /// The provider the frames would be sent to.
+    pub provider_id: String,
+    /// The name of that provider, as it is shown.
+    pub provider: String,
+    /// True when the frames stay on this machine.
+    pub local: bool,
+    /// When the person allowed it.
+    pub granted_at: u64,
+    /// Set when the grant was withdrawn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub withdrawn_at: Option<u64>,
+}
+
+impl CaptureConsent {
+    /// True while the grant stands.
+    pub fn is_live(&self) -> bool {
+        self.withdrawn_at.is_none()
+    }
 }
 
 /// Longest a single capture session may run.
@@ -201,6 +230,8 @@ pub enum CaptureError {
     UnknownSession,
     /// Frames would be sent but no model was chosen.
     NoModelSelected,
+    /// The session has no consent to withdraw.
+    NoConsent,
 }
 
 impl std::fmt::Display for CaptureError {
@@ -224,6 +255,9 @@ impl std::fmt::Display for CaptureError {
             CaptureError::UnknownSession => write!(f, "the capture session is not known"),
             CaptureError::NoModelSelected => {
                 write!(f, "no vision model was selected for the frames")
+            }
+            CaptureError::NoConsent => {
+                write!(f, "this capture session has no consent to withdraw")
             }
         }
     }
@@ -313,9 +347,67 @@ impl CaptureRegistry {
             frames_sent: 0,
             frames_retained: 0,
             stop_reason: None,
+            consent: None,
         };
         self.sessions.insert(session.id.clone(), session.clone());
         Ok(session)
+    }
+
+    /// Record the consent a session was given.
+    ///
+    /// The grant says where the frames go, so the session's record answers
+    /// the question the person asked when they allowed the camera.
+    pub fn grant_consent(
+        &mut self,
+        id: &str,
+        consent: CaptureConsent,
+    ) -> Result<CaptureSession, CaptureError> {
+        let session = self
+            .sessions
+            .get_mut(id)
+            .ok_or(CaptureError::UnknownSession)?;
+        session.consent = Some(consent);
+        Ok(session.clone())
+    }
+
+    /// Withdraw the consent of a session.
+    ///
+    /// The grant is per session, so withdrawing it ends that session's
+    /// permission to send frames and says so in the record.
+    pub fn withdraw_consent(&mut self, id: &str) -> Result<CaptureSession, CaptureError> {
+        let session = self
+            .sessions
+            .get_mut(id)
+            .ok_or(CaptureError::UnknownSession)?;
+        let Some(consent) = session.consent.as_mut() else {
+            return Err(CaptureError::NoConsent);
+        };
+        if consent.withdrawn_at.is_some() {
+            return Ok(session.clone());
+        }
+        consent.withdrawn_at = Some(now_seconds());
+        session.state = CaptureState::Stopped;
+        session.ended_at = Some(now_seconds());
+        session.stop_reason = Some("the camera consent was withdrawn".to_string());
+        Ok(session.clone())
+    }
+
+    /// True when a session may still send frames.
+    ///
+    /// A session without a live consent may not send anything, whatever its
+    /// state says.
+    pub fn may_send(&self, id: &str) -> bool {
+        self.sessions
+            .get(id)
+            .map(|session| {
+                session.state.is_capturing()
+                    && session
+                        .consent
+                        .as_ref()
+                        .map(|consent| consent.is_live())
+                        .unwrap_or(false)
+            })
+            .unwrap_or(false)
     }
 
     /// Record that the user granted permission, so capture may begin.

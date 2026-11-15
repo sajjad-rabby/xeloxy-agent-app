@@ -6,6 +6,8 @@
 
 use std::sync::Arc;
 
+use tower::ServiceExt;
+
 use xeloxy_core::XeloxyPaths;
 use xeloxy_security::{CredentialKind, CredentialVault};
 
@@ -773,4 +775,334 @@ async fn a_request_left_over_from_a_previous_run_is_shown_again() {
         "the request is named as abandoned, not as waiting"
     );
     assert!(store.exists(), "the request was kept in the profile");
+}
+
+/// A small PNG, used as a stand-in for a camera frame.
+///
+/// The tests never open the real camera: a picture that looks like one is
+/// enough to prove the frame is handled and that it does not stay on disk.
+fn synthetic_frame() -> String {
+    // A 1x1 PNG.
+    const PNG: [u8; 67] = [
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f,
+        0x15, 0xc4, 0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x00,
+        0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00, 0x00, 0x00, 0x00, 0x49,
+        0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    xeloxy_vision::image::base64_encode(&PNG)
+}
+
+/// Every file under a directory, with its bytes.
+fn files_under(dir: &std::path::Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+    let mut found = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(current) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&current) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if let Ok(bytes) = std::fs::read(&path) {
+                found.push((path, bytes));
+            }
+        }
+    }
+    found
+}
+
+#[tokio::test]
+async fn a_camera_frame_is_never_written_to_the_profile() {
+    let _guard = xeloxy_security::test_support::vault_guard();
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let paths = test_paths(dir.path());
+    let vault = test_vault(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), vault)
+            .await
+            .expect("the state starts"),
+    );
+
+    /* The browser reports a camera, starts a session and sends a frame. */
+    let app = crate::router(state.clone());
+    let devices = axum::body::Body::from(
+        serde_json::json!({"devices": [{"id": "cam-0", "label": "Synthetic camera"}]}).to_string(),
+    );
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/vision/devices")
+                .header("content-type", "application/json")
+                .body(devices)
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+
+    let started = axum::body::Body::from(
+        serde_json::json!({
+            "action": "start",
+            "source": "camera",
+            "mode": "snapshot",
+            "device_id": "cam-0",
+        })
+        .to_string(),
+    );
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/vision/capture")
+                .header("content-type", "application/json")
+                .body(started)
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let session: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let session_id = session["session"]["id"].as_str().unwrap().to_string();
+
+    /* The person agrees, so the session runs. */
+    let grant = axum::body::Body::from(
+        serde_json::json!({
+            "action": "grant",
+            "session_id": session_id,
+            "provider_id": "nvidia-nim",
+            "provider": "NVIDIA NIM",
+            "local": false,
+        })
+        .to_string(),
+    );
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/vision/capture")
+                .header("content-type", "application/json")
+                .body(grant)
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+
+    let frame = synthetic_frame();
+    let payload = axum::body::Body::from(
+        serde_json::json!({"session_id": session_id, "image": frame}).to_string(),
+    );
+    let response = app
+        .oneshot(
+            axum::http::Request::post("/api/vision/frame")
+                .header("content-type", "application/json")
+                .body(payload)
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+
+    /* The frame was counted, and it is nowhere on disk. */
+    let counted = {
+        let capture = state.capture.read().await;
+        capture.session(&session_id).unwrap().frames_captured
+    };
+    assert_eq!(counted, 1);
+
+    let raw = xeloxy_vision::image::base64_decode(&frame).unwrap();
+    for (path, bytes) in files_under(paths.root()) {
+        assert!(
+            !bytes
+                .windows(raw.len().min(bytes.len().max(1)))
+                .any(|window| window == raw.as_slice()),
+            "the frame was written to {}",
+            path.display()
+        );
+        assert!(
+            !String::from_utf8_lossy(&bytes).contains(&frame),
+            "the frame was written to {}",
+            path.display()
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_frame_without_a_live_consent_is_refused() {
+    let _guard = xeloxy_security::test_support::vault_guard();
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let paths = test_paths(dir.path());
+    let vault = test_vault(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), vault)
+            .await
+            .expect("the state starts"),
+    );
+
+    /* A session that was granted, but whose consent was withdrawn. */
+    state
+        .capture
+        .write()
+        .await
+        .set_devices(vec![xeloxy_vision::CaptureDevice {
+            id: "cam-0".into(),
+            label: "Synthetic camera".into(),
+            kind: xeloxy_vision::CaptureSource::Camera,
+        }]);
+    let session = state
+        .capture
+        .write()
+        .await
+        .start(xeloxy_vision::CaptureRequest {
+            source: xeloxy_vision::CaptureSource::Camera,
+            mode: xeloxy_vision::CaptureMode::Snapshot,
+            device_id: Some("cam-0".into()),
+            interval_ms: None,
+            max_duration_s: Some(30),
+            destination: xeloxy_vision::FrameDestination::LocalOnly,
+            retention: xeloxy_vision::RetentionPolicy::Ephemeral,
+            model_id: None,
+        })
+        .unwrap();
+    state
+        .capture
+        .write()
+        .await
+        .grant_consent(
+            &session.id,
+            xeloxy_vision::CaptureConsent {
+                provider_id: "nvidia-nim".into(),
+                provider: "NVIDIA NIM".into(),
+                local: false,
+                granted_at: 1,
+                withdrawn_at: None,
+            },
+        )
+        .unwrap();
+    state
+        .capture
+        .write()
+        .await
+        .withdraw_consent(&session.id)
+        .unwrap();
+
+    /* The frame is refused, because the consent is gone. */
+    let app = crate::router(state.clone());
+    let payload = axum::body::Body::from(
+        serde_json::json!({
+            "message": "what do you see?",
+            "image": synthetic_frame(),
+        })
+        .to_string(),
+    );
+    let response = app
+        .oneshot(
+            axum::http::Request::post("/api/chat")
+                .header("content-type", "application/json")
+                .body(payload)
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 400);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let text = String::from_utf8_lossy(&body);
+    assert!(
+        text.contains("consent"),
+        "the refusal names the consent: {text}"
+    );
+}
+
+/// The hardware gate is the record of the person's answer.
+///
+/// The desktop shell asks it before it lets the webview open the camera
+/// or the microphone, so the interface has to be able to open and close
+/// it, and to read it back.
+#[tokio::test]
+async fn the_hardware_gate_opens_and_closes_with_the_persons_answer() {
+    let _guard = xeloxy_security::test_support::vault_guard();
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let paths = test_paths(dir.path());
+    let vault = test_vault(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), vault)
+            .await
+            .expect("the state starts"),
+    );
+    let app = crate::router(state.clone());
+
+    /* Nothing is allowed before the person says so. */
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::get("/api/hardware")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let status: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status["camera"], false);
+    assert_eq!(status["microphone"], false);
+
+    /* The person agrees to the camera. */
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/hardware/camera")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    serde_json::json!({ "allowed": true }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert!(state.hardware.camera_allowed());
+    assert!(!state.hardware.microphone_allowed());
+
+    /* The microphone is a separate answer. */
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/hardware/microphone")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    serde_json::json!({ "allowed": true }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert!(state.hardware.microphone_allowed());
+
+    /* The camera is closed again when the person turns it off. */
+    let response = app
+        .oneshot(
+            axum::http::Request::post("/api/hardware/camera")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    serde_json::json!({ "allowed": false }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert!(!state.hardware.camera_allowed());
+    assert!(
+        state.hardware.microphone_allowed(),
+        "closing the camera leaves the microphone alone"
+    );
 }

@@ -63,6 +63,13 @@ pub struct AppSettings {
     /// The project that was open last.
     #[serde(default)]
     pub last_project: Option<String>,
+    /// Whether camera frames must stay on this machine.
+    ///
+    /// When this is on, only a model that runs here may see a frame. A
+    /// frame that would leave the machine is not sent, and the reply says
+    /// so rather than pretending the agent looked.
+    #[serde(default)]
+    pub keep_frames_on_device: bool,
 }
 
 fn default_theme() -> String {
@@ -90,6 +97,7 @@ impl Default for AppSettings {
             workspaces: Vec::new(),
             stage_collapsed: false,
             last_project: None,
+            keep_frames_on_device: false,
         }
     }
 }
@@ -162,6 +170,9 @@ pub struct SaveSettingsRequest {
     /// The project that was open last.
     #[serde(default)]
     pub last_project: Option<String>,
+    /// Whether camera frames must stay on this machine.
+    #[serde(default)]
+    pub keep_frames_on_device: Option<bool>,
 }
 
 fn apply(settings: &mut AppSettings, request: SaveSettingsRequest) -> Result<(), String> {
@@ -210,6 +221,9 @@ fn apply(settings: &mut AppSettings, request: SaveSettingsRequest) -> Result<(),
         } else {
             Some(project)
         };
+    }
+    if let Some(keep) = request.keep_frames_on_device {
+        settings.keep_frames_on_device = keep;
     }
     Ok(())
 }
@@ -415,6 +429,7 @@ mod tests {
                 speak_replies: None,
                 stage_collapsed: Some(true),
                 last_project: Some("E:\\Xeloxy Agent APP".to_string()),
+                keep_frames_on_device: None,
             },
         )
         .expect("the stage and the project are ordinary settings");
@@ -445,11 +460,37 @@ mod tests {
                 speak_replies: None,
                 stage_collapsed: None,
                 last_project: Some("   ".to_string()),
+                keep_frames_on_device: None,
             },
         )
         .expect("an empty name is allowed");
 
         assert!(settings.last_project.is_none());
+    }
+
+    /// The setting that keeps the frames on this machine is ordinary.
+    #[test]
+    fn the_frames_can_be_kept_on_this_machine() {
+        let mut settings = AppSettings::default();
+        assert!(!settings.keep_frames_on_device);
+
+        apply(
+            &mut settings,
+            SaveSettingsRequest {
+                theme: None,
+                accent: None,
+                voice_id: None,
+                avatar_enabled: None,
+                default_request_policy: None,
+                speak_replies: None,
+                stage_collapsed: None,
+                last_project: None,
+                keep_frames_on_device: Some(true),
+            },
+        )
+        .expect("the setting is allowed");
+
+        assert!(settings.keep_frames_on_device);
     }
 
     /// A settings file written before these fields existed still loads.

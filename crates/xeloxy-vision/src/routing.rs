@@ -23,6 +23,9 @@ pub enum VisionRejection {
     ProviderUnhealthy { detail: String },
     /// The provider's API style cannot carry image parts.
     ApiStyleCannotCarryImages,
+    /// The person asked for the frames to stay on this machine, and this
+    /// model runs somewhere else.
+    NotLocal,
 }
 
 /// A model that can be used for image analysis, with the reason it was kept.
@@ -64,7 +67,20 @@ pub struct VisionRoute {
 ///
 /// `override_id` pins one model; when it is not usable the route explains
 /// why instead of silently falling back to a different model.
+///
+/// `local_only` is the "keep the frames on this machine" setting. When it
+/// is on, a model that runs elsewhere is not a candidate at all: the
+/// frames would leave the machine, and the person said they should not.
 pub fn route(registry: &ProviderRegistry, override_id: Option<&str>) -> VisionRoute {
+    route_with(registry, override_id, false)
+}
+
+/// Pick the best usable vision model, with the local-only rule applied.
+pub fn route_with(
+    registry: &ProviderRegistry,
+    override_id: Option<&str>,
+    local_only: bool,
+) -> VisionRoute {
     let mut candidates = Vec::new();
     let mut rejected = Vec::new();
 
@@ -73,6 +89,13 @@ pub fn route(registry: &ProviderRegistry, override_id: Option<&str>) -> VisionRo
             rejected.push(RejectedCandidate {
                 model_id: model.id.clone(),
                 reason: VisionRejection::NotVisionCapable,
+            });
+            continue;
+        }
+        if local_only && !model.local {
+            rejected.push(RejectedCandidate {
+                model_id: model.id.clone(),
+                reason: VisionRejection::NotLocal,
             });
             continue;
         }
@@ -219,6 +242,9 @@ pub fn explain(rejection: &VisionRejection) -> String {
         }
         VisionRejection::ApiStyleCannotCarryImages => {
             "the provider's API cannot carry image input".into()
+        }
+        VisionRejection::NotLocal => {
+            "the frames would leave this machine, and you asked them to stay here".into()
         }
     }
 }

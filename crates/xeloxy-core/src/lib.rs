@@ -7,6 +7,7 @@
 pub mod config;
 pub mod error;
 pub mod events;
+pub mod hardware_gate;
 pub mod paths;
 pub mod process;
 pub mod types;
@@ -15,6 +16,7 @@ pub mod util;
 pub use config::{AppConfig, EngineChoice, EngineUpdateMode, RoutingMode, VoiceMode};
 pub use error::{Result, XeloxyError};
 pub use events::{AppEvent, AvatarState, EventBus};
+pub use hardware_gate::HardwareGate;
 pub use paths::{
     default_profile_root, installed_profile_path, profile_source, XeloxyPaths, PROFILE_POINTER,
 };

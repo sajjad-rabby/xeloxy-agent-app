@@ -9,13 +9,21 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 use xeloxy_vision::{
-    analyze, image, routing, CaptureDevice, CaptureError, CaptureMode, CaptureRequest,
-    CaptureSource, CaptureState, FrameDestination, RetentionPolicy,
+    analyze, image, routing, CaptureConsent, CaptureDevice, CaptureError, CaptureMode,
+    CaptureRequest, CaptureSource, CaptureState, FrameDestination, RetentionPolicy,
 };
 
 use crate::state::SharedState;
+
+/// The current time in seconds since the epoch.
+fn now_seconds() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or_default()
+}
 
 /// `POST /api/vision/devices`
 ///
@@ -129,6 +137,74 @@ pub async fn models(State(state): State<SharedState>) -> Response {
             "candidates": route.candidates,
             "rejected": rejected,
             "capture_active": state.capture.read().await.any_capturing(),
+        })),
+    )
+        .into_response()
+}
+
+/// `GET /api/vision/destination`
+///
+/// Where a camera frame would go if one were sent now.
+///
+/// The consent asks the person before the first frame leaves the machine,
+/// so it has to name the destination. This is that destination: the model
+/// that would take the frame, the provider behind it, and whether that
+/// provider runs here or somewhere else.
+pub async fn destination(State(state): State<SharedState>) -> Response {
+    let router = state.router.read().await;
+    /* The "keep the frames on this machine" setting decides whether a
+    model that runs elsewhere may see the frame at all. */
+    let local_only = crate::settings_api::load(&state).keep_frames_on_device;
+    let route = routing::route_with(router.registry(), None, local_only);
+
+    let Some(candidate) = route.selected else {
+        let detail = xeloxy_vision::analyze::explain_empty_route(&route);
+        return (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "model_id": Value::Null,
+                "model": Value::Null,
+                "provider_id": Value::Null,
+                "provider": Value::Null,
+                "local": false,
+                "available": false,
+                "reason": detail,
+            })),
+        )
+            .into_response();
+    };
+
+    let provider = router
+        .registry()
+        .provider(&candidate.provider_id)
+        .map(|definition| {
+            (
+                definition.id.clone(),
+                definition.name.clone(),
+                definition.is_local(),
+            )
+        })
+        .unwrap_or_else(|| {
+            (
+                candidate.provider_id.clone(),
+                candidate.provider_id.clone(),
+                false,
+            )
+        });
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "model_id": candidate.model_id,
+            "model": candidate.display_name,
+            "provider_id": provider.0,
+            "provider": provider.1,
+            /* True when the frame stays on this machine. */
+            "local": provider.2,
+            "available": true,
+            "reason": Value::Null,
         })),
     )
         .into_response()
@@ -257,6 +333,15 @@ pub struct CaptureBody {
     pub model_id: Option<String>,
     #[serde(default)]
     pub session_id: Option<String>,
+    /// The provider the frames would go to, when the person was told.
+    #[serde(default)]
+    pub provider_id: Option<String>,
+    /// The name of that provider, as it is shown.
+    #[serde(default)]
+    pub provider: Option<String>,
+    /// True when the frames stay on this machine.
+    #[serde(default)]
+    pub local: Option<bool>,
 }
 
 /// Control a capture session.
@@ -287,8 +372,48 @@ pub async fn capture(State(state): State<SharedState>, Json(body): Json<CaptureB
             let Some(id) = body.session_id.as_deref() else {
                 return capture_error(&CaptureError::UnknownSession);
             };
+            /* The consent is recorded with the grant, so the session's
+            record says where the frames go and whether that is this
+            machine. A grant without a destination is still a grant: the
+            frames stay here and nothing is sent. */
+            if let Some(provider_id) = body.provider_id.as_deref().map(str::trim) {
+                if !provider_id.is_empty() {
+                    let consent = CaptureConsent {
+                        provider_id: provider_id.to_string(),
+                        provider: body
+                            .provider
+                            .clone()
+                            .unwrap_or_else(|| provider_id.to_string()),
+                        local: body.local.unwrap_or(false),
+                        granted_at: now_seconds(),
+                        withdrawn_at: None,
+                    };
+                    if let Err(error) = registry.grant_consent(id, consent) {
+                        return capture_error(&error);
+                    }
+                }
+            }
             match registry.grant(id) {
-                Ok(session) => capture_ok(json!({"ok": true, "session": session})),
+                Ok(session) => {
+                    /* The person agreed in the app's own dialog, so the
+                    shell may now let the webview open the camera. */
+                    state.hardware.allow_camera();
+                    capture_ok(json!({"ok": true, "session": session}))
+                }
+                Err(error) => capture_error(&error),
+            }
+        }
+        "revoke" => {
+            let Some(id) = body.session_id.as_deref() else {
+                return capture_error(&CaptureError::UnknownSession);
+            };
+            match registry.withdraw_consent(id) {
+                Ok(session) => {
+                    /* The consent is gone, so the shell stops letting the
+                    webview open the camera. */
+                    state.hardware.deny_camera();
+                    capture_ok(json!({"ok": true, "session": session}))
+                }
                 Err(error) => capture_error(&error),
             }
         }
@@ -306,7 +431,10 @@ pub async fn capture(State(state): State<SharedState>, Json(body): Json<CaptureB
                 return capture_error(&CaptureError::UnknownSession);
             };
             match registry.stop(id, "stopped by the user") {
-                Ok(session) => capture_ok(json!({"ok": true, "session": session})),
+                Ok(session) => {
+                    state.hardware.deny_camera();
+                    capture_ok(json!({"ok": true, "session": session}))
+                }
                 Err(error) => capture_error(&error),
             }
         }
@@ -315,6 +443,7 @@ pub async fn capture(State(state): State<SharedState>, Json(body): Json<CaptureB
         camera it opened would stay lit with no way to turn it off. */
         "stop-all" => {
             let stopped = registry.stop_all("stopped by the user");
+            state.hardware.deny_camera();
             capture_ok(json!({"ok": true, "stopped": stopped}))
         }
         other => (
@@ -467,6 +596,9 @@ mod tests {
                 retention: None,
                 model_id: None,
                 session_id: None,
+                provider_id: None,
+                provider: None,
+                local: None,
             }),
         )
         .await;
@@ -491,6 +623,9 @@ mod tests {
                 retention: None,
                 model_id: None,
                 session_id: None,
+                provider_id: None,
+                provider: None,
+                local: None,
             }),
         )
         .await;
@@ -526,6 +661,9 @@ mod tests {
                 retention: None,
                 model_id: None,
                 session_id: None,
+                provider_id: None,
+                provider: None,
+                local: None,
             }),
         )
         .await;
@@ -564,6 +702,9 @@ mod tests {
                 retention: None,
                 model_id: None,
                 session_id: Some(session_id.clone()),
+                provider_id: None,
+                provider: None,
+                local: None,
             }),
         )
         .await;

@@ -126,6 +126,20 @@ class Cdp {
   await cdp.send("Page.reload", { ignoreCache: true });
   await sleep(9000);
 
+  /* The window keeps the size it was left at, so the layout checks would
+     otherwise depend on whatever size the app happened to be opened in. A
+     narrow window collapses the sidebar and the avatar panel, which is
+     correct behaviour but tells the checks nothing about the layout. The
+     viewport is set to the size the app opens at by default, so the
+     checks measure the layout and not the window. */
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 1280,
+    height: 820,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await sleep(800);
+
   /* The local profile gate is a lock screen: the app behind it is there,
      but a person cannot use it until they sign in. The smoke test signs
      in the same way, so the checks run against the app as it is used. */
@@ -1396,65 +1410,144 @@ class Cdp {
   check("a comment can be posted on a card", board.posted === true);
 
   console.log("\n== the camera ==");
-  /* The camera is real hardware on this machine, and it can be busy: a
-     video call in another program takes it. The check opens the camera the
-     way the app does, and reports either what the camera did or what the
-     app said when it could not have it. */
+  /* The camera is real hardware on this machine, and an automated test has
+     no business taking it: a video call in another program would lose the
+     camera, and the person would not be there to hold it.
+
+     So the check puts a synthetic camera in front of the app. The page's
+     own getUserMedia is replaced with a canvas that draws a moving
+     pattern, and the app is driven exactly as it is driven by a person:
+     the consent is asked, the session starts, a frame is read and
+     validated, and the camera is turned off again. The real camera is
+     only opened by a person, in the app, with the consent in front of
+     them. */
   const camera = JSON.parse(
     await cdp.eval(`(async () => {
       const button = document.querySelector("#avatar-camera-btn");
       if (!button) return JSON.stringify({ error: "no camera button" });
 
-      /* The consent is asked in the app's own dialog. */
-      button.click();
-      await new Promise(r => setTimeout(r, 900));
-      const dialog = document.querySelector("#modal-backdrop");
-      if (!dialog || dialog.hidden) {
-        return JSON.stringify({ error: "no consent dialog" });
-      }
-      document.querySelector("#ask-yes")?.click();
+      /* A synthetic camera: a canvas that draws a moving pattern and
+         hands out a stream of it. */
+      const canvas = document.createElement("canvas");
+      canvas.width = 320;
+      canvas.height = 240;
+      const context = canvas.getContext("2d");
+      let tick = 0;
+      const paint = () => {
+        tick += 1;
+        context.fillStyle = "#204080";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.fillStyle = "#f0c040";
+        context.fillRect((tick * 7) % canvas.width, 80, 60, 60);
+        context.fillStyle = "#ffffff";
+        context.font = "16px sans-serif";
+        context.fillText("synthetic camera", 12, 24);
+      };
+      paint();
+      const painter = setInterval(paint, 100);
+      const fakeStream = canvas.captureStream(30);
 
-      /* The app's answer is on screen for a few seconds, so it is read
-         while it is there. */
-      const toasts = new Set();
-      const indicator = document.querySelector("#camera-indicator");
-      let on = { hidden: indicator ? indicator.hidden : null, text: "" };
-      for (let i = 0; i < 30; i++) {
-        await new Promise(r => setTimeout(r, 200));
-        for (const t of document.querySelectorAll("#toasts .toast")) {
-          toasts.add(t.textContent);
+      const realGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      const realEnumerate = navigator.mediaDevices.enumerateDevices.bind(navigator.mediaDevices);
+      /* The shell only lets the webview open the camera while the gate is
+         open, and the webview asks for the hardware before the capture
+         session exists. The gate has to be open first, or the real camera
+         would be refused. The synthetic camera records what the gate said
+         at the moment it was asked for. */
+      let gateAtRequest = null;
+      navigator.mediaDevices.getUserMedia = async (constraints) => {
+        if (constraints && constraints.video) {
+          gateAtRequest = await fetch("/api/hardware")
+            .then((r) => r.json())
+            .catch(() => null);
+          return fakeStream;
         }
-        on = {
-          hidden: indicator ? indicator.hidden : null,
-          text: indicator ? indicator.textContent : "",
-        };
-        if (on.hidden === false) break;
+        return realGetUserMedia(constraints);
+      };
+      navigator.mediaDevices.enumerateDevices = async () => {
+        const devices = await realEnumerate();
+        /* A camera that has not been opened has no id of its own, so the
+           synthetic camera is always offered with one. */
+        const usable = devices.filter((d) => d.kind !== "videoinput" || d.deviceId);
+        return [
+          ...usable,
+          {
+            kind: "videoinput",
+            deviceId: "synthetic-camera",
+            label: "Synthetic camera",
+            groupId: "synthetic",
+          },
+        ];
+      };
+
+      try {
+        /* The consent is asked in the app's own dialog. */
+        button.click();
+        await new Promise(r => setTimeout(r, 900));
+        const dialog = document.querySelector("#modal-backdrop");
+        if (!dialog || dialog.hidden) {
+          return JSON.stringify({ error: "no consent dialog" });
+        }
+        const consentText = dialog.textContent || "";
+        document.querySelector("#ask-yes")?.click();
+
+        /* The app's answer is on screen for a few seconds, so it is read
+           while it is there. */
+        const toasts = new Set();
+        const indicator = document.querySelector("#camera-indicator");
+        let on = { hidden: indicator ? indicator.hidden : null, text: "" };
+        for (let i = 0; i < 30; i++) {
+          await new Promise(r => setTimeout(r, 200));
+          for (const t of document.querySelectorAll("#toasts .toast")) {
+            toasts.add(t.textContent);
+          }
+          on = {
+            hidden: indicator ? indicator.hidden : null,
+            text: indicator ? indicator.textContent : "",
+          };
+          if (on.hidden === false) break;
+        }
+
+        /* The app reads a frame from the camera a second after it is
+           turned on, so the check waits for the count to move. */
+        let frames = 0;
+        let status = { devices: [] };
+        for (let i = 0; i < 25; i++) {
+          status = await fetch("/api/vision/capture").then(r => r.json());
+          const sessions = status.sessions || [];
+          frames = sessions.reduce((sum, s) => sum + (s.frames_captured || 0), 0);
+          if (frames > 0) break;
+          await new Promise(r => setTimeout(r, 400));
+        }
+
+        /* The frame that rides along with a message is shown above the
+           composer, so the person can see it and take it off. */
+        const attachment = document.querySelector("#composer-attachments");
+        const attachmentText = document.querySelector("#camera-attachment-text");
+        const attached = attachment && !attachment.hidden;
+
+        /* The camera is closed again, and the light goes out with it. */
+        button.click();
+        await new Promise(r => setTimeout(r, 2000));
+        const after = await fetch("/api/vision/capture").then(r => r.json());
+        const still = (after.sessions || []).some(s => s.state === "active");
+
+        return JSON.stringify({
+          devices: status.devices || [],
+          frames,
+          on,
+          still,
+          attached,
+          attachmentText: attachmentText ? attachmentText.textContent : "",
+          consentText,
+          gateAtRequest,
+          toasts: [...toasts],
+        });
+      } finally {
+        clearInterval(painter);
+        navigator.mediaDevices.getUserMedia = realGetUserMedia;
+        navigator.mediaDevices.enumerateDevices = realEnumerate;
       }
-
-      /* The app reads a frame from the camera a second after it is
-         turned on, so the check waits for the count to move. */
-      let frames = 0;
-      for (let i = 0; i < 25; i++) {
-        const status = await fetch("/api/vision/capture").then(r => r.json());
-        const sessions = status.sessions || [];
-        frames = sessions.reduce((sum, s) => sum + (s.frames_captured || 0), 0);
-        if (frames > 0) break;
-        await new Promise(r => setTimeout(r, 400));
-      }
-
-      /* The camera is closed again, and the light goes out with it. */
-      button.click();
-      await new Promise(r => setTimeout(r, 2000));
-      const after = await fetch("/api/vision/capture").then(r => r.json());
-      const still = (after.sessions || []).some(s => s.state === "active");
-
-      return JSON.stringify({
-        devices: status.devices || [],
-        frames,
-        on,
-        still,
-        toasts: [...toasts],
-      });
     })()`),
   );
 
@@ -1463,29 +1556,40 @@ class Cdp {
     !camera.error,
     camera.error || "the dialog was shown",
   );
-  /* The camera is either on, with a frame read from it, or another program
-     is holding it and the app said so in plain words. Both are the app
-     behaving correctly; only the first one means the hardware was free. */
-  const busy =
-    (camera.toasts || []).some((t) => /in use by another application/i.test(t));
+  /* The consent has to say where the frames go, so the person can answer
+     the question the consent is about. */
   check(
-    "the camera is on, or the app says another application is holding it",
-    camera.on && camera.on.hidden === false && /camera is on/i.test(camera.on.text || "")
-      ? true
-      : busy,
-    busy
-      ? `another application is holding the camera: ${(camera.toasts || []).join(", ")}`
-      : JSON.stringify(camera.on),
+    "the consent names where the frames go",
+    /stay on this machine|are sent to|goes to|is sent to/i.test(camera.consentText || ""),
+    (camera.consentText || "").slice(0, 160),
+  );
+  check(
+    "the camera is on and the face is looking",
+    camera.on && camera.on.hidden === false && /camera is on/i.test(camera.on.text || ""),
+    JSON.stringify(camera.on),
   );
   check(
     "a frame is really read from the camera",
-    camera.frames >= 1 || busy,
-    busy ? "skipped: the camera was held by another application" : `frames=${camera.frames}`,
+    camera.frames >= 1,
+    `frames=${camera.frames}`,
+  );
+  check(
+    "the frame that will be sent is shown above the composer",
+    camera.attached === true,
+    camera.attachmentText || "the attachment was not shown",
   );
   check(
     "the camera is off again when the person turns it off",
     camera.still === false,
     `still capturing=${camera.still}`,
+  );
+  /* The shell refuses the webview's own request unless the person has
+     already agreed in the app. The gate has to be open before the
+     hardware is asked for, or the real camera would never open. */
+  check(
+    "the camera gate is open before the hardware is asked for",
+    camera.gateAtRequest && camera.gateAtRequest.camera === true,
+    JSON.stringify(camera.gateAtRequest),
   );
 
   console.log("\n== the console, again ==");

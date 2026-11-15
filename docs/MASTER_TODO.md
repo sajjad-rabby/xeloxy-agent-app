@@ -140,8 +140,25 @@ inbox.
 Python audit gaps: the environment allowlist for the voice helpers, the SAPI
 timeout, `python_enabled` enforced, and plugin execution either wired or
 disabled. The sidecar uses the vault key, not the global NVIDIA key.
-Prompt-injection coverage. Screen capture and its consent. Speech-avatar sync. The camera is done: the webcam opens against the real hardware, the consent is asked in the app's own dialog, and the frame travels with a chat message to a model that can see it.
+Prompt-injection coverage. Screen capture and its consent. Speech-avatar sync.
 Memory governance.
+
+The camera is done. The webcam opens against the real hardware, the consent is
+asked in the app's own dialog, and the frame travels with a chat message to a
+model that can see it. The consent names the provider and says whether the
+frames stay on this machine or go somewhere else. The grant is per session and
+can be withdrawn while the camera keeps running. The frame that will be sent is
+shown above the composer and can be taken off. The desktop shell only lets the
+webview open the camera or the microphone for the app's own page, and only
+while the person has agreed in the app. A frame is never written to disk, to a
+log or to the repository. The "Keep camera frames on this device" setting
+leaves out every model that runs elsewhere, and the reply says why when no
+local model can see the frame.
+
+Later, not started: a live camera feed into the avatar's eyes, so the face
+reacts to what the camera sees in real time rather than to a frame that rides
+along with a message. That is a different thing from what the camera does now,
+and it is not part of this work.
 
 ### WP-F: integrations — OPEN
 
@@ -214,6 +231,7 @@ Ctrl+Alt+Space note, `REFERENCE_ANALYSIS.md`, `INSTALLATION.md`,
 |---|---|---|
 | Slack OAuth credentials | NEEDS USER | Only if a Slack MCP server is wanted. Slack is reached through MCP, not as a separate feature. |
 | Webcam hardware test | DONE | The Logi C270 HD WebCam on this machine was opened by the app, read at 640x480 and closed again, and a vision model was given a frame and described the scene. |
+| The real camera, again, with the person present | NEEDS USER | The automated checks use a synthetic camera, so no test takes the real webcam. The real camera is only opened by a person, in the app, with the consent in front of them. A person-present pass would confirm the new consent wording, the indicator and the revoke button against the Logi C270. |
 | Arc A380 hardware test | NEEDS USER | The person has to be present. |
 | The C: cleanup | APPROVED, DEFERRED | The exact list is in `docs/C_CLEANUP.md`. The removal runs after the WP-H reinstall passes its smoke tests. |
 | The Credential Manager test entries | DONE | The seven test entries were removed on 2026-11-12. The three real entries were checked and kept. |

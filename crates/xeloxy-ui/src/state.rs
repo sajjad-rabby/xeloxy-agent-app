@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use tokio::sync::RwLock;
-use xeloxy_core::{AppConfig, EventBus, XeloxyPaths};
+use xeloxy_core::{AppConfig, EventBus, HardwareGate, XeloxyPaths};
 use xeloxy_engine::{EngineConfig, EngineSupervisor};
 use xeloxy_mcp::{McpRegistry, McpSupervisor};
 use xeloxy_memory::MemoryStore;
@@ -39,6 +39,11 @@ pub struct AppState {
     pub chat_cancels: crate::chat_cancel::ChatCancels,
     /// Camera and screen capture sessions. Off until the user starts one.
     pub capture: RwLock<CaptureRegistry>,
+    /// What the desktop shell may let the webview open.
+    ///
+    /// The interface opens the gate when the person agrees in the app's own
+    /// dialog, and closes it when the consent is withdrawn.
+    pub hardware: HardwareGate,
     /// Providers whose model list has already been asked for.
     ///
     /// A provider that is not in the curated catalogue is asked once which
@@ -80,6 +85,26 @@ impl AppState {
     pub async fn bootstrap_with_vault(
         paths: XeloxyPaths,
         vault: CredentialVault,
+    ) -> anyhow::Result<Self> {
+        Self::bootstrap_with_vault_and_gate(paths, vault, HardwareGate::new()).await
+    }
+
+    /// Build the state with a specific hardware gate.
+    ///
+    /// The desktop shell passes its own gate in, so the shell and the
+    /// interface agree on what the webview may open.
+    pub async fn bootstrap_with_gate(
+        paths: XeloxyPaths,
+        hardware: HardwareGate,
+    ) -> anyhow::Result<Self> {
+        Self::bootstrap_with_vault_and_gate(paths, CredentialVault::new(), hardware).await
+    }
+
+    /// Build the state with a specific credential vault and hardware gate.
+    pub async fn bootstrap_with_vault_and_gate(
+        paths: XeloxyPaths,
+        vault: CredentialVault,
+        hardware: HardwareGate,
     ) -> anyhow::Result<Self> {
         paths.ensure()?;
         let config = AppConfig::load(&paths)?;
@@ -222,6 +247,7 @@ impl AppState {
             sessions: RwLock::new(sessions),
             chat_cancels: crate::chat_cancel::ChatCancels::default(),
             capture: RwLock::new(CaptureRegistry::new()),
+            hardware,
             discovered: RwLock::new(std::collections::HashSet::new()),
             started_at: Instant::now(),
             usage_path,
