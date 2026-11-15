@@ -289,6 +289,23 @@
       </div>
     </div>
 
+    <!-- The value dialog asks for one thing: a name, a folder, an API
+         key. It is its own layer, so a dialog that asked something else
+         stays open behind it. The browser's own prompt cannot be styled
+         and, on a machine where nobody is watching the window, it is
+         never answered: the app waits for ever. -->
+    <div class="modal-backdrop value" id="value-backdrop" hidden>
+      <div class="modal narrow" role="dialog" aria-modal="true" aria-labelledby="value-title">
+        <header class="modal-head">
+          <h2 id="value-title">Title</h2>
+          <button class="icon-btn" id="value-close" title="Close" aria-label="Close">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
+        </header>
+        <div class="modal-body" id="value-body"></div>
+      </div>
+    </div>
+
     <!-- ================= THE LOCAL PROFILE GATE ================= -->
     <!-- XELOXY has no cloud account. The first run asks for a name and,
          optionally, a password; after that the app asks for the password

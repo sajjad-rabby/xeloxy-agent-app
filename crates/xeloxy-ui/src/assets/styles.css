@@ -1165,6 +1165,11 @@ input, select, textarea {
   place-items: center;
   padding: 24px;
 }
+
+/* The value dialog sits above the other one, so a dialog that asked
+   something else stays open behind it. */
+.modal-backdrop.value { z-index: 90; }
+.modal.narrow { max-width: 420px; }
 .modal {
   width: 100%;
   max-width: 720px;

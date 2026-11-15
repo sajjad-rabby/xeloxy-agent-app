@@ -1086,6 +1086,7 @@ const ALL: &[TaskClass] = &[
     TaskClass::ArchitecturePlanning,
     TaskClass::CreativeContent,
     TaskClass::BackgroundMemory,
+    TaskClass::Conversation,
 ];
 
 /// Models that accept image input.
@@ -1117,6 +1118,7 @@ const FAST: &[TaskClass] = &[
     TaskClass::FastToolCall,
     TaskClass::VoiceConversation,
     TaskClass::BackgroundMemory,
+    TaskClass::Conversation,
 ];
 
 /// Curated default model registry.

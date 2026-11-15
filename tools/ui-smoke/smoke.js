@@ -122,6 +122,12 @@ class Cdp {
   await cdp.send("Log.enable");
   await cdp.send("Page.enable");
 
+  /* Enabling the log domain replays the entries the page already holds,
+     so a failure from an earlier session would be judged as if it had
+     happened during this run. The entries are cleared first, so the
+     console check is about this run and nothing else. */
+  await cdp.send("Log.clear");
+
   /* Reload so the load-time output is captured too. */
   await cdp.send("Page.reload", { ignoreCache: true });
   await sleep(9000);
@@ -1481,6 +1487,13 @@ class Cdp {
       };
 
       try {
+        /* The sessions that exist before this run, so the frames of this
+           camera can be told apart from the frames an earlier run left
+           behind. */
+        const sessionsBefore = await fetch("/api/vision/capture")
+          .then((r) => r.json())
+          .then((s) => (s.sessions || []).map((x) => x.id));
+
         /* The consent is asked in the app's own dialog. */
         button.click();
         await new Promise(r => setTimeout(r, 900));
@@ -1509,16 +1522,23 @@ class Cdp {
         }
 
         /* The app reads a frame from the camera a second after it is
-           turned on, so the check waits for the count to move. */
+           turned on, so the check waits for the count to move.
+
+           Only the session this run started is counted. Earlier runs
+           leave sessions behind, and counting their frames too would
+           make the wait finish before this camera had read anything. */
         let frames = 0;
         let status = { devices: [] };
         for (let i = 0; i < 25; i++) {
-          status = await fetch("/api/vision/capture").then(r => r.json());
-          const sessions = status.sessions || [];
+          status = await fetch("/api/vision/capture").then((r) => r.json());
+          const sessions = (status.sessions || []).filter(
+            (s) => !sessionsBefore.includes(s.id),
+          );
           frames = sessions.reduce((sum, s) => sum + (s.frames_captured || 0), 0);
           if (frames > 0) break;
-          await new Promise(r => setTimeout(r, 400));
+          await new Promise((r) => setTimeout(r, 400));
         }
+
 
         /* The frame that rides along with a message is shown above the
            composer, so the person can see it and take it off. */

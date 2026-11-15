@@ -160,6 +160,61 @@ function askInModal(title, html, allowLabel) {
   });
 }
 
+/* Ask for one value in the app's own dialog.
+   The browser's own prompt cannot be styled and, on a machine where
+   nobody is watching the window, it is never answered: the app waits
+   for ever, and the whole interface waits with it. So the question is
+   asked here, where it can be styled and where it can say what the
+   value is for.
+
+   It is its own layer, so a dialog that asked something else stays open
+   behind it and the person does not lose their place. */
+function askForText(title, note, placeholder, initial = "") {
+  return new Promise((resolve) => {
+    const backdrop = $("#value-backdrop");
+    const body = $("#value-body");
+    if (!backdrop || !body) {
+      resolve(null);
+      return;
+    }
+    const answer = (value) => {
+      backdrop.hidden = true;
+      body.innerHTML = "";
+      resolve(value);
+    };
+    $("#value-title").textContent = title;
+    body.innerHTML = `
+      ${note ? `<p class="section-note">${escapeHtml(note)}</p>` : ""}
+      <input id="value-input" type="text" placeholder="${escapeHtml(placeholder || "")}" value="${escapeHtml(initial)}" />
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">
+        <button class="connect-btn" id="value-no">Not now</button>
+        <button class="connect-btn" id="value-yes">Save</button>
+      </div>`;
+    backdrop.hidden = false;
+    const field = $("#value-input");
+    field?.focus();
+    field?.setSelectionRange(field.value.length, field.value.length);
+    field?.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        $("#value-yes")?.click();
+      }
+    });
+    $("#value-no")?.addEventListener("click", () => answer(null));
+    $("#value-yes")?.addEventListener("click", () => {
+      answer((field?.value || "").trim() || null);
+    });
+  });
+}
+
+$("#value-close")?.addEventListener("click", () => {
+  const backdrop = $("#value-backdrop");
+  if (!backdrop || backdrop.hidden) return;
+  backdrop.hidden = true;
+  const body = $("#value-body");
+  if (body) body.innerHTML = "";
+});
+
 $("#modal-close")?.addEventListener("click", () => modal.close());
 $("#modal-backdrop")?.addEventListener("click", (event) => {
   if (event.target === $("#modal-backdrop")) modal.close();
@@ -781,9 +836,15 @@ function renderTasks() {
 async function refreshSessions() {
   try {
     const data = await api("/api/sessions");
-    state.sessions = data.sessions || [];
-    state.workspaces = data.workspaces || [];
-    renderRail();
+    const sessions = data.sessions || [];
+    /* The screen is redrawn only when the list really changed, so the
+       poll does not redraw the screen under the person's hands. */
+    if (JSON.stringify(sessions) !== JSON.stringify(state.sessions)) {
+      state.sessions = sessions;
+      state.workspaces = data.workspaces || [];
+      renderRail();
+      redrawCurrentView();
+    }
   } catch (err) {
     console.warn("sessions failed", err);
   }
@@ -797,8 +858,20 @@ async function openSession(id) {
     if (!session) return;
     state.session = session;
     clearChatLog();
+    /* The Retry button offers the last thing the person said. A
+       conversation opened from history has one, and without it the button
+       would be on the screen doing nothing at all. The old value is
+       cleared first, so a conversation with no message of its own does
+       not inherit the last one from the conversation before it. */
+    let lastUser = "";
+    state.lastUserMessage = "";
     for (const message of session.messages || []) {
-      appendMessage(message.role === "user" ? "user" : "agent", message.content);
+      const role = message.role === "user" ? "user" : "agent";
+      if (role === "user") {
+        lastUser = message.content;
+        state.lastUserMessage = lastUser;
+      }
+      appendMessage(role, message.content);
     }
     restoreDraft(session.draft);
     renderRail();
@@ -863,13 +936,18 @@ function appendMessage(role, text) {
   actions.appendChild(copy);
 
   if (role === "agent") {
-    const retry = document.createElement("button");
-    retry.className = "msg-action";
-    retry.textContent = "Retry";
-    retry.addEventListener("click", () => {
-      if (state.lastUserMessage) sendChatMessage(state.lastUserMessage);
-    });
-    actions.appendChild(retry);
+    /* The Retry button offers the last thing the person said. Without
+       one there is nothing to retry, so the button is not put on the
+       screen: a button that does nothing is a small lie. */
+    if (state.lastUserMessage) {
+      const retry = document.createElement("button");
+      retry.className = "msg-action";
+      retry.textContent = "Retry";
+      retry.addEventListener("click", () => {
+        if (state.lastUserMessage) sendChatMessage(state.lastUserMessage);
+      });
+      actions.appendChild(retry);
+    }
   }
 
   row.appendChild(actions);
@@ -981,8 +1059,20 @@ const input = $("#chat-input");
 input?.addEventListener("input", () => {
   input.style.height = "auto";
   input.style.height = `${Math.min(input.scrollHeight, 220)}px`;
+  refreshSendButton();
   scheduleDraftSave();
 });
+
+/* The Run task button is only a button when there is a task to run.
+   While the composer is empty it is disabled, and it says why, so it is
+   never a control that looks ready and does nothing. */
+function refreshSendButton() {
+  const button = $("#chat-send");
+  if (!button || state.running) return;
+  const hasTask = Boolean((input?.value || "").trim());
+  button.disabled = !hasTask;
+  button.title = hasTask ? "Run task" : "Type something to run";
+}
 
 /* ------------------------------------------------------------
    Drafts
@@ -1032,6 +1122,7 @@ function restoreDraft(text) {
   state.savedDraft = input.value;
   input.style.height = "auto";
   input.style.height = `${Math.min(input.scrollHeight, 220)}px`;
+  refreshSendButton();
 }
 
 input?.addEventListener("keydown", (event) => {
@@ -1173,6 +1264,10 @@ function setRunning(running) {
   button.innerHTML = running
     ? `<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>`
     : `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>`;
+  /* While the run is going the button is Stop, and it is always ready.
+     When the run is over it goes back to being Run task, and it is only
+     ready when there is something to run. */
+  if (!running) refreshSendButton();
 }
 
 /* A new conversation takes its name from the first thing the person says,
@@ -1324,8 +1419,10 @@ function openProviderDirectory(filter = "") {
     button.addEventListener("click", async () => {
       const id = button.dataset.connectProvider;
       const provider = providers.find((p) => p.definition.id === id);
-      const key = prompt(
-        `The API key for ${provider?.definition.name || id}. It is stored in the credential store on this machine.`,
+      const key = await askForText(
+        `Connect ${provider?.definition.name || id}`,
+        "The key is stored in the credential store on this machine.",
+        "Paste the key",
       );
       if (!key) return;
       button.disabled = true;
@@ -1488,6 +1585,7 @@ async function refreshProviders() {
   try {
     const data = await api("/api/providers");
     state.providers = data.providers || [];
+    redrawCurrentView();
   } catch (err) {
     console.warn("providers failed", err);
   }
@@ -1503,6 +1601,7 @@ async function refreshModels() {
     state.routingMode = data.routing_mode || state.routingMode;
     renderModelSelect();
     renderEffortSelect();
+    redrawCurrentView();
   } catch (err) {
     console.warn("models failed", err);
   }
@@ -1511,6 +1610,37 @@ async function refreshModels() {
 /* ------------------------------------------------------------
    The screens
    ------------------------------------------------------------ */
+
+/* A screen that is filled from data has to be redrawn when the data
+   arrives. Otherwise it shows what was there when it was opened: the
+   dashboard says there are no conversations on a machine that has
+   conversations, until the person goes to another screen and comes
+   back.
+
+   The settings screens read the same data they ask for, so the redraw
+   is guarded: a screen that is being drawn does not draw itself
+   again. */
+let drawingSettings = false;
+
+async function redrawCurrentView() {
+  if (state.view === "dashboard") {
+    openDashboard();
+    return;
+  }
+  if (state.view === "mcp") {
+    await openMcpManager();
+    return;
+  }
+  if (state.view === "settings") {
+    if (drawingSettings) return;
+    drawingSettings = true;
+    try {
+      await renderSettingsTab();
+    } finally {
+      drawingSettings = false;
+    }
+  }
+}
 
 function screenHtml(id, inner) {
   const section = $(`#view-${id}`);
@@ -1550,9 +1680,9 @@ function settingsNav() {
       ${group.items
         .map(
           ([id, label]) =>
-            `<button class="settings-tab ${id === settingsTab ? "active" : ""}" data-settings-tab="${id}">${escapeHtml(
-              label,
-            )}</button>`,
+            `<button class="settings-tab ${id === settingsTab ? "active" : ""}" data-settings-tab="${id}"${
+              id === settingsTab ? ' aria-current="page"' : ""
+            }>${escapeHtml(label)}</button>`,
         )
         .join("")}
     </div>`,
@@ -2100,7 +2230,11 @@ async function settingsVoice(body) {
   $$("[data-voice-provider]").forEach((button) => {
     button.addEventListener("click", async () => {
       const id = button.dataset.voiceProvider;
-      const key = prompt(`The API key for ${id}. It is stored in the vault on this machine.`);
+      const key = await askForText(
+        `Connect ${id}`,
+        "The API key is stored in the vault on this machine.",
+        "Paste the key",
+      );
       if (!key) return;
       button.disabled = true;
       try {
@@ -2427,6 +2561,7 @@ function openAddMenu() {
             if (input) {
               input.value = input.value ? `${input.value}\n${text}` : text;
               input.focus();
+              refreshSendButton();
             }
             modal.close();
           });
@@ -2580,9 +2715,20 @@ async function openProjects() {
   );
 
   $("#add-workspace")?.addEventListener("click", async () => {
-    const name = prompt("What is the workspace called?");
+    /* The question is asked in the app's own dialog. The browser's own
+       prompt cannot be styled and, on a machine where nobody is watching
+       the window, it is never answered. */
+    const name = await askForText(
+      "Add a workspace",
+      "A workspace binds conversations to a folder on this machine.",
+      "e.g. Documents",
+    );
     if (!name) return;
-    const folder = prompt("Which folder on this machine?");
+    const folder = await askForText(
+      "Which folder?",
+      "The full path of the folder on this machine.",
+      "e.g. E:\\Documents",
+    );
     if (!folder) return;
     try {
       const result = await api("/api/settings/workspaces", {
@@ -2602,7 +2748,12 @@ async function openProjects() {
     button.addEventListener("click", async () => {
       const id = button.dataset.workspaceRename;
       const entry = registry.find((item) => item.id === id);
-      const name = prompt("What is the new name?", entry?.name || "");
+      const name = await askForText(
+        "Rename the workspace",
+        "The conversations bound to it keep their history.",
+        entry?.name || "",
+        entry?.name || "",
+      );
       if (!name) return;
       try {
         await api("/api/settings/workspaces/rename", {
@@ -4037,6 +4188,7 @@ async function toggleListening() {
       if (text && input) {
         input.value = `${input.value}${input.value ? " " : ""}${text}`;
         input.focus();
+        refreshSendButton();
       }
     };
     voice.recorder.start();
@@ -4082,7 +4234,13 @@ async function transcribe(blob) {
 async function refreshMcpServers() {
   try {
     const data = await api("/api/mcp/servers");
-    state.mcp.servers = data.servers || [];
+    const servers = data.servers || [];
+    /* The screen is redrawn only when the list really changed, so the
+       poll does not redraw the screen under the person's hands. */
+    if (JSON.stringify(servers) !== JSON.stringify(state.mcp.servers)) {
+      state.mcp.servers = servers;
+      redrawCurrentView();
+    }
   } catch (err) {
     console.warn("mcp failed", err);
     state.mcp.servers = [];
@@ -4289,6 +4447,26 @@ function wireMcpSheet() {
   const localFields = $("#mcp-local-fields");
   const url = $("#mcp-url");
 
+  /* Cancel clears the sheet. While the sheet is empty there is nothing
+     to clear, so the button is disabled and says why: a button that
+     does nothing is a small lie. */
+  const refreshCancel = () => {
+    const button = $("#mcp-cancel");
+    if (!button) return;
+    const empty = !(
+      ($("#mcp-name")?.value || "").trim() ||
+      ($("#mcp-url")?.value || "").trim() ||
+      ($("#mcp-command")?.value || "").trim() ||
+      ($("#mcp-token")?.value || "").trim()
+    );
+    button.disabled = empty;
+    button.title = empty ? "There is nothing to cancel." : "Clear the sheet";
+  };
+  ["#mcp-name", "#mcp-url", "#mcp-command", "#mcp-token"].forEach((selector) => {
+    $(selector)?.addEventListener("input", refreshCancel);
+  });
+  refreshCancel();
+
   const setType = (kind) => {
     $$("[data-mcp-type]", typeGroup).forEach((button) => {
       const active = button.dataset.mcpType === kind;
@@ -4371,6 +4549,8 @@ function wireMcpSheet() {
       note.textContent = "";
       note.classList.remove("problem");
     }
+    /* The sheet is empty again, so there is nothing to cancel. */
+    refreshCancel();
   });
 
   $("#mcp-add-top")?.addEventListener("click", () => $("#mcp-name")?.focus());
@@ -4576,6 +4756,8 @@ function wireMcpSheet() {
 
 async function boot() {
   clearChatLog();
+  /* The composer starts empty, so the Run task button starts disabled. */
+  refreshSendButton();
   await checkProfile();
   await refreshSettings();
   connectEvents();

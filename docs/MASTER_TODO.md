@@ -5,7 +5,7 @@ still open. It is updated at every commit. The source of truth for the UI is
 `docs/UI_SPEC.md`; the record of UI decisions is `docs/UI_DECISIONS.md`; the
 evidence matrix is `BUILD_STATUS.md`.
 
-Last updated: 2026-11-13, at the WP-C commit.
+Last updated: 2026-11-15, at the UI audit sprint commit.
 
 ## Status legend
 
@@ -215,6 +215,19 @@ a version outside the tested range needs a manual confirmation.
 `BUILD_STATUS.md`, `ARCHITECTURE.md` with the dual-engine diagram and the
 Ctrl+Alt+Space note, `REFERENCE_ANALYSIS.md`, `INSTALLATION.md`,
 `THIRD_PARTY_NOTICES.md`, checksums.
+
+## The continuation queue
+
+The work that came out of the post-build audit, in the order it is done.
+
+| Item | Status | Notes |
+|---|---|---|
+| 0 Housekeeping | DONE | The section-15 work is committed with `docs/SIDECAR_ISOLATION.md`. The temporary sidecar password file on C: was deleted. A secret scan over the whole history (70 commits, 13 819 blobs) found one NVIDIA-shaped fixture in `crates/xeloxy-security/src/redact.rs`; it is replaced forward with an obviously synthetic value, and scrubbing the history is the person's call. |
+| 1 Camera privacy and consent | DONE | Committed as `fba1424`. The consent names the provider and says whether the frames stay on this machine. The grant is per session and can be withdrawn. The frame that will be sent is shown above the composer. The desktop shell only lets the webview open the camera for the app's own page, and only while the person has agreed. A frame is never written to disk, to a log or to the repository. |
+| 2 UI audit and crawler sprint | DONE | `tools/ui-crawl/crawl.js` walks every screen, reads every interactive control, clicks it, and reports the controls that do nothing, the controls with no accessible name, the disabled controls with no readable reason, the duplicate ids, the native dialogs and the page errors. It crawls the dialogs that open and puts the profile back the way it found it. The run of 2026-11-15 covered 15 screens and found nothing wrong. The sprint also fixed the defects it found: the Retry button was dead in a conversation opened from history, the "Run task" button was live with an empty composer, three native `prompt()` calls were replaced by the app's own value dialog, a screen filled from data was not redrawn when the data arrived, and the MCP "Cancel" button was live with nothing to cancel. |
+| 3 Sidecar model resolution | OPEN | The OpenCode sidecar cannot resolve the model the app asks for: it reports `ModelUnavailableError: Model unavailable: nvidia/nemotron-3.5-lightning-30b-a3b`. The app sends the provider and the bare model name; the sidecar's own configuration keys its models by the bare name and gives each one an id with the provider prefix. The mapping has to be proved against the sidecar's own model list, which needs the sidecar's Basic-auth password from the vault. |
+| 4 Profile hardening | OPEN | The sidecar still loads `C:\Users\Sajjad\.agents\skills`, and `XDG_CACHE_HOME` and `XDG_STATE_HOME` are not isolated. Both are accepted gaps for now and are recorded here rather than hidden. |
+| 5 WP-C to WP-I | OPEN | The packages above. |
 
 ## Carried gaps
 

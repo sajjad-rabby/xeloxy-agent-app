@@ -1,0 +1,125 @@
+{
+  "screens": [
+    {
+      "label": "dashboard",
+      "controls": 6,
+      "onScreen": 6,
+      "dead": 0,
+      "unnamed": 0,
+      "disabledWithoutReason": 0
+    },
+    {
+      "label": "chat",
+      "controls": 26,
+      "onScreen": 21,
+      "dead": 0,
+      "unnamed": 0,
+      "disabledWithoutReason": 0
+    },
+    {
+      "label": "projects",
+      "controls": 3,
+      "onScreen": 3,
+      "dead": 0,
+      "unnamed": 0,
+      "disabledWithoutReason": 0
+    },
+    {
+      "label": "board",
+      "controls": 9,
+      "onScreen": 9,
+      "dead": 0,
+      "unnamed": 0,
+      "disabledWithoutReason": 0
+    },
+    {
+      "label": "automations",
+      "controls": 0,
+      "onScreen": 0,
+      "dead": 0,
+      "unnamed": 0,
+      "disabledWithoutReason": 0
+    },
+    {
+      "label": "library",
+      "controls": 0,
+      "onScreen": 0,
+      "dead": 0,
+      "unnamed": 0,
+      "disabledWithoutReason": 0
+    },
+    {
+      "label": "mcp",
+      "controls": 35,
+      "onScreen": 15,
+      "dead": 0,
+      "unnamed": 0,
+      "disabledWithoutReason": 0
+    },
+    {
+      "label": "settings/providers",
+      "controls": 18,
+      "onScreen": 18,
+      "dead": 0,
+      "unnamed": 0,
+      "disabledWithoutReason": 0
+    },
+    {
+      "label": "settings/permissions",
+      "controls": 10,
+      "onScreen": 10,
+      "dead": 0,
+      "unnamed": 0,
+      "disabledWithoutReason": 0
+    },
+    {
+      "label": "settings/library",
+      "controls": 9,
+      "onScreen": 9,
+      "dead": 0,
+      "unnamed": 0,
+      "disabledWithoutReason": 0
+    },
+    {
+      "label": "settings/advanced",
+      "controls": 9,
+      "onScreen": 9,
+      "dead": 0,
+      "unnamed": 0,
+      "disabledWithoutReason": 0
+    },
+    {
+      "label": "settings/engines",
+      "controls": 12,
+      "onScreen": 12,
+      "dead": 0,
+      "unnamed": 0,
+      "disabledWithoutReason": 0
+    },
+    {
+      "label": "settings/local-models",
+      "controls": 10,
+      "onScreen": 10,
+      "dead": 0,
+      "unnamed": 0,
+      "disabledWithoutReason": 0
+    },
+    {
+      "label": "settings/appearance",
+      "controls": 11,
+      "onScreen": 11,
+      "dead": 0,
+      "unnamed": 0,
+      "disabledWithoutReason": 0
+    },
+    {
+      "label": "settings/voice",
+      "controls": 22,
+      "onScreen": 22,
+      "dead": 0,
+      "unnamed": 0,
+      "disabledWithoutReason": 0
+    }
+  ],
+  "problems": []
+}

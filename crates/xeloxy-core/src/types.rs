@@ -16,10 +16,17 @@ pub enum TaskClass {
     VisionAnalysis,
     CreativeContent,
     BackgroundMemory,
+    /// A plain request that needs nothing but an answer.
+    ///
+    /// This is what a prompt is when it asks for nothing in particular:
+    /// a question, a greeting, an instruction with no tools in it. It is
+    /// not a tool call, so it does not send the work to the engine that
+    /// has the tools.
+    Conversation,
 }
 
 impl TaskClass {
-    pub const ALL: [TaskClass; 7] = [
+    pub const ALL: [TaskClass; 8] = [
         TaskClass::DeepCoding,
         TaskClass::FastToolCall,
         TaskClass::VoiceConversation,
@@ -27,6 +34,7 @@ impl TaskClass {
         TaskClass::VisionAnalysis,
         TaskClass::CreativeContent,
         TaskClass::BackgroundMemory,
+        TaskClass::Conversation,
     ];
 
     pub fn as_str(&self) -> &'static str {
@@ -38,6 +46,7 @@ impl TaskClass {
             TaskClass::VisionAnalysis => "VisionAnalysis",
             TaskClass::CreativeContent => "CreativeContent",
             TaskClass::BackgroundMemory => "BackgroundMemory",
+            TaskClass::Conversation => "Conversation",
         }
     }
 
@@ -51,6 +60,7 @@ impl TaskClass {
             TaskClass::VisionAnalysis => "Vision Analysis",
             TaskClass::CreativeContent => "Creative Content",
             TaskClass::BackgroundMemory => "Background Memory",
+            TaskClass::Conversation => "Conversation",
         }
     }
 }

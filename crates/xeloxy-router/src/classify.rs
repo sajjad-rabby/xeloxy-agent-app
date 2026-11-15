@@ -158,7 +158,13 @@ pub fn classify(prompt: &str) -> TaskClass {
         return TaskClass::FastToolCall;
     }
 
-    TaskClass::FastToolCall
+    // 8. A plain request that asks for nothing in particular.
+    //
+    // This is the default, and it is a conversation rather than a tool
+    // call. A prompt that names no tool is not a tool call: sending it
+    // to the engine that has the tools is sending it to the slower
+    // engine for no reason.
+    TaskClass::Conversation
 }
 
 fn word_set(lower: &str) -> std::collections::HashSet<&str> {
@@ -256,9 +262,26 @@ mod tests {
     }
 
     #[test]
+    fn a_plain_request_is_a_conversation_and_not_a_tool_call() {
+        // A prompt that names no tool is not a tool call. The difference
+        // matters: a tool call goes to the engine that has the tools, and
+        // a plain question does not need them.
+        assert_eq!(
+            classify("Reply with exactly: SMOKE OK"),
+            TaskClass::Conversation
+        );
+        assert_eq!(classify("hello there"), TaskClass::Conversation);
+        assert_eq!(
+            classify("What is the capital of France?"),
+            TaskClass::Conversation
+        );
+        assert_eq!(classify("list the files"), TaskClass::FastToolCall);
+    }
+
+    #[test]
     fn the_classifier_reports_the_time_it_took() {
         let (task, elapsed_us) = classify_timed("hello there");
-        assert_eq!(task, TaskClass::FastToolCall);
+        assert_eq!(task, TaskClass::Conversation);
         // The measurement is a real one, so it is never negative and never
         // larger than the whole test run.
         assert!(elapsed_us < 1_000_000);

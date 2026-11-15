@@ -560,6 +560,23 @@ impl EngineSupervisor {
                         .map(|(provider, model)| (provider.as_str(), model.as_str()));
                     match dispatcher.send(&session.id, MINIMAL_PROMPT, probe).await {
                         Ok(outcome) => {
+                            /* "Model ready" means the model answered. A
+                            request that came back empty is not an
+                            answer, and calling it ready would send the
+                            person to an engine that cannot serve them
+                            and tell them it can. */
+                            if !probe_answered(&outcome) {
+                                self.set_readiness(
+                                    Readiness::ApiAuthenticated,
+                                    Some(
+                                        "the engine is authenticated, but a minimal model request \
+                                         came back empty"
+                                            .to_string(),
+                                    ),
+                                )
+                                .await;
+                                return Ok(());
+                            }
                             let mut inner = self.inner.lock().await;
                             if let Some(model) = outcome.model {
                                 inner.report.active_model = Some(model);
@@ -732,9 +749,45 @@ pub fn dispatcher_for(supervisor: &EngineSupervisor) -> Result<PromptDispatcher>
     )))
 }
 
+/// Whether a readiness probe counts as the model having answered.
+///
+/// The engine is only "model ready" when a minimal request came back with
+/// an answer. A request that came back empty means the engine took the
+/// message and could not serve it, which is a different thing: the engine
+/// is up and authenticated, but the model behind it is not usable.
+fn probe_answered(outcome: &crate::compat::PromptOutcome) -> bool {
+    outcome
+        .reply
+        .as_deref()
+        .map(|reply| !reply.trim().is_empty())
+        .unwrap_or(false)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compat::PromptOutcome;
+
+    fn outcome_with(reply: Option<&str>) -> PromptOutcome {
+        PromptOutcome {
+            reply: reply.map(|text| text.to_string()),
+            transport: PromptTransport::V2,
+            session_id: "ses_probe".to_string(),
+            model: None,
+        }
+    }
+
+    #[test]
+    fn a_probe_that_came_back_with_an_answer_is_ready() {
+        assert!(probe_answered(&outcome_with(Some("ready"))));
+    }
+
+    #[test]
+    fn a_probe_that_came_back_empty_is_not_ready() {
+        assert!(!probe_answered(&outcome_with(None)));
+        assert!(!probe_answered(&outcome_with(Some(""))));
+        assert!(!probe_answered(&outcome_with(Some("   "))));
+    }
 
     #[test]
     fn generated_passwords_are_long_and_unique() {
