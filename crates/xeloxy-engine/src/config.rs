@@ -31,6 +31,27 @@ pub struct EngineConfig {
     /// installed on the machine: another application's providers, skills and
     /// servers. XELOXY's own configuration is the only one it should read.
     pub config_home: Option<PathBuf>,
+    /// The sidecar's own cache directory (`XDG_CACHE_HOME`).
+    ///
+    /// The cache holds downloaded models and compiled artefacts. Left alone,
+    /// the sidecar writes them into the person's own cache directory, where
+    /// another application may also be writing them.
+    pub cache_home: Option<PathBuf>,
+    /// The sidecar's own state directory (`XDG_STATE_HOME`).
+    ///
+    /// The state holds the things the engine remembers between runs. It is
+    /// given its own directory under the XELOXY profile, so the engine's
+    /// memory belongs to the profile and not to the machine.
+    pub state_home: Option<PathBuf>,
+    /// The home directory the sidecar is given (`HOME` and `USERPROFILE`).
+    ///
+    /// Some paths are not XDG-scoped and are resolved from the home
+    /// directory instead: the `~/.agents/skills` directory that the other
+    /// agent tools share, for one. The sidecar was watching the person's
+    /// own skills directory and loading those skills into XELOXY's agent.
+    /// Giving it a home of its own, inside the profile, keeps the agent's
+    /// skills the ones XELOXY ships.
+    pub home_dir: Option<PathBuf>,
     /// Environment variables the sidecar is given, e.g. the provider keys.
     ///
     /// The keys are handed to the child process and are never written to a
@@ -51,6 +72,9 @@ impl Default for EngineConfig {
             config_path: None,
             data_dir: None,
             config_home: None,
+            cache_home: None,
+            state_home: None,
+            home_dir: None,
             provider_env: Vec::new(),
             // The last readiness rung sends a real model request, and a
             // cold provider can take the better part of a minute to answer

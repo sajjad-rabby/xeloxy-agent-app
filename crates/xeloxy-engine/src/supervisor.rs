@@ -275,6 +275,27 @@ impl EngineSupervisor {
 
         let auth = self.server_auth()?;
 
+        // The directories the sidecar is given are made before it starts,
+        // so it never has to create them and never falls back to a shared
+        // location when it cannot.
+        for dir in [
+            &self.config.data_dir,
+            &self.config.config_home,
+            &self.config.cache_home,
+            &self.config.state_home,
+            &self.config.home_dir,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if let Err(err) = std::fs::create_dir_all(dir) {
+                let detail = format!("could not create the engine directory {dir:?}: {err}");
+                self.set_readiness(Readiness::Failed, Some(detail.clone()))
+                    .await;
+                return Err(XeloxyError::Engine(detail));
+            }
+        }
+
         // Another program may already own the configured port. OpenCode
         // would fail to bind and exit, and that reads like a crash rather
         // than a conflict, so the port is settled before the child starts.
@@ -302,15 +323,6 @@ impl EngineSupervisor {
             .arg(port.to_string())
             .arg("--hostname")
             .arg(&self.config.hostname)
-            // The OpenCode server reads its Basic-auth password from this
-            // environment variable. The username is fixed by the engine:
-            // V2 only accepts `opencode`, so it is not sent. The password is
-            // injected here and never written anywhere else.
-            .env("OPENCODE_PASSWORD", auth.password())
-            // V2 does not read a username from the environment, and an
-            // inherited one would only describe another application's
-            // server. It is removed so nothing is left over.
-            .env_remove("OPENCODE_SERVER_USERNAME")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -327,20 +339,7 @@ impl EngineSupervisor {
             command.env("OPENCODE_CONFIG", config_path);
         }
 
-        // The sidecar keeps its database, its log and its snapshots in one
-        // data directory, and reads its configuration from another. Both are
-        // given to it here, under the XELOXY profile, so it neither reads
-        // another application's configuration nor writes into another
-        // application's database. The database is the important one: the
-        // schema in a shared file belongs to whichever build wrote it last,
-        // and a sidecar that expects a table the file does not have fails
-        // every request that reads it.
-        if let Some(data_dir) = &self.config.data_dir {
-            command.env("XDG_DATA_HOME", data_dir);
-        }
-        if let Some(config_home) = &self.config.config_home {
-            command.env("XDG_CONFIG_HOME", config_home);
-        }
+        apply_isolated_env(&mut command, &self.config, auth.password());
 
         // The provider keys are handed to the child process. The
         // configuration names the variable, so the secret is never written
@@ -736,6 +735,57 @@ fn is_batch_launcher(binary: &str) -> bool {
     lowered.ends_with(".cmd") || lowered.ends_with(".bat")
 }
 
+/// Give the sidecar an environment of its own.
+///
+/// The sidecar keeps its database, its log and its snapshots in one data
+/// directory, and reads its configuration from another. Both are given to
+/// it here, under the XELOXY profile, so it neither reads another
+/// application's configuration nor writes into another application's
+/// database. The database is the important one: the schema in a shared
+/// file belongs to whichever build wrote it last, and a sidecar that
+/// expects a table the file does not have fails every request that reads
+/// it.
+///
+/// The cache and the state are given their own directories too. The cache
+/// holds downloaded models and compiled artefacts, and the state holds
+/// what the engine remembers between runs; neither belongs in another
+/// application's directories.
+///
+/// Some paths are not XDG-scoped and are resolved from the home directory
+/// instead. The `~/.agents/skills` directory that the agent tools share is
+/// one of them, and the sidecar was watching the person's own skills
+/// directory and loading those skills into XELOXY's agent. A home of its
+/// own, inside the profile, keeps the agent's skills the ones XELOXY
+/// ships.
+fn apply_isolated_env(command: &mut Command, config: &EngineConfig, password: &str) {
+    // The OpenCode server reads its Basic-auth password from this
+    // environment variable. The username is fixed by the engine: V2 only
+    // accepts `opencode`, so it is not sent. The password is injected here
+    // and never written anywhere else.
+    command.env("OPENCODE_PASSWORD", password);
+    // V2 does not read a username from the environment, and an inherited
+    // one would only describe another application's server. It is removed
+    // so nothing is left over.
+    command.env_remove("OPENCODE_SERVER_USERNAME");
+
+    if let Some(data_dir) = &config.data_dir {
+        command.env("XDG_DATA_HOME", data_dir);
+    }
+    if let Some(config_home) = &config.config_home {
+        command.env("XDG_CONFIG_HOME", config_home);
+    }
+    if let Some(cache_home) = &config.cache_home {
+        command.env("XDG_CACHE_HOME", cache_home);
+    }
+    if let Some(state_home) = &config.state_home {
+        command.env("XDG_STATE_HOME", state_home);
+    }
+    if let Some(home_dir) = &config.home_dir {
+        command.env("HOME", home_dir);
+        command.env("USERPROFILE", home_dir);
+    }
+}
+
 /// Generate a strong random password for the local server.
 fn generate_password() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -770,6 +820,7 @@ pub fn dispatcher_for(supervisor: &EngineSupervisor) -> Result<PromptDispatcher>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     #[test]
     fn generated_passwords_are_long_and_unique() {
@@ -787,5 +838,63 @@ mod tests {
         assert_eq!(delays[1], Duration::from_millis(1000));
         assert_eq!(delays[2], Duration::from_millis(2000));
         assert!(delays.len() == 5);
+    }
+
+    /// The sidecar must not read or write anything of another
+    /// application's, and must not load the person's own agent skills.
+    #[test]
+    fn the_sidecar_is_given_an_environment_of_its_own() {
+        let config = EngineConfig {
+            data_dir: Some(PathBuf::from("/profile/engine/data")),
+            config_home: Some(PathBuf::from("/profile/engine/config")),
+            cache_home: Some(PathBuf::from("/profile/engine/cache")),
+            state_home: Some(PathBuf::from("/profile/engine/state")),
+            home_dir: Some(PathBuf::from("/profile/engine/home")),
+            ..Default::default()
+        };
+        let mut command = Command::new("opencode2");
+        apply_isolated_env(&mut command, &config, "the-password");
+
+        let env: Vec<(String, Option<String>)> = command
+            .as_std_mut()
+            .get_envs()
+            .map(|(key, value)| {
+                (
+                    key.to_string_lossy().into_owned(),
+                    value.map(|v| v.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+        let get = |name: &str| {
+            env.iter()
+                .find(|(key, _)| key == name)
+                .and_then(|(_, value)| value.clone())
+        };
+        let removed = |name: &str| {
+            env.iter()
+                .any(|(key, value)| key == name && value.is_none())
+        };
+
+        assert_eq!(
+            get("XDG_DATA_HOME").as_deref(),
+            Some("/profile/engine/data")
+        );
+        assert_eq!(
+            get("XDG_CONFIG_HOME").as_deref(),
+            Some("/profile/engine/config")
+        );
+        assert_eq!(
+            get("XDG_CACHE_HOME").as_deref(),
+            Some("/profile/engine/cache")
+        );
+        assert_eq!(
+            get("XDG_STATE_HOME").as_deref(),
+            Some("/profile/engine/state")
+        );
+        assert_eq!(get("HOME").as_deref(), Some("/profile/engine/home"));
+        assert_eq!(get("USERPROFILE").as_deref(), Some("/profile/engine/home"));
+        assert_eq!(get("OPENCODE_PASSWORD").as_deref(), Some("the-password"));
+        // The inherited username is removed rather than set.
+        assert!(removed("OPENCODE_SERVER_USERNAME"));
     }
 }

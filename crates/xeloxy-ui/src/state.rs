@@ -168,6 +168,18 @@ impl AppState {
                 // writes into another application's database.
                 data_dir: Some(paths.config_dir().join("engine").join("data")),
                 config_home: Some(paths.config_dir().join("engine").join("config")),
+                // The cache and the state are the engine's own as well, so
+                // the models it downloads and the things it remembers stay
+                // with the profile.
+                cache_home: Some(paths.config_dir().join("engine").join("cache")),
+                state_home: Some(paths.config_dir().join("engine").join("state")),
+                // The sidecar is given a home of its own. Some paths are
+                // not XDG-scoped and are resolved from the home directory
+                // instead, and the `~/.agents/skills` directory that the
+                // agent tools share is one of them: the sidecar was
+                // watching the person's own skills directory and loading
+                // those skills into XELOXY's agent.
+                home_dir: Some(paths.config_dir().join("engine").join("home")),
                 provider_env,
                 ..Default::default()
             },
