@@ -14,26 +14,23 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use xeloxy_core::{Result, XeloxyError};
 
-/// Every endpoint the v2 client (and the isolated legacy adapter) calls,
-/// written the way the server documents them.
+/// Every endpoint the client calls, written the way the server documents
+/// them.
 pub const EXPECTED_ENDPOINTS: &[&str] = &[
-    "/api/health",
-    "/global/health",
+    "/api/info",
     "/api/session",
     "/api/session/{sessionID}/prompt",
-    "/api/session/{sessionID}/event",
+    "/api/session/{sessionID}/agent",
     "/api/session/{sessionID}/permission/{requestID}/reply",
     "/api/permission/request",
     "/api/permission/saved",
     "/api/permission/saved/{id}",
-    "/api/question/request",
+    "/api/form",
     "/api/fs/list",
+    "/api/location",
     "/api/provider",
     "/api/model",
-    "/event",
-    // The legacy surface, documented by the server and used only through
-    // the isolated compatibility adapter.
-    "/session/{sessionID}/message",
+    "/api/event",
 ];
 
 /// What the live OpenAPI document says about the server the client is

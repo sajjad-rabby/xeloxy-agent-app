@@ -611,6 +611,18 @@ const CRAWL_SCREEN = `
     }
   }
 
+  /* The conversations that are already in the rail are the person's. They
+     are remembered so that the crawl can take away only the ones it made:
+     clicking "New session" opens one, and a crawl that leaves a pile of
+     them behind is not a read. */
+  const sessionsBefore = new Set(
+    JSON.parse(
+      await cdp.eval(
+        `fetch('/api/sessions').then(r => r.json()).then(d => JSON.stringify((d.sessions || []).map(s => s.id)))`,
+      ),
+    ),
+  );
+
   await cdp.eval(`(async () => {
     for (let i = 0; i < 60; i++) {
       const dashboard = document.querySelector('#view-dashboard');
@@ -818,6 +830,20 @@ const CRAWL_SCREEN = `
   } else {
     console.log(`${report.problems.length} problems found`);
   }
+
+  /* The conversations the crawl opened are taken away again. The ones that
+     were there before it are the person's and are left alone. */
+  const leftBehind = await cdp.eval(
+    `fetch('/api/sessions').then(r => r.json()).then(d => JSON.stringify((d.sessions || []).map(s => s.id)))`,
+  );
+  const made = JSON.parse(leftBehind).filter((id) => !sessionsBefore.has(id));
+  for (const id of made) {
+    await cdp.eval(`fetch('/api/sessions/${id}', {method:'DELETE'}).then(r => r.ok)`);
+  }
+  console.log(
+    `cleaned up ${made.length} conversation(s) the crawl opened; ` +
+      `${sessionsBefore.size} of the person's own were left alone`,
+  );
 
   if (OUT) {
     const target = path.resolve(OUT);

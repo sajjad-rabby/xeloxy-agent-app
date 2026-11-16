@@ -64,8 +64,15 @@ impl Default for EngineConfig {
 }
 
 impl EngineConfig {
-    /// Resolve the OpenCode binary: explicit path, then `XELOXY_OPENCODE_BIN`,
-    /// then `opencode` on PATH, then the OpenWork desktop sidecar.
+    /// Resolve the OpenCode **V2** binary.
+    ///
+    /// XELOXY runs the V2 engine only. The V1 build is not accepted: its
+    /// server API is a different contract, and the sidecar would start and
+    /// then fail every call XELOXY makes.
+    ///
+    /// The search order is: an explicit path, then `XELOXY_OPENCODE_BIN`,
+    /// then `opencode2` on `PATH`, then the desktop application's own V2
+    /// sidecar, then the V2 build the desktop application publishes.
     ///
     /// On Windows a package manager also drops an extensionless shell
     /// script next to the real executable. That file cannot be run by the
@@ -81,16 +88,16 @@ impl EngineConfig {
                 return Some(explicit.trim().to_string());
             }
         }
-        if let Some(found) = find_on_path("opencode.exe") {
+        if let Some(found) = find_on_path("opencode2.exe") {
             return Some(found);
         }
         if cfg!(windows) {
             // A `.cmd` launcher is run through the command interpreter, so
             // it is only accepted when no real executable is available.
-            if let Some(found) = find_on_path("opencode.cmd") {
+            if let Some(found) = find_on_path("opencode2.cmd") {
                 return Some(found);
             }
-        } else if let Some(found) = find_on_path("opencode") {
+        } else if let Some(found) = find_on_path("opencode2") {
             return Some(found);
         }
         let sidecar = PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_default())
@@ -98,9 +105,18 @@ impl EngineConfig {
             .join("@openworkdesktop")
             .join("resources")
             .join("sidecars")
-            .join("opencode.exe");
+            .join("opencode2.exe");
         if sidecar.exists() {
             return Some(sidecar.to_string_lossy().to_string());
+        }
+        // The desktop application also publishes the V2 build it runs
+        // itself. It is the last resort, so a machine with its own OpenCode
+        // installation keeps using that one.
+        if let Ok(published) = std::env::var("OPENWORK_OPENCODE2_BIN") {
+            let published = published.trim();
+            if !published.is_empty() && PathBuf::from(published).is_file() {
+                return Some(published.to_string());
+            }
         }
         None
     }
@@ -109,6 +125,37 @@ impl EngineConfig {
     pub fn base_url(&self) -> String {
         format!("http://{}:{}", self.hostname, self.port)
     }
+}
+
+/// The major version a binary reports, e.g. `2` for `opencode v2.0.26`.
+///
+/// The build prints `opencode v2.0.26`; older builds print a bare number
+/// such as `1.18.30`. Both are read the same way.
+pub fn major_version(reported: &str) -> Option<u32> {
+    let trimmed = reported.trim();
+    let digits: String = trimmed
+        .chars()
+        .skip_while(|c| !c.is_ascii_digit())
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    digits.split('.').next()?.parse::<u32>().ok()
+}
+
+/// Whether a binary is the V2 engine.
+///
+/// The engine is asked for its version and the major number is read from
+/// the answer. A binary that cannot be asked is not accepted: starting it
+/// and discovering the mismatch later would leave a broken sidecar running.
+pub fn is_v2_engine(binary: &str) -> bool {
+    let Ok(output) = std::process::Command::new(binary).arg("--version").output() else {
+        return false;
+    };
+    let reported = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    major_version(&reported).is_some_and(|major| major >= 2)
 }
 
 /// Look for an executable on `PATH`.
@@ -121,4 +168,40 @@ pub fn find_on_path(name: &str) -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_major_version_is_read_from_what_the_build_prints() {
+        assert_eq!(major_version("opencode v2.0.26"), Some(2));
+        assert_eq!(major_version("2.0.26"), Some(2));
+        assert_eq!(major_version("1.18.30"), Some(1));
+        assert_eq!(major_version("opencode v10.1.0"), Some(10));
+    }
+
+    #[test]
+    fn a_build_that_says_nothing_has_no_version() {
+        assert_eq!(major_version(""), None);
+        assert_eq!(major_version("unknown"), None);
+    }
+
+    #[test]
+    fn a_binary_that_cannot_be_asked_is_not_the_v2_engine() {
+        assert!(!is_v2_engine("this-binary-does-not-exist"));
+    }
+
+    #[test]
+    fn the_engine_is_resolved_to_the_v2_build() {
+        let config = EngineConfig {
+            binary: Some("C:/somewhere/opencode2.exe".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            config.resolve_binary().as_deref(),
+            Some("C:/somewhere/opencode2.exe")
+        );
+    }
 }

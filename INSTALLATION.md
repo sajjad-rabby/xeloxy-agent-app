@@ -28,7 +28,7 @@ installer refuses to write there, and the uninstaller never touches it.
 | Free space on the target drive | stage 1, through `sysinfo` | the installer stops and says how much is needed |
 | The Rust toolchain, to build from source | `cargo --version` | only needed if you are building, not if you are installing a release |
 | WebView2 Runtime | stage 3, from the per-machine registry | the installer reports the version to install and where to get it. It does not download it. |
-| The OpenCode engine | stage 4, `opencode.exe` on `PATH` or beside the app | the installer reports what it looked for and where |
+| The OpenCode V2 engine | stage 4, `opencode2.exe` on `PATH` or beside the app | the installer reports what it looked for and where. The V1 `opencode` is a different program and is not the engine this app runs. |
 | Node.js, Git | stage 4 | reported, not required for the application itself |
 | Python 3.12 with `uv` | stage 7 | optional. The application runs without it. |
 | Kiri | stage 8 | optional, and never installed. The installer only reports whether it found it. |
@@ -167,11 +167,12 @@ affected.
 
 ### The engine answers but the model does not
 
-The status carries the
-transport it used. On this machine the live sidecar's v2 prompt route returns
-HTTP 500, so the application uses the legacy route and reports
-`transport=legacy_compat`. That is the compatibility path working, not a
-failure.
+The status carries the transport it used. The application runs the OpenCode V2
+engine and reports `transport=v2`. If the status says `api_authenticated`
+rather than `model_ready`, the engine is reachable and authenticated but a
+minimal model request came back empty; the details panel carries the reason.
+The engine has to be the V2 binary: the application refuses to start on the V1
+`opencode`, and says so.
 
 ### The profile looks wrong
 

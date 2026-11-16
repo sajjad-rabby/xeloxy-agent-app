@@ -111,7 +111,7 @@ on their machine.
 
 | Program | Role | Licence |
 |---|---|---|
-| OpenCode engine (`opencode.exe`) | the headless engine the supervisor starts | distributed under its own licence by its publisher. The installed sidecar on this machine carries no licence file beside the binary, so the terms are the ones that came with that install. |
+| OpenCode V2 engine (`opencode2.exe`) | the headless engine the supervisor starts | distributed under its own licence by its publisher. The installed sidecar on this machine carries no licence file beside the binary, so the terms are the ones that came with that install. |
 | WebView2 Runtime | the browser engine the desktop window uses | proprietary, from Microsoft. The Evergreen runtime is installed per machine and is not redistributed. |
 | Node.js | optional, for the JavaScript tooling around the workspace | MIT |
 | Git | optional, for the workspace's git service | GPL-2.0 |

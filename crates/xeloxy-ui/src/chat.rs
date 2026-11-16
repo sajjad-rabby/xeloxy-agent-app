@@ -494,6 +494,24 @@ async fn run_on_opencode(
         .await
         .map_err(|err| ChatError::Engine(err.to_string()))?;
 
+    // The session has to be switched to XELOXY's agent explicitly: the agent
+    // named when the session was created is recorded, but its own prompt is
+    // only applied once the switch has been made.
+    dispatcher
+        .client()
+        .set_session_agent(&session.id, xeloxy_engine::AGENT_NAME)
+        .await
+        .map_err(|err| ChatError::Engine(err.to_string()))?;
+
+    // The event stream is opened before the message is sent. The answer
+    // arrives on the stream, and a stream opened afterwards has already
+    // missed it.
+    let stream = dispatcher
+        .client()
+        .open_events()
+        .await
+        .map_err(|err| ChatError::Engine(err.to_string()))?;
+
     let outcome = dispatcher
         .send(
             &session.id,
@@ -505,11 +523,18 @@ async fn run_on_opencode(
         .await
         .map_err(|err| ChatError::Engine(err.to_string()))?;
 
-    let reply = outcome.reply.clone().ok_or_else(|| {
-        ChatError::Engine(
-            "the engine accepted the message but did not return an answer".to_string(),
-        )
-    })?;
+    // The answer arrives on the event stream, not in the reply to the
+    // prompt, so it has to be waited for.
+    let reply = dispatcher
+        .client()
+        .read_reply(stream, &session.id, std::time::Duration::from_secs(120))
+        .await
+        .map_err(|err| ChatError::Engine(err.to_string()))?
+        .ok_or_else(|| {
+            ChatError::Engine(
+                "the engine accepted the message but did not return an answer".to_string(),
+            )
+        })?;
 
     Ok(RunOutcome {
         reply,

@@ -249,8 +249,8 @@ async fn spawn_canned_server(routes: HashMap<String, (u16, String)>) -> u16 {
     port
 }
 
-/// The `/doc` body a well-documented engine serves: every endpoint the
-/// client calls is present.
+/// The `/docs/openapi.json` body a well-documented engine serves: every
+/// endpoint the client calls is present.
 fn openapi_document() -> String {
     let mut paths = serde_json::Map::new();
     for endpoint in EXPECTED_ENDPOINTS {
@@ -258,7 +258,7 @@ fn openapi_document() -> String {
     }
     serde_json::json!({
         "openapi": "3.1.0",
-        "info": { "title": "opencode", "version": "1.0.0" },
+        "info": { "title": "opencode", "version": "2.0.26" },
         "paths": paths,
     })
     .to_string()
@@ -281,37 +281,44 @@ fn supervisor_on(port: u16) -> EngineSupervisor {
     .with_vault(vault)
 }
 
-/// The session a canned engine hands out: no model field, exactly like the
-/// pinned build, which omits it even when a provider answers.
+/// The session a canned engine hands out: no model field, exactly like a
+/// session whose provider is not connected.
 fn session_created() -> String {
     serde_json::json!({ "data": { "id": "ses_test", "title": "canned" } }).to_string()
+}
+
+/// The answer the event stream carries for one session.
+fn event_stream_with(session_id: &str, text: &str) -> String {
+    format!(
+        "data: {}\n\ndata: {}\n\n",
+        serde_json::json!({
+            "type": "session.text.delta",
+            "data": {
+                "sessionID": session_id,
+                "assistantMessageID": "msg_assistant",
+                "ordinal": 0,
+                "delta": text,
+            }
+        }),
+        serde_json::json!({
+            "type": "session.idle",
+            "data": { "sessionID": session_id }
+        })
+    )
 }
 
 #[tokio::test]
 async fn a_session_without_a_working_model_is_not_model_ready() {
     let mut routes = HashMap::new();
     routes.insert(
-        "/global/health".to_string(),
-        (
-            200,
-            "{\"healthy\":true,\"version\":\"1.18.30\"}".to_string(),
-        ),
+        "/api/info".to_string(),
+        (200, "{\"version\":\"2.0.26\"}".to_string()),
     );
-    // The v2 health endpoint reports no version on the pinned build.
-    routes.insert(
-        "/api/health".to_string(),
-        (200, "{\"healthy\":true}".into()),
-    );
-    routes.insert("/doc".to_string(), (200, openapi_document()));
+    routes.insert("/openapi.json".to_string(), (200, openapi_document()));
     routes.insert("/api/session".to_string(), (200, session_created()));
-    // The v2 prompt route is broken on the pinned build...
+    // The prompt is refused: there is no provider behind the session.
     routes.insert(
         "/api/session/ses_test/prompt*".to_string(),
-        (500, "{}".to_string()),
-    );
-    // ...and the legacy surface has no provider behind it either.
-    routes.insert(
-        "/session/ses_test/message*".to_string(),
         (500, "{\"error\":\"no provider is connected\"}".to_string()),
     );
 
@@ -335,8 +342,8 @@ async fn a_session_without_a_working_model_is_not_model_ready() {
     );
     assert!(!report.provider_connected);
     assert_eq!(report.active_model, None);
-    // The version comes from the legacy health endpoint, not "unknown".
-    assert_eq!(report.server_version.as_deref(), Some("1.18.30"));
+    // The version comes from the server's own description of itself.
+    assert_eq!(report.server_version.as_deref(), Some("2.0.26"));
     // The document was validated and recorded.
     let compat = report.api_compat.expect("api compat recorded");
     assert!(compat.missing.is_empty());
@@ -348,40 +355,39 @@ async fn a_session_without_a_working_model_is_not_model_ready() {
 async fn an_answering_model_is_reported_model_ready_with_the_transport_it_used() {
     let mut routes = HashMap::new();
     routes.insert(
-        "/global/health".to_string(),
-        (
-            200,
-            "{\"healthy\":true,\"version\":\"1.18.30\"}".to_string(),
-        ),
+        "/api/info".to_string(),
+        (200, "{\"version\":\"2.0.26\"}".to_string()),
     );
-    routes.insert(
-        "/api/health".to_string(),
-        (200, "{\"healthy\":true}".into()),
-    );
-    routes.insert("/doc".to_string(), (200, openapi_document()));
+    routes.insert("/openapi.json".to_string(), (200, openapi_document()));
     routes.insert("/api/session".to_string(), (200, session_created()));
+    // The prompt is admitted into the session's inbox.
     routes.insert(
         "/api/session/ses_test/prompt*".to_string(),
-        (500, "{}".to_string()),
-    );
-    // The legacy surface answers with a real model behind it.
-    routes.insert(
-        "/session/ses_test/message*".to_string(),
         (
             200,
             serde_json::json!({
-                "info": {
-                    "providerID": "opencode",
-                    "modelID": "deepseek-v4.1-flash-free",
-                },
-                "parts": [{ "type": "text", "text": "ready" }],
+                "data": {
+                    "id": "msg_user",
+                    "sessionID": "ses_test",
+                    "type": "user",
+                    "delivery": "steer",
+                    "time": { "created": 1 }
+                }
             })
             .to_string(),
         ),
     );
+    // The answer arrives on the event stream, not in the prompt's reply.
+    routes.insert(
+        "/api/event".to_string(),
+        (200, event_stream_with("ses_test", "ready")),
+    );
 
     let port = spawn_canned_server(routes).await;
     let supervisor = supervisor_on(port);
+    supervisor
+        .set_probe_model("opencode", "deepseek-v4.1-flash-free")
+        .await;
     supervisor
         .wait_ready(Duration::from_secs(5))
         .await
@@ -396,12 +402,12 @@ async fn an_answering_model_is_reported_model_ready_with_the_transport_it_used()
         Some("opencode/deepseek-v4.1-flash-free"),
         "the model that answered is the one reported"
     );
-    // The v2 prompt failed, so the transport that actually carried the
-    // prompt is recorded, not the one that was wished for.
-    assert_eq!(report.prompt_transport, "legacy_compat");
+    // The prompt was carried over the V2 contract, and that is what is
+    // reported.
+    assert_eq!(report.prompt_transport, "v2");
     assert!(
-        report.prompt_transport_reason.contains("legacy"),
-        "the reason must name the fallback: {}",
+        report.prompt_transport_reason.contains("V2"),
+        "the reason must name the transport: {}",
         report.prompt_transport_reason
     );
 }
@@ -471,15 +477,16 @@ async fn a_saved_permission_is_forgotten() {
 async fn the_project_of_a_directory_is_read_from_the_location() {
     let mut routes = HashMap::new();
     routes.insert(
-        "/api/permission/request".to_string(),
+        "/api/location".to_string(),
         (
             200,
             serde_json::json!({
-                "location": {
+                "directory": "E:\\work",
+                "project": {
+                    "id": "proj_1",
                     "directory": "E:\\work",
-                    "project": { "id": "proj_1", "directory": "E:\\work" },
+                    "canonical": "E:\\work",
                 },
-                "data": [],
             })
             .to_string(),
         ),
@@ -493,4 +500,39 @@ async fn the_project_of_a_directory_is_read_from_the_location() {
         .await
         .expect("the location is read");
     assert_eq!(project.as_deref(), Some("proj_1"));
+}
+
+/// A permission request is read from the location-scoped queue, in the
+/// shape the V2 contract documents.
+#[tokio::test]
+async fn a_permission_request_is_read_in_the_v2_shape() {
+    let mut routes = HashMap::new();
+    routes.insert(
+        "/api/permission/request".to_string(),
+        (
+            200,
+            serde_json::json!({
+                "location": { "directory": "E:\\work" },
+                "data": [{
+                    "id": "per_1",
+                    "sessionID": "ses_1",
+                    "action": "shell",
+                    "resources": ["git push *"],
+                }],
+            })
+            .to_string(),
+        ),
+    );
+
+    let port = spawn_canned_server(routes).await;
+    let client = EngineClient::new(format!("http://127.0.0.1:{port}"));
+
+    let requests = client
+        .permission_requests("E:\\work")
+        .await
+        .expect("the queue is read");
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].action, "shell");
+    assert_eq!(requests[0].resources, vec!["git push *".to_string()]);
+    assert_eq!(requests[0].session_id.as_deref(), Some("ses_1"));
 }

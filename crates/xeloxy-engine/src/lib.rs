@@ -6,14 +6,13 @@
 //!
 //! # API surface
 //!
-//! OpenCode 1.18.30 exposes two HTTP surfaces:
+//! XELOXY runs the OpenCode **V2** engine, and V2 has one HTTP surface:
+//! the contract under `/api/*` described by [`client`]. The V1 engine's
+//! legacy root-level surface is gone, and with it the adapter that used to
+//! reach it.
 //!
-//! * the **v2 contract** under `/api/*` — the target of [`client`];
-//! * the **legacy surface** at the root — reachable only through the
-//!   explicitly isolated adapter in [`compat`].
-//!
-//! The request and response shapes were generated from the server's own
-//! OpenAPI 3.1 document, not guessed.
+//! The request and response shapes come from the server's own OpenAPI 3.1
+//! document, not guessed.
 
 pub mod client;
 pub mod compat;
@@ -31,8 +30,14 @@ pub use openapi::ApiCompat;
 pub use readiness::{Readiness, ReadinessReport};
 pub use supervisor::{
     backoff_delays, dispatcher_for, EngineSupervisor, DEFAULT_SERVER_USERNAME, MINIMAL_PROMPT,
-    SERVER_PASSWORD_CREDENTIAL, SERVER_USERNAME_CREDENTIAL,
+    SERVER_PASSWORD_CREDENTIAL,
 };
+
+/// The agent XELOXY's sidecar runs as.
+///
+/// The name is written into the sidecar's configuration and the session is
+/// switched to it, so both sides have to agree on it.
+pub const AGENT_NAME: &str = "xeloxy";
 
 #[cfg(test)]
 mod tests;

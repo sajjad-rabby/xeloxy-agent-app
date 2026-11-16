@@ -174,14 +174,17 @@ pub fn webview2() -> StageReport {
 /// are reported so the person knows what is and is not available.
 pub fn sidecar_dependencies() -> StageReport {
     let title = "Engine and sidecar dependencies";
-    let engine = find_on_path(&["opencode"]);
+    let engine = find_on_path(&["opencode2"]);
     let node = find_on_path(&["node"]);
     let git = find_on_path(&["git"]);
 
     let mut lines = Vec::new();
     lines.push(match &engine {
-        Some(path) => format!("OpenCode engine: {}", path.display()),
-        None => "OpenCode engine: not found on PATH".to_string(),
+        Some(path) => format!("OpenCode V2 engine: {}", path.display()),
+        None => {
+            "OpenCode V2 engine: not found on PATH (the V1 `opencode` is not the engine this app runs)"
+                .to_string()
+        }
     });
     lines.push(match &node {
         Some(path) => format!("Node.js: {}", path.display()),

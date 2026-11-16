@@ -89,8 +89,8 @@ cargo test --workspace   # 111 tests
 
 - All tooling lives on `E:` (`E:\Rust`, `E:\Tools\protobuf`); nothing was
   installed on `C:`.
-- The bundled OpenWork sidecar (`opencode.exe`) answers `401` on health until
-  a client presents credentials; the supervisor treats any HTTP response as
-  proof the daemon is up.
+- The bundled OpenWork sidecar (`opencode2.exe`, the V2 engine) answers `401`
+  on health until a client presents credentials; the supervisor treats any HTTP
+  response as proof the daemon is up.
 - Voice discovery performs live network calls only for connected providers;
   local engines (Kokoro, Piper, whisper.cpp) are detected on `PATH`.

@@ -1,15 +1,19 @@
 //! OpenCode API client.
 //!
-//! The request and response shapes in this module were generated from the
-//! OpenAPI 3.1 document served by the pinned OpenCode build
-//! (`GET /doc`, captured in `.research_cache/opencode-1.18.30-openapi.json`).
-//! Nothing here is guessed.
+//! The request and response shapes in this module come from the OpenAPI 3.1
+//! document served by the OpenCode **V2** build XELOXY runs
+//! (`GET /docs/openapi.json`). Nothing here is guessed.
 //!
-//! Two surfaces exist in OpenCode 1.18.30:
+//! Two things about the V2 surface are worth knowing before reading further:
 //!
-//! * the **v2 contract** under `/api/*` — the target of this client;
-//! * the **legacy surface** at the root — used only by the explicitly
-//!   isolated compatibility adapter in [`crate::compat`].
+//! * Most reads are **location scoped**. `/api/agent`, `/api/model`,
+//!   `/api/provider`, `/api/config`, `/api/form`, `/api/permission/request`
+//!   and `/api/fs/list` answer for one directory, named as
+//!   `?location[directory]=<absolute path>`. Without it the server answers
+//!   for a default location, which is not the one the work happens in.
+//! * The **event stream is global**. V2 has no per-session event endpoint;
+//!   `GET /api/event` carries every event, and the caller filters by the
+//!   session it cares about.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -119,19 +123,20 @@ pub struct Session {
 
 /// A pending permission request.
 ///
-/// The shape is the one the sidecar's permission queue serves: the
-/// permission it wants, and the paths or patterns it wants to touch.
+/// The shape is the one the sidecar's permission queue serves: the action
+/// it wants, and the resources it wants to touch.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct PermissionRequest {
     pub id: String,
     #[serde(rename = "sessionID", default)]
     pub session_id: Option<String>,
-    /// The permission being asked for, e.g. `edit`, `bash` or
+    /// The permission being asked for, e.g. `edit`, `shell` or
     /// `external_directory`.
-    pub permission: String,
+    #[serde(default)]
+    pub action: String,
     /// The paths or patterns the request covers.
     #[serde(default)]
-    pub patterns: Vec<String>,
+    pub resources: Vec<String>,
     #[serde(default)]
     pub metadata: Value,
 }
@@ -158,15 +163,20 @@ pub struct SavedPermission {
 }
 
 /// A pending question request.
+///
+/// V2 asks a question as a **form**: a titled set of fields the person
+/// fills in. The form is answered through the session it belongs to.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct QuestionRequest {
     pub id: String,
     #[serde(rename = "sessionID", default)]
     pub session_id: Option<String>,
     #[serde(default)]
-    pub question: Option<String>,
+    pub title: Option<String>,
     #[serde(default)]
     pub metadata: Value,
+    #[serde(default)]
+    pub fields: Value,
 }
 
 /// One entry of a directory listing.
@@ -178,22 +188,30 @@ pub struct FsEntry {
 }
 
 /// The reply to a prompt submission.
+///
+/// V2 answers a prompt with the message it admitted into the session's
+/// inbox. The answer itself arrives on the event stream.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct PromptReceipt {
-    #[serde(rename = "admittedSeq")]
-    pub admitted_seq: i64,
     pub id: String,
-    #[serde(rename = "sessionID")]
+    #[serde(rename = "sessionID", default)]
     pub session_id: String,
+    #[serde(default)]
     pub delivery: String,
-    #[serde(rename = "timeCreated")]
-    pub time_created: i64,
+    #[serde(rename = "time", default)]
+    pub time: Value,
 }
 
 /// Async client over the OpenCode v2 API.
 #[derive(Debug, Clone)]
 pub struct EngineClient {
     http: reqwest::Client,
+    /// A client for the event stream.
+    ///
+    /// The stream is open for as long as the answer takes to come, and the
+    /// ordinary request timeout would end it mid-answer. This client has
+    /// no total timeout; the caller bounds the wait itself.
+    stream_http: reqwest::Client,
     base_url: String,
     auth: Option<ServerAuth>,
 }
@@ -205,8 +223,13 @@ impl EngineClient {
             .timeout(std::time::Duration::from_secs(120))
             .build()
             .unwrap_or_default();
+        let stream_http = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(600))
+            .build()
+            .unwrap_or_default();
         Self {
             http,
+            stream_http,
             base_url: base_url.into().trim_end_matches('/').to_string(),
             auth: None,
         }
@@ -239,24 +262,24 @@ impl EngineClient {
         }
     }
 
-    /// `GET /api/health` — authenticated health probe.
+    /// `GET /api/info` â€” the server's own description of itself.
     ///
     /// Returns the reported server version on success.
     pub async fn api_health(&self) -> Result<Option<String>> {
         let response = self
-            .request(reqwest::Method::GET, "/api/health")
+            .request(reqwest::Method::GET, "/api/info")
             .send()
             .await
-            .map_err(|e| XeloxyError::Engine(format!("api health request failed: {e}")))?;
+            .map_err(|e| XeloxyError::Engine(format!("api info request failed: {e}")))?;
 
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
             return Err(XeloxyError::Engine(
-                "api health requires authentication (HTTP 401)".into(),
+                "api info requires authentication (HTTP 401)".into(),
             ));
         }
         if !response.status().is_success() {
             return Err(XeloxyError::Engine(format!(
-                "api health returned HTTP {}",
+                "api info returned HTTP {}",
                 response.status().as_u16()
             )));
         }
@@ -264,33 +287,20 @@ impl EngineClient {
         let value: Value = response
             .json()
             .await
-            .map_err(|e| XeloxyError::Engine(format!("api health returned invalid JSON: {e}")))?;
+            .map_err(|e| XeloxyError::Engine(format!("api info returned invalid JSON: {e}")))?;
 
         Ok(value
-            .get("healthy")
-            .and_then(Value::as_bool)
-            .filter(|healthy| *healthy)
-            .map(|_| {
-                value
-                    .get("version")
-                    .and_then(Value::as_str)
-                    .unwrap_or("unknown")
-                    .to_string()
-            }))
+            .get("version")
+            .and_then(Value::as_str)
+            .map(|version| version.to_string()))
     }
 
-    /// `GET /global/health` — the legacy health probe, used to learn the
-    /// server version when the v2 probe does not report one.
-    pub async fn global_health(&self) -> Result<Value> {
-        self.get_json("/global/health").await
-    }
-
-    /// `GET /doc` — the server's own OpenAPI document.
+    /// `GET /openapi.json` â€” the server's own OpenAPI document.
     ///
     /// Used to validate that the server documents the surface the client
     /// calls, instead of assuming it does.
     pub async fn fetch_openapi(&self) -> Result<Value> {
-        self.get_json("/doc").await
+        self.get_json("/openapi.json").await
     }
 
     /// `true` when the server answers with ANY http status.
@@ -299,7 +309,7 @@ impl EngineClient {
     /// authenticated or usable.
     pub async fn reachable(&self) -> Result<bool> {
         let response = self
-            .request(reqwest::Method::GET, "/global/health")
+            .request(reqwest::Method::GET, "/api/info")
             .send()
             .await
             .map_err(|e| XeloxyError::Engine(format!("reachability request failed: {e}")))?;
@@ -307,7 +317,17 @@ impl EngineClient {
         Ok(true)
     }
 
-    /// `POST /api/session` — create a session.
+    /// The query that scopes a read to one directory.
+    ///
+    /// V2 resolves every read against a location. Without this the server
+    /// answers for a default location, which is not where the work happens.
+    fn location_query(directory: Option<&str>) -> Vec<(&'static str, String)> {
+        directory
+            .map(|directory| vec![("location[directory]", directory.to_string())])
+            .unwrap_or_default()
+    }
+
+    /// `POST /api/session` â€” create a session.
     pub async fn create_session(
         &self,
         agent: Option<&str>,
@@ -332,7 +352,7 @@ impl EngineClient {
         Ok(envelope.data)
     }
 
-    /// `GET /api/session` — list sessions.
+    /// `GET /api/session` â€” list sessions.
     pub async fn list_sessions(&self) -> Result<Vec<Session>> {
         let value = self.get_json("/api/session").await?;
         let envelope: Envelope<Vec<Session>> = serde_json::from_value(value).map_err(|e| {
@@ -341,16 +361,14 @@ impl EngineClient {
         Ok(envelope.data)
     }
 
-    /// `POST /api/session/{id}/prompt` — submit a prompt (v2 contract).
+    /// `POST /api/session/{id}/prompt` â€” submit a prompt.
     pub async fn prompt_v2(
         &self,
         session_id: &str,
         text: &str,
         delivery: Option<&str>,
     ) -> Result<PromptReceipt> {
-        let mut body = json!({
-            "prompt": { "text": text },
-        });
+        let mut body = json!({ "text": text });
         if let Some(delivery) = delivery {
             body["delivery"] = json!(delivery);
         }
@@ -364,9 +382,35 @@ impl EngineClient {
         Ok(envelope.data)
     }
 
-    /// `GET /api/fs/list` — list a directory.
-    pub async fn fs_list(&self, path: Option<&str>) -> Result<Vec<FsEntry>> {
-        let mut query = Vec::new();
+    /// `POST /api/session/{id}/agent` â€” choose the agent a session runs as.
+    ///
+    /// The agent named when the session was created is recorded, but the
+    /// agent's own prompt is only applied once the switch has been made.
+    /// Without this call the session runs the default agent instead.
+    pub async fn set_session_agent(&self, session_id: &str, agent: &str) -> Result<()> {
+        let path = format!("/api/session/{session_id}/agent");
+        let response = self
+            .request(reqwest::Method::POST, &path)
+            .json(&json!({ "agent": agent }))
+            .send()
+            .await
+            .map_err(|e| XeloxyError::Engine(format!("POST {path} failed: {e}")))?;
+        if !response.status().is_success() {
+            return Err(XeloxyError::Engine(format!(
+                "POST {path} returned HTTP {}",
+                response.status().as_u16()
+            )));
+        }
+        Ok(())
+    }
+
+    /// `GET /api/fs/list` â€” list a directory.
+    pub async fn fs_list(
+        &self,
+        directory: Option<&str>,
+        path: Option<&str>,
+    ) -> Result<Vec<FsEntry>> {
+        let mut query = Self::location_query(directory);
         if let Some(path) = path {
             query.push(("path", path.to_string()));
         }
@@ -376,44 +420,54 @@ impl EngineClient {
         Ok(envelope.data)
     }
 
-    /// `GET /permission?directory=...` — list pending permission requests.
+    /// `GET /api/permission/request` â€” list pending permission requests.
     ///
-    /// The queue is scoped to a directory, so the directory the sessions
-    /// were created in has to be named. The v2 `/api/permission/request`
-    /// endpoint answers with an empty list on the pinned build, so the
-    /// queue is read from the endpoint that carries it.
+    /// The queue is scoped to a location, so the directory the sessions
+    /// were created in has to be named.
     pub async fn permission_requests(&self, directory: &str) -> Result<Vec<PermissionRequest>> {
         let value = self
-            .get_json_with_query("/permission", &[("directory", directory.to_string())])
+            .get_json_with_query(
+                "/api/permission/request",
+                &Self::location_query(Some(directory)),
+            )
             .await?;
-        serde_json::from_value(value).map_err(|e| {
-            XeloxyError::Engine(format!("permission list did not match contract: {e}"))
-        })
+        let envelope: Envelope<Vec<PermissionRequest>> =
+            serde_json::from_value(value).map_err(|e| {
+                XeloxyError::Engine(format!("permission list did not match contract: {e}"))
+            })?;
+        Ok(envelope.data)
     }
 
-    /// `POST /permission/{request_id}/reply` — answer a permission request.
-    /// `reply` is `once`, `always` or `reject`.
+    /// `POST /api/session/{session}/permission/{request}/reply` â€” answer a
+    /// permission request. `decision` is `once`, `always` or `reject`.
     pub async fn reply_permission(
         &self,
+        session_id: &str,
         request_id: &str,
-        reply: &str,
+        decision: &str,
         message: Option<&str>,
-        directory: &str,
     ) -> Result<()> {
-        let mut body = json!({ "reply": reply });
+        let path = format!("/api/session/{session_id}/permission/{request_id}/reply");
+        let mut body = json!({ "decision": decision });
         if let Some(message) = message {
             body["message"] = json!(message);
         }
-        self.post_json_with_query(
-            &format!("/permission/{request_id}/reply"),
-            &body,
-            &[("directory", directory.to_string())],
-        )
-        .await
-        .map(|_| ())
+        let response = self
+            .request(reqwest::Method::POST, &path)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| XeloxyError::Engine(format!("POST {path} failed: {e}")))?;
+        if !response.status().is_success() {
+            return Err(XeloxyError::Engine(format!(
+                "POST {path} returned HTTP {}",
+                response.status().as_u16()
+            )));
+        }
+        Ok(())
     }
 
-    /// `GET /api/permission/saved` — the permissions the sidecar remembered.
+    /// `GET /api/permission/saved` â€” the permissions the sidecar remembered.
     ///
     /// These are the grants that were given with an "always" answer. The
     /// sidecar keeps them itself, so they have to be listed before a
@@ -438,7 +492,7 @@ impl EngineClient {
         })
     }
 
-    /// `DELETE /api/permission/saved/{id}` — forget one remembered permission.
+    /// `DELETE /api/permission/saved/{id}` â€” forget one remembered permission.
     pub async fn remove_saved_permission(&self, id: &str) -> Result<()> {
         let path = format!("/api/permission/saved/{id}");
         let response = self
@@ -462,20 +516,19 @@ impl EngineClient {
     /// which project the directory is.
     pub async fn permission_project(&self, directory: &str) -> Result<Option<String>> {
         let value = self
-            .get_json_with_query(
-                "/api/permission/request",
-                &[("location[directory]", directory.to_string())],
-            )
+            .get_json_with_query("/api/location", &Self::location_query(Some(directory)))
             .await?;
         Ok(value
-            .pointer("/location/project/id")
+            .pointer("/project/id")
             .and_then(Value::as_str)
             .map(str::to_string))
     }
 
-    /// `GET /api/question/request` — list pending question requests.
-    pub async fn question_requests(&self) -> Result<Vec<QuestionRequest>> {
-        let value = self.get_json("/api/question/request").await?;
+    /// `GET /api/form` â€” list the questions the person still has to answer.
+    pub async fn question_requests(&self, directory: Option<&str>) -> Result<Vec<QuestionRequest>> {
+        let value = self
+            .get_json_with_query("/api/form", &Self::location_query(directory))
+            .await?;
         let envelope: Envelope<Vec<QuestionRequest>> =
             serde_json::from_value(value).map_err(|e| {
                 XeloxyError::Engine(format!("question list did not match contract: {e}"))
@@ -483,24 +536,38 @@ impl EngineClient {
         Ok(envelope.data)
     }
 
-    /// `GET /api/provider` — connected providers.
-    pub async fn providers(&self) -> Result<Value> {
-        self.get_json("/api/provider").await
+    /// `GET /api/provider` â€” connected providers.
+    pub async fn providers(&self, directory: Option<&str>) -> Result<Value> {
+        self.get_json_with_query("/api/provider", &Self::location_query(directory))
+            .await
     }
 
-    /// `GET /api/model` — available models.
-    pub async fn models(&self) -> Result<Value> {
-        self.get_json("/api/model").await
-    }
-
-    /// `GET /event` — open the global SSE event stream.
+    /// `GET /api/model` â€” available models.
     ///
-    /// The v2 per-session stream (`/api/session/{id}/event`) is attempted by
-    /// the caller first; this global stream is the fallback that works on the
-    /// pinned build.
-    pub async fn events(&self) -> Result<reqwest::Response> {
-        let response = self
-            .request(reqwest::Method::GET, "/event")
+    /// This is the reliable picture of what the engine can serve. The
+    /// provider list is not: it can answer with an empty list while the
+    /// models are there and working.
+    pub async fn models(&self, directory: Option<&str>) -> Result<Value> {
+        self.get_json_with_query("/api/model", &Self::location_query(directory))
+            .await
+    }
+
+    /// `GET /api/event` â€” open the global SSE event stream.
+    ///
+    /// V2 has no per-session event endpoint. Every event arrives here, and
+    /// the caller keeps the ones that belong to the session it is showing.
+    ///
+    /// The stream is opened **before** the message is sent, so that no
+    /// event is missed: the answer arrives on the stream, and a stream
+    /// opened afterwards has already missed it.
+    pub async fn open_events(&self) -> Result<reqwest::Response> {
+        let mut builder = self
+            .stream_http
+            .get(format!("{}{}", self.base_url, "/api/event"));
+        if let Some(auth) = &self.auth {
+            builder = builder.header("Authorization", auth.header_value());
+        }
+        let response = builder
             .send()
             .await
             .map_err(|e| XeloxyError::Engine(format!("event stream failed: {e}")))?;
@@ -513,28 +580,77 @@ impl EngineClient {
         Ok(response)
     }
 
-    /// `GET /api/session/{id}/event` — open the v2 per-session SSE stream.
-    pub async fn session_events(
+    /// Read the assistant's answer for one session from an open event
+    /// stream.
+    ///
+    /// Only the events of the named session are read; the stream carries
+    /// every session's events.
+    ///
+    /// Returns `None` when the session went idle without an answer, which
+    /// is not the same as an empty answer: it means the model behind the
+    /// session did not produce one.
+    pub async fn read_reply(
         &self,
+        mut stream: reqwest::Response,
         session_id: &str,
-        after: Option<&str>,
-    ) -> Result<reqwest::Response> {
-        let path = match after {
-            Some(after) => format!("/api/session/{session_id}/event?after={after}"),
-            None => format!("/api/session/{session_id}/event"),
-        };
-        let response = self
-            .request(reqwest::Method::GET, &path)
-            .send()
-            .await
-            .map_err(|e| XeloxyError::Engine(format!("session event stream failed: {e}")))?;
-        if !response.status().is_success() {
-            return Err(XeloxyError::Engine(format!(
-                "session event stream returned HTTP {}",
-                response.status().as_u16()
-            )));
+        timeout: std::time::Duration,
+    ) -> Result<Option<String>> {
+        let mut answer = String::new();
+        let mut buffer = String::new();
+        let deadline = tokio::time::Instant::now() + timeout;
+
+        while tokio::time::Instant::now() < deadline {
+            let chunk =
+                match tokio::time::timeout(std::time::Duration::from_secs(5), stream.chunk()).await
+                {
+                    Ok(Ok(Some(bytes))) => bytes,
+                    Ok(Ok(None)) => break,
+                    Ok(Err(err)) => {
+                        return Err(XeloxyError::Engine(format!(
+                            "event stream failed while waiting for the answer: {err}"
+                        )))
+                    }
+                    Err(_) => continue,
+                };
+            buffer.push_str(&String::from_utf8_lossy(&chunk));
+            while let Some(index) = buffer.find('\n') {
+                let line = buffer[..index].trim_end().to_string();
+                buffer = buffer[index + 1..].to_string();
+                let Some(payload) = line.strip_prefix("data:") else {
+                    continue;
+                };
+                let Ok(event) = serde_json::from_str::<Value>(payload.trim()) else {
+                    continue;
+                };
+                if event.pointer("/data/sessionID").and_then(Value::as_str) != Some(session_id) {
+                    continue;
+                }
+                match event.get("type").and_then(Value::as_str).unwrap_or("") {
+                    "session.text.delta" => {
+                        if let Some(delta) = event.pointer("/data/delta").and_then(Value::as_str) {
+                            answer.push_str(delta);
+                        }
+                    }
+                    "session.text.ended" => {
+                        if let Some(text) = event.pointer("/data/text").and_then(Value::as_str) {
+                            answer = text.to_string();
+                        }
+                    }
+                    "session.idle" => return Ok(Some(answer)),
+                    "session.error" => {
+                        return Err(XeloxyError::Engine(
+                            "the engine reported an error while answering".to_string(),
+                        ))
+                    }
+                    _ => {}
+                }
+            }
         }
-        Ok(response)
+        Ok(if answer.trim().is_empty() {
+            None
+        } else {
+            Some(answer)
+        })
     }
 
     async fn get_json(&self, path: &str) -> Result<Value> {
@@ -563,20 +679,8 @@ impl EngineClient {
     }
 
     async fn post_json(&self, path: &str, body: &Value) -> Result<Value> {
-        self.post_json_with_query(path, body, &[]).await
-    }
-
-    async fn post_json_with_query(
-        &self,
-        path: &str,
-        body: &Value,
-        query: &[(&str, String)],
-    ) -> Result<Value> {
-        let mut builder = self.request(reqwest::Method::POST, path);
-        if !query.is_empty() {
-            builder = builder.query(query);
-        }
-        let response = builder
+        let response = self
+            .request(reqwest::Method::POST, path)
             .json(body)
             .send()
             .await

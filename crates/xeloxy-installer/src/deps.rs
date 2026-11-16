@@ -154,10 +154,13 @@ pub fn check_all() -> Vec<Dependency> {
     let mut checks = Vec::new();
 
     // The engine. Without it the UI runs but cannot answer a prompt.
-    let opencode = find_on_path(&["opencode"]);
+    // The app runs the OpenCode V2 engine, so the V2 binary is the one
+    // that is looked for. The V1 `opencode` is a different program with a
+    // different contract, and the app refuses to start on it.
+    let opencode = find_on_path(&["opencode2"]);
     checks.push(Dependency {
         id: "opencode",
-        name: "OpenCode engine",
+        name: "OpenCode V2 engine",
         purpose: "the agent that answers prompts",
         required: true,
         version: opencode

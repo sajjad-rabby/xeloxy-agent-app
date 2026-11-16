@@ -141,10 +141,12 @@ impl OpenCodeApprovalBridge {
             }
             asked += 1;
             let request_id = request.id.clone();
+            let session_id = request.session_id.clone().unwrap_or_default();
+            let action = request.action.clone();
+            let resources = request.resources.clone();
             let client = client.clone();
             let hub = Arc::clone(&self.hub);
             let project = project.to_string();
-            let directory = project.clone();
 
             // The request is asked in the background: the sidecar keeps
             // waiting while the user decides.
@@ -152,12 +154,12 @@ impl OpenCodeApprovalBridge {
                 let prompt = ApprovalPrompt {
                     request: ApprovalRequest {
                         id: request_id.clone(),
-                        capability: capability_for_permission(&request.permission),
-                        summary: format!("the agent wants to {}", request.permission),
-                        detail: if request.patterns.is_empty() {
+                        capability: capability_for_permission(&action),
+                        summary: format!("the agent wants to {}", action),
+                        detail: if resources.is_empty() {
                             None
                         } else {
-                            Some(request.patterns.join(", "))
+                            Some(resources.join(", "))
                         },
                         created: chrono::Utc::now(),
                         task_id: None,
@@ -166,8 +168,9 @@ impl OpenCodeApprovalBridge {
                     engine: "opencode".to_string(),
                 };
                 let answer = hub.ask(prompt).await;
+                // The reply belongs to the session the request came from.
                 let _ = client
-                    .reply_permission(&request_id, reply_for(answer), None, &directory)
+                    .reply_permission(&session_id, &request_id, reply_for(answer), None)
                     .await;
             });
         }

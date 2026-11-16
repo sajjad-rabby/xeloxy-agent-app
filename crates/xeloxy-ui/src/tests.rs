@@ -617,14 +617,24 @@ async fn spawn_canned_sidecar(
                 .unwrap_or("/")
                 .to_string();
 
-            let (status, body) = if path == "/api/permission/request" {
+            let (status, body) = if path == "/api/location" {
                 (
                     200,
                     serde_json::json!({
-                        "location": {
+                        "directory": "E:\\work",
+                        "project": {
+                            "id": "proj_1",
                             "directory": "E:\\work",
-                            "project": { "id": "proj_1", "directory": "E:\\work" },
+                            "canonical": "E:\\work",
                         },
+                    })
+                    .to_string(),
+                )
+            } else if path == "/api/permission/request" {
+                (
+                    200,
+                    serde_json::json!({
+                        "location": { "directory": "E:\\work" },
                         "data": [],
                     })
                     .to_string(),

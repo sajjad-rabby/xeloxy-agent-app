@@ -17,7 +17,6 @@ use std::sync::atomic::{AtomicU16, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde_json::Value;
 use tokio::process::{Child, Command};
 use tokio::sync::{Mutex, RwLock};
 use xeloxy_core::{AppEvent, EventBus, HideConsole, Result, XeloxyError};
@@ -30,19 +29,28 @@ use crate::readiness::{Readiness, ReadinessReport};
 
 /// Name of the vault entry holding the OpenCode server password.
 pub const SERVER_PASSWORD_CREDENTIAL: &str = "opencode.server.password";
-/// Name of the vault entry holding the OpenCode server username.
-pub const SERVER_USERNAME_CREDENTIAL: &str = "opencode.server.username";
-/// Default username presented to the OpenCode server.
-pub const DEFAULT_SERVER_USERNAME: &str = "xeloxy";
+/// The username presented to the OpenCode server.
+///
+/// The V2 engine accepts one username and does not read it from the
+/// environment: it is always `opencode`. The password is what the server
+/// checks.
+pub const DEFAULT_SERVER_USERNAME: &str = "opencode";
 
 /// The request that proves a model is behind the session.
 ///
 /// It must be answerable without tools and without thought, so the proof
 /// costs the smallest round-trip the agent allows. The agent's own system
-/// prompt still applies, so on a paid provider this is not free — that is
+/// prompt still applies, so on a paid provider this is not free â€” that is
 /// the price of reporting `model_ready` only when a model actually
 /// answered.
 pub const MINIMAL_PROMPT: &str = "Reply with the single word: ready.";
+
+/// How long the readiness probe waits for the answer to a minimal request.
+///
+/// The answer arrives on the event stream, so the probe has to wait for it
+/// rather than read it out of the response. A cold provider can take the
+/// better part of a minute to answer.
+pub const REPLY_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Exponential backoff schedule: 500ms, 1s, 2s, 4s ... capped at 30s.
 pub fn backoff_delays(max_restarts: u32) -> Vec<Duration> {
@@ -216,12 +224,6 @@ impl EngineSupervisor {
     /// When no password is stored, a strong random one is generated and
     /// persisted so the same credentials survive a restart.
     pub fn server_auth(&self) -> Result<ServerAuth> {
-        let username = self
-            .vault
-            .load(SERVER_USERNAME_CREDENTIAL)
-            .map(|secret| secret.into_value())
-            .unwrap_or_else(|_| DEFAULT_SERVER_USERNAME.to_string());
-
         let password = match self.vault.load(SERVER_PASSWORD_CREDENTIAL) {
             Ok(secret) => secret.into_value(),
             Err(_) => {
@@ -240,7 +242,7 @@ impl EngineSupervisor {
             }
         };
 
-        Ok(ServerAuth::new(username, password))
+        Ok(ServerAuth::new(DEFAULT_SERVER_USERNAME, password))
     }
 
     /// Start the server and walk the readiness ladder.
@@ -252,14 +254,24 @@ impl EngineSupervisor {
                 // the difference between "Stopped" and a reason the person
                 // can act on, so the failure is recorded before it is
                 // returned.
-                let detail = "the OpenCode binary was not found; set XELOXY_OPENCODE_BIN \
-                              or install OpenCode so it is on PATH"
+                let detail = "the OpenCode V2 binary was not found; set XELOXY_OPENCODE_BIN \
+                              to an OpenCode 2.x build so it is on PATH"
                     .to_string();
                 self.set_readiness(Readiness::Failed, Some(detail.clone()))
                     .await;
                 return Err(XeloxyError::Engine(detail));
             }
         };
+
+        // Only the V2 engine is accepted. The V1 build speaks a different
+        // server contract, so it would start and then fail every call.
+        if !crate::config::is_v2_engine(&binary) {
+            let detail =
+                format!("{binary} is not an OpenCode V2 build; XELOXY runs the V2 engine only");
+            self.set_readiness(Readiness::Failed, Some(detail.clone()))
+                .await;
+            return Err(XeloxyError::Engine(detail));
+        }
 
         let auth = self.server_auth()?;
 
@@ -290,11 +302,15 @@ impl EngineSupervisor {
             .arg(port.to_string())
             .arg("--hostname")
             .arg(&self.config.hostname)
-            // The OpenCode server reads its Basic-auth credentials from these
-            // two environment variables. They are injected here and never
-            // written anywhere else.
-            .env("OPENCODE_SERVER_USERNAME", auth.username())
-            .env("OPENCODE_SERVER_PASSWORD", auth.password())
+            // The OpenCode server reads its Basic-auth password from this
+            // environment variable. The username is fixed by the engine:
+            // V2 only accepts `opencode`, so it is not sent. The password is
+            // injected here and never written anywhere else.
+            .env("OPENCODE_PASSWORD", auth.password())
+            // V2 does not read a username from the environment, and an
+            // inherited one would only describe another application's
+            // server. It is removed so nothing is left over.
+            .env_remove("OPENCODE_SERVER_USERNAME")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -418,9 +434,9 @@ impl EngineSupervisor {
     ///
     /// Each rung is proven, not assumed:
     ///
-    /// * `HttpReachable` — the port answers *any* HTTP status;
-    /// * `ApiAuthenticated` — `/api/health` answers 200 with credentials;
-    /// * `ModelReady` — a session exists **and** a minimal model request
+    /// * `HttpReachable` â€” the port answers *any* HTTP status;
+    /// * `ApiAuthenticated` â€” `/api/health` answers 200 with credentials;
+    /// * `ModelReady` â€” a session exists **and** a minimal model request
     ///   was answered. A session alone proves nothing about the model:
     ///   the pinned build creates sessions happily with no provider
     ///   behind them, and omits the session's model field even when a
@@ -450,7 +466,7 @@ impl EngineSupervisor {
 
         // Rung 3: the API is authenticated and healthy.
         let client = EngineClient::with_auth(self.base_url(), auth);
-        let mut version;
+        let version;
         loop {
             if std::time::Instant::now() >= deadline {
                 return Err(XeloxyError::Engine(
@@ -463,21 +479,11 @@ impl EngineSupervisor {
                     break;
                 }
                 Ok(None) => {
-                    // The endpoint answered but did not report healthy.
+                    // The endpoint answered but did not report a version.
                     tokio::time::sleep(Duration::from_millis(200)).await;
                 }
                 Err(_) => {
                     tokio::time::sleep(Duration::from_millis(200)).await;
-                }
-            }
-        }
-        // The v2 health endpoint does not report a version on the pinned
-        // build; the legacy health endpoint does. An honest report carries
-        // the real version, not the string "unknown".
-        if version == "unknown" || version.is_empty() {
-            if let Ok(global) = client.global_health().await {
-                if let Some(real) = global.get("version").and_then(Value::as_str) {
-                    version = real.to_string();
                 }
             }
         }
@@ -490,7 +496,7 @@ impl EngineSupervisor {
         // The directive requires the live OpenAPI document to be retrieved
         // and validated, with the detected compatibility recorded. A server
         // that does not serve the document, or serves one that does not
-        // document the client surface, is recorded as such — it is not a
+        // document the client surface, is recorded as such â€” it is not a
         // reason to refuse an otherwise healthy engine.
         match client.fetch_openapi().await {
             Ok(spec) => match crate::openapi::validate(&spec) {
@@ -507,11 +513,11 @@ impl EngineSupervisor {
                     inner.report.api_compat = Some(compat);
                 }
                 Err(err) => {
-                    tracing::warn!(target: "xeloxy::engine", "the engine's /doc is not a usable OpenAPI document: {err}");
+                    tracing::warn!(target: "xeloxy::engine", "the engine's OpenAPI document is not usable: {err}");
                 }
             },
             Err(err) => {
-                tracing::warn!(target: "xeloxy::engine", "the engine's /doc could not be retrieved: {err}");
+                tracing::warn!(target: "xeloxy::engine", "the engine's OpenAPI document could not be retrieved: {err}");
             }
         }
 
@@ -550,22 +556,34 @@ impl EngineSupervisor {
                         inner.report.provider_connected = session.model.is_some();
                     }
 
-                    // The session's model field is not evidence: the pinned
-                    // build omits it even when a provider answers. The proof
-                    // is a minimal request, which also records which
-                    // transport actually carried it.
+                    // The session's model field is not evidence: a session
+                    // can be created with a model that has no provider
+                    // behind it. The proof is a minimal request that comes
+                    // back with an answer.
                     let mut dispatcher = PromptDispatcher::new(client.clone());
                     let probe = probe_model
                         .as_ref()
                         .map(|(provider, model)| (provider.as_str(), model.as_str()));
-                    match dispatcher.send(&session.id, MINIMAL_PROMPT, probe).await {
-                        Ok(outcome) => {
+                    // The event stream is opened before the message is sent,
+                    // so the answer cannot be missed.
+                    let stream = client.open_events().await;
+                    let sent = dispatcher.send(&session.id, MINIMAL_PROMPT, probe).await;
+                    let answered = match (sent, stream) {
+                        (Ok(outcome), Ok(stream)) => client
+                            .read_reply(stream, &session.id, REPLY_TIMEOUT)
+                            .await
+                            .map(|reply| (outcome, reply)),
+                        (Err(err), _) => Err(err),
+                        (_, Err(err)) => Err(err),
+                    };
+                    match answered {
+                        Ok((outcome, reply)) => {
                             /* "Model ready" means the model answered. A
                             request that came back empty is not an
                             answer, and calling it ready would send the
                             person to an engine that cannot serve them
                             and tell them it can. */
-                            if !probe_answered(&outcome) {
+                            if reply.as_deref().map(str::trim).unwrap_or("").is_empty() {
                                 self.set_readiness(
                                     Readiness::ApiAuthenticated,
                                     Some(
@@ -749,45 +767,9 @@ pub fn dispatcher_for(supervisor: &EngineSupervisor) -> Result<PromptDispatcher>
     )))
 }
 
-/// Whether a readiness probe counts as the model having answered.
-///
-/// The engine is only "model ready" when a minimal request came back with
-/// an answer. A request that came back empty means the engine took the
-/// message and could not serve it, which is a different thing: the engine
-/// is up and authenticated, but the model behind it is not usable.
-fn probe_answered(outcome: &crate::compat::PromptOutcome) -> bool {
-    outcome
-        .reply
-        .as_deref()
-        .map(|reply| !reply.trim().is_empty())
-        .unwrap_or(false)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::compat::PromptOutcome;
-
-    fn outcome_with(reply: Option<&str>) -> PromptOutcome {
-        PromptOutcome {
-            reply: reply.map(|text| text.to_string()),
-            transport: PromptTransport::V2,
-            session_id: "ses_probe".to_string(),
-            model: None,
-        }
-    }
-
-    #[test]
-    fn a_probe_that_came_back_with_an_answer_is_ready() {
-        assert!(probe_answered(&outcome_with(Some("ready"))));
-    }
-
-    #[test]
-    fn a_probe_that_came_back_empty_is_not_ready() {
-        assert!(!probe_answered(&outcome_with(None)));
-        assert!(!probe_answered(&outcome_with(Some(""))));
-        assert!(!probe_answered(&outcome_with(Some("   "))));
-    }
 
     #[test]
     fn generated_passwords_are_long_and_unique() {

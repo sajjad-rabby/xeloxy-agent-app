@@ -55,6 +55,33 @@ async function findPage() {
   return page;
 }
 
+/* The local profile gate is a lock screen: the app behind it is there, but
+   a person cannot use it until they sign in. A reload brings the lock
+   screen back, so the test signs in again after every reload. Without
+   this, the checks after a reload would run against an app that never
+   finished booting. */
+async function signInIfNeeded(cdp) {
+  const gateUp = await cdp.eval(`!document.querySelector('#gate')?.hidden`);
+  if (!gateUp) return false;
+  const password = process.env.XELOXY_SMOKE_PASSWORD || "";
+  if (!password) {
+    console.log(
+      "  [WARN] the profile gate is up and XELOXY_SMOKE_PASSWORD is not set; " +
+        "the checks run behind the gate",
+    );
+    return false;
+  }
+  await cdp.eval(`(() => {
+    const field = document.querySelector('#gate-signin-password');
+    field.value = ${JSON.stringify(password)};
+    field.dispatchEvent(new Event('input', {bubbles:true}));
+    document.querySelector('#gate-submit').click();
+    return true;
+  })()`);
+  await sleep(1500);
+  return true;
+}
+
 class Cdp {
   constructor(ws) {
     this.ws = ws;
@@ -149,25 +176,7 @@ class Cdp {
   /* The local profile gate is a lock screen: the app behind it is there,
      but a person cannot use it until they sign in. The smoke test signs
      in the same way, so the checks run against the app as it is used. */
-  const gateUp = await cdp.eval(`!document.querySelector('#gate')?.hidden`);
-  if (gateUp) {
-    const password = process.env.XELOXY_SMOKE_PASSWORD || "";
-    if (!password) {
-      console.log(
-        "  [WARN] the profile gate is up and XELOXY_SMOKE_PASSWORD is not set; " +
-          "the checks run behind the gate",
-      );
-    } else {
-      await cdp.eval(`(() => {
-        const field = document.querySelector('#gate-signin-password');
-        field.value = ${JSON.stringify(password)};
-        field.dispatchEvent(new Event('input', {bubbles:true}));
-        document.querySelector('#gate-submit').click();
-        return true;
-      })()`);
-      await sleep(1500);
-    }
-  }
+  await signInIfNeeded(cdp);
 
   /* The stage is remembered between runs, so an earlier run may have left
      it minimized. The room is put back the way it is normally used before
@@ -186,6 +195,16 @@ class Cdp {
     return true;
   })()`);
   await sleep(1200);
+
+  /* The conversations that are already in the rail are the person's. They
+     are remembered so that the run can take away only the ones it made. */
+  const sessionsBefore = new Set(
+    JSON.parse(
+      await cdp.eval(
+        `fetch('/api/sessions').then(r => r.json()).then(d => JSON.stringify((d.sessions || []).map(s => s.id)))`,
+      ),
+    ),
+  );
 
   const consoleErrors = cdp.events
     .filter(
@@ -1037,6 +1056,9 @@ class Cdp {
   await sleep(1400);
   await cdp.send("Page.reload", { ignoreCache: true });
   await sleep(9000);
+  /* The reload brings the lock screen back, so the test signs in again
+     before it looks at the room. */
+  await signInIfNeeded(cdp);
   const stageBack = JSON.parse(
     await cdp.eval(`JSON.stringify({
       collapsed: document.querySelector('#app')?.classList.contains('avatar-collapsed'),
@@ -1081,6 +1103,7 @@ class Cdp {
 
   await cdp.send("Page.reload", { ignoreCache: true });
   await sleep(9000);
+  await signInIfNeeded(cdp);
   const projectBack = JSON.parse(
     await cdp.eval(`JSON.stringify({
       top: document.querySelector('#topbar-workspace')?.textContent,
@@ -1233,6 +1256,7 @@ class Cdp {
 
   await cdp.send('Page.reload', { ignoreCache: true });
   await sleep(9000);
+  await signInIfNeeded(cdp);
   await cdp.eval(`document.querySelector('[data-view="chat"]').click()`);
   await sleep(2000);
   const effortChip = JSON.parse(
@@ -1635,6 +1659,20 @@ class Cdp {
     fs.writeFileSync(file, Buffer.from(shot.data, "base64"));
     console.log(`\nscreenshot: ${file}`);
   }
+
+  /* The test leaves the conversations it opened behind, and a run of the
+     checks leaves a pile of them in the person's rail. The conversations
+     that were there before the run are the person's, and they are left
+     alone; the ones the run made are taken away again. */
+  const leftBehind = await cdp.eval(`fetch('/api/sessions').then(r => r.json()).then(d => JSON.stringify((d.sessions || []).map(s => s.id)))`);
+  const made = JSON.parse(leftBehind).filter((id) => !sessionsBefore.has(id));
+  for (const id of made) {
+    await cdp.eval(`fetch('/api/sessions/${id}', {method:'DELETE'}).then(r => r.ok)`);
+  }
+  console.log(
+    `\ncleaned up ${made.length} conversation(s) the test opened; ` +
+      `${sessionsBefore.size} of the person's own were left alone`,
+  );
 
   const failed = checks.filter((entry) => !entry.ok);
   console.log(

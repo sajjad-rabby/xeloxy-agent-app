@@ -18,7 +18,7 @@ an optional extension runtime, never the core. The application is two processes:
 | Process | What it is | Lifetime |
 |---|---|---|
 | `XELOXY Desktop.exe` | the Rust shell: Axum server, WebView2 window, all product state | the whole session |
-| `opencode.exe` | the headless OpenCode engine, a child process the shell supervises | started on demand, stopped with the shell |
+| `opencode2.exe` | the headless OpenCode V2 engine, a child process the shell supervises | started on demand, stopped with the shell |
 
 Everything the person sees and owns (projects, conversations, tasks, board,
 memory, usage ledger, settings) lives in the Rust process and in the profile
@@ -109,21 +109,28 @@ fifth state means a model answered, and it is reached by sending the prompt
 
 ### The transport, reported honestly
 
-The OpenCode v2 prompt route (`POST /api/session/{id}/prompt`) returns HTTP
-500 `UnknownError` on the live sidecar, version 1.18.30. The legacy route
-(`POST /session/{id}/message`) answers normally.
+The sidecar is the **OpenCode V2 engine**, and only V2. The app looks for
+`opencode2`, reads the version from `GET /api/info`, and refuses to start on
+anything that is not V2. The V1 `opencode` is a different program with a
+different contract, and the compatibility shim that used to sit between the
+two is gone.
 
-XELOXY therefore uses the legacy route as an isolated compatibility path and
-reports it as such. The status carries `transport: legacy_compat` and the
-reason carries the engine's own error reference. The product does not claim a
-pure v2 path while quietly routing through v1, and the compatibility path is
-opt-in rather than the default for every request.
+The V2 contract is used as it is:
 
-The live `/doc` document is validated on every readiness check. The client
-expects 13 endpoints; the live OpenAPI 3.1.0 document carries all of them, and
-the summary is reported as `OpenAPI 3.1.0, all 13 client endpoints documented`.
-A missing endpoint is a warning, not a failure, because the document can
-change under a newer sidecar.
+| Concern | How V2 does it |
+|---|---|
+| The configuration | The native V2 shape: `permissions` as an array of `{action, resource, effect}`, an `agents.xeloxy` entry with the system prompt, a `default_agent`, and one `providers` entry per provider with `package`, `settings.baseURL` and `settings.apiKey: "{env:XELOXY_PROVIDER_<ID>}"`. The models are keyed by the bare name and carry `modelID: "<provider>/<model>"`. |
+| The provider package | `aisdk:@ai-sdk/openai-compatible`. The plain `@ai-sdk/openai` posts to the Responses API, which NVIDIA NIM does not serve. |
+| The working directory | Every request carries `?location[directory]=<path>`. Without it the engine answers for a default location, so the app's own agents and permissions would not be the ones in play. |
+| The agent | `POST /api/session/{id}/agent`. The agent named when the session is created is recorded, but its system prompt is not applied. |
+| The answer | The global `GET /api/event` stream, not the reply to the prompt. The stream is opened **before** the message is sent, because a stream opened afterwards has already missed the answer. It carries every session's events, so only the events of the session being shown are read. |
+| The server password | `OPENCODE_PASSWORD`, with the username always `opencode`. The inherited username is removed from the sidecar's environment. |
+
+The live `/openapi.json` document is validated on every readiness check. The
+client expects 14 endpoints; the live OpenAPI 3.1.0 document carries all of
+them, and the summary is reported as `OpenAPI 3.1.0, all 14 client endpoints
+documented`. A missing endpoint is a warning, not a failure, because the
+document can change under a newer sidecar.
 
 ## The second engine
 

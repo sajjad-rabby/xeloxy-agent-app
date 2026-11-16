@@ -4,18 +4,21 @@
 //! its own, so the agent runs under XELOXY's rules instead of inheriting
 //! another application's configuration from the environment.
 //!
-//! Three things are in the file:
+//! The file uses the OpenCode V2 shape:
 //!
-//! * the permission rules, so a tool that wants to write or run a command
-//!   asks the shared gate first. The gate is the only thing that can allow
-//!   it, and the answer is recorded in one audit log.
-//! * XELOXY's own agent, so the sidecar answers as XELOXY.
-//! * the providers XELOXY has connected, so the sidecar can serve them
-//!   without reading another application's configuration.
+//! * `permissions` — an ordered list of `{action, resource, effect}` rules,
+//!   so a tool that wants to write or run a command asks the shared gate
+//!   first. The gate is the only thing that can allow it, and the answer is
+//!   recorded in one audit log.
+//! * `agents` — XELOXY's own agent, so the sidecar answers as XELOXY.
+//!   The V2 name for the agent's prompt is `system`.
+//! * `providers` — the providers XELOXY has connected, so the sidecar can
+//!   serve them without reading another application's configuration.
 //!
 //! The provider keys are not in the file. The file names the environment
-//! variable the key is handed to the sidecar in, and the supervisor gives
-//! the child process that variable. The secret is never written down.
+//! variable the key is handed to the sidecar in with `{env:NAME}`, and the
+//! supervisor gives the child process that variable. The secret is never
+//! written down.
 
 use std::path::{Path, PathBuf};
 
@@ -23,7 +26,7 @@ use serde_json::{json, Map, Value};
 use xeloxy_core::{ApiStyle, ModelDefinition, ProviderDefinition, XeloxyPaths};
 
 /// The agent the sidecar runs as.
-pub const AGENT_NAME: &str = "xeloxy";
+pub const AGENT_NAME: &str = xeloxy_engine::AGENT_NAME;
 
 /// The system prompt XELOXY's agent runs with.
 const AGENT_PROMPT: &str = "\
@@ -41,16 +44,18 @@ Keep answers short and concrete. Prefer doing the work over describing it.";
 /// The configuration the sidecar is given.
 pub fn config() -> Value {
     json!({
-        "permission": {
-            "edit": "ask",
-            "bash": "ask",
-            "webfetch": "ask"
-        },
-        "agent": {
+        "$schema": "https://opencode.ai/config.json",
+        "permissions": [
+            { "action": "edit", "resource": "*", "effect": "ask" },
+            { "action": "shell", "resource": "*", "effect": "ask" },
+            { "action": "webfetch", "resource": "*", "effect": "ask" },
+            { "action": "external_directory", "resource": "*", "effect": "ask" }
+        ],
+        "agents": {
             AGENT_NAME: {
                 "description": "XELOXY's own agent",
                 "mode": "primary",
-                "prompt": AGENT_PROMPT
+                "system": AGENT_PROMPT
             }
         },
         "default_agent": AGENT_NAME
@@ -75,13 +80,19 @@ pub fn provider_env_name(provider_id: &str) -> String {
 /// A provider whose protocol has no package here is left out of the
 /// sidecar's configuration rather than named wrongly: a wrong package would
 /// fail at the first request instead of at the start.
+///
+/// The names carry the `aisdk:` prefix the V2 configuration uses for AI SDK
+/// packages. The generic `@ai-sdk/openai` package posts to the OpenAI
+/// Responses API, which most OpenAI-compatible servers — NVIDIA NIM among
+/// them — do not serve, so a compatible endpoint is named with
+/// `@ai-sdk/openai-compatible`, which speaks only `/chat/completions`.
 fn npm_package(style: ApiStyle) -> Option<&'static str> {
     match style {
         ApiStyle::OpenAiCompatible | ApiStyle::NvidiaNim | ApiStyle::MiniMax | ApiStyle::Ollama => {
-            Some("@ai-sdk/openai-compatible")
+            Some("aisdk:@ai-sdk/openai-compatible")
         }
-        ApiStyle::Anthropic => Some("@ai-sdk/anthropic"),
-        ApiStyle::Gemini => Some("@ai-sdk/google"),
+        ApiStyle::Anthropic => Some("aisdk:@ai-sdk/anthropic"),
+        ApiStyle::Gemini => Some("aisdk:@ai-sdk/google"),
         ApiStyle::Custom => None,
     }
 }
@@ -112,11 +123,14 @@ pub fn provider_block(
             .filter(|model| model.provider_id == provider.id)
         {
             let (api_provider, api_model) = model.api_model();
+            // V2 names the model twice: the key is how the configuration
+            // file refers to it, and `modelID` is the name the provider
+            // itself serves it under.
             entries.insert(
                 api_model.clone(),
                 json!({
                     "name": model.display_name,
-                    "id": format!("{api_provider}/{api_model}"),
+                    "modelID": format!("{api_provider}/{api_model}"),
                 }),
             );
         }
@@ -126,9 +140,9 @@ pub fn provider_block(
         block.insert(
             provider_id.to_string(),
             json!({
-                "npm": npm,
+                "package": npm,
                 "name": provider.name,
-                "options": {
+                "settings": {
                     "baseURL": provider.base_url,
                     "apiKey": format!("{{env:{}}}", provider_env_name(&provider.id)),
                 },
@@ -148,7 +162,7 @@ pub fn config_with_providers(
     let mut value = config();
     let block = provider_block(providers, models, connected);
     if !block.as_object().is_some_and(|map| map.is_empty()) {
-        value["provider"] = block;
+        value["providers"] = block;
     }
     value
 }
@@ -217,18 +231,23 @@ mod tests {
     #[test]
     fn the_sidecar_asks_before_it_writes_or_runs_a_command() {
         let value = config();
-        let permission = &value["permission"];
-        assert_eq!(permission["edit"], "ask");
-        assert_eq!(permission["bash"], "ask");
-        assert_eq!(permission["webfetch"], "ask");
+        let rules = value["permissions"].as_array().expect("a list of rules");
+        for action in ["edit", "shell", "webfetch", "external_directory"] {
+            let rule = rules
+                .iter()
+                .find(|rule| rule["action"] == action)
+                .unwrap_or_else(|| panic!("a rule for {action}"));
+            assert_eq!(rule["resource"], "*");
+            assert_eq!(rule["effect"], "ask");
+        }
     }
 
     #[test]
     fn the_sidecar_runs_as_xeloxy() {
         let value = config();
         assert_eq!(value["default_agent"], AGENT_NAME);
-        assert_eq!(value["agent"][AGENT_NAME]["mode"], "primary");
-        assert!(value["agent"][AGENT_NAME]["prompt"]
+        assert_eq!(value["agents"][AGENT_NAME]["mode"], "primary");
+        assert!(value["agents"][AGENT_NAME]["system"]
             .as_str()
             .is_some_and(|prompt| prompt.contains("You are XELOXY")));
     }
@@ -290,13 +309,13 @@ mod tests {
     fn a_connected_provider_is_named_for_the_sidecar() {
         let block = provider_block(&[nvidia()], &[nemotron()], &["nvidia-nim".to_string()]);
         let provider = &block["nvidia"];
-        assert_eq!(provider["npm"], "@ai-sdk/openai-compatible");
+        assert_eq!(provider["package"], "aisdk:@ai-sdk/openai-compatible");
         assert_eq!(
-            provider["options"]["baseURL"],
+            provider["settings"]["baseURL"],
             "https://integrate.api.nvidia.com/v1"
         );
         assert_eq!(
-            provider["models"]["nemotron-3.5-lightning-30b-a3b"]["id"],
+            provider["models"]["nemotron-3.5-lightning-30b-a3b"]["modelID"],
             "nvidia/nemotron-3.5-lightning-30b-a3b"
         );
     }
@@ -311,7 +330,7 @@ mod tests {
     fn the_provider_key_is_named_by_its_variable_and_never_written() {
         let block = provider_block(&[nvidia()], &[nemotron()], &["nvidia-nim".to_string()]);
         assert_eq!(
-            block["nvidia"]["options"]["apiKey"],
+            block["nvidia"]["settings"]["apiKey"],
             "{env:XELOXY_PROVIDER_NVIDIA_NIM}"
         );
         let text = serde_json::to_string(&block).unwrap();
