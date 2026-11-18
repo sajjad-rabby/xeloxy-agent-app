@@ -19,6 +19,7 @@
 // can be run before every UI commit.
 
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 
 const args = process.argv.slice(2);
@@ -149,6 +150,21 @@ class Cdp {
   await cdp.send("Log.enable");
   await cdp.send("Page.enable");
 
+  /* The conversation screen has no nav item of its own: it is reached by
+     opening a conversation in the rail, the way a person reaches it. */
+  const openAConversation = async () => {
+    await cdp.eval(`(() => {
+      document.querySelectorAll('#rail-projects .workspace-arrow').forEach((a) => {
+        if (a.getAttribute('aria-expanded') === 'false') a.click();
+      });
+      const row = document.querySelector('#rail-projects .workspace-session .session-link')
+        || document.querySelector('#rail-pinned .session-link');
+      if (row) row.click();
+      return !!row;
+    })()`);
+    await sleep(1200);
+  };
+
   /* Enabling the log domain replays the entries the page already holds,
      so a failure from an earlier session would be judged as if it had
      happened during this run. The entries are cleared first, so the
@@ -248,11 +264,22 @@ class Cdp {
     "settings",
   ]) {
     /* Settings is reached from the profile footer, the way OpenWork does
-       it, so it has no nav item of its own. */
+       it, so it has no nav item of its own. The conversation screen is
+       reached by opening a conversation, so the rail is opened first. */
     const click =
       view === "settings"
         ? `document.querySelector('#profile-button').click()`
-        : `document.querySelector('[data-view="${view}"]').click()`;
+        : view === "chat"
+          ? `(() => {
+              document.querySelectorAll('#rail-projects .workspace-arrow').forEach((a) => {
+                if (a.getAttribute('aria-expanded') === 'false') a.click();
+              });
+              const row = document.querySelector('#rail-projects .workspace-session .session-link')
+                || document.querySelector('#rail-pinned .session-link');
+              if (row) row.click();
+              return !!row;
+            })()`
+          : `document.querySelector('[data-view="${view}"]').click()`;
     await cdp.eval(click);
     await sleep(2200);
     const result = JSON.parse(
@@ -287,11 +314,264 @@ class Cdp {
     );
   }
 
+  console.log("\n== the file explorer ==");
+  /* The explorer only walks folders the person bound, so the test binds one
+     of its own, uses it, and takes it away again at the end. The folder is
+     a throwaway one under the system temp directory. */
+  const explorerFolder = path.join(os.tmpdir(), `xeloxy-smoke-explorer-${Date.now()}`);
+  fs.mkdirSync(explorerFolder, { recursive: true });
+  fs.writeFileSync(path.join(explorerFolder, "smoke-note.txt"), "SMOKE FILE OK\n");
+  const workspacesBefore = JSON.parse(
+    await cdp.eval(`fetch('/api/settings').then(r => r.json()).then(d => JSON.stringify((d.settings?.workspaces || []).map(w => w.id)))`),
+  );
+  const added = JSON.parse(
+    await cdp.eval(
+      `fetch('/api/settings/workspaces', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({name:'Smoke explorer', folder:${JSON.stringify(explorerFolder)}})})` +
+        `.then(r => r.json()).then(d => JSON.stringify(d))`,
+    ),
+  );
+  check(
+    "a workspace can be bound to a folder",
+    added.ok === true && !!added.workspace?.id,
+    JSON.stringify(added).slice(0, 160),
+  );
+
+  await cdp.eval(`document.querySelector('[data-view="projects"]').click()`);
+  await sleep(1800);
+  const opened = await cdp.eval(
+    `(() => { const b = [...document.querySelectorAll('[data-workspace-open]')].find(x => x.dataset.workspaceOpen === ${JSON.stringify(explorerFolder)}); if (!b) return 'no button'; b.click(); return 'clicked'; })()`,
+  );
+  await sleep(1800);
+  const tree = JSON.parse(
+    await cdp.eval(`JSON.stringify({
+      hasTree: !!document.querySelector('#file-tree'),
+      names: [...document.querySelectorAll('#file-tree .tree-file-btn')].map(b => b.textContent.trim()),
+      hasViewer: !!document.querySelector('#file-viewer'),
+    })`),
+  );
+  check(
+    "the explorer shows the files in a bound folder",
+    opened === "clicked" && tree.hasTree && tree.names.includes("smoke-note.txt"),
+    `${opened} — ${tree.names.join(", ")}`,
+  );
+
+  await cdp.eval(
+    `(() => { const b = [...document.querySelectorAll('#file-tree .tree-file-btn')].find(x => x.textContent.trim() === 'smoke-note.txt'); if (!b) return 'no file'; b.click(); return 'clicked'; })()`,
+  );
+  await sleep(1500);
+  const viewed = JSON.parse(
+    await cdp.eval(`JSON.stringify({
+      body: document.querySelector('#file-viewer .file-body')?.textContent || '',
+      head: document.querySelector('#file-viewer .file-head strong')?.textContent || '',
+    })`),
+  );
+  check(
+    "a file in the explorer opens and shows its contents",
+    viewed.body.includes("SMOKE FILE OK") && viewed.head.includes("smoke-note.txt"),
+    `${viewed.head} — ${viewed.body.slice(0, 60)}`,
+  );
+
+  await cdp.eval(`document.querySelector('#workspace-back')?.click()`);
+  await sleep(1500);
+  const backToProjects = JSON.parse(
+    await cdp.eval(`JSON.stringify({
+      hasBack: !!document.querySelector('#workspace-back'),
+      cards: document.querySelectorAll('#view-projects .card-tile').length,
+      head: document.querySelector('#view-projects h2')?.textContent.trim() || '',
+    })`),
+  );
+  check(
+    "the explorer goes back to the list of projects",
+    !backToProjects.hasBack && backToProjects.cards >= 1 && backToProjects.head === "Workspaces",
+    `${backToProjects.head} — ${backToProjects.cards} card(s)`,
+  );
+
+  console.log("\n== the workspaces in the rail ==");
+  /* A conversation belongs to the workspace it was made in, so the rail
+     carries the button that starts one and the menu that acts on the
+     workspace itself. */
+  const beforeNew = JSON.parse(
+    await cdp.eval(`fetch('/api/sessions').then(r => r.json()).then(d => JSON.stringify({
+      count: (d.sessions || []).length,
+    }))`),
+  );
+  await cdp.eval(`document.querySelector('#rail-new-chat')?.click()`);
+  await sleep(1800);
+  const newSession = JSON.parse(
+    await cdp.eval(`JSON.stringify({
+      newScreen: !!document.querySelector('#view-new') && !document.querySelector('#view-new').hidden,
+      chat: !!document.querySelector('#view-chat') && !document.querySelector('#view-chat').hidden,
+      dialog: !document.querySelector('#modal-backdrop')?.hidden,
+      valueDialog: !document.querySelector('#value-backdrop')?.hidden,
+      setup: document.querySelector('#new-setup-label')?.textContent.trim() || '',
+      workspace: document.querySelector('#new-workspace-label')?.textContent.trim() || '',
+      focused: document.activeElement?.id || '',
+    })`),
+  );
+  check(
+    "a new session opens the new-session screen, with no dialog in the way",
+    newSession.newScreen && !newSession.chat && !newSession.dialog && !newSession.valueDialog,
+    `new=${newSession.newScreen} chat=${newSession.chat} dialog=${newSession.dialog} valueDialog=${newSession.valueDialog}`,
+  );
+  check(
+    "the new-session screen carries one choice for the model and one for the workspace",
+    newSession.setup.length > 0 && newSession.workspace.length > 0,
+    `model="${newSession.setup}" workspace="${newSession.workspace}"`,
+  );
+
+  const afterNew = JSON.parse(
+    await cdp.eval(`fetch('/api/sessions').then(r => r.json()).then(d => JSON.stringify({
+      count: (d.sessions || []).length,
+    }))`),
+  );
+  check(
+    "the new-session screen does not create a conversation until a prompt is sent",
+    afterNew.count === beforeNew.count,
+    `${beforeNew.count} before, ${afterNew.count} after`,
+  );
+
+  const railWorkspace = JSON.parse(
+    await cdp.eval(`JSON.stringify({
+      rows: document.querySelectorAll('#rail-projects .workspace-row').length,
+      add: document.querySelectorAll('#rail-projects .workspace-add').length,
+      more: document.querySelectorAll('#rail-projects .workspace-more').length,
+    })`),
+  );
+  check(
+    "every workspace in the rail carries a new-session button and a menu",
+    railWorkspace.rows === railWorkspace.add && railWorkspace.rows === railWorkspace.more && railWorkspace.rows >= 1,
+    `${railWorkspace.rows} row(s), ${railWorkspace.add} add, ${railWorkspace.more} menu`,
+  );
+
+  await cdp.eval(`document.querySelector('#rail-projects .workspace-more')?.click()`);
+  await sleep(600);
+  const workspaceMenu = JSON.parse(
+    await cdp.eval(`JSON.stringify({
+      open: !!document.querySelector('.session-menu'),
+      items: [...document.querySelectorAll('.session-menu .session-menu-item')].map(b => b.textContent.trim()),
+    })`),
+  );
+  check(
+    "the workspace menu opens with the actions it offers",
+    workspaceMenu.open &&
+      workspaceMenu.items.includes("Rename") &&
+      workspaceMenu.items.includes("Open files") &&
+      workspaceMenu.items.includes("Remove from list"),
+    workspaceMenu.items.join(", "),
+  );
+  await cdp.eval(`document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape'}))`);
+  await sleep(300);
+
+  /* The plus on a workspace opens the same screen with that workspace
+     already chosen. */
+  await cdp.eval(`document.querySelector('#rail-projects .workspace-add')?.click()`);
+  await sleep(1200);
+  const picked = JSON.parse(
+    await cdp.eval(`JSON.stringify({
+      newScreen: !!document.querySelector('#view-new') && !document.querySelector('#view-new').hidden,
+      workspace: document.querySelector('#new-workspace-label')?.textContent.trim() || '',
+    })`),
+  );
+  check(
+    "the plus on a workspace opens the new-session screen with that workspace chosen",
+    picked.newScreen && picked.workspace.length > 0 && picked.workspace !== "No workspace",
+    `the screen says "${picked.workspace}"`,
+  );
+
+  /* The one chip opens the model, the effort and the engine together. */
+  await cdp.eval(`document.querySelector('#new-setup')?.click()`);
+  await sleep(700);
+  const setupMenu = JSON.parse(
+    await cdp.eval(`JSON.stringify({
+      open: !!document.querySelector('.setup-popover'),
+      focused: document.activeElement?.id || '',
+      models: document.querySelectorAll('.setup-popover .model-row').length,
+      effort: document.querySelectorAll('.setup-popover [data-setup-effort]').length,
+      engines: document.querySelectorAll('.setup-popover [data-setup-engine]').length,
+      workspaces: document.querySelectorAll('.setup-popover [data-setup-workspace]').length,
+    })`),
+  );
+  check(
+    "the one chip opens the model, the effort and the engine in one menu",
+    setupMenu.open &&
+      setupMenu.focused === "setup-search" &&
+      setupMenu.models >= 1 &&
+      setupMenu.effort >= 1 &&
+      setupMenu.engines === 3,
+    JSON.stringify(setupMenu),
+  );
+  check(
+    "the workspace is chosen beside the model, not inside the model menu",
+    setupMenu.workspaces === 0,
+    `${setupMenu.workspaces} workspace choice(s) inside the model menu`,
+  );
+  await cdp.eval(`document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape'}))`);
+  await sleep(300);
+
+  /* The workspace chip is its own choice, right after the model chip. */
+  await cdp.eval(`document.querySelector('#new-workspace')?.click()`);
+  await sleep(700);
+  const workspaceMenu2 = JSON.parse(
+    await cdp.eval(`JSON.stringify({
+      open: !!document.querySelector('.workspace-popover'),
+      choices: document.querySelectorAll('.workspace-popover [data-setup-workspace]').length,
+    })`),
+  );
+  check(
+    "the workspace chip opens its own list of workspaces",
+    workspaceMenu2.open && workspaceMenu2.choices >= 1,
+    JSON.stringify(workspaceMenu2),
+  );
+  await cdp.eval(`document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape'}))`);
+  await sleep(300);
+
+  /* A prompt is what starts the conversation. */
+  await cdp.eval(`(() => {
+    const field = document.querySelector('#new-input');
+    field.value = 'The smoke test starts a conversation in this workspace.';
+    field.dispatchEvent(new Event('input', {bubbles:true}));
+    document.querySelector('#new-form').requestSubmit();
+    return true;
+  })()`);
+  await sleep(2500);
+  const started = JSON.parse(
+    await cdp.eval(`fetch('/api/sessions').then(r => r.json()).then(d => JSON.stringify({
+      latest: (d.sessions || [])[0]?.workspace || '',
+      label: document.querySelector('#chat-workspace-label')?.textContent.trim() || '',
+    }))`),
+  );
+  check(
+    "a workspace starts a conversation in that folder",
+    started.latest.length > 0 && started.label.length > 0,
+    `the conversation works in "${started.latest}" and the composer says "${started.label}"`,
+  );
+
+  /* The run that the prompt started is still going. The engine holds the
+     machine while it answers, so the rest of the run waits for it: a
+     screen that is measured while the engine is busy measures a busy
+     machine, not the screen. */
+  const runStartedAt = Date.now();
+  let runFinished = false;
+  for (let i = 0; i < 100; i++) {
+    await sleep(3000);
+    runFinished = await cdp.eval(`(() => {
+      const thinking = [...document.querySelectorAll('#chat-log .msg-agent .text')]
+        .some(el => el.innerText.trim() === 'Thinking\\u2026');
+      const busy = document.querySelector('#chat-send')?.classList.contains('busy');
+      return !thinking && !busy;
+    })()`);
+    if (runFinished) break;
+  }
+  check(
+    "the run that the prompt started finishes",
+    runFinished,
+    `${Math.round((Date.now() - runStartedAt) / 1000)}s`,
+  );
+
   console.log("\n== the shell ==");
   /* The shell is measured on the session screen, where the composer and
      the avatar panel are on screen. */
-  await cdp.eval(`document.querySelector('[data-view="chat"]').click()`);
-  await sleep(1200);
+  await openAConversation();
   const shell = JSON.parse(
     await cdp.eval(`(() => {
       const sidebar = document.querySelector('.sidebar');
@@ -310,7 +590,7 @@ class Cdp {
         newSession: document.querySelector('#rail-new-chat')?.innerText.trim().split('\\n')[0],
         profile: document.querySelector('#profile-status')?.textContent.trim(),
         projects: [...document.querySelectorAll('#rail-projects .session-link')].map(e => e.innerText.trim()),
-        sessions: document.querySelectorAll('#rail-sessions .session-link').length,
+        sessions: document.querySelectorAll('#rail-projects .workspace-session .session-link, #rail-pinned .session-link').length,
       });
     })()`),
   );
@@ -375,7 +655,18 @@ class Cdp {
     ["library", "Library"],
   ]) {
     await cdp.eval(`document.querySelector('[data-settings-tab="${id}"]').click()`);
-    await sleep(1800);
+    /* The screen fills itself in when its data arrives, so the check waits
+       for the content rather than for a fixed number of seconds. */
+    await cdp.eval(`(async () => {
+      for (let i = 0; i < 60; i++) {
+        const body = document.querySelector('#settings-body');
+        const text = (body?.innerText || '').trim();
+        if (text && text !== 'Loading…') return true;
+        await new Promise(r => setTimeout(r, 250));
+      }
+      return false;
+    })()`);
+    await sleep(400);
     const tab = JSON.parse(
       await cdp.eval(`(() => {
         const body = document.querySelector('#settings-body');
@@ -427,8 +718,7 @@ class Cdp {
   );
 
   console.log("\n== the composer's add menu ==");
-  await cdp.eval(`document.querySelector('[data-view="chat"]').click()`);
-  await sleep(1500);
+  await openAConversation();
   await cdp.eval(`document.querySelector('#chat-attach').click()`);
   await sleep(1200);
   const addMenu = JSON.parse(
@@ -570,7 +860,33 @@ class Cdp {
   await sleep(300);
 
   console.log("\n== the empty conversation ==");
-  await cdp.eval(`document.querySelector('[data-view="chat"]').click()`);
+  /* A conversation with nothing in it is made for this check, so the check
+     does not depend on what the person left in the rail. */
+  const EMPTY_TITLE = `Empty by the smoke test ${Date.now().toString(36)}`;
+  await cdp.eval(`fetch('/api/sessions', {
+    method: 'POST',
+    headers: {'Content-Type':'application/json'},
+    body: JSON.stringify({title: ${JSON.stringify(EMPTY_TITLE)}}),
+  }).then(r => r.ok)`);
+  await sleep(1500);
+  /* The session was made outside the app, so the rail learns about it from
+     its own poll (every 30 s). The test waits for the row instead of
+     assuming it is there at once. */
+  let emptyOpened = false;
+  for (let attempt = 0; attempt < 80 && !emptyOpened; attempt++) {
+    emptyOpened = JSON.parse(
+      await cdp.eval(`(() => {
+        document.querySelectorAll('#rail-projects .workspace-arrow').forEach((a) => {
+          if (a.getAttribute('aria-expanded') === 'false') a.click();
+        });
+        const link = [...document.querySelectorAll('#rail-projects .session-link, #rail-pinned .session-link')]
+          .find(el => el.innerText.trim() === ${JSON.stringify(EMPTY_TITLE)});
+        if (link) { link.click(); return true; }
+        return false;
+      })()`),
+    );
+    if (!emptyOpened) await sleep(500);
+  }
   await sleep(1500);
   const emptyState = JSON.parse(
     await cdp.eval(`(() => {
@@ -681,7 +997,7 @@ class Cdp {
   const RENAMED = `Renamed by the smoke test ${Date.now().toString(36)}`;
   const menuOpened = JSON.parse(
     await cdp.eval(`(() => {
-      const row = document.querySelector('#rail-sessions .sidebar-row');
+      const row = document.querySelector('#rail-projects .workspace-session, #rail-pinned .sidebar-row');
       if (!row) return JSON.stringify({ opened: false, items: [] });
       row.querySelector('.session-more').click();
       const menu = document.querySelector('.session-menu');
@@ -709,7 +1025,7 @@ class Cdp {
   const renamed = JSON.parse(
     await cdp.eval(`JSON.stringify({
       modalClosed: document.querySelector('#modal-backdrop').hidden,
-      titles: [...document.querySelectorAll('#rail-sessions .label')].map((el) => el.textContent),
+      titles: [...document.querySelectorAll('#rail-projects .workspace-session .label, #rail-pinned .label')].map((el) => el.textContent),
     })`),
   );
   check(
@@ -720,7 +1036,7 @@ class Cdp {
 
   const pinClicked = JSON.parse(
     await cdp.eval(`(() => {
-      const row = [...document.querySelectorAll('#rail-sessions .sidebar-row')]
+      const row = [...document.querySelectorAll('#rail-projects .workspace-session, #rail-pinned .sidebar-row')]
         .find((r) => r.querySelector('.label')?.textContent === '${RENAMED}');
       if (!row) return JSON.stringify({ clicked: false });
       row.querySelector('.session-more').click();
@@ -733,11 +1049,11 @@ class Cdp {
     await cdp.eval(`JSON.stringify({
       groupHidden: document.querySelector('#rail-pinned-group').hidden,
       pinnedTitles: [...document.querySelectorAll('#rail-pinned .label')].map((el) => el.textContent),
-      recentTitles: [...document.querySelectorAll('#rail-sessions .label')].map((el) => el.textContent),
+      recentTitles: [...document.querySelectorAll('#rail-projects .workspace-session .label')].map((el) => el.textContent),
     })`),
   );
   check(
-    "pinning moves a conversation into its own group and out of Recent",
+    "pinning moves a conversation into its own group and out of its workspace",
     pinClicked.clicked &&
       pinned.groupHidden === false &&
       pinned.pinnedTitles.includes(RENAMED) &&
@@ -757,17 +1073,17 @@ class Cdp {
   const unpinned = JSON.parse(
     await cdp.eval(`JSON.stringify({
       groupHidden: document.querySelector('#rail-pinned-group').hidden,
-      recentTitles: [...document.querySelectorAll('#rail-sessions .label')].map((el) => el.textContent),
+      recentTitles: [...document.querySelectorAll('#rail-projects .workspace-session .label, #rail-pinned .label')].map((el) => el.textContent),
     })`),
   );
   check(
-    "unpinning returns the conversation to Recent",
+    "unpinning returns the conversation to its workspace",
     unpinned.groupHidden === true && unpinned.recentTitles.includes(RENAMED),
     JSON.stringify(unpinned.recentTitles.slice(0, 3)),
   );
 
   await cdp.eval(`(() => {
-    const row = [...document.querySelectorAll('#rail-sessions .sidebar-row')]
+    const row = [...document.querySelectorAll('#rail-projects .workspace-session, #rail-pinned .sidebar-row')]
       .find((r) => r.querySelector('.label')?.textContent === '${RENAMED}');
     if (!row) return false;
     row.querySelector('.session-more').click();
@@ -779,7 +1095,7 @@ class Cdp {
     await cdp.eval(`JSON.stringify({
       title: document.querySelector('#modal-title')?.textContent,
       body: document.querySelector('#modal-body')?.textContent || '',
-      stillThere: [...document.querySelectorAll('#rail-sessions .label')]
+      stillThere: [...document.querySelectorAll('#rail-projects .workspace-session .label, #rail-pinned .label')]
         .some((el) => el.textContent === '${RENAMED}'),
     })`),
   );
@@ -794,7 +1110,7 @@ class Cdp {
   const cancelled = JSON.parse(
     await cdp.eval(`JSON.stringify({
       modalClosed: document.querySelector('#modal-backdrop').hidden,
-      stillThere: [...document.querySelectorAll('#rail-sessions .label')]
+      stillThere: [...document.querySelectorAll('#rail-projects .workspace-session .label, #rail-pinned .label')]
         .some((el) => el.textContent === '${RENAMED}'),
     })`),
   );
@@ -809,7 +1125,7 @@ class Cdp {
      survive leaving that conversation and coming back to it. */
   const DRAFT = `Draft kept by the smoke test ${Date.now().toString(36)}`;
   await cdp.eval(`(() => {
-    const row = [...document.querySelectorAll('#rail-sessions .sidebar-row')]
+    const row = [...document.querySelectorAll('#rail-projects .workspace-session, #rail-pinned .sidebar-row')]
       .find((r) => r.querySelector('.label')?.textContent === '${RENAMED}');
     if (!row) return false;
     row.querySelector('.session-link').click();
@@ -828,11 +1144,6 @@ class Cdp {
     document.querySelector('#rail-new-chat')?.click();
     return true;
   })()`);
-  await sleep(700);
-  await cdp.eval(`(() => {
-    document.querySelector('#new-chat-create')?.click();
-    return true;
-  })()`);
   await sleep(1400);
   const away = JSON.parse(
     await cdp.eval(`JSON.stringify({
@@ -840,7 +1151,7 @@ class Cdp {
     })`),
   );
   await cdp.eval(`(() => {
-    const row = [...document.querySelectorAll('#rail-sessions .sidebar-row')]
+    const row = [...document.querySelectorAll('#rail-projects .workspace-session, #rail-pinned .sidebar-row')]
       .find((r) => r.querySelector('.label')?.textContent === '${RENAMED}');
     if (!row) return false;
     row.querySelector('.session-link').click();
@@ -924,17 +1235,16 @@ class Cdp {
   await sleep(700);
   const newChat = JSON.parse(
     await cdp.eval(`JSON.stringify({
-      title: document.querySelector('#modal-title')?.textContent,
-      field: !!document.querySelector('#new-chat-title'),
+      screen: !document.querySelector('#view-new')?.hidden,
+      field: !!document.querySelector('#new-input'),
+      title: document.querySelector('#topbar-title')?.textContent,
     })`),
   );
   check(
-    "Ctrl+N opens the new-session dialog",
-    newChat.title === "New session" && newChat.field,
+    "Ctrl+N opens the new-session screen and creates nothing",
+    newChat.screen && newChat.field && newChat.title === "New session",
     JSON.stringify(newChat),
   );
-  await cdp.eval(`document.querySelector('#new-chat-cancel')?.click()`);
-  await sleep(500);
 
   await cdp.eval(
     `document.dispatchEvent(new KeyboardEvent('keydown', {key:'F', ctrlKey:true, shiftKey:true, bubbles:true}))`,
@@ -953,8 +1263,7 @@ class Cdp {
   );
   await cdp.eval(`document.querySelector('#modal-backdrop')?.click()`);
   await sleep(400);
-  await cdp.eval(`document.querySelector('[data-view="chat"]').click()`);
-  await sleep(800);
+  await openAConversation();
 
   console.log("\n== the model that answered ==");
   const provenance = JSON.parse(
@@ -1257,34 +1566,112 @@ class Cdp {
   await cdp.send('Page.reload', { ignoreCache: true });
   await sleep(9000);
   await signInIfNeeded(cdp);
-  await cdp.eval(`document.querySelector('[data-view="chat"]').click()`);
-  await sleep(2000);
-  const effortChip = JSON.parse(
+  await openAConversation();
+  await cdp.eval(`document.querySelector('#chat-model').click()`);
+  await sleep(900);
+  const modelPopover = JSON.parse(
     await cdp.eval(`JSON.stringify({
-      hidden: document.querySelector('#chat-effort-field')?.hidden,
-      label: document.querySelector('#chat-effort-label')?.textContent,
+      open: !!document.querySelector('.model-popover'),
+      focused: document.activeElement?.id || '',
+      rows: document.querySelectorAll('.model-popover .model-row').length,
+      groups: [...document.querySelectorAll('.model-popover .model-group-head')].map(e => e.textContent.trim()),
+      pins: document.querySelectorAll('.model-popover [data-pin-model]').length,
+      effort: document.querySelector('#model-effort')?.textContent.trim() || '',
+      connect: !!document.querySelector('#model-connect-provider'),
+      all: !!document.querySelector('#model-all-models'),
     })`),
   );
   check(
-    "the effort chip appears for a model with levels",
-    effortChip.hidden === false && /Effort/.test(effortChip.label || ""),
-    `label=${effortChip.label}`,
+    "the model picker is a popover with a focused search, the models grouped by provider and a pin on each",
+    modelPopover.open &&
+      modelPopover.focused === "model-search" &&
+      modelPopover.rows >= 1 &&
+      modelPopover.groups.length >= 1 &&
+      modelPopover.pins === modelPopover.rows &&
+      /Effort/.test(modelPopover.effort) &&
+      modelPopover.connect &&
+      modelPopover.all,
+    JSON.stringify(modelPopover),
   );
 
-  await cdp.eval(`document.querySelector('#chat-effort-field').click()`);
-  await sleep(1200);
+  await cdp.eval(`document.querySelector('#model-effort').click()`);
+  await sleep(800);
   const effortMenu = JSON.parse(
     await cdp.eval(`JSON.stringify({
-      open: !document.querySelector('#modal-backdrop').hidden,
-      options: document.querySelectorAll('#modal-body [data-effort]').length,
+      open: !!document.querySelector('.effort-popover'),
+      back: !!document.querySelector('#effort-back'),
+      options: document.querySelectorAll('.effort-popover [data-effort]').length,
+      note: document.querySelector('.effort-popover .popover-note')?.textContent.trim() || '',
     })`),
   );
   check(
-    "the effort menu opens with the documented levels",
-    effortMenu.open && effortMenu.options >= 3,
-    `${effortMenu.options} options`,
+    "the effort is a submenu of the model picker, with a back arrow and the levels",
+    effortMenu.open && effortMenu.back && effortMenu.options >= 2,
+    `${effortMenu.options} options — ${effortMenu.note}`,
   );
-  await cdp.eval(`document.querySelector('#modal-close').click()`);
+  await cdp.eval(`document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape'}))`);
+  await sleep(400);
+
+  console.log("\n== the pinned models ==");
+  const pinnedModels = JSON.parse(
+    await cdp.eval(`(async () => {
+      const data = await fetch('/api/models').then(r => r.json());
+      const models = data.models || [];
+      /* The same model can be served by two providers. It is one model to
+         the person, so it is listed once. */
+      const byName = new Map();
+      for (const model of models) {
+        const key = String(model.model || model.display_name || model.id).toLowerCase();
+        byName.set(key, (byName.get(key) || 0) + 1);
+      }
+      const duplicates = [...byName.values()].filter(n => n > 1).length;
+
+      document.querySelector('#chat-model').click();
+      await new Promise(r => setTimeout(r, 800));
+      const rows = document.querySelectorAll('.model-popover .model-row').length;
+      const names = [...document.querySelectorAll('.model-popover .model-row .model-name')]
+        .map(e => e.textContent.trim());
+      const uniqueNames = new Set(names).size;
+
+      /* Pin the first model and check it comes back in its own group. */
+      const first = document.querySelector('.model-popover [data-pin-model]');
+      const pinnedId = first?.dataset.pinModel || '';
+      first?.click();
+      await new Promise(r => setTimeout(r, 1200));
+      const groups = [...document.querySelectorAll('.model-popover .model-group-head')]
+        .map(e => e.textContent.trim());
+      const pinnedRows = document.querySelectorAll('.model-popover .model-group:first-child .model-row').length;
+
+      const settings = await fetch('/api/settings').then(r => r.json());
+      const saved = settings.settings?.pinned_models || [];
+
+      /* Unpin it again, so the next run starts where this one did. */
+      const unpin = document.querySelector('.model-popover [data-pin-model]');
+      unpin?.click();
+      await new Promise(r => setTimeout(r, 1200));
+      const after = await fetch('/api/settings').then(r => r.json());
+      const savedAfter = after.settings?.pinned_models || [];
+
+      return JSON.stringify({
+        duplicates, rows, uniqueNames, groups, pinnedRows,
+        pinnedId, saved, savedAfter,
+      });
+    })()`),
+  );
+  check(
+    "the same model served by two providers is listed once",
+    pinnedModels.rows === pinnedModels.uniqueNames,
+    `${pinnedModels.rows} row(s), ${pinnedModels.uniqueNames} name(s), ${pinnedModels.duplicates} duplicate(s) in the catalogue`,
+  );
+  check(
+    "a pinned model comes back in its own group and is kept in the profile",
+    pinnedModels.groups.includes("Pinned") &&
+      pinnedModels.pinnedRows >= 1 &&
+      pinnedModels.saved.includes(pinnedModels.pinnedId) &&
+      !pinnedModels.savedAfter.includes(pinnedModels.pinnedId),
+    JSON.stringify({ groups: pinnedModels.groups, saved: pinnedModels.saved, after: pinnedModels.savedAfter }),
+  );
+  await cdp.eval(`document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape'}))`);
   await sleep(400);
 
   console.log("\n== the effort follows the model ==");
@@ -1301,17 +1688,19 @@ class Cdp {
       /* Choose the model that takes an effort. */
       document.querySelector('#chat-model').click();
       await new Promise(r => setTimeout(r, 800));
-      const first = [...document.querySelectorAll('[data-model-id]')]
+      const first = [...document.querySelectorAll('.model-popover [data-model-id]')]
         .find(b => b.dataset.modelId === withLevels.id);
       if (!first) return JSON.stringify({ error: 'the model is not in the picker' });
       first.click();
       await new Promise(r => setTimeout(r, 1400));
       const named = document.querySelector('#chat-model-label')?.textContent || '';
 
-      /* Give it an effort level. */
-      document.querySelector('#chat-effort-field').click();
+      /* Give it an effort level, from the submenu of the picker. */
+      document.querySelector('#chat-model').click();
       await new Promise(r => setTimeout(r, 800));
-      const level = [...document.querySelectorAll('[data-effort]')]
+      document.querySelector('#model-effort').click();
+      await new Promise(r => setTimeout(r, 800));
+      const level = [...document.querySelectorAll('.effort-popover [data-effort]')]
         .find(b => b.dataset.effort === withLevels.effort_levels[withLevels.effort_levels.length - 1]);
       if (!level) return JSON.stringify({ error: 'the effort level is not in the menu' });
       level.click();
@@ -1322,13 +1711,12 @@ class Cdp {
          answer says so rather than dropping it in silence. */
       document.querySelector('#chat-model').click();
       await new Promise(r => setTimeout(r, 800));
-      const second = [...document.querySelectorAll('[data-model-id]')]
+      const second = [...document.querySelectorAll('.model-popover [data-model-id]')]
         .find(b => b.dataset.modelId === without.id);
       if (!second) return JSON.stringify({ error: 'the other model is not in the picker' });
       second.click();
       await new Promise(r => setTimeout(r, 1600));
       const after = document.querySelector('#chat-model-label')?.textContent || '';
-      const effortHidden = document.querySelector('#chat-effort-field')?.hidden;
       const toast = [...document.querySelectorAll('#toasts .toast')]
         .map(t => t.textContent).join(' | ');
 
@@ -1336,7 +1724,7 @@ class Cdp {
          model the provider cannot serve would fail every later message. */
       document.querySelector('#chat-model').click();
       await new Promise(r => setTimeout(r, 800));
-      const back = [...document.querySelectorAll('[data-model-id]')]
+      const back = [...document.querySelectorAll('.model-popover [data-model-id]')]
         .find(b => b.dataset.modelId === original.selected);
       if (back) back.click();
       await new Promise(r => setTimeout(r, 1400));
@@ -1347,7 +1735,7 @@ class Cdp {
         withoutName: without.display_name,
         originalName: originalModel ? originalModel.display_name : '',
         level: withLevels.effort_levels[withLevels.effort_levels.length - 1],
-        named, withEffort, after, effortHidden, toast, restored,
+        named, withEffort, after, toast, restored,
       });
     })()`),
   );
@@ -1358,7 +1746,6 @@ class Cdp {
       follows.withEffort.includes(follows.level) &&
       follows.after.includes(follows.withoutName) &&
       !follows.after.includes(follows.level) &&
-      follows.effortHidden === true &&
       /does not accept the effort level/.test(follows.toast) &&
       (!follows.originalName || follows.restored.includes(follows.originalName)),
     JSON.stringify(follows),
@@ -1673,6 +2060,29 @@ class Cdp {
     `\ncleaned up ${made.length} conversation(s) the test opened; ` +
       `${sessionsBefore.size} of the person's own were left alone`,
   );
+
+  /* The explorer test bound a workspace of its own. It is taken away again,
+     and the workspaces the person had are left alone. */
+  if (added?.workspace?.id) {
+    await cdp.eval(
+      `fetch('/api/settings/workspaces/remove', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({id:${JSON.stringify(added.workspace.id)}})})` +
+        `.then(r => r.ok)`,
+    );
+  }
+  const workspacesAfter = JSON.parse(
+    await cdp.eval(`fetch('/api/settings').then(r => r.json()).then(d => JSON.stringify((d.settings?.workspaces || []).map(w => w.id)))`),
+  );
+  const leftWorkspaces = workspacesAfter.filter((id) => !workspacesBefore.includes(id));
+  check(
+    "the explorer test left no workspace behind",
+    leftWorkspaces.length === 0,
+    `${workspacesBefore.length} of the person's own were left alone`,
+  );
+  try {
+    fs.rmSync(explorerFolder, { recursive: true, force: true });
+  } catch {
+    /* A folder the system will not let go of is not a failure of the app. */
+  }
 
   const failed = checks.filter((entry) => !entry.ok);
   console.log(

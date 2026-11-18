@@ -668,6 +668,36 @@ impl TaskStore {
         found.sort();
         Ok(found)
     }
+
+    /// Forget a workspace folder.
+    ///
+    /// The conversations bound to it are kept: a folder that is no longer
+    /// offered is not a reason to lose the history that was made in it.
+    pub fn remove_workspace(&self, path: &str) -> Result<bool> {
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            return Ok(false);
+        }
+        let folder = std::path::PathBuf::from(trimmed);
+        let canonical = folder
+            .canonicalize()
+            .unwrap_or(folder)
+            .to_string_lossy()
+            .to_string();
+        let canonical = crate::conversation::plain_path(&canonical);
+
+        let write = self.db.begin_write().map_err(db_error)?;
+        let removed = {
+            let mut table = write.open_table(WORKSPACES).map_err(db_error)?;
+            let gone = table
+                .remove(canonical.as_str())
+                .map_err(db_error)?
+                .is_some();
+            gone
+        };
+        write.commit().map_err(db_error)?;
+        Ok(removed)
+    }
 }
 
 fn db_error<E: std::fmt::Display>(error: E) -> XeloxyError {
@@ -939,5 +969,18 @@ mod tests {
 
         assert!(!added.starts_with(r"\\?\"), "got {added}");
         assert!(store.workspaces().unwrap().contains(&added));
+    }
+
+    #[test]
+    fn a_workspace_can_be_forgotten_again() {
+        let (_dir, store) = store();
+        let temp = std::env::temp_dir();
+        let added = store.add_workspace(&temp.to_string_lossy()).expect("add");
+
+        assert!(store.remove_workspace(&added).expect("remove"));
+        assert!(!store.workspaces().unwrap().contains(&added));
+        /* A folder that was never there is not an error: there is nothing
+        to forget. */
+        assert!(!store.remove_workspace("   ").expect("remove"));
     }
 }

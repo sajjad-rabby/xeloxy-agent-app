@@ -426,6 +426,15 @@ const CRAWL_SCREEN = `
         found.push(entry);
         continue;
       }
+      /* The folder picker opens the operating system's own folder browser.
+         That is a native window that waits for a person, and a crawl that
+         opened it would sit there for ever. The smoke test covers the
+         route behind it, and a person covers the browser itself. */
+      if (node.hasAttribute("data-opens-native-picker")) {
+        entry.skipped = "opens the native folder picker, not clicked";
+        found.push(entry);
+        continue;
+      }
       /* The camera is the one control that opens real hardware. The
          smoke test covers it with a synthetic camera, and a person
          covers it with the real one, so the crawl leaves it alone. */

@@ -1116,3 +1116,378 @@ async fn the_hardware_gate_opens_and_closes_with_the_persons_answer() {
         "closing the camera leaves the microphone alone"
     );
 }
+
+/// A workspace folder with a file in it, and the state that knows about it.
+async fn workspace_fixture(dir: &std::path::Path) -> (Arc<AppState>, std::path::PathBuf) {
+    let vault = test_vault(dir);
+    let paths = test_paths(dir);
+    let state = AppState::bootstrap_with_vault(paths.clone(), vault.clone())
+        .await
+        .expect("the state starts");
+
+    let folder = dir.join("work");
+    std::fs::create_dir_all(folder.join("src")).expect("the folder is made");
+    std::fs::write(folder.join("src").join("main.rs"), "fn main() {}\n")
+        .expect("the file is written");
+
+    let mut settings = crate::settings_api::load(&state);
+    settings
+        .workspaces
+        .push(crate::settings_api::WorkspaceEntry {
+            id: "ws-1".to_string(),
+            name: "Work".to_string(),
+            folder: folder.to_string_lossy().to_string(),
+        });
+    crate::settings_api::save(&state, &settings).expect("the settings are saved");
+    (Arc::new(state), folder)
+}
+
+#[tokio::test]
+async fn the_explorer_walks_a_folder_the_person_bound() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let (state, folder) = workspace_fixture(dir.path()).await;
+
+    let response = crate::workspace_api::tree(
+        axum::extract::State(state),
+        axum::extract::Query(crate::workspace_api::TreeQuery {
+            folder: folder.to_string_lossy().to_string(),
+        }),
+    )
+    .await;
+    let body = response.0;
+    assert_eq!(body["ok"], true);
+    let tree = &body["tree"];
+    let names: Vec<String> = tree["children"]
+        .as_array()
+        .expect("the tree has children")
+        .iter()
+        .map(|node| node["name"].as_str().unwrap_or_default().to_string())
+        .collect();
+    assert!(
+        names.contains(&"src".to_string()),
+        "the folder is in the tree"
+    );
+}
+
+#[tokio::test]
+async fn the_explorer_refuses_a_folder_that_was_never_bound() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let (state, _folder) = workspace_fixture(dir.path()).await;
+    let elsewhere = dir.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).expect("the folder is made");
+
+    let response = crate::workspace_api::tree(
+        axum::extract::State(state),
+        axum::extract::Query(crate::workspace_api::TreeQuery {
+            folder: elsewhere.to_string_lossy().to_string(),
+        }),
+    )
+    .await;
+    assert!(response.0["error"].is_string(), "the folder is refused");
+}
+
+#[tokio::test]
+async fn the_viewer_opens_a_file_inside_the_workspace() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let (state, folder) = workspace_fixture(dir.path()).await;
+
+    let response = crate::workspace_api::file(
+        axum::extract::State(state),
+        axum::extract::Query(crate::workspace_api::FileQuery {
+            folder: folder.to_string_lossy().to_string(),
+            path: "src/main.rs".to_string(),
+        }),
+    )
+    .await;
+    let body = response.0;
+    assert_eq!(body["ok"], true);
+    assert_eq!(body["content"], "fn main() {}\n");
+    assert_eq!(body["is_binary"], false);
+}
+
+#[tokio::test]
+async fn the_viewer_refuses_a_path_that_climbs_out_of_the_workspace() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let (state, folder) = workspace_fixture(dir.path()).await;
+    std::fs::write(dir.path().join("secret.txt"), "not for the workspace\n")
+        .expect("the file is written");
+
+    let response = crate::workspace_api::file(
+        axum::extract::State(state),
+        axum::extract::Query(crate::workspace_api::FileQuery {
+            folder: folder.to_string_lossy().to_string(),
+            path: "../secret.txt".to_string(),
+        }),
+    )
+    .await;
+    assert!(response.0["error"].is_string(), "the path is refused");
+}
+
+#[tokio::test]
+async fn the_folder_picker_route_answers_with_the_folder_that_was_chosen() {
+    /* The picker opens a native window and waits for a person, so the test
+    puts its own picker in the state. What it proves is that the route
+    is there and that it answers in the shape the interface expects. */
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let vault = test_vault(dir.path());
+    let paths = test_paths(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), vault.clone())
+            .await
+            .expect("the state starts"),
+    );
+    *state.picker.write().await = Some(Arc::new(|| {
+        Some(std::path::PathBuf::from("E:\\chosen\\folder"))
+    }));
+
+    let app = crate::router(state);
+    let response = app
+        .oneshot(
+            axum::http::Request::post("/api/workspace/pick-folder")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("the body is read");
+    let body: serde_json::Value = serde_json::from_slice(&body).expect("the body is json");
+    assert_eq!(body["ok"], true);
+    assert_eq!(body["cancelled"], false);
+    assert_eq!(body["folder"], "E:\\chosen\\folder");
+}
+
+#[tokio::test]
+async fn closing_the_folder_picker_is_not_an_error() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let vault = test_vault(dir.path());
+    let paths = test_paths(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), vault.clone())
+            .await
+            .expect("the state starts"),
+    );
+    *state.picker.write().await = Some(Arc::new(|| None));
+
+    let app = crate::router(state);
+    let response = app
+        .oneshot(
+            axum::http::Request::post("/api/workspace/pick-folder")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("the body is read");
+    let body: serde_json::Value = serde_json::from_slice(&body).expect("the body is json");
+    assert_eq!(body["ok"], true);
+    assert_eq!(body["cancelled"], true);
+}
+
+#[tokio::test]
+async fn a_conversation_can_be_started_before_a_workspace_is_chosen() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let vault = test_vault(dir.path());
+    let paths = test_paths(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), vault.clone())
+            .await
+            .expect("the state starts"),
+    );
+
+    let app = crate::router(state);
+    let response = app
+        .oneshot(
+            axum::http::Request::post("/api/sessions")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(r#"{"title":"New session"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("the body is read");
+    let body: serde_json::Value = serde_json::from_slice(&body).expect("the body is json");
+    assert_eq!(body["ok"], true);
+    /* Every conversation belongs to a workspace, so one started without a
+    choice lands in General rather than in nowhere. */
+    let workspace = body["session"]["workspace"].as_str().unwrap_or_default();
+    assert!(
+        workspace.ends_with("general"),
+        "the conversation landed in `{workspace}`"
+    );
+}
+
+#[tokio::test]
+async fn a_conversation_can_be_bound_to_a_workspace_after_it_is_started() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let (state, folder) = workspace_fixture(dir.path()).await;
+
+    let app = crate::router(state);
+    let created = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/sessions")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(r#"{"title":"New session"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(created.into_body(), usize::MAX)
+        .await
+        .expect("the body is read");
+    let body: serde_json::Value = serde_json::from_slice(&body).expect("the body is json");
+    let id = body["session"]["id"]
+        .as_str()
+        .expect("the session has an id");
+
+    let response = app
+        .oneshot(
+            axum::http::Request::patch(format!("/api/sessions/{id}"))
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    serde_json::json!({ "workspace": folder.to_string_lossy() }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("the body is read");
+    let body: serde_json::Value = serde_json::from_slice(&body).expect("the body is json");
+    assert_eq!(
+        body["session"]["workspace"],
+        folder.to_string_lossy().as_ref()
+    );
+}
+
+#[tokio::test]
+async fn a_conversation_cannot_be_bound_to_a_folder_that_is_not_there() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let vault = test_vault(dir.path());
+    let paths = test_paths(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), vault.clone())
+            .await
+            .expect("the state starts"),
+    );
+
+    let app = crate::router(state);
+    let created = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/sessions")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(r#"{"title":"New session"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(created.into_body(), usize::MAX)
+        .await
+        .expect("the body is read");
+    let body: serde_json::Value = serde_json::from_slice(&body).expect("the body is json");
+    let id = body["session"]["id"]
+        .as_str()
+        .expect("the session has an id");
+
+    let response = app
+        .oneshot(
+            axum::http::Request::patch(format!("/api/sessions/{id}"))
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    r#"{"workspace":"C:\\definitely\\not\\here"}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 400);
+}
+
+#[tokio::test]
+async fn the_file_manager_only_opens_a_folder_the_person_bound() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let (state, _folder) = workspace_fixture(dir.path()).await;
+    let elsewhere = dir.path().join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).expect("the folder is made");
+
+    let response = crate::workspace_api::reveal(
+        axum::extract::State(state),
+        axum::Json(crate::workspace_api::RevealRequest {
+            folder: elsewhere.to_string_lossy().to_string(),
+        }),
+    )
+    .await;
+    assert!(response.0["error"].is_string(), "the folder is refused");
+}
+
+#[tokio::test]
+async fn a_bound_workspace_is_offered_in_the_rail() {
+    /* The rail and the Workspaces screen read the same list, so a folder
+    the person bound is offered in both. */
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let vault = test_vault(dir.path());
+    let paths = test_paths(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), vault.clone())
+            .await
+            .expect("the state starts"),
+    );
+    let folder = dir.path().join("work");
+    std::fs::create_dir_all(&folder).expect("the folder is made");
+
+    let app = crate::router(state);
+    let added = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/settings/workspaces")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    serde_json::json!({
+                        "name": "Work",
+                        "folder": folder.to_string_lossy(),
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(added.status(), 201);
+
+    let response = app
+        .oneshot(
+            axum::http::Request::get("/api/sessions")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("the body is read");
+    let body: serde_json::Value = serde_json::from_slice(&body).expect("the body is json");
+    let folders: Vec<String> = body["workspaces"]
+        .as_array()
+        .expect("the workspaces are a list")
+        .iter()
+        .map(|item| item.as_str().unwrap_or_default().to_string())
+        .collect();
+    assert!(
+        folders
+            .iter()
+            .any(|known| known == &folder.to_string_lossy()),
+        "the folder is offered: {folders:?}"
+    );
+}

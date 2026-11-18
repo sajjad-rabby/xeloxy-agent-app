@@ -63,13 +63,9 @@
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
               <span class="nav-label">Dashboard</span>
             </button></li>
-            <li><button class="nav-item" data-view="chat" data-title="Sessions">
-              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H8l-4 4V6a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2z"/></svg>
-              <span class="nav-label">Sessions</span>
-            </button></li>
-            <li><button class="nav-item" data-view="projects" data-title="Projects">
+            <li><button class="nav-item" data-view="projects" data-title="Workspaces">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
-              <span class="nav-label">Projects</span>
+              <span class="nav-label">Workspaces</span>
             </button></li>
             <li><button class="nav-item" data-view="board" data-title="Board">
               <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h4v16H4zM10 4h4v10h-4zM16 4h4v13h-4z"/></svg>
@@ -98,14 +94,11 @@
 
           <div class="sidebar-group-head workspaces-head">
             <span>Workspaces</span>
-            <button class="icon-btn tiny" id="rail-add-project" title="Add a workspace folder" aria-label="Add a workspace folder">
+            <button class="icon-btn tiny" id="rail-add-project" title="Start a new session" aria-label="Start a new session">
               <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
             </button>
           </div>
           <ul class="sidebar-list" id="rail-projects"></ul>
-
-          <div class="sidebar-group-head recent-head"><span>Recent</span></div>
-          <ul class="sidebar-list" id="rail-sessions"></ul>
 
           <button class="show-more" id="rail-show-more" hidden>Show more</button>
         </div>
@@ -180,16 +173,15 @@
                   </div>
                   <div class="composer-toolbar">
                     <div class="composer-settings">
-                      <button type="button" class="composer-select" id="chat-engine" title="The engine that runs this task">
-                        <span id="chat-engine-label">Engine</span>
-                        <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>
-                      </button>
-                      <button type="button" class="composer-select" id="chat-model" title="Choose the model">
+                      <span class="composer-readonly" id="chat-workspace" title="The folder this conversation works in">
+                        <span id="chat-workspace-label">No workspace</span>
+                      </span>
+                      <button type="button" class="composer-select" id="chat-model" title="Choose the model and the effort">
                         <span id="chat-model-label">Model</span>
                         <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>
                       </button>
-                      <button type="button" class="composer-select" id="chat-effort-field" hidden>
-                        <span id="chat-effort-label">Effort</span>
+                      <button type="button" class="composer-select composer-select-compact" id="chat-engine" title="The engine that runs this task">
+                        <span id="chat-engine-label">Auto</span>
                         <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>
                       </button>
                     </div>
@@ -210,6 +202,46 @@
                   </div>
                 </form>
               </div>
+            </div>
+          </section>
+
+          <!-- ============ THE NEW SESSION SCREEN ============ -->
+          <!-- The screen a person lands on when they ask for a new
+               conversation. Nothing is created until they write something
+               and send it, so a half-written thought leaves no empty row
+               in the rail. -->
+          <section class="view view-new" id="view-new" hidden>
+            <div class="new-session">
+              <h2 class="new-session-title">What do you need done?</h2>
+              <form class="composer new-composer" id="new-form">
+                <div class="composer-body">
+                  <textarea id="new-input" rows="1" placeholder="Describe your task..."></textarea>
+                </div>
+                <div class="composer-toolbar">
+                  <div class="composer-settings">
+                    <button type="button" class="composer-select setup-chip" id="new-setup" title="Choose the model, the effort and the engine">
+                      <span id="new-setup-label">Choose a model</span>
+                      <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>
+                    </button>
+                    <button type="button" class="composer-select" id="new-workspace" title="The folder this conversation will work in">
+                      <span id="new-workspace-label">No workspace</span>
+                      <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 9l6 6 6-6"/></svg>
+                    </button>
+                  </div>
+                  <div class="composer-left">
+                    <input type="file" id="new-file" hidden multiple />
+                    <button type="button" class="composer-icon" id="new-attach" title="Add files" aria-label="Add files">
+                      <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+                    </button>
+                  </div>
+                  <div class="composer-actions">
+                    <button type="submit" class="send-circle" id="new-send" title="Start the conversation" aria-label="Start the conversation">
+                      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
+                    </button>
+                  </div>
+                </div>
+              </form>
+              <div class="suggestions" id="new-suggestions"></div>
             </div>
           </section>
 

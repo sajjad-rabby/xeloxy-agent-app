@@ -54,6 +54,24 @@ pub struct AppSettings {
     /// The named folders.
     #[serde(default)]
     pub workspaces: Vec<WorkspaceEntry>,
+    /// The workspaces whose conversations are shown open in the rail.
+    ///
+    /// The rail has no storage of its own, so the state of the tree is
+    /// kept here, in the profile, and comes back when the app opens.
+    #[serde(default)]
+    pub expanded_workspaces: Vec<String>,
+    /// Whether the conversations that had no workspace have been moved.
+    ///
+    /// The move happens once. The flag is what says it has been done, so
+    /// it is not done again on the next start.
+    #[serde(default)]
+    pub workspaces_migrated: bool,
+    /// The models the person pinned in the model picker.
+    ///
+    /// The pins are a personal shortcut, so they are kept in the profile
+    /// and come back when the app opens.
+    #[serde(default)]
+    pub pinned_models: Vec<String>,
     /// Whether the avatar stage is minimized to its small tile.
     ///
     /// The stage is part of the room, so it comes back the way it was
@@ -91,10 +109,13 @@ impl Default for AppSettings {
             theme: default_theme(),
             accent: default_accent(),
             voice_id: None,
-            avatar_enabled: default_true(),
-            default_request_policy: default_policy(),
+            avatar_enabled: true,
+            default_request_policy: "ask_every_time".to_string(),
             speak_replies: false,
             workspaces: Vec::new(),
+            expanded_workspaces: Vec::new(),
+            workspaces_migrated: false,
+            pinned_models: Vec::new(),
             stage_collapsed: false,
             last_project: None,
             keep_frames_on_device: false,
@@ -115,7 +136,15 @@ impl AppSettings {
 
 /// Read the settings from the profile directory.
 pub fn load(state: &AppState) -> AppSettings {
-    let path = state.paths.config_dir().join("settings.json");
+    load_from(&state.paths)
+}
+
+/// Read the settings from a profile directory.
+///
+/// The state is not always there: the migration runs while the state is
+/// still being built, and it reads the same file.
+pub fn load_from(paths: &xeloxy_core::XeloxyPaths) -> AppSettings {
+    let path = paths.config_dir().join("settings.json");
     std::fs::read_to_string(&path)
         .ok()
         .and_then(|raw| serde_json::from_str(&raw).ok())
@@ -124,7 +153,12 @@ pub fn load(state: &AppState) -> AppSettings {
 
 /// Write the settings to the profile directory.
 pub fn save(state: &AppState, settings: &AppSettings) -> std::io::Result<()> {
-    let path = state.paths.config_dir().join("settings.json");
+    save_to(&state.paths, settings)
+}
+
+/// Write the settings to a profile directory.
+pub fn save_to(paths: &xeloxy_core::XeloxyPaths, settings: &AppSettings) -> std::io::Result<()> {
+    let path = paths.config_dir().join("settings.json");
     let raw = serde_json::to_string_pretty(settings)
         .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
     std::fs::write(path, raw)
@@ -173,6 +207,12 @@ pub struct SaveSettingsRequest {
     /// Whether camera frames must stay on this machine.
     #[serde(default)]
     pub keep_frames_on_device: Option<bool>,
+    /// The workspaces whose conversations are shown open in the rail.
+    #[serde(default)]
+    pub expanded_workspaces: Option<Vec<String>>,
+    /// The models the person pinned in the model picker.
+    #[serde(default)]
+    pub pinned_models: Option<Vec<String>>,
 }
 
 fn apply(settings: &mut AppSettings, request: SaveSettingsRequest) -> Result<(), String> {
@@ -224,6 +264,12 @@ fn apply(settings: &mut AppSettings, request: SaveSettingsRequest) -> Result<(),
     }
     if let Some(keep) = request.keep_frames_on_device {
         settings.keep_frames_on_device = keep;
+    }
+    if let Some(expanded) = request.expanded_workspaces {
+        settings.expanded_workspaces = expanded;
+    }
+    if let Some(pinned) = request.pinned_models {
+        settings.pinned_models = pinned;
     }
     Ok(())
 }
@@ -300,6 +346,13 @@ pub async fn add_workspace(
             Json(json!({ "error": format!("The workspace could not be saved: {err}") })),
         )
             .into_response();
+    }
+
+    /* The canonical store keeps the folder as well, so a conversation can
+    be bound to it and the rail can offer it. */
+    {
+        let store = state.sessions.read().await;
+        let _ = store.add_workspace(&folder);
     }
 
     (
@@ -384,7 +437,7 @@ pub async fn remove_workspace(
     }
     /* A project that is no longer there is not remembered as the one that
     was open last. */
-    if let Some(folder) = removed {
+    if let Some(folder) = &removed {
         if settings.last_project.as_deref() == Some(folder.as_str()) {
             settings.last_project = None;
         }
@@ -395,6 +448,12 @@ pub async fn remove_workspace(
             Json(json!({ "error": format!("The workspace could not be saved: {err}") })),
         )
             .into_response();
+    }
+    /* The canonical store forgets the folder as well, so the rail stops
+    offering it. The conversations bound to it are kept. */
+    if let Some(folder) = removed {
+        let store = state.sessions.read().await;
+        let _ = store.remove_workspace(&folder);
     }
     (
         StatusCode::OK,
@@ -430,6 +489,8 @@ mod tests {
                 stage_collapsed: Some(true),
                 last_project: Some("E:\\Xeloxy Agent APP".to_string()),
                 keep_frames_on_device: None,
+                expanded_workspaces: None,
+                pinned_models: None,
             },
         )
         .expect("the stage and the project are ordinary settings");
@@ -461,6 +522,8 @@ mod tests {
                 stage_collapsed: None,
                 last_project: Some("   ".to_string()),
                 keep_frames_on_device: None,
+                expanded_workspaces: None,
+                pinned_models: None,
             },
         )
         .expect("an empty name is allowed");
@@ -486,6 +549,8 @@ mod tests {
                 stage_collapsed: None,
                 last_project: None,
                 keep_frames_on_device: Some(true),
+                expanded_workspaces: None,
+                pinned_models: None,
             },
         )
         .expect("the setting is allowed");
@@ -500,5 +565,36 @@ mod tests {
         let settings: AppSettings = serde_json::from_str(older).expect("the old file parses");
         assert!(!settings.stage_collapsed);
         assert!(settings.last_project.is_none());
+        assert!(settings.expanded_workspaces.is_empty());
+        assert!(settings.pinned_models.is_empty());
+    }
+
+    /// The open workspaces and the pinned models are kept in the profile.
+    #[test]
+    fn the_open_workspaces_and_the_pinned_models_are_remembered() {
+        let mut settings = AppSettings::default();
+        apply(
+            &mut settings,
+            SaveSettingsRequest {
+                theme: None,
+                accent: None,
+                voice_id: None,
+                avatar_enabled: None,
+                default_request_policy: None,
+                speak_replies: None,
+                stage_collapsed: None,
+                last_project: None,
+                keep_frames_on_device: None,
+                expanded_workspaces: Some(vec!["E:\\work".to_string()]),
+                pinned_models: Some(vec!["nvidia-nim/nemotron".to_string()]),
+            },
+        )
+        .expect("the rail state is ordinary settings");
+
+        assert_eq!(settings.expanded_workspaces, vec!["E:\\work".to_string()]);
+        assert_eq!(
+            settings.pinned_models,
+            vec!["nvidia-nim/nemotron".to_string()]
+        );
     }
 }

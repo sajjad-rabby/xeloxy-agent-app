@@ -5,7 +5,7 @@ still open. It is updated at every commit. The source of truth for the UI is
 `docs/UI_SPEC.md`; the record of UI decisions is `docs/UI_DECISIONS.md`; the
 evidence matrix is `BUILD_STATUS.md`.
 
-Last updated: 2026-11-16, at the OpenCode V2 migration commit.
+Last updated: 2026-11-18, at the smoke-fixes and answer-cap commit.
 
 ## Status legend
 
@@ -130,10 +130,56 @@ fit that model are reimplemented in Rust rather than copied. The map is
 | Tests | DONE | 6 new tests in `xeloxy-tasks`, 6 in the board API, 6 in the MCP OAuth crate, 3 in the MCP UI API, 2 in the Rig adapter and 3 in the chat path. The workspace is 822 passed, 0 failed, 2 ignored, and the UI smoke suite is 85/85. |
 | The OpenWork backend study | CARRIED GAP | The renderer and its API surface were read and the model is mapped in `docs/WP_C_MAPPING.md`. The backend study itself (session, task, artifact and extension model) is not finished and moves to WP-D. |
 
-### WP-D: workspace and agent UX — OPEN
+### WP-D: workspace and agent UX — IN PROGRESS
 
 Projects, file explorer, editor, diff, terminal, Git, task timeline, approvals
 inbox.
+
+The first slice is done: the Projects screen opens a workspace and shows its
+files. The `xeloxy-workspace` crate already had the backend — a tree walker, a
+sandboxed file service, a differ, a Git service and a terminal manager — and
+none of it was reachable from the interface. Two routes now reach it:
+
+- `GET /api/workspace/tree?folder=<path>` walks a bound folder and returns the
+  tree, four levels deep and five hundred entries at most.
+- `GET /api/workspace/file?folder=<path>&path=<relative>` opens one file.
+
+Two rules hold on both routes. The folder has to be one the person bound in
+the settings, compared on its canonical path, because a path that was never
+bound is not a workspace. And the file has to be inside that folder: the file
+service resolves the path against the root and refuses anything that climbs
+out of it, so `..\..\Windows\System32` never reaches a file. The viewer is
+read-only — it uses the read-only permission set, so it cannot write, delete
+or reach outside the folder even if a route were given a path it should not
+have.
+
+The Projects screen grew an **Open** button on each bound workspace. It opens
+the explorer: the tree on the left, the file on the right. The top level of
+the tree is open and the levels under it are closed, so a large folder does
+not arrive as a wall of names. A binary file says so instead of showing
+nothing, and a file over half a megabyte is shown from the start and says
+that it was cut short.
+
+Still open in WP-D: the editor (writing a file back), the diff view, the
+terminal, the Git panel, the task timeline and the approvals inbox. The
+backend for the diff, the Git service and the terminal manager is in the
+crate and is not wired to the interface yet.
+
+The second slice, done on 2026-11-18, is the smoke suite catching up with
+the interface and one real defect in the chat path. The conversation row
+menu lost its "Move to workspace" item — one conversation belongs to one
+workspace, so the item could not be honoured — and gained the divider the
+reference shows. Leaving a conversation now saves its draft and empties
+the composer, so the next conversation never opens with the previous
+one's words in it. The chat answer cap went from 120 seconds to 300,
+because a real run on this machine was still working at 120 seconds and
+the cap reported a failure for a request that was being served; the live
+probe got its answer at 301 seconds. The smoke test learned to wait for
+an externally created conversation to reach the rail, to read only the
+workspace rows in its pin check, and to assert the new-session screen
+that Ctrl+N actually opens. The full gate ran green: 871 tests passed,
+the crawler found nothing wrong on 14 screens, and the secret scan of the
+staged diff came back empty.
 
 ### WP-E: security, vision, voice, memory — OPEN
 
@@ -227,7 +273,7 @@ The work that came out of the post-build audit, in the order it is done.
 | 2 UI audit and crawler sprint | DONE | `tools/ui-crawl/crawl.js` walks every screen, reads every interactive control, clicks it, and reports the controls that do nothing, the controls with no accessible name, the disabled controls with no readable reason, the duplicate ids, the native dialogs and the page errors. It crawls the dialogs that open and puts the profile back the way it found it. The run of 2026-11-15 covered 15 screens and found nothing wrong. The sprint also fixed the defects it found: the Retry button was dead in a conversation opened from history, the "Run task" button was live with an empty composer, three native `prompt()` calls were replaced by the app's own value dialog, a screen filled from data was not redrawn when the data arrived, and the MCP "Cancel" button was live with nothing to cancel. |
 | 3 Sidecar model resolution | DONE | The sidecar is now the OpenCode V2 engine, and only V2. The app writes a native V2 configuration (a `permissions` array, an `agents.xeloxy` entry with the system prompt, a `default_agent`, and one `providers` entry per configured provider with `package: aisdk:@ai-sdk/openai-compatible`, `settings.baseURL` and `settings.apiKey: "{env:XELOXY_PROVIDER_<ID>}"`). The models are keyed by the bare name and carry `modelID: "<provider>/<model>"`, which is what V2 expects. The engine is found by looking for `opencode2` and never for the V1 `opencode`; the version is read from `GET /api/info` and the app refuses to start on anything that is not V2. The server password is passed as `OPENCODE_PASSWORD` and the username is always `opencode`. Every request is scoped to the working directory with `?location[directory]=<path>`, the agent is switched with `POST /api/session/{id}/agent`, and the answer is read from the global `GET /api/event` stream, which is opened **before** the message is sent so that no event is missed. The live run answers on `nvidia/nemotron-3.5-lightning-30b-a3b` with `prompt_transport "v2"`. |
 | 4 Profile hardening | DONE | The sidecar is given an environment of its own: `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and `XDG_STATE_HOME` all point inside the profile, and the directories are made before the child starts. The cache and the state were the two that were still shared. The last gap was the home directory: some paths are not XDG-scoped and are resolved from the home directory instead, and the `~/.agents/skills` directory that the agent tools share is one of them. The sidecar was watching `C:\Users\Sajjad\.agents\skills` and loading those skills into XELOXY's agent. It is now given a home of its own inside the profile, and the live sidecar's log shows no path outside the profile. |
-| 5 WP-C to WP-I | OPEN | The packages above. |
+| 5 WP-C to WP-I | IN PROGRESS | WP-C is done. WP-D has its first slice: the Projects screen opens a workspace and shows its files, over two new routes (`/api/workspace/tree` and `/api/workspace/file`) that only reach folders the person bound and files inside them. The second slice (2026-11-18) fixed the smoke suite's stale checks, trimmed the conversation row menu to pin, rename and delete, made a draft save and clear when its conversation is left, and raised the chat answer cap to 300 seconds after a live run proved 120 was not enough. The editor, the diff view, the terminal, the Git panel, the task timeline and the approvals inbox are still to come. WP-E to WP-I are open. |
 
 ## Carried gaps
 

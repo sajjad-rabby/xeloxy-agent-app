@@ -69,7 +69,7 @@ pub struct ChatSession {
 #[derive(Debug, Clone)]
 pub struct SessionStore {
     store: TaskStore,
-    /// The profile folder, always offered as a workspace.
+    /// The profile folder, which holds the General workspace.
     profile: PathBuf,
 }
 
@@ -80,6 +80,48 @@ impl SessionStore {
             store,
             profile: profile.into(),
         }
+    }
+
+    /// The General workspace.
+    ///
+    /// Every conversation belongs to a workspace, so there has to be one
+    /// that is always there. It is a folder inside the profile, which means
+    /// it is on this machine and it travels with the profile.
+    pub fn general_workspace(&self) -> Result<String> {
+        let folder = self.profile.join("workspaces").join("general");
+        std::fs::create_dir_all(&folder).map_err(|err| {
+            XeloxyError::Config(format!("the General workspace could not be made: {err}"))
+        })?;
+        let folder = folder
+            .canonicalize()
+            .unwrap_or_else(|_| folder.clone())
+            .to_string_lossy()
+            .to_string();
+        let folder = plain_path(&folder);
+        let _ = self.store.add_workspace(&folder);
+        Ok(folder)
+    }
+
+    /// Move the conversations that have no workspace into General.
+    ///
+    /// A conversation belongs to exactly one workspace. The ones that were
+    /// started before the rule existed are moved rather than left behind,
+    /// and the count is returned so the move can be written down.
+    pub fn migrate_to_general(&self) -> Result<usize> {
+        let general = self.general_workspace()?;
+        let conversations = self.store.list_conversations()?;
+        let mut moved = 0usize;
+        for conversation in conversations {
+            if !conversation.workspace.trim().is_empty() {
+                continue;
+            }
+            self.store
+                .update_conversation_meta(&conversation.id, |record| {
+                    record.workspace = general.clone();
+                })?;
+            moved += 1;
+        }
+        Ok(moved)
     }
 
     /// The canonical store behind the view.
@@ -127,8 +169,9 @@ impl SessionStore {
         workspace: &str,
         model: Option<String>,
         effort: Option<String>,
+        engine: EngineChoice,
     ) -> Result<ChatSession> {
-        let conversation = Conversation::new(title, workspace, model, effort, EngineChoice::Auto);
+        let conversation = Conversation::new(title, workspace, model, effort, engine);
         self.store.put_conversation(&conversation)?;
         Ok(self.view(conversation, false))
     }
@@ -195,27 +238,48 @@ impl SessionStore {
         self.store.add_workspace(path)
     }
 
-    /// The workspaces, with the profile folder first.
+    /// Forget a workspace folder.
     ///
-    /// The profile folder is always offered, so a session can always be
-    /// started somewhere.
-    pub fn workspace_list(&self) -> Vec<String> {
-        let profile = self
-            .profile
-            .canonicalize()
-            .unwrap_or_else(|_| self.profile.clone())
-            .to_string_lossy()
-            .to_string();
-        let profile = plain_path(&profile);
+    /// The conversations bound to it are kept.
+    pub fn remove_workspace(&self, path: &str) -> Result<bool> {
+        self.store.remove_workspace(path)
+    }
 
-        let mut list = vec![profile];
+    /// The workspaces that are bound on this machine.
+    ///
+    /// There is no default workspace. A folder is a workspace because the
+    /// person chose it, and a folder that was never chosen is not offered.
+    pub fn workspace_list(&self) -> Vec<String> {
+        let mut list: Vec<String> = Vec::new();
         for workspace in self.store.workspaces().unwrap_or_default() {
             let workspace = plain_path(&workspace);
-            if !list.iter().any(|known| known == &workspace) {
+            if !list
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(&workspace))
+            {
                 list.push(workspace);
             }
         }
         list
+    }
+
+    /// Bind a conversation to a workspace.
+    ///
+    /// An empty folder unbinds the conversation, which is allowed: a
+    /// conversation can be started before the person has chosen where it
+    /// works.
+    pub fn set_workspace(&self, id: &str, workspace: &str) -> Result<ChatSession> {
+        let workspace = workspace.trim();
+        if !workspace.is_empty() && !Path::new(workspace).is_dir() {
+            return Err(XeloxyError::InvalidInput(
+                "that folder is not on this machine".to_string(),
+            ));
+        }
+        let workspace = workspace.to_string();
+        let conversation = self.store.update_conversation_meta(id, |conversation| {
+            conversation.workspace = workspace.clone();
+        })?;
+        Ok(self.view(conversation, false))
     }
 
     /// Bring the conversations from the old JSON file into the canonical
@@ -352,11 +416,10 @@ pub fn missing_session(id: &str) -> XeloxyError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::Path;
 
     fn store(dir: &Path) -> SessionStore {
         let tasks = TaskStore::open(dir.join("tasks.redb")).expect("the store opens");
-        SessionStore::new(tasks, dir.join("profile"))
+        SessionStore::new(tasks, dir)
     }
 
     #[test]
@@ -364,7 +427,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = store(dir.path());
         let session = store
-            .create("Fix the parser", "C:\\work\\parser", None, None)
+            .create(
+                "Fix the parser",
+                "C:\\work\\parser",
+                None,
+                None,
+                EngineChoice::Auto,
+            )
             .expect("the session is created");
 
         assert_eq!(session.title, "Fix the parser");
@@ -378,7 +447,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = store(dir.path());
         let session = store
-            .create("  ", "C:\\work\\parser", None, None)
+            .create("  ", "C:\\work\\parser", None, None, EngineChoice::Auto)
             .expect("the session is created");
 
         assert_eq!(session.title, "parser");
@@ -389,7 +458,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = store(dir.path());
         let session = store
-            .create("Old name", "C:\\work\\parser", None, None)
+            .create(
+                "Old name",
+                "C:\\work\\parser",
+                None,
+                None,
+                EngineChoice::Auto,
+            )
             .expect("the session is created");
 
         let renamed = store
@@ -408,7 +483,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = store(dir.path());
         let session = store
-            .create("Kept", "C:\\work\\parser", None, None)
+            .create("Kept", "C:\\work\\parser", None, None, EngineChoice::Auto)
             .expect("the session is created");
 
         let refused = store.rename(&session.id, "   ");
@@ -422,10 +497,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = store(dir.path());
         let older = store
-            .create("Older", "C:\\work\\parser", None, None)
+            .create("Older", "C:\\work\\parser", None, None, EngineChoice::Auto)
             .expect("the first session is created");
         let newer = store
-            .create("Newer", "C:\\work\\parser", None, None)
+            .create("Newer", "C:\\work\\parser", None, None, EngineChoice::Auto)
             .expect("the second session is created");
 
         // Newest first, before anyone pins anything.
@@ -451,7 +526,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = store(dir.path());
         let session = store
-            .create("Talk", "C:\\work", None, None)
+            .create("Talk", "C:\\work", None, None, EngineChoice::Auto)
             .expect("create");
         let before = store.get(&session.id).unwrap().updated_at_ms;
 
@@ -477,7 +552,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = store(dir.path());
         let session = store
-            .create("Talk", "C:\\work", None, None)
+            .create("Talk", "C:\\work", None, None, EngineChoice::Auto)
             .expect("create");
 
         let long = "a".repeat(MAX_DRAFT_CHARS + 500);
@@ -494,7 +569,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = store(dir.path());
         let session = store
-            .create("Talk", "C:\\work", None, None)
+            .create("Talk", "C:\\work", None, None, EngineChoice::Auto)
             .expect("create");
 
         store
@@ -523,7 +598,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = store(dir.path());
         let session = store
-            .create("Talk", "C:\\work", None, None)
+            .create("Talk", "C:\\work", None, None, EngineChoice::Auto)
             .expect("create");
 
         assert!(store.remove(&session.id));
@@ -543,13 +618,94 @@ mod tests {
     }
 
     #[test]
-    fn the_profile_folder_is_always_offered() {
+    fn there_is_no_default_workspace() {
         let dir = tempfile::tempdir().unwrap();
         let store = store(dir.path());
         let list = store.workspace_list();
 
+        assert!(list.is_empty(), "got {list:?}");
+    }
+
+    #[test]
+    fn a_bound_folder_is_offered_as_a_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        let temp = std::env::temp_dir();
+        store.add_workspace(&temp.to_string_lossy()).expect("add");
+
+        let list = store.workspace_list();
         assert_eq!(list.len(), 1);
-        assert!(list[0].ends_with("profile"));
+        assert!(list[0].ends_with("Temp") || list[0].ends_with("temp"));
+    }
+
+    #[test]
+    fn a_conversation_can_be_bound_to_a_workspace_after_it_is_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        let session = store
+            .create("", "", None, None, EngineChoice::Auto)
+            .expect("the session is created");
+        assert_eq!(session.workspace, "");
+
+        let temp = std::env::temp_dir();
+        let bound = store
+            .set_workspace(&session.id, &temp.to_string_lossy())
+            .expect("the conversation is bound");
+        assert_eq!(bound.workspace, temp.to_string_lossy());
+    }
+
+    #[test]
+    fn a_conversation_cannot_be_bound_to_a_folder_that_is_not_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        let session = store
+            .create("", "", None, None, EngineChoice::Auto)
+            .expect("the session is created");
+
+        let missing = store.set_workspace(&session.id, "C:\\definitely\\not\\here");
+        assert!(missing.is_err());
+    }
+
+    #[test]
+    fn the_conversations_without_a_workspace_are_moved_into_general() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        let orphan = store
+            .create("Older talk", "", None, None, EngineChoice::Auto)
+            .expect("the session is created");
+        let temp = std::env::temp_dir();
+        store.add_workspace(&temp.to_string_lossy()).expect("add");
+        let kept = store
+            .create(
+                "Kept talk",
+                &temp.to_string_lossy(),
+                None,
+                None,
+                EngineChoice::Auto,
+            )
+            .expect("the session is created");
+
+        let moved = store.migrate_to_general().expect("the move happens");
+        assert_eq!(moved, 1);
+
+        let general = store.general_workspace().expect("General is there");
+        assert_eq!(store.get(&orphan.id).unwrap().workspace, general);
+        assert_eq!(
+            store.get(&kept.id).unwrap().workspace,
+            temp.to_string_lossy()
+        );
+    }
+
+    #[test]
+    fn the_move_into_general_happens_only_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        store
+            .create("Older talk", "", None, None, EngineChoice::Auto)
+            .expect("the session is created");
+
+        assert_eq!(store.migrate_to_general().expect("the move happens"), 1);
+        assert_eq!(store.migrate_to_general().expect("the move happens"), 0);
     }
 
     #[test]
@@ -633,10 +789,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = store(dir.path());
         let first = store
-            .create("First", "C:\\work", None, None)
+            .create("First", "C:\\work", None, None, EngineChoice::Auto)
             .expect("create");
         let second = store
-            .create("Second", "C:\\work", None, None)
+            .create("Second", "C:\\work", None, None, EngineChoice::Auto)
             .expect("create");
 
         // The second conversation is newer because it was created later.
@@ -656,6 +812,7 @@ mod tests {
                     "C:\\work",
                     Some("openai/gpt".to_string()),
                     Some("high".to_string()),
+                    EngineChoice::Auto,
                 )
                 .expect("create");
             store

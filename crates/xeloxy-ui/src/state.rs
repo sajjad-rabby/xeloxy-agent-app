@@ -44,6 +44,19 @@ pub struct AppState {
     /// The interface opens the gate when the person agrees in the app's own
     /// dialog, and closes it when the consent is withdrawn.
     pub hardware: HardwareGate,
+    /// The app's own window, when there is one.
+    ///
+    /// The desktop shell hands its window over so that a native dialog —
+    /// the folder picker — belongs to the window that asked for it instead
+    /// of opening behind it. The command line has no window, and the picker
+    /// opens on its own there.
+    pub window: RwLock<Option<crate::picker::ParentWindow>>,
+    /// The folder picker, when one is set.
+    ///
+    /// The native picker is the one that is used. A test puts its own here,
+    /// so the route can be exercised without a person and without a native
+    /// window opening on the machine the tests run on.
+    pub picker: RwLock<Option<crate::picker::FolderPicker>>,
     /// Providers whose model list has already been asked for.
     ///
     /// A provider that is not in the curated catalogue is asked once which
@@ -230,6 +243,26 @@ impl AppState {
                 "the old session file could not be read: {err}"
             ),
         }
+        /* Every conversation belongs to a workspace. The ones that were
+        started before the rule existed are moved into General, and the
+        store is copied first so the move can be undone. */
+        if !crate::settings_api::load_from(&paths).workspaces_migrated {
+            backup_the_session_store(&paths);
+            match sessions.migrate_to_general() {
+                Ok(0) => {}
+                Ok(count) => tracing::info!(
+                    target: "xeloxy::ui",
+                    "moved {count} conversation(s) into the General workspace"
+                ),
+                Err(err) => tracing::warn!(
+                    target: "xeloxy::ui",
+                    "the conversations could not be moved into General: {err}"
+                ),
+            }
+            let mut settings = crate::settings_api::load_from(&paths);
+            settings.workspaces_migrated = true;
+            let _ = crate::settings_api::save_to(&paths, &settings);
+        }
         let audit = AuditLog::new(paths.config_dir().join("audit.jsonl"), Redactor::new());
         /* The pending requests are kept in the profile, so a request that
         was waiting when the app was closed is shown again instead of
@@ -260,6 +293,8 @@ impl AppState {
             chat_cancels: crate::chat_cancel::ChatCancels::default(),
             capture: RwLock::new(CaptureRegistry::new()),
             hardware,
+            window: RwLock::new(None),
+            picker: RwLock::new(None),
             discovered: RwLock::new(std::collections::HashSet::new()),
             started_at: Instant::now(),
             usage_path,
@@ -295,6 +330,62 @@ impl AppState {
                 tokio::time::sleep(std::time::Duration::from_millis(750)).await;
             }
         });
+    }
+}
+
+/// Copy the conversation store before it is changed.
+///
+/// The move of the conversations that had no workspace is the first change
+/// made to the store by a newer version, so a copy is kept. The copy is
+/// written beside the store, in a folder of its own, and the oldest ones
+/// are taken away so the profile does not grow without end.
+fn backup_the_session_store(paths: &xeloxy_core::XeloxyPaths) {
+    let store = paths.config_dir().join("tasks.redb");
+    if !store.is_file() {
+        return;
+    }
+    let backups = paths.config_dir().join("backups");
+    if let Err(err) = std::fs::create_dir_all(&backups) {
+        tracing::warn!(
+            target: "xeloxy::ui",
+            "the backup folder could not be made: {err}"
+        );
+        return;
+    }
+    let stamp = xeloxy_core::now_ms();
+    let copy = backups.join(format!("tasks-{stamp}.redb"));
+    match std::fs::copy(&store, &copy) {
+        Ok(_) => tracing::info!(
+            target: "xeloxy::ui",
+            "the conversation store was copied to {} before it was changed",
+            copy.display()
+        ),
+        Err(err) => tracing::warn!(
+            target: "xeloxy::ui",
+            "the conversation store could not be copied: {err}"
+        ),
+    }
+    /* Only the last few copies are kept. The oldest are taken away. */
+    let mut copies: Vec<std::path::PathBuf> = std::fs::read_dir(&backups)
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok())
+                .map(|entry| entry.path())
+                .filter(|path| {
+                    path.file_name()
+                        .and_then(|name| name.to_str())
+                        .map(|name| name.starts_with("tasks-") && name.ends_with(".redb"))
+                        .unwrap_or(false)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    copies.sort();
+    while copies.len() > 5 {
+        if let Some(oldest) = copies.first() {
+            let _ = std::fs::remove_file(oldest);
+        }
+        copies.remove(0);
     }
 }
 

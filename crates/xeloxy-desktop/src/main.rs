@@ -78,14 +78,27 @@ fn main() -> anyhow::Result<()> {
             the hardware. */
             let gate = xeloxy_core::HardwareGate::new();
             let gate_for_server = gate.clone();
+            /* The state is built here rather than inside the server task,
+            so the window can be handed to it once the window exists. A
+            native dialog — the folder picker — belongs to the window
+            that asked for it, and the window does not exist yet when the
+            server starts. */
+            let state =
+                tauri::async_runtime::block_on(xeloxy_ui::state::AppState::bootstrap_with_gate(
+                    paths_for_server.clone(),
+                    gate_for_server,
+                ))?;
+            let shared = Arc::new(state);
+            let shared_for_server = Arc::clone(&shared);
             tauri::async_runtime::spawn(async move {
-                if let Err(err) = run_server(listener, paths_for_server, gate_for_server).await {
+                if let Err(err) = run_server(listener, shared_for_server).await {
                     tracing::error!(target: "xeloxy::desktop", "the UI server stopped: {err}");
                 }
             });
 
             let (window, opened) = build_window(&handle, &paths, webview_data, url.parse()?, gate)?;
             remember_the_window(&window, paths, opened);
+            give_the_window_to_the_picker(&window, &shared);
             Ok(())
         })
         .run(tauri::generate_context!())
@@ -304,17 +317,51 @@ fn write_state(paths: &XeloxyPaths, state: &WindowState) {
     }
 }
 
+/// Hand the window to the state, so a native dialog belongs to it.
+///
+/// The folder picker opens the folder browser the operating system has.
+/// Without an owner that browser can open behind the window that asked for
+/// it, which looks broken, so the window's handles are given to the state
+/// and the picker uses them as the parent.
+fn give_the_window_to_the_picker(
+    window: &tauri::WebviewWindow,
+    state: &Arc<xeloxy_ui::state::AppState>,
+) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    let Ok(window_handle) = window.window_handle() else {
+        tracing::warn!(
+            target: "xeloxy::desktop",
+            "the window did not give out its handle, so the folder picker opens on its own"
+        );
+        return;
+    };
+    /* The handle is kept as a number, because the state is shared between
+    the server's threads and the windowing library's own type holds a
+    raw pointer in some of its variants. */
+    let RawWindowHandle::Win32(handle) = window_handle.as_raw() else {
+        tracing::warn!(
+            target: "xeloxy::desktop",
+            "the window is not a Windows window, so the folder picker opens on its own"
+        );
+        return;
+    };
+    let parent = xeloxy_ui::picker::ParentWindow::new(handle.hwnd.get());
+    let state = Arc::clone(state);
+    tauri::async_runtime::spawn(async move {
+        let mut slot = state.window.write().await;
+        *slot = Some(parent);
+    });
+}
+
 /// Boot the shared state and serve the UI until the window closes.
 async fn run_server(
     listener: tokio::net::TcpListener,
-    paths: XeloxyPaths,
-    gate: xeloxy_core::HardwareGate,
+    shared: Arc<xeloxy_ui::state::AppState>,
 ) -> anyhow::Result<()> {
+    let paths = shared.paths.clone();
     paths.ensure()?;
     let config = AppConfig::load(&paths)?;
-
-    let state = xeloxy_ui::state::AppState::bootstrap_with_gate(paths, gate).await?;
-    let shared = Arc::new(state);
 
     // The engine is the agent that answers. It is optional, and the
     // configuration decides whether it runs.

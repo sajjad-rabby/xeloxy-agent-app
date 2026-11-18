@@ -49,6 +49,9 @@ const state = {
   view: "chat",
   engineChoice: "auto",
   activeProject: null,
+  expandedWorkspaces: [],
+  /* The models the person pinned, kept in the profile. */
+  pinnedModels: [],
   approvals: [],
   mcp: { servers: [], permissions: [], networkPolicies: [] },
   profile: null,
@@ -203,6 +206,84 @@ function askForText(title, note, placeholder, initial = "") {
     $("#value-no")?.addEventListener("click", () => answer(null));
     $("#value-yes")?.addEventListener("click", () => {
       answer((field?.value || "").trim() || null);
+    });
+  });
+}
+
+/* Ask for a workspace: a name and a folder.
+   The folder is chosen with the operating system's own folder browser, so
+   every drive on this machine is reachable and no path has to be typed.
+   The promise settles once: the button answers it, and closing the dialog
+   any other way answers "no". */
+function askForWorkspace() {
+  return new Promise((resolve) => {
+    const backdrop = $("#value-backdrop");
+    const body = $("#value-body");
+    if (!backdrop || !body) {
+      resolve(null);
+      return;
+    }
+    let folder = "";
+    const answer = (value) => {
+      backdrop.hidden = true;
+      body.innerHTML = "";
+      resolve(value);
+    };
+    $("#value-title").textContent = "Add a workspace";
+    body.innerHTML = `
+      <p class="section-note">A workspace binds conversations to a folder on this machine.</p>
+      <label class="field-label" for="workspace-name">Name</label>
+      <input id="workspace-name" type="text" placeholder="e.g. Documents" />
+      <label class="field-label" for="workspace-folder">Folder</label>
+      <div class="folder-picker">
+        <button class="connect-btn" id="workspace-choose" data-opens-native-picker>Choose a folder</button>
+        <span class="folder-picker-path" id="workspace-folder">No folder chosen yet</span>
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">
+        <button class="connect-btn" id="value-no">Not now</button>
+        <button class="connect-btn primary" id="value-yes" title="Choose a folder first." disabled>Add workspace</button>
+      </div>`;
+    backdrop.hidden = false;
+
+    const nameField = $("#workspace-name");
+    const folderField = $("#workspace-folder");
+    const addButton = $("#value-yes");
+    const chooseButton = $("#workspace-choose");
+
+    const refresh = () => {
+      addButton.disabled = !folder;
+    };
+    refresh();
+
+    chooseButton?.addEventListener("click", async () => {
+      chooseButton.disabled = true;
+      folderField.textContent = "Waiting for the folder picker…";
+      try {
+        const result = await api("/api/workspace/pick-folder", { method: "POST" });
+        if (result.cancelled) {
+          folderField.textContent = folder || "No folder chosen yet";
+        } else {
+          folder = result.folder || "";
+          folderField.textContent = folder;
+          /* The name of the folder is a good name for the workspace, and
+             the person can change it. */
+          if (!nameField.value.trim()) {
+            const parts = folder.replace(/[\\/]+$/, "").split(/[\\/]/);
+            nameField.value = parts[parts.length - 1] || "";
+          }
+        }
+      } catch (err) {
+        folderField.textContent = err.message || "the folder could not be chosen.";
+      }
+      chooseButton.disabled = false;
+      refresh();
+    });
+
+    $("#value-no")?.addEventListener("click", () => answer(null));
+    addButton?.addEventListener("click", () => {
+      const name = (nameField?.value || "").trim();
+      if (!folder) return;
+      answer({ name: name || projectName(folder), folder });
     });
   });
 }
@@ -365,7 +446,8 @@ document.addEventListener("click", (event) => {
 const VIEW_TITLES = {
   dashboard: "Dashboard",
   chat: "Sessions",
-  projects: "Projects",
+  new: "New session",
+  projects: "Workspaces",
   board: "Board",
   automations: "Automations",
   library: "Library",
@@ -376,7 +458,16 @@ const VIEW_TITLES = {
 
 function showView(view) {
   if (!VIEW_TITLES[view]) return;
+  /* A draft belongs to the conversation it was typed in: leaving the chat
+     keeps it with the conversation and empties the composer, and opening
+     the conversation again puts it back. */
+  if (state.view === "chat" && view !== "chat") {
+    saveDraftNow();
+    restoreDraft("");
+  }
   state.view = view;
+  /* A popover belongs to the screen it was opened on. */
+  closeModelPopover();
 
   $$(".view").forEach((section) => {
     section.hidden = section.id !== `view-${view}`;
@@ -390,6 +481,7 @@ function showView(view) {
 
   const title = $("#topbar-title");
   if (title) title.textContent = VIEW_TITLES[view];
+  showConversationHeader();
 
   /* The top bar carries the action of the screen, the way the OpenWork
      screens do: "New Automation", "Add to dashboard", and so on. */
@@ -452,66 +544,32 @@ function showActiveProject() {
   }
 }
 
+/* The top bar of a conversation reads the conversation's name and the
+   workspace it works in, the way the OpenWork header does. */
+function showConversationHeader() {
+  const title = $("#topbar-title");
+  const workspace = $("#topbar-workspace");
+  if (!title || !workspace) return;
+  if (state.view !== "chat" || !state.session) {
+    title.textContent = VIEW_TITLES[state.view] || "XELOXY";
+    showActiveProject();
+    return;
+  }
+  title.textContent = state.session.title || "Conversation";
+  const folder = state.session.workspace || "";
+  workspace.textContent = folder ? projectName(folder) : "No workspace";
+  workspace.title = folder || "This conversation has no workspace yet";
+}
+
 function renderRail() {
-  const sessions = $("#rail-sessions");
-  if (sessions) {
-    sessions.innerHTML = "";
-    // A pinned conversation has its own group above, so it is not repeated
-    // in Recent.
-    const recent = state.sessions.filter((session) => !session.pinned);
-    const list = state.showAllSessions ? recent : recent.slice(0, 8);
-    if (!state.sessions.length) {
-      const empty = document.createElement("li");
-      empty.className = "session-link";
-      empty.style.color = "var(--dls-muted)";
-      empty.textContent = "No conversations yet";
-      sessions.appendChild(empty);
-    }
-    for (const session of list) {
-      const row = document.createElement("li");
-      row.className = "sidebar-row";
-
-      const link = document.createElement("button");
-      link.className = "session-link";
-      if (state.session && state.session.id === session.id) link.classList.add("active");
-      const label = document.createElement("span");
-      label.className = "label";
-      label.textContent = session.title || "Conversation";
-      label.title = session.title || "";
-      link.appendChild(label);
-      link.addEventListener("click", () => openSession(session.id));
-      row.appendChild(link);
-
-      const more = document.createElement("button");
-      more.className = "session-more";
-      more.textContent = "⋯";
-      more.title = "Rename, pin or delete this conversation";
-      more.setAttribute("aria-label", `Actions for ${session.title || "conversation"}`);
-      more.addEventListener("click", (event) => {
-        event.stopPropagation();
-        openSessionMenu(more, session);
-      });
-      row.appendChild(more);
-      sessions.appendChild(row);
-    }
-  }
-
-  const more = $("#rail-show-more");
-  if (more) {
-    const recentCount = state.sessions.filter((session) => !session.pinned).length;
-    const hidden = recentCount <= 8;
-    more.hidden = hidden;
-    more.textContent = state.showAllSessions
-      ? "Show less"
-      : `Show ${Math.min(recentCount - 8, 6)} more`;
-  }
-
   const projects = $("#rail-projects");
   if (projects) {
     projects.innerHTML = "";
-    (state.workspaces || []).forEach((workspace, index) => {
+    (state.workspaces || []).forEach((workspace) => {
+      const expanded = (state.expandedWorkspaces || []).includes(workspace);
       const row = document.createElement("li");
-      row.className = "sidebar-row";
+      row.className = "sidebar-row workspace-row";
+
       const link = document.createElement("button");
       link.className = "session-link";
       const dot = document.createElement("span");
@@ -521,7 +579,8 @@ function renderRail() {
       label.textContent = projectName(workspace);
       label.title = workspace;
       link.append(dot, label);
-      link.addEventListener("click", async () => {
+      link.addEventListener("click", async (event) => {
+        event.stopPropagation();
         state.activeProject = workspace;
         showActiveProject();
         /* The project is remembered, so the app opens where it was left.
@@ -531,7 +590,86 @@ function renderRail() {
         showView("projects");
       });
       row.appendChild(link);
+
+      /* Expand / collapse the sessions that belong to this workspace. */
+      const arrow = document.createElement("button");
+      arrow.className = "icon-btn tiny workspace-arrow";
+      arrow.textContent = expanded ? "▾" : "▸";
+      arrow.title = expanded ? `Collapse ${projectName(workspace)}` : `Expand ${projectName(workspace)}`;
+      arrow.setAttribute("aria-label", arrow.title);
+      arrow.setAttribute("aria-expanded", expanded ? "true" : "false");
+      arrow.addEventListener("click", (event) => {
+        event.stopPropagation();
+        toggleWorkspace(workspace);
+      });
+      row.appendChild(arrow);
+
+      /* A conversation belongs to the workspace it was made in, so the
+         workspace carries the button that starts one. */
+      const add = document.createElement("button");
+      add.className = "session-more workspace-add";
+      add.textContent = "+";
+      add.title = `New session in ${projectName(workspace)}`;
+      add.setAttribute("aria-label", `New session in ${projectName(workspace)}`);
+      add.addEventListener("click", (event) => {
+        event.stopPropagation();
+        openNewSession(workspace);
+      });
+      row.appendChild(add);
+
+      const more = document.createElement("button");
+      more.className = "session-more workspace-more";
+      more.textContent = "⋯";
+      more.title = `Actions for ${projectName(workspace)}`;
+      more.setAttribute("aria-label", `Actions for ${projectName(workspace)}`);
+      more.addEventListener("click", (event) => {
+        event.stopPropagation();
+        openWorkspaceMenu(more, workspace);
+      });
+      row.appendChild(more);
       projects.appendChild(row);
+
+      /* When expanded, list the sessions that belong to this workspace. */
+      if (expanded) {
+        const sessions = (state.sessions || []).filter(
+          (session) => session.workspace === workspace && !session.pinned,
+        );
+        for (const session of sessions) {
+          const sessionRow = document.createElement("li");
+          sessionRow.className = "sidebar-row workspace-session";
+          const sessionLink = document.createElement("button");
+          sessionLink.className = "session-link";
+          sessionLink.style.paddingLeft = "34px";
+          if (state.session && state.session.id === session.id) sessionLink.classList.add("active");
+          const sessionLabel = document.createElement("span");
+          sessionLabel.className = "label";
+          sessionLabel.textContent = session.title || "Conversation";
+          sessionLabel.title = session.title || "";
+          sessionLink.appendChild(sessionLabel);
+          sessionLink.addEventListener("click", () => openSession(session.id));
+          sessionRow.appendChild(sessionLink);
+
+          const sessionMore = document.createElement("button");
+          sessionMore.className = "session-more";
+          sessionMore.textContent = "⋯";
+          sessionMore.title = "Rename, pin or delete this conversation";
+          sessionMore.setAttribute("aria-label", `Actions for ${session.title || "conversation"}`);
+          sessionMore.addEventListener("click", (event) => {
+            event.stopPropagation();
+            openSessionMenu(sessionMore, session);
+          });
+          sessionRow.appendChild(sessionMore);
+          projects.appendChild(sessionRow);
+        }
+        /* A workspace with nothing in it says so, rather than looking
+           broken. */
+        if (!sessions.length) {
+          const empty = document.createElement("li");
+          empty.className = "workspace-empty";
+          empty.textContent = "No chats yet";
+          projects.appendChild(empty);
+        }
+      }
     });
   }
 
@@ -577,6 +715,28 @@ function renderRail() {
   showActiveProject();
 }
 
+/** Expand or collapse a workspace's sessions in the rail.
+ *
+ * The state is kept in the profile, so the tree comes back the way it was
+ * left when the app opens again.
+ */
+async function toggleWorkspace(workspace) {
+  const expanded = state.expandedWorkspaces || [];
+  const index = expanded.indexOf(workspace);
+  if (index >= 0) {
+    expanded.splice(index, 1);
+  } else {
+    expanded.push(workspace);
+  }
+  state.expandedWorkspaces = expanded;
+  renderRail();
+  try {
+    await saveSettings({ expanded_workspaces: expanded });
+  } catch (err) {
+    console.warn("the rail state could not be saved", err);
+  }
+}
+
 /* ------------------------------------------------------------
    A conversation's menu: rename, pin, delete
    ------------------------------------------------------------ */
@@ -612,8 +772,11 @@ function openSessionMenu(anchor, session) {
     menu.appendChild(item);
   };
 
-  addItem("Rename", () => renameSession(session));
   addItem(session.pinned ? "Unpin" : "Pin to top", () => setSessionPinned(session, !session.pinned));
+  addItem("Rename", () => renameSession(session));
+  const divider = document.createElement("div");
+  divider.className = "session-menu-divider";
+  menu.appendChild(divider);
   addItem("Delete", () => confirmDeleteSession(session), true);
 
   document.body.appendChild(menu);
@@ -629,6 +792,106 @@ document.addEventListener("pointerdown", (event) => {
   if (sessionMenu.contains(event.target) || event.target.closest(".session-more")) return;
   closeSessionMenu();
 });
+
+/** Open the workspace menu beside its button, kept inside the window. */
+function openWorkspaceMenu(anchor, folder) {
+  closeSessionMenu();
+  const menu = document.createElement("div");
+  menu.className = "session-menu";
+  menu.setAttribute("role", "menu");
+
+  const addItem = (text, action, danger) => {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "session-menu-item";
+    if (danger) item.classList.add("danger");
+    item.setAttribute("role", "menuitem");
+    item.textContent = text;
+    item.addEventListener("click", (event) => {
+      event.stopPropagation();
+      closeSessionMenu();
+      action();
+    });
+    menu.appendChild(item);
+  };
+
+  addItem("Rename", () => renameWorkspace(folder));
+  addItem("Open files", () => revealWorkspace(folder));
+  addItem("Remove from list", () => removeWorkspace(folder), true);
+
+  document.body.appendChild(menu);
+  const rect = anchor.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - menu.offsetWidth - 8))}px`;
+  menu.style.top = `${Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - menu.offsetHeight - 8))}px`;
+  sessionMenu = menu;
+  menu.querySelector(".session-menu-item")?.focus();
+}
+
+/** The workspace entry in the settings, for a folder on this machine. */
+function workspaceEntry(folder) {
+  const wanted = String(folder || "").toLowerCase();
+  return (state.settings?.workspaces || []).find(
+    (item) => String(item.folder || "").toLowerCase() === wanted,
+  );
+}
+
+/** Rename a workspace in the app's own dialog. */
+async function renameWorkspace(folder) {
+  const entry = workspaceEntry(folder);
+  const name = await askForText(
+    "Rename the workspace",
+    "The conversations bound to it keep their history.",
+    entry?.name || projectName(folder),
+    entry?.name || projectName(folder),
+  );
+  if (!name) return;
+  try {
+    await api("/api/settings/workspaces/rename", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: entry?.id, name }),
+    });
+    await refreshSettings();
+    await refreshSessions();
+  } catch (err) {
+    toast(err.message || "the workspace could not be renamed.", true);
+  }
+}
+
+/** Open a workspace folder in the file manager. */
+async function revealWorkspace(folder) {
+  try {
+    const result = await api("/api/workspace/reveal", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ folder }),
+    });
+    if (result.error) throw new Error(result.error);
+  } catch (err) {
+    toast(err.message || "the folder could not be opened.", true);
+  }
+}
+
+/** Remove a workspace. Its conversations are kept. */
+async function removeWorkspace(folder) {
+  const entry = workspaceEntry(folder);
+  if (!entry) {
+    toast("that workspace is not bound in the settings.", true);
+    return;
+  }
+  if (!confirm(`Remove the workspace "${entry.name || projectName(folder)}"? Its conversations are kept.`)) return;
+  try {
+    await api("/api/settings/workspaces/remove", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: entry.id }),
+    });
+    await refreshSettings();
+    await refreshSessions();
+  } catch (err) {
+    toast(err.message || "the workspace could not be removed.", true);
+  }
+}
 
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") closeSessionMenu();
@@ -733,10 +996,32 @@ $("#rail-collapse")?.addEventListener("click", () => {
 
 $("#rail-new-chat")?.addEventListener("click", async () => {
   await refreshSessions();
-  openNewChatModal();
+  openNewSession();
 });
 
-$("#rail-add-project")?.addEventListener("click", () => openProjects());
+/* The group header's button adds a workspace. The folder is chosen with
+   the operating system's own browser, so every drive is reachable. */
+$("#rail-add-project")?.addEventListener("click", async () => {
+  await addWorkspace();
+});
+
+/** Add a workspace and put it in the rail. */
+async function addWorkspace() {
+  const chosen = await askForWorkspace();
+  if (!chosen) return;
+  try {
+    const result = await api("/api/settings/workspaces", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: chosen.name, folder: chosen.folder }),
+    });
+    toast(result.message || "The workspace was added.");
+    await refreshSettings();
+    await refreshSessions();
+  } catch (err) {
+    toast(err.message || "the workspace could not be added", true);
+  }
+}
 
 $("#session-search-btn")?.addEventListener("click", () => openSessionSearch());
 $("#activity-btn")?.addEventListener("click", () => toggleTasks());
@@ -875,7 +1160,9 @@ async function openSession(id) {
     }
     restoreDraft(session.draft);
     renderRail();
+    renderWorkspaceSelect();
     showView("chat");
+    showConversationHeader();
   } catch (err) {
     toast(err.message || "that conversation could not be opened", true);
   }
@@ -1278,12 +1565,16 @@ function sessionTitleFrom(text) {
   return line.length > 60 ? `${line.slice(0, 57).trimEnd()}…` : line;
 }
 
-async function ensureSession(title) {  if (state.session) return state.session;
+async function ensureSession(title) {
+  if (state.session) return state.session;
   try {
     const data = await api("/api/sessions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: sessionTitleFrom(title) }),
+      body: JSON.stringify({
+        title: sessionTitleFrom(title),
+        workspace: currentWorkspace(),
+      }),
     });
     state.session = data.session || data;
     await refreshSessions();
@@ -1312,13 +1603,55 @@ async function saveSessionMessage(role, content) {
    The engine, model and effort pickers
    ------------------------------------------------------------ */
 
+/** The workspace the conversation in front of the person works in. */
+function currentWorkspace() {
+  return state.session?.workspace || "";
+}
+
+/** Show the workspace the conversation works in, or that it has none. */
+function renderWorkspaceSelect() {
+  const label = $("#chat-workspace-label");
+  if (!label) return;
+  const folder = currentWorkspace();
+  label.textContent = folder ? projectName(folder) : "No workspace";
+  const button = $("#chat-workspace");
+  if (button) {
+    button.title = folder
+      ? `The folder this conversation works in: ${folder}`
+      : "Choose the folder this conversation works in";
+  }
+}
+
+/** Choose the folder a conversation works in. */
+$("#chat-workspace")?.addEventListener("click", () => {
+  /* The chip in a conversation is read-only: the conversation belongs to
+     the workspace it was made in. Moving it is done from the menu. */
+  toast("This conversation works in its workspace. Use the conversation menu to move it.");
+});
+
+/** Move a conversation to another workspace. */
+/* The engine is a small chip beside the model. The reason for the routing
+   sits in the tooltip, so the chip stays short. */
 function renderEngineSelect() {
   const label = $("#chat-engine-label");
   if (!label) return;
-  const choice = (state.status?.engine_choice || state.engineChoice || "auto").toLowerCase();
-  state.engineChoice = choice === "open_code" ? "opencode" : choice;
+  const choice = state.status?.engine_choice || state.engineChoice || "auto";
+  state.engineChoice = choice === "open_code" ? "opencode" : String(choice).toLowerCase();
   label.textContent =
     state.engineChoice === "rig" ? "Rig" : state.engineChoice === "opencode" ? "OpenCode" : "Auto";
+  const button = $("#chat-engine");
+  if (button) button.title = engineReason(state.engineChoice);
+}
+
+/** Why the engine is what it is. */
+function engineReason(choice) {
+  if (choice === "rig") {
+    return "Rig runs in this process and applies the effort level. Experimental.";
+  }
+  if (choice === "opencode") {
+    return "OpenCode runs as the supervised sidecar. It has the tools.";
+  }
+  return "Auto picks by what the task needs: OpenCode for tasks that use tools, Rig when an effort level must be applied.";
 }
 
 $("#chat-engine")?.addEventListener("click", () => {
@@ -1329,15 +1662,15 @@ $("#chat-engine")?.addEventListener("click", () => {
      <div class="grid-cards">
        <button class="card-tile" data-engine-choice="auto" style="text-align:left">
          <strong>Auto${choice === "auto" ? " ✓" : ""}</strong>
-         <span>Pick by what the task needs: OpenCode for tasks that use tools, Rig when an effort level must be applied, OpenCode otherwise when it is ready.</span>
+         <span>${escapeHtml(engineReason("auto"))}</span>
        </button>
        <button class="card-tile" data-engine-choice="opencode" style="text-align:left">
          <strong>OpenCode${choice === "opencode" ? " ✓" : ""}</strong>
-         <span>Always use the supervised OpenCode server. It has the tools.</span>
+         <span>${escapeHtml(engineReason("opencode"))}</span>
        </button>
        <button class="card-tile" data-engine-choice="rig" style="text-align:left">
          <strong>Rig${choice === "rig" ? " ✓" : ""}</strong>
-         <span>Always use the in-process Rig agent. It applies the effort level. Experimental.</span>
+         <span>${escapeHtml(engineReason("rig"))}</span>
        </button>
      </div>`,
   );
@@ -1360,7 +1693,7 @@ $("#chat-engine")?.addEventListener("click", () => {
   });
 });
 
-$("#chat-model")?.addEventListener("click", () => openModelPicker());
+$("#chat-model")?.addEventListener("click", () => openModelPicker($("#chat-model")));
 
 /* Connect a provider: a centred modal with a filter and a Connect action
    for each provider. The key goes to the operating system's credential
@@ -1445,42 +1778,297 @@ function openProviderDirectory(filter = "") {
   });
 }
 
-function openModelPicker() {
-  const options = state.modelOptions || [];
-  const rows = options.length
-    ? options
-        .map(
-          (model) => `<button class="card-tile" data-model-id="${escapeHtml(model.id)}" style="text-align:left">
-            <strong>${escapeHtml(model.display_name || model.model)}</strong>
-            <span>${escapeHtml(model.provider_name || model.provider_id || "")}</span>
-            ${model.effort_levels?.length ? `<span>effort: ${escapeHtml(model.effort_levels.join(", "))}</span>` : ""}
-          </button>`,
-        )
-        .join("")
-    : `<p class="section-note">No model is available yet. Connect a provider and its models appear here.</p>`;
+/* ------------------------------------------------------------
+   The model picker: a popover beside the chip
+   ------------------------------------------------------------ */
 
-  modal.open(
-    "Model",
-    `<div class="grid-cards" style="margin-bottom:12px">
-       <button class="card-tile" data-model-id="" style="text-align:left">
-         <strong>Auto${state.selectedModel ? "" : " ✓"}</strong>
-         <span>Let the router choose the best model.</span>
-       </button>
-       ${rows}
-     </div>
-     <button class="connect-btn" id="model-connect-provider">Connect a provider</button>`,
-  );
-  $("#model-connect-provider")?.addEventListener("click", () => openProviderDirectory());
-  $$("[data-model-id]", $("#modal-body")).forEach((button) => {
-    button.addEventListener("click", async () => {
+let modelPopover = null;
+
+/** Close the model popover. */
+function closeModelPopover() {
+  if (modelPopover) {
+    modelPopover.remove();
+    modelPopover = null;
+  }
+}
+
+/** Put a popover beside its button, inside the window. */
+function placePopover(pop, anchor) {
+  const rect = anchor.getBoundingClientRect();
+  const width = pop.offsetWidth;
+  const height = pop.offsetHeight;
+  let left = rect.left;
+  if (left + width > window.innerWidth - 8) left = window.innerWidth - width - 8;
+  if (left < 8) left = 8;
+  let top = rect.bottom + 6;
+  if (top + height > window.innerHeight - 8) {
+    top = Math.max(8, rect.top - height - 6);
+  }
+  pop.style.left = `${left}px`;
+  pop.style.top = `${top}px`;
+}
+
+/** The models, with the ones that are the same model shown once.
+ *
+ * A model that two providers both serve is one model to the person, so it
+ * is listed once and the providers that carry it are named together.
+ */
+function visibleModels() {
+  const seen = new Map();
+  for (const model of state.modelOptions || []) {
+    const key = String(model.model || model.display_name || model.id).toLowerCase();
+    const existing = seen.get(key);
+    if (existing) {
+      const provider = model.provider_name || model.provider_id || "";
+      if (provider && !existing.providers.includes(provider)) {
+        existing.providers.push(provider);
+      }
+      continue;
+    }
+    seen.set(key, {
+      ...model,
+      providers: [model.provider_name || model.provider_id || ""].filter(Boolean),
+    });
+  }
+  return [...seen.values()];
+}
+
+/** The two letters a model is marked with. */
+function modelMark(model) {
+  const name = String(model.display_name || model.model || "?");
+  const words = name.split(/[\s._-]+/).filter(Boolean);
+  if (words.length >= 2) {
+    return (words[0][0] + words[1][0]).toUpperCase();
+  }
+  return name.slice(0, 2).toUpperCase();
+}
+
+/** One row of the model list. */
+function modelRow(model, selected) {
+  const providers = model.providers.length ? model.providers.join(" · ") : model.provider_id || "";
+  const tags = [];
+  if (model.local) tags.push("local");
+  if (model.effort_levels?.length) tags.push("effort");
+  const pinned = (state.pinnedModels || []).includes(model.id);
+  return `<div class="model-row${selected ? " selected" : ""}" data-model-id="${escapeHtml(model.id)}" role="option" aria-selected="${selected ? "true" : "false"}" tabindex="-1">
+    <span class="model-mark" aria-hidden="true">${escapeHtml(modelMark(model))}</span>
+    <span class="model-text">
+      <span class="model-name">${escapeHtml(model.display_name || model.model)}</span>
+      <span class="model-sub">${escapeHtml(providers)}</span>
+    </span>
+    ${tags.length ? `<span class="model-tags">${tags.map((tag) => `<span class="model-tag">${escapeHtml(tag)}</span>`).join("")}</span>` : ""}
+    <button class="model-pin${pinned ? " pinned" : ""}" data-pin-model="${escapeHtml(model.id)}" title="${pinned ? "Unpin this model" : "Pin this model"}" aria-label="${pinned ? "Unpin this model" : "Pin this model"}">
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4h6l-1 6 3 3v2H7v-2l3-3-1-6z"/><path d="M12 15v5"/></svg>
+    </button>
+  </div>`;
+}
+
+/** Open the model picker beside the chip it was opened from. */
+function openModelPicker(anchor) {
+  closeModelPopover();
+  const models = visibleModels();
+  const pinned = models.filter((model) => (state.pinnedModels || []).includes(model.id));
+  const rest = models.filter((model) => !(state.pinnedModels || []).includes(model.id));
+
+  /* The models are grouped by the provider that serves them, so a long
+     list can be read at a glance. */
+  const groups = new Map();
+  for (const model of rest) {
+    const key = model.provider_name || model.provider_id || "Other";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(model);
+  }
+
+  const groupHtml = [...groups.entries()]
+    .map(
+      ([provider, list]) => `<div class="model-group">
+        <div class="model-group-head">${escapeHtml(provider)}</div>
+        ${list.map((model) => modelRow(model, model.id === state.selectedModel)).join("")}
+      </div>`,
+    )
+    .join("");
+
+  const pop = document.createElement("div");
+  pop.className = "popover model-popover";
+  pop.setAttribute("role", "dialog");
+  pop.setAttribute("aria-label", "Choose a model");
+  pop.innerHTML = `
+    <div class="popover-search">
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M16 16l4 4"/></svg>
+      <input type="text" id="model-search" placeholder="Search models..." autocomplete="off" />
+    </div>
+    <div class="popover-list" id="model-list">
+      ${pinned.length ? `<div class="model-group"><div class="model-group-head">Pinned</div>${pinned.map((model) => modelRow(model, model.id === state.selectedModel)).join("")}</div>` : ""}
+      ${groupHtml || `<p class="popover-empty">No model is available yet. Connect a provider and its models appear here.</p>`}
+    </div>
+    <div class="popover-foot">
+      <button class="popover-foot-row" id="model-effort">
+        <span>Effort</span>
+        <span class="popover-foot-value" id="model-effort-value">${escapeHtml(state.selectedEffort || "Default")}</span>
+        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></svg>
+      </button>
+      <div class="popover-foot-links">
+        <button id="model-connect-provider">Connect more providers</button>
+        <button id="model-all-models">All models</button>
+      </div>
+    </div>`;
+  document.body.appendChild(pop);
+  placePopover(pop, anchor);
+  modelPopover = pop;
+
+  const search = $("#model-search");
+  search?.focus();
+
+  const filter = () => {
+    const needle = (search?.value || "").trim().toLowerCase();
+    $$(".model-row", pop).forEach((row) => {
+      const text = row.textContent.toLowerCase();
+      row.hidden = needle.length > 0 && !text.includes(needle);
+    });
+    $$(".model-group", pop).forEach((group) => {
+      const any = $$(".model-row", group).some((row) => !row.hidden);
+      group.hidden = !any;
+    });
+  };
+  search?.addEventListener("input", filter);
+
+  $$("[data-model-id]", pop).forEach((row) => {
+    row.addEventListener("click", async (event) => {
+      if (event.target.closest("[data-pin-model]")) return;
+      closeModelPopover();
       /* The effort is carried over and re-checked against the new model,
          so a level the new model does not take is reset with a notice
          rather than dropped in silence. */
-      await selectModel(button.dataset.modelId || null, null, true);
-      modal.close();
+      await selectModel(row.dataset.modelId || null, null, true);
+    });
+  });
+
+  $$("[data-pin-model]", pop).forEach((button) => {
+    button.addEventListener("click", async (event) => {
+      event.stopPropagation();
+      await togglePinnedModel(button.dataset.pinModel);
+      openModelPicker(anchor);
+    });
+  });
+
+  $("#model-effort")?.addEventListener("click", () => openEffortMenu(anchor));
+  $("#model-connect-provider")?.addEventListener("click", () => {
+    closeModelPopover();
+    openProviderDirectory();
+  });
+  $("#model-all-models")?.addEventListener("click", () => {
+    closeModelPopover();
+    showView("settings");
+  });
+}
+
+/** Pin a model, or let it fall back. The pins are kept in the profile. */
+async function togglePinnedModel(modelId) {
+  const pinned = state.pinnedModels || [];
+  const index = pinned.indexOf(modelId);
+  if (index >= 0) pinned.splice(index, 1);
+  else pinned.push(modelId);
+  state.pinnedModels = pinned;
+  try {
+    await saveSettings({ pinned_models: pinned });
+  } catch (err) {
+    console.warn("the pinned models could not be saved", err);
+  }
+}
+
+/** The effort levels, as a submenu of the model picker. */
+function openEffortMenu(anchor) {
+  closeModelPopover();
+  const model = state.modelOptions.find((m) => m.id === state.selectedModel);
+  const levels = (model && model.effort_levels) || [];
+  const name = model ? model.display_name || model.model : "the model";
+
+  const pop = document.createElement("div");
+  pop.className = "popover effort-popover";
+  pop.setAttribute("role", "dialog");
+  pop.setAttribute("aria-label", "Reasoning effort");
+  pop.innerHTML = `
+    <div class="popover-head">
+      <button class="popover-back" id="effort-back" title="Back to the models" aria-label="Back to the models">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>
+      </button>
+      <span class="popover-head-text">
+        <strong>Effort</strong>
+        <span>${escapeHtml(name)}</span>
+      </span>
+    </div>
+    <p class="popover-note">${escapeHtml(effortNote(model))}</p>
+    <div class="popover-list effort-list">
+      <button class="effort-row${!state.selectedEffort ? " selected" : ""}" data-effort="" role="option" aria-selected="${!state.selectedEffort}">
+        <span>Default</span>
+        ${!state.selectedEffort ? '<span class="effort-check">✓</span>' : ""}
+      </button>
+      ${levels
+        .map(
+          (level) => `<button class="effort-row${state.selectedEffort === level ? " selected" : ""}" data-effort="${escapeHtml(level)}" role="option" aria-selected="${state.selectedEffort === level}">
+            <span>${escapeHtml(level.charAt(0).toUpperCase() + level.slice(1))}</span>
+            ${state.selectedEffort === level ? '<span class="effort-check">✓</span>' : ""}
+          </button>`,
+        )
+        .join("")}
+    </div>`;
+  document.body.appendChild(pop);
+  placePopover(pop, anchor);
+  modelPopover = pop;
+
+  $("#effort-back")?.addEventListener("click", () => openModelPicker(anchor));
+  $$("[data-effort]", pop).forEach((row) => {
+    row.addEventListener("click", async () => {
+      closeModelPopover();
+      await selectModel(state.selectedModel, row.dataset.effort || null);
     });
   });
 }
+
+/** One line about where the levels come from. */
+function effortNote(model) {
+  if (!model) return "Choose a model first.";
+  if (!model.effort_levels?.length) {
+    return "This model does not report any levels.";
+  }
+  if (model.effort_source?.url) {
+    return `The levels ${model.display_name || model.model} documents. Read ${model.effort_source.read_on}.`;
+  }
+  return "The levels this model reports.";
+}
+
+document.addEventListener("pointerdown", (event) => {
+  if (!modelPopover) return;
+  if (modelPopover.contains(event.target)) return;
+  if (event.target.closest("#chat-model, #new-model")) return;
+  closeModelPopover();
+});
+
+document.addEventListener("keydown", (event) => {
+  if (!modelPopover) return;
+  if (event.key === "Escape") {
+    closeModelPopover();
+    return;
+  }
+  /* The list is walked with the arrow keys, and the row under the cursor
+     is chosen with Enter. */
+  const rows = $$(".model-row:not([hidden]), .effort-row, .setup-choice", modelPopover);
+  if (!rows.length) return;
+  const current = rows.indexOf(modelPopover.querySelector(".row-cursor"));
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    const step = event.key === "ArrowDown" ? 1 : -1;
+    const next = current < 0 ? (step > 0 ? 0 : rows.length - 1) : (current + step + rows.length) % rows.length;
+    rows.forEach((row) => row.classList.remove("row-cursor"));
+    rows[next].classList.add("row-cursor");
+    rows[next].scrollIntoView({ block: "nearest" });
+    return;
+  }
+  if (event.key === "Enter" && current >= 0) {
+    event.preventDefault();
+    rows[current].click();
+  }
+});
 
 async function selectModel(modelId, effort, keepEffort = false) {
   try {
@@ -1496,7 +2084,7 @@ async function selectModel(modelId, effort, keepEffort = false) {
     state.selectedModel = data.selected || null;
     state.selectedEffort = data.effort || null;
     renderModelSelect();
-    renderEffortSelect();
+    renderNewSessionSelects();
     /* The effort belongs to the model, so a model change can reset it.
        The answer says what happened, and the notice is shown rather than
        swallowed. */
@@ -1515,66 +2103,11 @@ function renderModelSelect() {
   label.textContent = `${name}${effort}`;
 }
 
+/* The effort lives in the model picker, so the composer carries one chip
+   for the model and one for the engine. */
 function renderEffortSelect() {
-  const button = $("#chat-effort-field");
-  const label = $("#chat-effort-label");
-  if (!button || !label) return;
-  const model = state.modelOptions.find((m) => m.id === state.selectedModel);
-  const levels = (model && model.effort_levels) || [];
-  button.hidden = levels.length === 0;
-  if (!levels.length) return;
-
-  /* The OpenCode sidecar does not carry an effort, so the control says so
-     rather than pretending the level will be applied. */
-  const engine = state.engineChoice;
-  const notice =
-    engine === "opencode"
-      ? " · OpenCode does not apply effort in this version"
-      : engine === "rig"
-        ? " · applied by the Rig adapter"
-        : "";
-
-  label.textContent = `Effort: ${state.selectedEffort || "Default"}${notice}`;
-  button.title = model.effort_source
-    ? `The levels ${model.display_name || ""} documents. Source: ${model.effort_source.url} (read ${model.effort_source.read_on}). Catalog, unverified until a live call proves them.`
-    : "The levels this model reports.";
-
-  button.onclick = () => {
-    modal.open(
-      "Reasoning effort",
-      `<p class="section-note" style="margin-bottom:12px">The levels ${escapeHtml(
-        model.display_name || "",
-      )} documents.${
-        model.effort_source
-          ? ` Source: ${escapeHtml(model.effort_source.url)}, read ${escapeHtml(
-              model.effort_source.read_on,
-            )}.`
-          : ""
-      }</p>
-       ${
-         engine === "opencode"
-           ? `<p class="section-note" style="margin-bottom:12px;color:var(--warning)">OpenCode does not apply the effort in this version. Rig maps it to the provider's own option.</p>`
-           : ""
-       }
-       <div class="grid-cards">
-         <button class="card-tile" data-effort="" style="text-align:left"><strong>Default</strong><span>The model's own default.</span></button>
-         ${levels
-           .map(
-             (level) =>
-               `<button class="card-tile" data-effort="${escapeHtml(level)}" style="text-align:left"><strong>${escapeHtml(
-                 level.charAt(0).toUpperCase() + level.slice(1),
-               )}</strong><span>Reported by the provider.</span></button>`,
-           )
-           .join("")}
-       </div>`,
-    );
-    $$("[data-effort]", $("#modal-body")).forEach((button2) => {
-      button2.addEventListener("click", async () => {
-        await selectModel(state.selectedModel, button2.dataset.effort || null);
-        modal.close();
-      });
-    });
-  };
+  const value = $("#model-effort-value");
+  if (value) value.textContent = state.selectedEffort || "Default";
 }
 
 /* ------------------------------------------------------------
@@ -2004,7 +2537,7 @@ async function settingsPermissions(body) {
                 </div>`,
               )
               .join("")}</div>`
-          : `<p class="section-note">No folder is authorised yet. A conversation can be bound to one from the Projects screen.</p>`
+          : `<p class="section-note">No folder is authorised yet. A conversation can be bound to one from the Workspaces screen.</p>`
       }
     </div>
     <div class="panel">
@@ -2376,6 +2909,10 @@ async function refreshSettings() {
       ?.classList.toggle("avatar-collapsed", state.settings.stage_collapsed === true);
     /* The project that was open last is the one that opens now. */
     state.activeProject = state.settings.last_project || null;
+    /* The rail comes back the way it was left. */
+    state.expandedWorkspaces = state.settings.expanded_workspaces || [];
+    /* The pinned models come back too. */
+    state.pinnedModels = state.settings.pinned_models || [];
     showActiveProject();
   } catch (err) {
     console.warn("settings failed", err);
@@ -2665,7 +3202,7 @@ async function openAutomations() {
   );
 }
 
-/* The projects: the folders conversations can be bound to */
+/* The workspaces: the folders conversations can be bound to */
 async function openProjects() {
   await refreshSessions();
   await refreshSettings();
@@ -2684,6 +3221,7 @@ async function openProjects() {
           <span>${state.sessions.filter((s) => s.workspace === entry.folder).length} conversations</span>
           ${openMark(entry.folder)}
           <div class="engine-update-actions">
+            <button class="connect-btn primary" data-workspace-open="${escapeHtml(entry.folder)}">Open</button>
             <button class="connect-btn" data-workspace-rename="${escapeHtml(entry.id)}">Rename</button>
             <button class="connect-btn danger" data-workspace-remove="${escapeHtml(entry.id)}">Remove</button>
           </div>
@@ -2704,44 +3242,28 @@ async function openProjects() {
   screenHtml(
     "projects",
     `<div class="screen-head">
-       <div><h2>Projects</h2><p class="section-note">The folders conversations can be bound to on this machine.</p></div>
+       <div><h2>Workspaces</h2><p class="section-note">The folders conversations can be bound to on this machine.</p></div>
        <button class="connect-btn primary" id="add-workspace">Add workspace</button>
      </div>
      ${
        folders.length
          ? `<div class="grid-cards">${folders.join("")}</div>`
-         : `<p class="section-note">No folder is bound yet. Every conversation lives in the profile folder until it is bound to one.</p>`
+         : `<p class="section-note">No folder is bound yet. A conversation can be started without one, and the folder it works in is chosen in the composer.</p>`
      }`,
   );
 
   $("#add-workspace")?.addEventListener("click", async () => {
-    /* The question is asked in the app's own dialog. The browser's own
-       prompt cannot be styled and, on a machine where nobody is watching
-       the window, it is never answered. */
-    const name = await askForText(
-      "Add a workspace",
-      "A workspace binds conversations to a folder on this machine.",
-      "e.g. Documents",
-    );
-    if (!name) return;
-    const folder = await askForText(
-      "Which folder?",
-      "The full path of the folder on this machine.",
-      "e.g. E:\\Documents",
-    );
-    if (!folder) return;
-    try {
-      const result = await api("/api/settings/workspaces", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, folder }),
-      });
-      toast(result.message || "The workspace was added.");
-      await refreshSettings();
-      await openProjects();
-    } catch (err) {
-      toast(err.message || "the workspace could not be added.", true);
-    }
+    /* The folder is picked with the folder browser the operating system
+       has, so every drive on this machine is reachable. The name is asked
+       in the app's own dialog, because the browser's own prompt cannot be
+       styled and, on a machine where nobody is watching the window, it is
+       never answered. */
+    await addWorkspace();
+    await openProjects();
+  });
+
+  $$("[data-workspace-open]").forEach((button) => {
+    button.addEventListener("click", () => openWorkspaceExplorer(button.dataset.workspaceOpen));
   });
 
   $$("[data-workspace-rename]").forEach((button) => {
@@ -2787,6 +3309,91 @@ async function openProjects() {
       }
     });
   });
+}
+
+/* The file explorer: the folders a workspace holds, and the files in them.
+   The tree comes from the workspace service, which only walks folders the
+   person bound, and the viewer only opens files inside that folder. */
+async function openWorkspaceExplorer(folder) {
+  screenHtml(
+    "projects",
+    `<div class="screen-head">
+       <div><h2>${escapeHtml(projectName(folder))}</h2><p class="section-note">${escapeHtml(folder)}</p></div>
+       <button class="connect-btn" id="workspace-back">All workspaces</button>
+     </div>
+     <div class="workspace-explorer">
+       <aside class="file-tree" id="file-tree"><p class="section-note">Reading the folder…</p></aside>
+       <section class="file-viewer" id="file-viewer"><p class="section-note">Choose a file to read it.</p></section>
+     </div>`,
+  );
+  $("#workspace-back")?.addEventListener("click", openProjects);
+
+  let result;
+  try {
+    result = await api(`/api/workspace/tree?folder=${encodeURIComponent(folder)}`);
+  } catch (err) {
+    $("#file-tree").innerHTML = `<p class="section-note">${escapeHtml(err.message || "the folder could not be read.")}</p>`;
+    return;
+  }
+  if (result.error) {
+    $("#file-tree").innerHTML = `<p class="section-note">${escapeHtml(result.error)}</p>`;
+    return;
+  }
+  const tree = $("#file-tree");
+  tree.innerHTML = result.tree?.children?.length
+    ? treeHtml(result.tree, 0)
+    : `<p class="section-note">This folder is empty.</p>`;
+  Array.from(tree.querySelectorAll("[data-file-path]")).forEach((button) => {
+    button.addEventListener("click", () => openWorkspaceFile(folder, button.dataset.filePath));
+  });
+}
+
+/* One level of the tree. The top level is open; the levels under it are
+   closed, so a large folder does not arrive as a wall of names. */
+function treeHtml(node, depth) {
+  const children = node.children || [];
+  if (!children.length) return "";
+  return `<ul class="tree-list">${children.map((child) => treeEntry(child, depth)).join("")}</ul>`;
+}
+
+function treeEntry(node, depth) {
+  if (node.kind === "Directory") {
+    return `<li class="tree-dir"><details${depth === 0 ? " open" : ""}><summary>${escapeHtml(node.name)}</summary>${treeHtml(node, depth + 1)}</details></li>`;
+  }
+  return `<li class="tree-file"><button class="tree-file-btn" data-file-path="${escapeHtml(node.path)}">${escapeHtml(node.name)}</button></li>`;
+}
+
+/* One file, read from the workspace. */
+async function openWorkspaceFile(folder, path) {
+  const viewer = $("#file-viewer");
+  if (!viewer) return;
+  viewer.innerHTML = `<p class="section-note">Reading ${escapeHtml(path)}…</p>`;
+  let result;
+  try {
+    result = await api(
+      `/api/workspace/file?folder=${encodeURIComponent(folder)}&path=${encodeURIComponent(path)}`,
+    );
+  } catch (err) {
+    viewer.innerHTML = `<p class="section-note">${escapeHtml(err.message || "the file could not be read.")}</p>`;
+    return;
+  }
+  if (result.error) {
+    viewer.innerHTML = `<p class="section-note">${escapeHtml(result.error)}</p>`;
+    return;
+  }
+  if (result.is_binary) {
+    viewer.innerHTML = `<div class="file-head"><strong>${escapeHtml(result.path)}</strong><span>${formatBytes(result.size)}</span></div><p class="section-note">This file holds binary data, so there is nothing to read here.</p>`;
+    return;
+  }
+  viewer.innerHTML = `<div class="file-head"><strong>${escapeHtml(result.path)}</strong><span>${formatBytes(result.size)}${result.truncated ? " · showing the first part" : ""}</span></div><pre class="file-body">${escapeHtml(result.content)}</pre>`;
+}
+
+/* A size a person can read at a glance. */
+function formatBytes(bytes) {
+  const value = Number(bytes) || 0;
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
+  return `${(value / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 /* The board */
@@ -3301,7 +3908,7 @@ function paletteEntries() {
       group: "Actions",
       title: "New session",
       hint: "Ctrl+N",
-      run: () => openNewChatModal(),
+      run: () => openNewSession(),
     },
     {
       group: "Actions",
@@ -3413,7 +4020,7 @@ document.addEventListener("keydown", (event) => {
     openCommandPalette();
   } else if (key === "n") {
     event.preventDefault();
-    openNewChatModal();
+    openNewSession();
   } else if (key === "f" && event.shiftKey) {
     event.preventDefault();
     openSessionSearch();
@@ -3424,43 +4031,362 @@ document.addEventListener("keydown", (event) => {
    A new conversation
    ------------------------------------------------------------ */
 
-function openNewChatModal() {
-  modal.open(
-    "New session",
-    `<label class="section-note" for="new-chat-title">What is this conversation about?</label>
-     <input id="new-chat-title" type="text" placeholder="A short title" style="margin:6px 0 12px" />
-     <label class="section-note" for="new-chat-workspace">Folder</label>
-     <input id="new-chat-workspace" type="text" placeholder="C:\\work\\my-project" style="margin:6px 0 12px" />
-     <div style="display:flex;gap:8px;justify-content:flex-end">
-       <button class="connect-btn" id="new-chat-cancel">Cancel</button>
-       <button class="connect-btn primary" id="new-chat-create">Start</button>
-     </div>`,
-  );
-  $("#new-chat-cancel")?.addEventListener("click", () => modal.close());
-  $("#new-chat-create")?.addEventListener("click", async () => {
-    const title = $("#new-chat-title")?.value.trim() || "New session";
-    const workspace = $("#new-chat-workspace")?.value.trim();
-    try {
-      // The conversation being left keeps what was typed in it.
-      await saveDraftNow();
-      const body = { title };
-      if (workspace) body.workspace = workspace;
-      const data = await api("/api/sessions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      state.session = data.session || data;
-      clearChatLog();
-      restoreDraft("");
-      await refreshSessions();
-      modal.close();
-      showView("chat");
-    } catch (err) {
-      toast(err.message || "the conversation could not be created", true);
+/** The workspace a new conversation starts in. */
+function defaultWorkspace() {
+  const folders = state.workspaces || [];
+  if (!folders.length) return "";
+  const last = state.settings?.last_project;
+  if (last && folders.some((folder) => folder === last)) return last;
+  return folders[0];
+}
+
+/* The choices made on the new-session screen, before anything is sent. */
+state.newSession = { workspace: "", model: null, effort: null };
+
+/** Open the new-session screen.
+ *
+ * Nothing is created here. The conversation is made when the person writes
+ * something and sends it, so a thought that was never sent leaves no empty
+ * row in the rail.
+ */
+function openNewSession(folder) {
+  state.newSession.workspace = folder === undefined ? defaultWorkspace() : folder;
+  state.newSession.model = state.selectedModel || null;
+  state.newSession.effort = state.selectedEffort || null;
+  const input = $("#new-input");
+  if (input) input.value = "";
+  renderNewSessionSelects();
+  showView("new");
+  input?.focus();
+}
+
+/** Show the choices on the new-session screen. */
+function renderNewSessionSelects() {
+  const chip = $("#new-setup-label");
+  if (chip) {
+    const model = state.modelOptions.find((m) => m.id === state.newSession.model);
+    const name = model ? model.display_name : "Choose a model";
+    const effort = state.newSession.effort ? ` · ${state.newSession.effort}` : "";
+    chip.textContent = `${name}${effort}`;
+  }
+  const workspace = $("#new-workspace-label");
+  if (workspace) {
+    const folder = state.newSession.workspace;
+    workspace.textContent = folder ? projectName(folder) : "No workspace";
+    const button = $("#new-workspace");
+    if (button) {
+      button.title = folder
+        ? `The folder this conversation will work in: ${folder}`
+        : "Choose the folder this conversation will work in";
     }
+  }
+  renderSuggestions();
+}
+
+/** The things a person can start with. */
+const SUGGESTIONS = [
+  ["Summarise a file", "Summarise the file I point you at and say what matters in it."],
+  ["Review this workspace", "Look through this workspace and tell me what needs attention."],
+  ["Draft a plan", "Draft a plan for the work I describe, with the steps in order."],
+  ["Automate a task", "Work out how to automate this task and show me the steps."],
+];
+
+/** Show the starting points under the composer. */
+function renderSuggestions() {
+  const body = $("#new-suggestions");
+  if (!body) return;
+  body.innerHTML = SUGGESTIONS.map(
+    ([title, prompt]) =>
+      `<button class="suggestion" type="button" data-suggestion="${escapeHtml(prompt)}">${escapeHtml(title)}</button>`,
+  ).join("");
+  $$("[data-suggestion]", body).forEach((button) => {
+    button.addEventListener("click", () => {
+      const input = $("#new-input");
+      if (!input) return;
+      input.value = button.dataset.suggestion || "";
+      input.focus();
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
   });
-  $("#new-chat-title")?.focus();
+}
+
+/** The one menu of the new-session screen.
+ *
+ * Everything that decides how the conversation runs is in one place: the
+ * model, the effort, the engine and the workspace. The person clicks once
+ * and sees the whole choice.
+ */
+function openSetupMenu(anchor) {
+  closeModelPopover();
+  const models = visibleModels();
+  const pinned = models.filter((model) => (state.pinnedModels || []).includes(model.id));
+  const rest = models.filter((model) => !(state.pinnedModels || []).includes(model.id));
+  const groups = new Map();
+  for (const model of rest) {
+    const key = model.provider_name || model.provider_id || "Other";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(model);
+  }
+
+  const chosen = state.modelOptions.find((m) => m.id === state.newSession.model);
+  const levels = (chosen && chosen.effort_levels) || [];
+
+  const pop = document.createElement("div");
+  pop.className = "popover setup-popover";
+  pop.setAttribute("role", "dialog");
+  pop.setAttribute("aria-label", "How this conversation runs");
+  pop.innerHTML = `
+    <div class="popover-search">
+      <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M16 16l4 4"/></svg>
+      <input type="text" id="setup-search" placeholder="Search models..." autocomplete="off" />
+    </div>
+    <div class="popover-list" id="setup-list">
+      ${pinned.length ? `<div class="model-group"><div class="model-group-head">Pinned</div>${pinned.map((model) => modelRow(model, model.id === state.newSession.model)).join("")}</div>` : ""}
+      ${[...groups.entries()]
+        .map(
+          ([provider, list]) => `<div class="model-group">
+            <div class="model-group-head">${escapeHtml(provider)}</div>
+            ${list.map((model) => modelRow(model, model.id === state.newSession.model)).join("")}
+          </div>`,
+        )
+        .join("") || `<p class="popover-empty">No model is available yet. Connect a provider and its models appear here.</p>`}
+    </div>
+    <div class="setup-section">
+      <div class="setup-section-head">Effort</div>
+      ${
+        levels.length
+          ? `<div class="setup-choices">${["", ...levels]
+              .map(
+                (level) => `<button class="setup-choice${(state.newSession.effort || "") === level ? " selected" : ""}" data-setup-effort="${escapeHtml(level)}">
+                  <span>${escapeHtml(level ? level.charAt(0).toUpperCase() + level.slice(1) : "Default")}</span>
+                  ${(state.newSession.effort || "") === level ? '<span class="effort-check">✓</span>' : ""}
+                </button>`,
+              )
+              .join("")}</div>`
+          : `<p class="popover-note">${escapeHtml(effortNote(chosen))}</p>`
+      }
+    </div>
+    <div class="setup-section">
+      <div class="setup-section-head">Engine</div>
+      <div class="setup-choices">
+        ${[
+          ["auto", "Auto", "The router picks by what the task needs."],
+          ["opencode", "OpenCode", "The supervised sidecar. It has the tools."],
+          ["rig", "Rig", "The in-process agent. It applies the effort level."],
+        ]
+          .map(
+            ([id, label, note]) => `<button class="setup-choice${(state.engineChoice || "auto") === id ? " selected" : ""}" data-setup-engine="${id}" title="${escapeHtml(note)}">
+              <span>${escapeHtml(label)}</span>
+              ${(state.engineChoice || "auto") === id ? '<span class="effort-check">✓</span>' : ""}
+            </button>`,
+          )
+          .join("")}
+      </div>
+    </div>
+    <div class="popover-foot-links">
+      <button id="setup-connect-provider">Connect more providers</button>
+    </div>`;
+  document.body.appendChild(pop);
+  placePopover(pop, anchor);
+  modelPopover = pop;
+
+  const search = $("#setup-search");
+  search?.focus();
+  search?.addEventListener("input", () => {
+    const needle = (search.value || "").trim().toLowerCase();
+    $$(".model-row", pop).forEach((row) => {
+      row.hidden = needle.length > 0 && !row.textContent.toLowerCase().includes(needle);
+    });
+    $$(".model-group", pop).forEach((group) => {
+      group.hidden = !$$(".model-row", group).some((row) => !row.hidden);
+    });
+  });
+
+  $$("[data-model-id]", pop).forEach((row) => {
+    row.addEventListener("click", async (event) => {
+      if (event.target.closest("[data-pin-model]")) return;
+      state.newSession.model = row.dataset.modelId || null;
+      /* A model that does not take the level that was chosen has the
+         level reset, rather than keeping a level that does nothing. */
+      const model = state.modelOptions.find((m) => m.id === state.newSession.model);
+      if (model && !model.effort_levels?.includes(state.newSession.effort)) {
+        state.newSession.effort = null;
+      }
+      renderNewSessionSelects();
+      openSetupMenu(anchor);
+    });
+  });
+
+  $$("[data-pin-model]", pop).forEach((button) => {
+    button.addEventListener("click", async (event) => {
+      event.stopPropagation();
+      await togglePinnedModel(button.dataset.pinModel);
+      openSetupMenu(anchor);
+    });
+  });
+
+  $$("[data-setup-effort]", pop).forEach((button) => {
+    button.addEventListener("click", () => {
+      state.newSession.effort = button.dataset.setupEffort || null;
+      renderNewSessionSelects();
+      openSetupMenu(anchor);
+    });
+  });
+
+  $$("[data-setup-engine]", pop).forEach((button) => {
+    button.addEventListener("click", async () => {
+      const engine = button.dataset.setupEngine;
+      try {
+        await api("/api/engine/select", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ engine }),
+        });
+        state.engineChoice = engine;
+        renderEngineSelect();
+        renderNewSessionSelects();
+        openSetupMenu(anchor);
+      } catch (err) {
+        toast(err.message || "the engine could not be changed", true);
+      }
+    });
+  });
+
+  $$("[data-setup-workspace]", pop).forEach((button) => {
+    button.addEventListener("click", () => {
+      state.newSession.workspace = button.dataset.setupWorkspace || "";
+      renderNewSessionSelects();
+      openSetupMenu(anchor);
+    });
+  });
+
+  $("#setup-connect-provider")?.addEventListener("click", () => {
+    closeModelPopover();
+    openProviderDirectory();
+  });
+}
+
+/** The folder a new conversation will work in.
+ *
+ * The workspace sits beside the model choice, not inside it, so the
+ * person can see at a glance which folder the conversation belongs to.
+ */
+function openNewWorkspaceMenu(anchor) {
+  closeModelPopover();
+  const folders = state.workspaces || [];
+  const pop = document.createElement("div");
+  pop.className = "popover workspace-popover";
+  pop.setAttribute("role", "dialog");
+  pop.setAttribute("aria-label", "Choose a workspace");
+  pop.innerHTML = `
+    <div class="popover-head">
+      <span class="popover-head-text"><strong>Workspace</strong><span>The folder this conversation works in</span></span>
+    </div>
+    <div class="popover-list">
+      ${
+        folders.length
+          ? folders
+              .map(
+                (folder) => `<button class="setup-choice${state.newSession.workspace === folder ? " selected" : ""}" data-setup-workspace="${escapeHtml(folder)}">
+                  <span>${escapeHtml(projectName(folder))}</span>
+                  ${state.newSession.workspace === folder ? '<span class="effort-check">✓</span>' : ""}
+                </button>`,
+              )
+              .join("")
+          : `<p class="popover-empty">No workspace is bound yet. Add one on the Workspaces screen and it appears here.</p>`
+      }
+    </div>
+    <div class="popover-foot-links">
+      <button id="setup-add-workspace">Add a workspace</button>
+    </div>`;
+  document.body.appendChild(pop);
+  placePopover(pop, anchor);
+  modelPopover = pop;
+
+  $$("[data-setup-workspace]", pop).forEach((button) => {
+    button.addEventListener("click", () => {
+      state.newSession.workspace = button.dataset.setupWorkspace || "";
+      renderNewSessionSelects();
+      closeModelPopover();
+    });
+  });
+
+  $("#setup-add-workspace")?.addEventListener("click", () => {
+    closeModelPopover();
+    showView("projects");
+  });
+}
+
+$("#new-setup")?.addEventListener("click", () => openSetupMenu($("#new-setup")));
+$("#new-workspace")?.addEventListener("click", () => openNewWorkspaceMenu($("#new-workspace")));
+
+$("#new-form")?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const input = $("#new-input");
+  const prompt = (input?.value || "").trim();
+  if (!prompt) {
+    input?.focus();
+    return;
+  }
+  await startFromNewSession(prompt);
+});
+
+$("#new-attach")?.addEventListener("click", () => $("#new-file")?.click());
+$("#new-file")?.addEventListener("change", async (event) => {
+  const file = event.target.files?.[0];
+  event.target.value = "";
+  if (!file) return;
+  if (file.size > 256 * 1024) {
+    toast(`${file.name} is ${Math.round(file.size / 1024)} KB. The limit for one file is 256 KB.`, true);
+    return;
+  }
+  let text;
+  try {
+    text = await file.text();
+  } catch {
+    toast(`${file.name} could not be read as text.`, true);
+    return;
+  }
+  const input = $("#new-input");
+  const block = `File: ${file.name}\n${text}`;
+  if (input) {
+    input.value = input.value ? `${input.value}\n\n${block}` : block;
+    input.focus();
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+});
+
+/** Make the conversation and send what was written.
+ *
+ * The conversation is made here, with the workspace, the model and the
+ * effort that were chosen on the screen, and it goes under that workspace
+ * in the rail.
+ */
+async function startFromNewSession(prompt) {
+  try {
+    /* The conversation being left keeps what was typed in it. */
+    await saveDraftNow();
+    const data = await api("/api/sessions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: sessionTitleFrom(prompt),
+        workspace: state.newSession.workspace,
+        model: state.newSession.model || state.selectedModel || null,
+        effort: state.newSession.effort || state.selectedEffort || null,
+        engine: state.engineChoice || "auto",
+      }),
+    });
+    state.session = data.session || data;
+    clearChatLog();
+    restoreDraft("");
+    await refreshSessions();
+    renderWorkspaceSelect();
+    showView("chat");
+    await sendChatMessage(prompt);
+  } catch (err) {
+    toast(err.message || "the conversation could not be started", true);
+  }
 }
 
 /* ------------------------------------------------------------

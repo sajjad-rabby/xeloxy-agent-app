@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
-use xeloxy_core::{AppEvent, AvatarState, ImagePart, RoutingMode};
+use xeloxy_core::{AppEvent, AvatarState, EngineChoice, ImagePart, RoutingMode};
 use xeloxy_engine::Readiness;
 use xeloxy_rig::{build_model, RigEngine, RigEngineConfig, RigPermissionHook, ToolCapabilities};
 use xeloxy_security::{ApprovalGate, PermissionSet};
@@ -248,14 +248,7 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
     // sent, so a failed run still leaves the user's words in the history.
     let conversation_id = match request.conversation.as_deref() {
         Some(id) if !id.trim().is_empty() => id.trim().to_string(),
-        _ => {
-            let workspace = state.paths.root().to_string_lossy().to_string();
-            let store = state.sessions.read().await;
-            let session = store
-                .create(&prompt, &workspace, chosen.clone(), effort.clone())
-                .map_err(|err| ChatError::Store(err.to_string()))?;
-            session.id
-        }
+        _ => String::new(),
     };
 
     // The engine is chosen once, before anything runs. Auto asks what the
@@ -291,6 +284,23 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
             );
         }
     }
+
+    // The conversation is created once the engine is known, so the record
+    // says which engine ran it.
+    let conversation_id = if conversation_id.is_empty() {
+        let workspace = state.paths.root().to_string_lossy().to_string();
+        let engine = match selection.engine {
+            EnginePath::OpenCode => EngineChoice::OpenCode,
+            EnginePath::Rig => EngineChoice::Rig,
+        };
+        let store = state.sessions.read().await;
+        let session = store
+            .create(&prompt, &workspace, chosen.clone(), effort.clone(), engine)
+            .map_err(|err| ChatError::Store(err.to_string()))?;
+        session.id
+    } else {
+        conversation_id
+    };
 
     state.bus.publish(AppEvent::AvatarState {
         state: AvatarState::Thinking,
@@ -524,10 +534,12 @@ async fn run_on_opencode(
         .map_err(|err| ChatError::Engine(err.to_string()))?;
 
     // The answer arrives on the event stream, not in the reply to the
-    // prompt, so it has to be waited for.
+    // prompt, so it has to be waited for. A run on this machine has been
+    // measured at up to three minutes, so the wait has to outlast that,
+    // while still bounding an engine that never answers.
     let reply = dispatcher
         .client()
-        .read_reply(stream, &session.id, std::time::Duration::from_secs(120))
+        .read_reply(stream, &session.id, std::time::Duration::from_secs(300))
         .await
         .map_err(|err| ChatError::Engine(err.to_string()))?
         .ok_or_else(|| {

@@ -14,6 +14,7 @@ pub mod engine_router;
 pub mod engines_api;
 pub mod hardware_api;
 pub mod mcp_api;
+pub mod picker;
 pub mod profile_api;
 pub mod readiness;
 pub mod sessions;
@@ -21,6 +22,7 @@ pub mod settings_api;
 pub mod state;
 pub mod vision_api;
 pub mod voice_api;
+pub mod workspace_api;
 
 #[cfg(test)]
 mod tests;
@@ -125,6 +127,13 @@ pub fn router(state: SharedState) -> Router {
         .route("/api/voices", get(voices))
         .route("/api/voice/speak", post(voice_api::speak))
         .route("/api/voice/transcribe", post(voice_api::transcribe))
+        .route("/api/workspace/tree", get(workspace_api::tree))
+        .route("/api/workspace/file", get(workspace_api::file))
+        .route(
+            "/api/workspace/pick-folder",
+            post(workspace_api::pick_folder),
+        )
+        .route("/api/workspace/reveal", post(workspace_api::reveal))
         .route("/api/vision/models", get(vision_api::models))
         .route("/api/vision/destination", get(vision_api::destination))
         .route("/api/vision/analyze", post(vision_api::analyze_images))
@@ -798,9 +807,28 @@ async fn list_sessions(State(state): State<SharedState>) -> Json<Value> {
         })
         .collect();
 
+    /* The settings registry is where the person named the workspaces, so it
+    is the list the rail shows. A folder the canonical store still knows
+    from an older version is offered as well, so nothing that was bound
+    before disappears without being said. */
+    let settings = crate::settings_api::load(&state);
+    let mut workspaces: Vec<String> = settings
+        .workspaces
+        .iter()
+        .map(|entry| entry.folder.clone())
+        .collect();
+    for folder in store.workspace_list() {
+        if !workspaces
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(&folder))
+        {
+            workspaces.push(folder);
+        }
+    }
+
     Json(json!({
         "sessions": sessions,
-        "workspaces": store.workspace_list(),
+        "workspaces": workspaces,
     }))
 }
 
@@ -810,11 +838,18 @@ struct NewSessionRequest {
     #[serde(default)]
     title: Option<String>,
     /// The folder the conversation works in.
+    ///
+    /// It may be empty: a conversation can be started before the person has
+    /// chosen where it works, and the composer lets them choose later.
+    #[serde(default)]
     workspace: String,
     #[serde(default)]
     model: Option<String>,
     #[serde(default)]
     effort: Option<String>,
+    /// The engine the conversation runs on.
+    #[serde(default)]
+    engine: Option<EngineChoice>,
 }
 
 /// Start a new conversation in a workspace.
@@ -822,13 +857,22 @@ async fn create_session(
     State(state): State<SharedState>,
     Json(request): Json<NewSessionRequest>,
 ) -> Response {
-    let workspace = request.workspace.trim().to_string();
+    let mut workspace = request.workspace.trim().to_string();
+    /* Every conversation belongs to a workspace. A conversation started
+    without one is put in General, which is a folder inside the profile
+    and is always there. */
     if workspace.is_empty() {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": "a conversation needs a workspace" })),
-        )
-            .into_response();
+        let store = state.sessions.read().await;
+        match store.general_workspace() {
+            Ok(general) => workspace = general,
+            Err(err) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "ok": false, "error": err.to_string() })),
+                )
+                    .into_response()
+            }
+        }
     }
 
     let session = {
@@ -838,6 +882,7 @@ async fn create_session(
             &workspace,
             request.model.clone(),
             request.effort.clone(),
+            request.engine.unwrap_or_default(),
         ) {
             Ok(session) => session,
             Err(err) => {
@@ -914,9 +959,13 @@ struct UpdateSessionRequest {
     /// What the person has typed but not sent.
     #[serde(default)]
     draft: Option<String>,
+    /// The folder the conversation works in.
+    #[serde(default)]
+    workspace: Option<String>,
 }
 
-/// Rename a conversation, pin it, keep its draft, or any of them.
+/// Rename a conversation, pin it, keep its draft, bind it to a workspace,
+/// or any of them.
 ///
 /// Only the fields that are present change, so a rename cannot unpin a
 /// conversation by accident.
@@ -925,7 +974,11 @@ async fn update_session(
     Path(id): Path<String>,
     Json(request): Json<UpdateSessionRequest>,
 ) -> Response {
-    if request.title.is_none() && request.pinned.is_none() && request.draft.is_none() {
+    if request.title.is_none()
+        && request.pinned.is_none()
+        && request.draft.is_none()
+        && request.workspace.is_none()
+    {
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({ "ok": false, "error": "nothing to change" })),
@@ -972,6 +1025,18 @@ async fn update_session(
     if let Some(draft) = request.draft.as_deref() {
         match store.set_draft(&id, draft) {
             Ok(saved) => session = saved,
+            Err(err) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "ok": false, "error": err.to_string() })),
+                )
+                    .into_response()
+            }
+        }
+    }
+    if let Some(workspace) = request.workspace.as_deref() {
+        match store.set_workspace(&id, workspace) {
+            Ok(bound) => session = bound,
             Err(err) => {
                 return (
                     StatusCode::BAD_REQUEST,
