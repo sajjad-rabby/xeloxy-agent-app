@@ -240,6 +240,7 @@ pub fn router(state: SharedState) -> Router {
             "/api/mcp/servers/{id}/oauth/start",
             post(mcp_api::start_oauth),
         )
+        .route("/api/mcp/servers/{id}/oauth/signin", post(mcp_api::signin))
         .route("/api/mcp/oauth/callback", get(mcp_api::oauth_callback))
         .route("/api/mcp/permissions", get(mcp_api::permissions))
         .route("/api/profile", get(profile_api::show))

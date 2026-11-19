@@ -876,40 +876,81 @@ pub async fn start_oauth(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Response {
-    let registry = state.mcp.registry();
-    let Some(config) = registry.get(&id).cloned() else {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "error": format!("No MCP server named `{id}`.") })),
+    match begin_oauth(&state, &id, &headers).await {
+        Ok(url) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "authorization_url": url,
+                "message": "Open the address to sign in.",
+            })),
         )
-            .into_response();
+            .into_response(),
+        Err(err) => err.into_response(),
+    }
+}
+
+/// Why a sign-in could not be started.
+///
+/// The reason is kept small and turned into a response by the caller, so the
+/// error path does not carry a whole response around.
+struct SignInError {
+    status: StatusCode,
+    message: String,
+}
+
+impl SignInError {
+    fn new(status: StatusCode, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            message: message.into(),
+        }
+    }
+
+    fn into_response(self) -> Response {
+        (self.status, Json(json!({ "error": self.message }))).into_response()
+    }
+}
+
+/// Begin the sign-in and hand back the address the person has to visit.
+///
+/// The proof key stays in memory until the code comes back, so a sign-in that
+/// is never finished leaves nothing behind.
+async fn begin_oauth(
+    state: &SharedState,
+    id: &str,
+    headers: &HeaderMap,
+) -> Result<String, SignInError> {
+    let registry = state.mcp.registry();
+    let Some(config) = registry.get(id).cloned() else {
+        return Err(SignInError::new(
+            StatusCode::NOT_FOUND,
+            format!("No MCP server named `{id}`."),
+        ));
     };
 
     let Some(url) = config.endpoint().map(|url| url.to_string()) else {
-        return (
+        return Err(SignInError::new(
             StatusCode::BAD_REQUEST,
-            Json(json!({ "error": "A local server has no sign-in." })),
-        )
-            .into_response();
+            "A local server has no sign-in.",
+        ));
     };
 
-    let Some(redirect) = redirect_uri(&headers) else {
-        return (
+    let Some(redirect) = redirect_uri(headers) else {
+        return Err(SignInError::new(
             StatusCode::BAD_REQUEST,
-            Json(json!({ "error": "The sign-in address is not on this machine." })),
-        )
-            .into_response();
+            "The sign-in address is not on this machine.",
+        ));
     };
 
     let client = OAuthClient::new();
     let pending = match client.start(&url, "XELOXY", &redirect, None).await {
         Ok(pending) => pending,
         Err(err) => {
-            return (
+            return Err(SignInError::new(
                 StatusCode::BAD_GATEWAY,
-                Json(json!({ "error": format!("The sign-in could not be started: {err}") })),
-            )
-                .into_response();
+                format!("The sign-in could not be started: {err}"),
+            ));
         }
     };
 
@@ -918,20 +959,69 @@ pub async fn start_oauth(
     state.oauth_pending.write().await.insert(
         state_value,
         PendingSignIn {
-            server_id: id.clone(),
+            server_id: id.to_string(),
             pending,
         },
     );
+
+    Ok(authorization_url)
+}
+
+/// Start the sign-in and open it in the person's own browser.
+///
+/// The address is the one the app just built from the server's own metadata,
+/// so this route cannot be used to open an arbitrary page.
+pub async fn signin(
+    State(state): State<SharedState>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let url = match begin_oauth(&state, &id, &headers).await {
+        Ok(url) => url,
+        Err(err) => return err.into_response(),
+    };
+
+    if let Err(err) = open_in_browser(&url) {
+        return (
+            StatusCode::BAD_GATEWAY,
+            Json(json!({
+                "error": format!("The sign-in page could not be opened: {err}"),
+                "authorization_url": url,
+            })),
+        )
+            .into_response();
+    }
 
     (
         StatusCode::OK,
         Json(json!({
             "ok": true,
-            "authorization_url": authorization_url,
-            "message": "Open the address to sign in.",
+            "authorization_url": url,
+            "message": "The sign-in page opened in your browser. Come back here when you are done.",
         })),
     )
         .into_response()
+}
+
+/// Hand an address to the browser the person uses.
+///
+/// The address is passed as its own argument, so nothing in it is read as a
+/// command.
+fn open_in_browser(url: &str) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("rundll32.exe")
+            .arg("url.dll,FileProtocolHandler")
+            .arg(url)
+            .spawn()
+            .map(|_| ())
+            .map_err(|err| err.to_string())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = url;
+        Err("opening a sign-in page is only done on Windows".to_string())
+    }
 }
 
 /// The query the authorization server sends back.

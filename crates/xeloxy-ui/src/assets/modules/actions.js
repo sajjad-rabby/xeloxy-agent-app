@@ -451,6 +451,16 @@ export const actions = {
     state.prompt = null;
     /* A list is deleted through its own confirmation. */
     if (target && typeof target === "object") {
+      if (target.kind === "mcp") {
+        await call(
+          "/api/mcp/servers/remove",
+          { method: "POST", body: { id: target.id } },
+          "The server could not be removed.",
+        );
+        await refreshMcp();
+        render();
+        return;
+      }
       await call("/api/board/columns/remove", { method: "POST", body: { id: target.id } }, "The list could not be deleted.");
       await refreshBoard();
       render();
@@ -1072,11 +1082,13 @@ export const actions = {
   mx() {
     state.modal = null;
     state.prompt = null;
+    state.mcpEdit = null;
   },
   ovx(value, element, event) {
     if (event.target.classList.contains("ov")) {
       state.modal = null;
       state.prompt = null;
+      state.mcpEdit = null;
     }
   },
 
@@ -1084,13 +1096,44 @@ export const actions = {
   mcpa() {
     state.modal = "mcp";
     state.mcpType = "remote";
-    state.oauth = 0;
   },
   mt(value) {
     state.mcpType = value;
   },
-  mo() {
-    state.oauth = state.oauth ? 0 : 1;
+  /* Read the servers again. */
+  async mcprf() {
+    const done = await refreshMcp();
+    if (done) toast("The server list is up to date.");
+  },
+  /* Test the server as it is written in the add sheet, before it is added. */
+  async mcptest() {
+    const name = ($("#mn")?.value || "").trim() || "new-server";
+    const target = ($("#mu")?.value || "").trim();
+    if (!target) {
+      toast("Give the server an address or a command first.", true);
+      return;
+    }
+    const remote = state.mcpType === "remote";
+    const body = remote
+      ? { name, transport: "http", url: target }
+      : {
+          name,
+          transport: "stdio",
+          command: target.split(/\s+/)[0] || target,
+          args: target.split(/\s+/).slice(1).filter(Boolean),
+        };
+    const report = await call(
+      "/api/mcp/servers/test",
+      { method: "POST", body },
+      "The connection could not be tested.",
+    );
+    if (!report) return;
+    const detail = report.report || {};
+    toast(
+      detail.ok
+        ? "The server answered."
+        : `The server did not answer. ${detail.reason || detail.detail || ""}`.trim(),
+    );
   },
   async ms() {
     const name = $("#mn")?.value || "new-server";
@@ -1126,8 +1169,113 @@ export const actions = {
     state.mcpSel = 0;
   },
   async mcpr(value) {
-    state.mcp = state.mcp.filter((item) => item.id !== value);
-    state.mcpSel = 0;
-    await call("/api/mcp/servers/remove", { method: "POST", body: { id: value } }, "The server could not be removed.");
+    const server = state.mcp.find((item) => item.id === value);
+    if (!server) return;
+    /* Removing a server takes its token with it, so it is confirmed first. */
+    state.del = { kind: "mcp", id: value, name: server.n };
+    state.modal = "del";
+  },
+  /* Open the permissions editor for one server. */
+  async mcpe(value) {
+    const server = state.mcp.find((item) => item.id === value);
+    if (!server) return;
+    /* The backend owns the list of permissions and the network policies, so
+       the editor is built from what it reports. */
+    const offered = await api("/api/mcp/permissions").catch(() => null);
+    if (offered) state.mcpPerms = offered;
+    state.mcpEdit = {
+      id: value,
+      permissions: [...(server.permissions || [])],
+      networkPolicy: server.networkPolicy || "disabled",
+      origins: [...(server.allowedOrigins || [])],
+    };
+    state.modal = "mcpperm";
+    render();
+  },
+  /* Turn one permission on or off. */
+  mcpperm(value, target) {
+    if (!state.mcpEdit) return;
+    const chosen = state.mcpEdit.permissions || [];
+    state.mcpEdit.permissions = chosen.includes(value)
+      ? chosen.filter((item) => item !== value)
+      : [...chosen, value];
+  },
+  /* Choose how far the server may reach the network. */
+  mcpnet(value) {
+    if (!state.mcpEdit) return;
+    state.mcpEdit.networkPolicy = value;
+  },
+  /* Keep the new permissions. */
+  async mcpsave() {
+    const edit = state.mcpEdit;
+    if (!edit) return;
+    const origins = ($("#mcpOrigins")?.value || "")
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const done = await call(
+      "/api/mcp/servers/update",
+      {
+        method: "POST",
+        body: {
+          id: edit.id,
+          permissions: edit.permissions || [],
+          network_policy: edit.networkPolicy || "disabled",
+          allowed_origins: origins,
+        },
+      },
+      "The permissions could not be saved.",
+    );
+    if (!done) return;
+    state.mcpEdit = null;
+    state.modal = null;
+    await refreshMcp();
+    render();
+  },
+  /* Start the sign-in and open it in the person's own browser. */
+  async mcpsignin(value) {
+    let done = null;
+    try {
+      done = await api(`/api/mcp/servers/${encodeURIComponent(value)}/oauth/signin`, {
+        method: "POST",
+      });
+    } catch (err) {
+      /* The backend says why the sign-in could not start, and that reason is
+         more useful than a generic failure. */
+      toast(err.message || "The sign-in could not be started.", true);
+      return;
+    }
+    if (!done) return;
+    toast(done.message || "The sign-in page opened in your browser.");
+    /* The person signs in in their own browser, so the server is read again
+       after a moment to see whether the state changed. */
+    setTimeout(() => refreshMcp().then(() => render()), 4000);
+  },
+  /* Try the connection again. */
+  async mcpretry(value) {
+    const server = state.mcp.find((item) => item.id === value);
+    if (!server) return;
+    const body = server.url
+      ? { name: server.n, transport: "http", url: server.url }
+      : {
+          name: server.n,
+          transport: "stdio",
+          command: server.command || "",
+          args: server.commandArgs || [],
+        };
+    const report = await call(
+      "/api/mcp/servers/test",
+      { method: "POST", body },
+      "The connection could not be tested.",
+    );
+    if (!report) return;
+    const detail = report.report || {};
+    toast(
+      detail.ok
+        ? `${server.n} answered.`
+        : `${server.n} did not answer. ${detail.reason || detail.detail || ""}`.trim(),
+    );
+    await refreshMcp();
+    render();
   },
 };

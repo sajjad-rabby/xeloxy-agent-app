@@ -14,7 +14,7 @@ import { boardView, cardModal } from "./views/board.js";
 import { skills, skillModal } from "./views/skills.js";
 import { tools, mcpModal } from "./views/tools.js";
 import { settings } from "./views/settings.js";
-import { provModal, modelsModal, wsModal, delModal, camModal, micModal, promptModal } from "./views/modals.js";
+import { provModal, modelsModal, wsModal, delModal, camModal, micModal, promptModal, mcpPermModal } from "./views/modals.js";
 import { accountMenu, sessionMenu, workspaceMenu } from "./components/menus.js";
 import { ensureAvatar } from "./avatar.js";
 import { signInScreen, setupScreen } from "./gate.js";
@@ -74,6 +74,7 @@ function modalHost() {
     card: cardModal,
     skill: skillModal,
     mic: micModal,
+    mcpperm: mcpPermModal,
   };
   const body = (modals[state.modal] || delModal)();
   return `<div class="ov" data-a="ovx">${body}</div>`;

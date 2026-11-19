@@ -115,7 +115,12 @@ export const state = {
   /* transient modal state */
   mcpSel: 0,
   mcpType: "remote",
-  oauth: 0,
+  /* The text in the MCP name filter. */
+  mcpFilter: "",
+  /* The permissions the backend offers, and the network policies. */
+  mcpPerms: { permissions: [], network_policies: [] },
+  /* The permissions editor: {id, permissions, networkPolicy, origins}. */
+  mcpEdit: null,
   del: null,
   /* the in-app prompt: {title, description, value, placeholder, action, id} */
   prompt: null,

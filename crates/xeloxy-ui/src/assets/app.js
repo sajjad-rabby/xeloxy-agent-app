@@ -85,7 +85,7 @@ function wireEvents() {
       if (state.prompt) state.prompt.value = event.target.value;
       return;
     }
-    const fields = { mq: "q", bq: "bq", skq: "skq" };
+    const fields = { mq: "q", bq: "bq", skq: "skq", mcpfilter: "mcpFilter" };
     if (!fields[name]) return;
     state[fields[name]] = event.target.value;
     const position = event.target.selectionStart;

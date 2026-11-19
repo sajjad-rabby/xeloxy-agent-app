@@ -47,6 +47,9 @@ export function wsModal() {
 /* Delete a chat, or a list. */
 export function delModal() {
   const isList = state.del && typeof state.del === "object";
+  if (isList && state.del.kind === "mcp") {
+    return `<div class="md"><b style="font-size:16px">Remove this server?</b><p class="mu">${escapeHtml(state.del.name || "This server")} is removed from this computer. Its token, if it had one, is deleted with it.</p><div class="row"><span class="sp"></span><button class="ol" data-a="mx">Cancel</button><button class="pb" data-a="dok">Remove</button></div></div>`;
+  }
   if (isList) {
     return `<div class="md"><b style="font-size:16px">Delete this list?</b><p class="mu">This removes the list and the cards in it.</p><div class="row"><span class="sp"></span><button class="ol" data-a="mx">Cancel</button><button class="pb" data-a="dok">Delete</button></div></div>`;
   }
@@ -77,4 +80,28 @@ export function promptModal() {
   const ask = state.prompt;
   if (!ask) return "";
   return `<div class="md" style="width:min(420px,94vw)"><div class="row"><b style="font-size:16px">${escapeHtml(ask.title || "Name")}</b><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div>${ask.description ? `<p class="mu sm" style="margin:10px 0 0">${escapeHtml(ask.description)}</p>` : ""}<input class="in" id="pn" data-a="pn" type="${ask.type === "password" ? "password" : "text"}" style="margin-top:12px" placeholder="${escapeHtml(ask.placeholder || "Name")}" value="${escapeHtml(ask.value || "")}" /><div class="row" style="margin-top:16px"><span class="sp"></span><button class="ol" data-a="mx">Cancel</button><button class="pb" data-a="pok">${escapeHtml(ask.confirm || "Save")}</button></div></div>`;
+}
+
+/* The permissions editor for one MCP server.
+   The permissions and the network policies come from the backend, so the
+   editor can only offer what the backend actually understands. */
+export function mcpPermModal() {
+  const edit = state.mcpEdit;
+  if (!edit) return "";
+  const server = state.mcp.find((item) => item.id === edit.id);
+  const name = server ? server.n : "this server";
+  const permissions = state.mcpPerms.permissions || [];
+  const policies = state.mcpPerms.network_policies || [];
+  const chosen = edit.permissions || [];
+  return `<div class="md" style="width:min(520px,94vw)"><div class="row"><b style="font-size:16px">Permissions for ${escapeHtml(name)}</b><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div><p class="mu sm" style="margin:8px 0 0">Every call still asks first. These are the things the server is allowed to ask for at all.</p><div style="margin-top:14px">${permissions
+    .map(
+      (permission) =>
+        `<label class="sr" style="cursor:pointer"><span style="flex:1"><b>${escapeHtml(permission.label)}</b><div class="mu sm">${escapeHtml(permission.id)}</div></span><input type="checkbox" data-a="mcpperm" data-v="${escapeHtml(permission.id)}" ${chosen.includes(permission.id) ? "checked" : ""}></label>`,
+    )
+    .join("")}</div><div class="mu sm" style="margin:16px 0 6px">Network</div><div class="row" style="flex-wrap:wrap">${policies
+    .map(
+      (policy) =>
+        `<button class="chip" data-a="mcpnet" data-v="${escapeHtml(policy.id)}" style="${edit.networkPolicy === policy.id ? "background:var(--hv)" : ""}">${escapeHtml(policy.label)}</button>`,
+    )
+    .join("")}</div><input class="in" id="mcpOrigins" style="margin-top:10px" placeholder="Allowed origins, one per line" value="${escapeHtml((edit.origins || []).join("\n"))}"><p class="mu sm" style="margin:8px 0 0">Only used when the network is set to the listed origins.</p><div class="row" style="margin-top:16px"><span class="sp"></span><button class="ol" data-a="mx">Cancel</button><button class="pb" data-a="mcpsave">Save</button></div></div>`;
 }

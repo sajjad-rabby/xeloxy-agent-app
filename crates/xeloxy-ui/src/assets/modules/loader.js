@@ -197,6 +197,27 @@ export function applyMcp(mcp) {
       f: server.transport_label || server.transport || "",
       d: server.state_label || server.state_detail || server.state || "",
       s,
+      /* The detail screen shows what the backend knows about the server, so
+         the whole description is kept rather than the three short fields. */
+      url: server.url || "",
+      /* The backend keeps a local server's command and its arguments
+         together, so they are taken apart here. */
+      command: server.command?.command || "",
+      commandArgs: server.command?.args || [],
+      enabled: server.enabled !== false,
+      running: !!server.running,
+      valid: server.valid !== false,
+      problem: server.problem || "",
+      reason: server.state_reason || "",
+      detail: server.state_detail || "",
+      permissions: server.permissions || [],
+      permissionLabels: server.permission_labels || [],
+      networkPolicy: server.network_policy || "disabled",
+      networkPolicyLabel: server.network_policy_label || "",
+      allowedOrigins: server.allowed_origins || [],
+      allowedHost: server.allowed_host || "",
+      hasToken: !!server.has_token,
+      tokenHint: server.token_hint || "",
     };
   });
 }
@@ -212,7 +233,7 @@ export async function refreshMcp() {
 /* Fetch everything the interface shows. A failure in one call does not take
    the others down: the part that failed keeps its empty state. */
 export async function loadAll() {
-  const [status, settings, sessions, models, providers, skills, board, approvals, grants, engines, mcp, voices, profile] =
+  const [status, settings, sessions, models, providers, skills, board, approvals, grants, engines, mcp, mcpPerms, voices, profile] =
     await Promise.all([
       api("/api/status").catch(() => null),
       api("/api/settings").catch(() => null),
@@ -225,6 +246,7 @@ export async function loadAll() {
       api("/api/approvals/grants").catch(() => null),
       api("/api/engines").catch(() => null),
       api("/api/mcp/servers").catch(() => null),
+      api("/api/mcp/permissions").catch(() => null),
       api("/api/voices").catch(() => null),
       api("/api/profile").catch(() => null),
     ]);
@@ -317,6 +339,16 @@ export async function loadAll() {
 
   /* ---- the MCP servers ---- */
   applyMcp(mcp);
+
+  /* The permissions and the network policies the backend understands. The
+     editor is built from these, so it can never offer something the
+     backend would reject. */
+  if (mcpPerms?.permissions) {
+    state.mcpPerms = {
+      permissions: mcpPerms.permissions || [],
+      network_policies: mcpPerms.network_policies || [],
+    };
+  }
 
   /* ---- the voices ---- */
   if (voices?.voices) {
