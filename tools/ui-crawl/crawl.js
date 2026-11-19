@@ -20,9 +20,9 @@
 //
 // The crawler reads the interface and clicks the controls. It does not
 // write to the profile on purpose: the controls that would (delete, stop,
-// revoke, reset) are listed and skipped unless --allow-destructive is
-// given, and the profile the crawler runs against should be a throwaway
-// one.
+// revoke, reset, add a server, start an engine run) are listed and
+// skipped unless --allow-destructive is given, and the profile the
+// crawler runs against should be a throwaway one.
 //
 // It exits 0 when nothing is wrong and 1 when something is, so it can be
 // run before every UI commit.
@@ -52,6 +52,21 @@ const SHOW_MS = 450;
 /* Controls that would change the profile are listed and not clicked. */
 const DESTRUCTIVE =
   /delete|remove|sign out|log out|reset|uninstall|revoke|stop|clear|wipe|erase|disconnect|forget/i;
+
+/* Actions that would write to the profile or start something long, named
+   by the action the interface dispatches. The smoke test covers each of
+   these routes with its own cleanup; the crawl only asks whether a
+   control answers. */
+const SKIP_ACTIONS = {
+  send: "starts an engine run, not clicked",
+  stop: "stops an engine run, not clicked",
+  wpick: "opens the native folder picker, not clicked",
+  camok: "turns the camera on, not clicked",
+  speak: "speaks through the voice engine, not clicked",
+  ms: "adds an MCP server to the profile, not clicked",
+  wcreate: "creates a workspace, not clicked",
+  dok: "deletes a conversation, not clicked",
+};
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -143,7 +158,11 @@ class Cdp {
 
 /* The whole crawl runs inside the page, because the app is a module and
    its functions are not reachable from outside. The page is asked for
-   one screen at a time and answers with what it found. */
+   one screen at a time and answers with what it found.
+
+   The interface redraws the whole root on every state change, so no
+   element reference is held across a click: the scope and the controls
+   are looked up again by selector each time. */
 const CRAWL_SCREEN = `
 (async (spec) => {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -155,24 +174,39 @@ const CRAWL_SCREEN = `
   if (!window.__crawl) {
     window.__crawl = { fetches: [], errors: [], toastsShown: 0 };
     const realFetch = window.fetch;
-    window.fetch = function (...a) {
+    window.fetch = function (input, init) {
       try {
-        window.__crawl.fetches.push(String(a[0] && a[0].url ? a[0].url : a[0]));
+        const url = String(input && input.url ? input.url : input);
+        const method = String(
+          (init && init.method) || (input && input.method) || "GET",
+        ).toUpperCase();
+        window.__crawl.fetches.push(method + " " + url);
       } catch (e) {}
-      return realFetch.apply(this, a);
+      return realFetch.apply(this, arguments);
     };
     const realOpen = XMLHttpRequest.prototype.open;
     XMLHttpRequest.prototype.open = function (method, url, ...rest) {
-      try { window.__crawl.fetches.push(String(url)); } catch (e) {}
+      try {
+        window.__crawl.fetches.push(String(method).toUpperCase() + " " + String(url));
+      } catch (e) {}
       return realOpen.call(this, method, url, ...rest);
     };
     /* Every toast that appears counts once, even when it repeats the
        words of the one before it. */
-    const toasts = document.querySelector("#toasts");
-    if (toasts) {
-      new MutationObserver(() => {
-        window.__crawl.toastsShown += 1;
-      }).observe(toasts, { childList: true });
+    const root = document.getElementById("root");
+    if (root) {
+      new MutationObserver((records) => {
+        for (const record of records) {
+          for (const node of record.addedNodes) {
+            if (node.nodeType !== 1) continue;
+            if (node.classList && node.classList.contains("tst")) {
+              window.__crawl.toastsShown += 1;
+            } else if (node.querySelector && node.querySelector(".tst")) {
+              window.__crawl.toastsShown += 1;
+            }
+          }
+        }
+      }).observe(root, { childList: true, subtree: true });
     }
     window.addEventListener("error", (e) => window.__crawl.errors.push(String(e.message)));
     window.addEventListener("unhandledrejection", (e) =>
@@ -180,65 +214,80 @@ const CRAWL_SCREEN = `
     );
   }
 
+  /* The background poll, measured over the same window as a click. */
+  const isBackground = (entry) => entry === "GET /api/sessions";
+  const idleStart = window.__crawl.fetches.length;
+  await wait(600);
+  const idleUrls = window.__crawl.fetches.slice(idleStart);
+
+  const scopeSelector = spec.selector;
+  const scope = () => document.querySelector(scopeSelector);
+
+  /* One way to close a popover or a modal that a previous click left
+     open, so the next navigation is not swallowed by it. */
+  const closeLayers = async () => {
+    if (document.querySelector(".ov")) {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await wait(150);
+    }
+    if (document.querySelector(".pop")) {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await wait(120);
+    }
+  };
+
   const showView = async (view) => {
-    const item = document.querySelector('.nav-item[data-view="' + view + '"]');
+    const item = document.querySelector('aside.sd [data-a="nav"][data-v="' + view + '"]');
     if (item) item.click();
     await wait(spec.show || 450);
   };
-  /* The settings are not in the rail: they open from the profile button at
+  /* The settings are not in the rail: they open from the account menu at
      the foot of it. */
   const showSettings = async () => {
-    const button = document.querySelector("#profile-button");
-    if (button) button.click();
+    const acct = document.querySelector('[data-a="acct"]');
+    if (acct) acct.click();
+    await wait(250);
+    const sub2 = document.querySelector('[data-a="sub2"]');
+    if (sub2) sub2.click();
     await wait(spec.show || 450);
   };
   const showTab = async (tab) => {
-    const button = document.querySelector('[data-settings-tab="' + tab + '"]');
+    const button = document.querySelector('nav.sd [data-a="sub"][data-v="' + tab + '"]');
     if (button) button.click();
     await wait(spec.show || 450);
   };
-
-  /* One way to get back to the screen being crawled, used before the crawl
-     and after every click. */
-  const open = async () => {
-    if (spec.settings) await showSettings();
-    else if (spec.view) await showView(spec.view);
-    if (spec.tab) await showTab(spec.tab);
-    await waitForScreen();
+  const showChat = async () => {
+    const row = document.querySelector('[data-a="chat"]');
+    if (row) row.click();
+    await wait(spec.show || 450);
   };
 
   /* A screen is not ready when it is shown: the data behind it is still
      coming, and a screen that is measured while it is empty looks like a
      screen with nothing on it. So the crawl waits for the screen to have
      something on it. */
-  let currentScope = null;
   const waitForScreen = async () => {
-    if (!currentScope) return;
     for (let i = 0; i < 40; i++) {
-      if (
-        !currentScope.hidden &&
-        (currentScope.innerText || "").replace(/\\s+/g, " ").trim().length > 0
-      ) {
-        return;
-      }
+      const node = scope();
+      if (node && (node.innerText || "").replace(/\\s+/g, " ").trim().length > 0) return;
       await wait(150);
     }
   };
 
-  const baseScope = document.querySelector(spec.selector);
-  if (!baseScope) return { error: "the screen was not found: " + spec.selector };
-  currentScope = baseScope;
-
-  await open();
-
-  /* The list of destructive controls is written down in the script and
-     handed over as its source, so it is rebuilt here. */
-  const destructive = new RegExp(spec.destructive, "i");
-
-  /* The background poll, measured over the same window as a click. */
-  const idleStart = window.__crawl.fetches.length;
-  await wait(600);
-  const idleUrls = window.__crawl.fetches.slice(idleStart);
+  /* One way to get back to the screen being crawled, used before the crawl
+     and after every click. */
+  const open = async () => {
+    await closeLayers();
+    if (spec.settings) {
+      await showSettings();
+      if (spec.tab && spec.tab !== "home") await showTab(spec.tab);
+    } else if (spec.chat) {
+      await showChat();
+    } else if (spec.view) {
+      await showView(spec.view);
+    }
+    await waitForScreen();
+  };
 
   const visible = (node) => {
     if (!node) return false;
@@ -255,7 +304,6 @@ const CRAWL_SCREEN = `
   const nameOf = (node) => {
     const aria = node.getAttribute("aria-label");
     if (aria && aria.trim()) return aria.trim();
-    /* aria-labelledby points at the element that names this one. */
     const labelledBy = node.getAttribute("aria-labelledby");
     if (labelledBy && labelledBy.trim()) {
       const named = document.getElementById(labelledBy.trim());
@@ -308,7 +356,7 @@ const CRAWL_SCREEN = `
     /* A note next to the control counts, when it is on screen. */
     let parent = node.parentElement;
     for (let depth = 0; parent && depth < 3; depth++, parent = parent.parentElement) {
-      const note = parent.querySelector(".section-note, .hint, .disabled-reason");
+      const note = parent.querySelector(".section-note, .hint, .disabled-reason, .mu.sm");
       if (note && visible(note)) {
         const text = (note.textContent || "").replace(/\\s+/g, " ").trim();
         if (text) return text;
@@ -318,57 +366,85 @@ const CRAWL_SCREEN = `
   };
 
   /* The shape of the screen, so a control that changes some other part
-     of it is seen to have done something. Most controls act on
-     something else: the Details button opens a row, the Add button
-     writes a note under the sheet. */
-  const shape = (scope) => {
-    const text = (scope.innerText || "").replace(/\\s+/g, " ").trim();
+     of it is seen to have done something. */
+  const shape = (node) => {
+    if (!node) return "";
+    const text = (node.innerText || "").replace(/\\s+/g, " ").trim();
     return text.length + "|" + text.slice(0, 400);
   };
 
-  const snapshot = (node, scope) => ({
-    toasts: [...document.querySelectorAll("#toasts .toast")]
-      .map((t) => (t.textContent || "").trim())
-      .join("|"),
-    toastsShown: window.__crawl.toastsShown,
-    modal: !document.querySelector("#modal-backdrop")?.hidden,
-    valueModal: !document.querySelector("#value-backdrop")?.hidden,
-    view: [...document.querySelectorAll(".view")].find((v) => !v.hidden)?.id || "",
-    cls: node.className || "",
-    disabled: !!node.disabled,
-    expanded: node.getAttribute("aria-expanded"),
-    hidden: !!node.hidden,
-    value: node.value === undefined ? "" : String(node.value),
-    checked: node.checked === undefined ? "" : String(node.checked),
-    /* Where the caret is. A control that puts the caret in a field has
-       done something, even though the field is a different element. */
-    focus: document.activeElement
-      ? document.activeElement.id || document.activeElement.tagName.toLowerCase()
-      : "",
-    /* The screen itself. */
-    shape: shape(scope),
-  });
+  /* The state of every control on the screen, so a control that changes
+     only itself (a switch, a chosen chip) is seen to have done
+     something too. */
+  const fingerprint = (node) => {
+    if (!node) return "";
+    const parts = [];
+    for (const control of node.querySelectorAll("button,input,select,textarea,[role]")) {
+      parts.push(
+        [
+          control.getAttribute("data-a") || "",
+          control.getAttribute("data-v") || "",
+          control.className || "",
+          control.getAttribute("aria-checked") || "",
+          control.getAttribute("aria-pressed") || "",
+          control.disabled ? "1" : "0",
+          control.value === undefined ? "" : String(control.value),
+        ].join(":"),
+      );
+    }
+    return parts.join("|");
+  };
+
+  const snapshot = () => {
+    const node = scope();
+    const active = document.activeElement;
+    const on = document.querySelector('aside.sd [data-a="nav"].on');
+    return {
+      toasts: [...document.querySelectorAll(".tst")]
+        .map((t) => (t.textContent || "").trim())
+        .join("|"),
+      toastsShown: window.__crawl.toastsShown,
+      modal: !!document.querySelector(".ov"),
+      pop: !!document.querySelector(".pop"),
+      view: on ? on.dataset.v : document.querySelector(".set") ? "settings" : "",
+      focus: active
+        ? active.id || active.getAttribute("data-a") || active.tagName.toLowerCase()
+        : "",
+      text: shape(node),
+      controls: fingerprint(node),
+    };
+  };
 
   const differs = (a, b) => Object.keys(a).some((key) => a[key] !== b[key]);
 
   const SELECTOR =
     'button, a[href], input, select, textarea, [role="button"], [onclick]';
 
-  /* The controls are read again after every click. Most screens redraw
-     themselves when something is clicked, and a control that was read
-     before the redraw is no longer on the page: clicking it would do
-     nothing and the crawler would report a control that works. */
-  const collect = (scope) => [...scope.querySelectorAll(SELECTOR)];
+  const collectFor = (selector) => {
+    const node = document.querySelector(selector);
+    return node ? [...node.querySelectorAll(SELECTOR)] : [];
+  };
+
+  /* The live twin of a control that was redrawn, found by the action and
+     the value the interface gives it. */
+  const locate = (node) => {
+    const action = node.getAttribute("data-a");
+    const value = node.getAttribute("data-v");
+    if (!action || value === null) return null;
+    return document.querySelector('[data-a="' + action + '"][data-v="' + value + '"]');
+  };
 
   const found = [];
   const dialogScopes = [];
-  /* The trace says what the crawler saw on each pass, so a screen that
-     comes back empty can be found. */
   const trace = [];
 
-  const crawlScope = async (scope, label, cap) => {
+  const crawlScope = async (scopeSel, label, cap) => {
     let index = 0;
-    let controls = collect(scope);
+    /* The screen is opened before the controls are collected. Collecting
+       first would report the controls of the screen that was open before,
+       under the name of this one. */
+    await open();
+    let controls = collectFor(scopeSel);
 
     while (index < cap) {
       if (spec.trace) {
@@ -376,16 +452,15 @@ const CRAWL_SCREEN = `
           label,
           index,
           controls: controls.length,
-          hidden: scope.hidden,
-          view: [...document.querySelectorAll(".view")].find((v) => !v.hidden)?.id || "",
+          present: !!document.querySelector(scopeSel),
         });
       }
       if (index >= controls.length) {
-        if (scope !== baseScope) break;
+        if (scopeSel !== scopeSelector) break;
         await open();
-        controls = collect(scope);
+        controls = collectFor(scopeSel);
         if (spec.trace) {
-          trace.push({ label, step: "after open", controls: controls.length, hidden: scope.hidden });
+          trace.push({ label, step: "after open", controls: controls.length });
         }
         if (index >= controls.length) break;
       }
@@ -397,14 +472,12 @@ const CRAWL_SCREEN = `
       const disabled =
         node.disabled === true || node.getAttribute("aria-disabled") === "true";
       const shown = visible(node);
-      if (spec.trace) {
-        trace.push({ label, step: "control", name, shown, disabled });
-      }
+      const action = node.getAttribute("data-a") || "";
       const entry = {
         scope: label,
         tag: node.tagName.toLowerCase(),
         id: node.id || "",
-        type: node.getAttribute("type") || "",
+        action,
         name,
         disabled,
         visible: shown,
@@ -434,30 +507,21 @@ const CRAWL_SCREEN = `
         found.push(entry);
         continue;
       }
-      if (destructive.test(name) && !spec.allowDestructive) {
+      /* The pattern is rebuilt inside the page, so the flags have to be
+         given again: without the case-insensitive one, a button named
+         "Disconnect" would not match "disconnect" and would be clicked. */
+      if (new RegExp(spec.destructive, "i").test(name) && !spec.allowDestructive) {
         entry.skipped = "destructive, not clicked";
+        found.push(entry);
+        continue;
+      }
+      if (spec.skipActions[action] && !spec.allowDestructive) {
+        entry.skipped = spec.skipActions[action];
         found.push(entry);
         continue;
       }
       if (node.tagName === "INPUT" && node.type === "file") {
         entry.skipped = "opens a file picker, not clicked";
-        found.push(entry);
-        continue;
-      }
-      /* The folder picker opens the operating system's own folder browser.
-         That is a native window that waits for a person, and a crawl that
-         opened it would sit there for ever. The smoke test covers the
-         route behind it, and a person covers the browser itself. */
-      if (node.hasAttribute("data-opens-native-picker")) {
-        entry.skipped = "opens the native folder picker, not clicked";
-        found.push(entry);
-        continue;
-      }
-      /* The camera is the one control that opens real hardware. The
-         smoke test covers it with a synthetic camera, and a person
-         covers it with the real one, so the crawl leaves it alone. */
-      if (node.id === "avatar-camera-btn") {
-        entry.skipped = "opens the camera, not clicked";
         found.push(entry);
         continue;
       }
@@ -501,11 +565,12 @@ const CRAWL_SCREEN = `
         continue;
       }
 
-      const before = snapshot(node, scope);
+      const before = snapshot();
       const fetchStart = window.__crawl.fetches.length;
       /* A switch remembers what it was, so it can be put back. The crawl
          must not leave the profile different from how it found it. */
-      const wasChecked = node.checked === undefined ? null : node.checked;
+      const wasChecked = node.getAttribute("aria-checked");
+      const wasPressed = node.getAttribute("aria-pressed");
       try {
         node.click();
       } catch (err) {
@@ -516,64 +581,47 @@ const CRAWL_SCREEN = `
       }
       await wait(spec.settle || 350);
 
-      const after = snapshot(node, scope);
+      const after = snapshot();
       const newUrls = window.__crawl.fetches
         .slice(fetchStart)
-        .filter((url) => !idleUrls.includes(url));
+        .filter((entry_) => !idleUrls.includes(entry_) && !isBackground(entry_));
       entry.responded = differs(before, after) || newUrls.length > 0;
 
-      /* The value dialog is the topmost layer, so it is dealt with
-         first. If the app's own dialog were crawled first, the click
-         that opened the value dialog would be measured against a value
-         dialog that was already open, and opening it again would look
-         like nothing happened. */
-      const valueModal = document.querySelector("#value-backdrop");
-      if (valueModal && !valueModal.hidden) {
-        const valueScope = document.querySelector("#value-body");
-        if (valueScope) {
-          const modalLabel = "value dialog:" + name;
-          if (!dialogScopes.includes(modalLabel)) {
-            dialogScopes.push(modalLabel);
-            await crawlScope(valueScope, modalLabel, 20);
-          }
-          document.querySelector("#value-no")?.click();
-          await wait(300);
-        }
-      }
-
       /* A dialog that opened is crawled too: most of the questions the
-         app asks live in one. */
-      const modal = document.querySelector("#modal-backdrop");
-      if (modal && !modal.hidden) {
-        const modalScope = document.querySelector("#modal-body");
-        if (modalScope) {
-          const modalLabel = "dialog:" + name;
-          if (!dialogScopes.includes(modalLabel)) {
-            dialogScopes.push(modalLabel);
-            await crawlScope(modalScope, modalLabel, 40);
-          }
-          document.querySelector("#ask-no")?.click();
-          if (modal.hidden === false) document.querySelector("#modal-close")?.click();
-          await wait(200);
+         app asks live in one. The overlay is closed afterwards, so the
+         screen behind it is measured on its own again. */
+      if (document.querySelector(".ov")) {
+        const modalLabel = "dialog:" + name;
+        if (!dialogScopes.includes(modalLabel)) {
+          dialogScopes.push(modalLabel);
+          await crawlScope(".ov .md", modalLabel, 40);
         }
+        const close = document.querySelector('.ov [data-a="mx"]');
+        if (close) close.click();
+        else document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        await wait(250);
       }
 
       /* The screen is put back the way it was, so one control cannot
          change what the next one is measured against, and the controls
          are read again because the screen may have redrawn itself. */
       await open();
-      controls = collect(scope);
+      controls = collectFor(scopeSel);
 
-      /* A switch that was turned on by the click is put back, so the
-         crawl leaves the profile the way it found it. The switch is
-         found again by its id, and the change is announced the way the
-         app listens for it. */
-      if (wasChecked !== null) {
-        const live = node.id ? document.getElementById(node.id) : node;
-        if (live && live.checked !== wasChecked) {
-          live.checked = wasChecked;
-          live.dispatchEvent(new Event("change", { bubbles: true }));
-          await wait(150);
+      /* A switch that was turned by the click is put back, so the crawl
+         leaves the profile the way it found it. */
+      if (wasChecked !== null || wasPressed !== null) {
+        const live = locate(node);
+        if (live) {
+          const nowChecked = live.getAttribute("aria-checked");
+          const nowPressed = live.getAttribute("aria-pressed");
+          if (
+            (wasChecked !== null && nowChecked !== wasChecked) ||
+            (wasPressed !== null && nowPressed !== wasPressed)
+          ) {
+            live.click();
+            await wait(250);
+          }
         }
       }
 
@@ -581,7 +629,7 @@ const CRAWL_SCREEN = `
     }
   };
 
-  await crawlScope(baseScope, spec.label, 120);
+  await crawlScope(scopeSelector, spec.label, 120);
 
   return {
     screen: spec.label,
@@ -613,11 +661,17 @@ const CRAWL_SCREEN = `
      on, and the crawl records that a picker was opened. */
   await cdp.send("Page.setInterceptFileChooserDialog", { enabled: true });
 
-  await cdp.send("Page.reload", { ignoreCache: true });
+  /* The crawl runs against the real app, so the page is opened at the
+     app's own address without the development fixtures. The tools can
+     then be run in any order: a page left in fixture mode by the visual
+     comparison does not change what the crawl sees. */
+  const appUrl = new URL(page.url);
+  appUrl.search = "";
+  await cdp.send("Page.navigate", { url: appUrl.toString() });
   await sleep(9000);
   await cdp.send("Emulation.setDeviceMetricsOverride", {
-    width: 1280,
-    height: 820,
+    width: 1440,
+    height: 900,
     deviceScaleFactor: 1,
     mobile: false,
   });
@@ -625,7 +679,7 @@ const CRAWL_SCREEN = `
 
   /* The profile gate is a lock screen, so the crawler signs in the same
      way a person does. */
-  const gateUp = await cdp.eval(`!document.querySelector('#gate')?.hidden`);
+  const gateUp = await cdp.eval(`!!document.querySelector('#gate-form')`);
   if (gateUp) {
     const password = process.env.XELOXY_SMOKE_PASSWORD || "";
     if (!password) {
@@ -635,20 +689,19 @@ const CRAWL_SCREEN = `
       );
     } else {
       await cdp.eval(`(() => {
-        const field = document.querySelector('#gate-signin-password');
+        const field = document.querySelector('#gate-password');
         field.value = ${JSON.stringify(password)};
         field.dispatchEvent(new Event('input', {bubbles:true}));
-        document.querySelector('#gate-submit').click();
+        const submit = document.querySelector('#gate-form button[type="submit"]');
+        if (submit) submit.click();
         return true;
       })()`);
-      await sleep(1500);
+      await sleep(2500);
     }
   }
 
   /* The conversations that are already in the rail are the person's. They
-     are remembered so that the crawl can take away only the ones it made:
-     clicking "New session" opens one, and a crawl that leaves a pile of
-     them behind is not a read. */
+     are remembered so that the crawl can take away only the ones it made. */
   const sessionsBefore = new Set(
     JSON.parse(
       await cdp.eval(
@@ -657,20 +710,31 @@ const CRAWL_SCREEN = `
     ),
   );
 
+  /* The connected providers are the person's too. The crawl must not
+     change them, so they are remembered and checked afterwards: a control
+     that quietly drops a provider is a finding, not a side effect. */
+  const providersBefore = new Set(
+    JSON.parse(
+      await cdp.eval(
+        `fetch('/api/providers').then(r => r.json()).then(d => JSON.stringify((d.providers || []).filter(p => p.connected).map(p => p.definition.id)))`,
+      ),
+    ),
+  );
+
+  /* The app is ready when the shell is on screen. */
   await cdp.eval(`(async () => {
-    for (let i = 0; i < 60; i++) {
-      const dashboard = document.querySelector('#view-dashboard');
-      if (dashboard && !dashboard.hidden) break;
+    for (let i = 0; i < 80; i++) {
+      if (document.querySelector('main.main')) return true;
       await new Promise(r => setTimeout(r, 250));
     }
-    return true;
+    return false;
   })()`);
   await sleep(1000);
 
   /* The screens are read from the interface, not written down here, so a
      new screen is crawled as soon as it is added. */
   const views = await cdp.eval(`JSON.stringify(
-    [...document.querySelectorAll('.nav-item[data-view]')].map((n) => n.dataset.view)
+    [...document.querySelectorAll('aside.sd [data-a="nav"][data-v]')].map((n) => n.dataset.v)
   )`);
   const viewList = JSON.parse(views || "[]");
 
@@ -679,28 +743,50 @@ const CRAWL_SCREEN = `
     screens.push({
       label: view,
       view,
-      selector: `#view-${view}`,
+      selector: "main.main",
     });
   }
 
-  /* The settings are a set of screens behind a hub, so each one is
-     crawled on its own. */
+  /* The chat screen is crawled when a conversation exists to open. */
+  const hasChat = await cdp.eval(`!!document.querySelector('[data-a="chat"]')`);
+  if (hasChat) {
+    screens.push({ label: "chat", chat: true, selector: "main.main" });
+  }
+
+  /* The settings are a set of screens behind the account menu, so each
+     one is crawled on its own. The hub itself is reached by opening the
+     settings; the pages are reached from its navigation. */
   await cdp.eval(`(async () => {
-    const button = document.querySelector('#profile-button');
-    if (button) button.click();
-    await new Promise(r => setTimeout(r, 900));
+    const acct = document.querySelector('[data-a="acct"]');
+    if (acct) acct.click();
+    await new Promise(r => setTimeout(r, 300));
+    const sub2 = document.querySelector('[data-a="sub2"]');
+    if (sub2) sub2.click();
+    await new Promise(r => setTimeout(r, 600));
     return true;
   })()`);
   const tabs = await cdp.eval(`JSON.stringify(
-    [...new Set([...document.querySelectorAll('[data-settings-tab]')].map((n) => n.dataset.settingsTab))]
+    [...new Set([...document.querySelectorAll('nav.sd [data-a="sub"][data-v]')].map((n) => n.dataset.v))]
   )`);
   const tabList = JSON.parse(tabs || "[]");
+
+  /* The settings replace the whole shell, so the app is opened again
+     before the main screens are crawled. Without this the nav items are
+     not on screen and every main screen comes back empty. */
+  await cdp.eval(`(async () => {
+    const back = document.querySelector('nav.sd [data-a="nav"][data-v="new"]');
+    if (back) back.click();
+    await new Promise(r => setTimeout(r, 600));
+    return true;
+  })()`);
+
+  screens.push({ label: "settings/home", settings: true, tab: "home", selector: ".set .sc" });
   for (const tab of tabList) {
     screens.push({
       label: `settings/${tab}`,
       settings: true,
       tab,
-      selector: "#view-settings",
+      selector: ".set .sc",
     });
   }
 
@@ -722,6 +808,7 @@ const CRAWL_SCREEN = `
           settle: SETTLE_MS,
           show: SHOW_MS,
           destructive: DESTRUCTIVE.source,
+          skipActions: SKIP_ACTIONS,
           allowDestructive: ALLOW_DESTRUCTIVE,
         })})`,
       );
@@ -842,9 +929,7 @@ const CRAWL_SCREEN = `
   }
 
   /* A native dialog is the interface asking a question the app cannot
-     style. The app asked in its own dialog for the camera, for the same
-     reason, so this is worth naming. The ones that no control is paired
-     with are reported here. */
+     style. The ones that no control is paired with are reported here. */
   const unpaired = cdp.dialogs.filter((dialog) => !pairedDialogs.has(dialog));
   if (unpaired.length) {
     console.log("\n== the native dialogs ==");
@@ -859,11 +944,6 @@ const CRAWL_SCREEN = `
   }
 
   console.log("");
-  if (report.problems.length === 0) {
-    console.log(`nothing is wrong: ${report.screens.length} screens crawled`);
-  } else {
-    console.log(`${report.problems.length} problems found`);
-  }
 
   /* The conversations the crawl opened are taken away again. The ones that
      were there before it are the person's and are left alone. */
@@ -878,6 +958,40 @@ const CRAWL_SCREEN = `
     `cleaned up ${made.length} conversation(s) the crawl opened; ` +
       `${sessionsBefore.size} of the person's own were left alone`,
   );
+
+  /* The providers are checked the same way. A provider that was connected
+     before the crawl and is not connected now was dropped by a control the
+     crawl clicked, and that is reported rather than left to be noticed
+     later. */
+  const providersAfter = new Set(
+    JSON.parse(
+      await cdp.eval(
+        `fetch('/api/providers').then(r => r.json()).then(d => JSON.stringify((d.providers || []).filter(p => p.connected).map(p => p.definition.id)))`,
+      ),
+    ),
+  );
+  const dropped = [...providersBefore].filter((id) => !providersAfter.has(id));
+  if (dropped.length) {
+    console.log(
+      `  [FAIL] the crawl dropped ${dropped.length} connected provider(s): ${dropped.join(", ")}`,
+    );
+    report.problems.push({
+      kind: "provider-dropped",
+      screen: "document",
+      detail: dropped.join(", "),
+    });
+  } else {
+    console.log(
+      `${providersBefore.size} connected provider(s) were left as they were found`,
+    );
+  }
+
+  console.log("");
+  if (report.problems.length === 0) {
+    console.log(`nothing is wrong: ${report.screens.length} screens crawled`);
+  } else {
+    console.log(`${report.problems.length} problems found`);
+  }
 
   if (OUT) {
     const target = path.resolve(OUT);

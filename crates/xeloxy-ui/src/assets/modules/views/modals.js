@@ -1,0 +1,73 @@
+/* The modals that are not tied to one screen: provider, models, workspace,
+   delete and camera. */
+
+import { state, currentModel } from "../state.js";
+import { ic } from "../components/icons.js";
+import { escapeHtml } from "../dom.js";
+
+/* Connect a provider. */
+export function provModal() {
+  return `<div class="md" style="padding:0"><div class="row" style="padding:20px 20px 8px"><div><b style="font-size:16px">Connect a provider</b><div class="mu sm">Adds a key to this device only.</div></div><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div><div style="padding:0 20px"><input class="in" placeholder="Filter providers by name or ID"></div><div style="padding:8px 20px;max-height:340px;overflow:auto"><div class="grp row" style="padding-left:0">On this device<span class="sp"></span>${state.prov.length}</div>${state.prov
+    .map(
+      (provider) =>
+        `<div class="sr" style="padding:8px 0"><b>${escapeHtml(provider.n)}</b><span class="mu sm">API key on this device</span></div>`,
+    )
+    .join("")}<div class="grp row" style="padding-left:0">Available to add<span class="sp"></span>${state.allp.length}</div>${state.allp
+    .map(
+      (provider) =>
+        `<div class="sr" style="padding:8px 0"><div><b>${escapeHtml(provider)}</b><div class="mu sm">Paste an API key</div></div><button class="ol" data-a="pc" data-v="${escapeHtml(provider)}">Connect</button></div>`,
+    )
+    .join("")}</div><div class="mu sm" style="padding:12px 20px;border-top:1px solid var(--ln)">Keys stay on this device, stored in the vault and shown masked.</div></div>`;
+}
+
+/* The models window. */
+export function modelsModal() {
+  const model = currentModel();
+  const pinned = state.models.filter((item) => state.mpin.includes(item.id));
+  const rest = state.models.filter((item) => !state.mpin.includes(item.id));
+  const row = (item) =>
+    `<div class="row"><button class="pr" data-a="pm" data-v="${item.id}"><span class="logo" style="width:22px;height:22px;font-size:11px;background:var(--hv);color:var(--tx)">${escapeHtml(item.n[0] || "?")}</span><span style="flex:1;min-width:0"><div>${escapeHtml(item.n)}</div><div class="mu sm">${escapeHtml(item.p)}</div></span>${item.id === state.model ? ic("ck") : ""}</button><button class="sm" data-a="mp" data-v="${item.id}">${state.mpin.includes(item.id) ? "Unpin" : "Pin"}</button></div>`;
+
+  return `<div class="md"><div class="row"><b style="font-size:16px">Models</b><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div><input class="in" style="margin:12px 0" data-a="mq" placeholder="Search models…" value="${escapeHtml(state.q)}"><div style="max-height:220px;overflow:auto">${pinned.length ? '<div class="grp" style="padding-left:0">Pinned</div>' : ""}${pinned.map(row).join("")}<div class="grp" style="padding-left:0">All models</div>${rest.map(row).join("")}</div><details open style="margin-top:12px"><summary><b>Advanced options</b></summary>${model?.e.length ? `<div class="sr"><b>Effort</b><span class="mu">${state.eff[state.model] || "Default"}</span></div><div class="row" style="flex-wrap:wrap">${model.e
+    .map(
+      (effort) =>
+        `<button class="chip" data-a="se2" data-v="${effort}" style="${(state.eff[state.model] || "Default") === effort ? "background:var(--hv)" : ""}">${effort}</button>`,
+    )
+    .join("")}</div>` : '<div class="mu sm" style="padding:8px 0">This model has no effort levels.</div>'}</details><div class="row" style="margin-top:16px"><button class="pr mu" data-a="sub" data-v="providers" style="width:auto">Connect more providers</button><span class="sp"></span><button class="ol" data-a="sub" data-v="providers">My model connections</button><button class="pb" data-a="mx">Done</button></div></div>`;
+}
+
+/* Create a workspace: two steps, as the reference has it. */
+export function wsModal() {
+  if (!state.wstep) {
+    return `<div class="md"><div class="row"><b style="font-size:16px">Create Workspace</b><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div><div class="mu sm">Initialize a new folder-based workspace.</div><button class="cd pad row" style="width:100%;margin-top:16px;text-align:left" data-a="wnext"><span style="flex:1"><b>Local workspace</b><div class="mu sm">Create a workspace on this device.</div></span>${ic("ch")}</button></div>`;
+  }
+  return `<div class="md"><div class="row"><button data-a="wback" aria-label="Back">${ic("bk")}</button><b style="font-size:16px">Local workspace</b><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div><div class="mu sm">Create a workspace on this device.</div><div class="cd pad" style="margin-top:14px"><b>Pick a folder</b><p class="mu">This folder becomes your workspace. XELOXY will be able to:</p><div>✓ Read files you put in there</div><div>✓ Create and edit files for you (writes still ask first)</div><div>✓ Work with spreadsheets, docs and images in the folder</div><div class="cd pad mu" style="margin:12px 0">${escapeHtml(state.folder || "No folder selected yet.")}</div><button class="ol" data-a="wpick">Select folder</button></div><div class="row" style="margin-top:16px"><span class="sp"></span><button class="ol" data-a="mx">Cancel</button><button class="pb" data-a="wcreate" ${state.folder ? "" : 'disabled style="opacity:.5"'} aria-disabled="${state.folder ? "false" : "true"}">Create Workspace</button></div></div>`;
+}
+
+/* Delete a chat, or a list. */
+export function delModal() {
+  const isList = state.del && typeof state.del === "object";
+  if (isList) {
+    return `<div class="md"><b style="font-size:16px">Delete this list?</b><p class="mu">This removes the list and the cards in it.</p><div class="row"><span class="sp"></span><button class="ol" data-a="mx">Cancel</button><button class="pb" data-a="dok">Delete</button></div></div>`;
+  }
+  return `<div class="md"><b style="font-size:16px">Delete this chat?</b><p class="mu">This removes the conversation from this device.</p><div class="row"><span class="sp"></span><button class="ol" data-a="mx">Cancel</button><button class="pb" data-a="dok">Delete</button></div></div>`;
+}
+
+/* Turn the camera on. */
+export function camModal() {
+  const model = currentModel();
+  return `<div class="md"><b style="font-size:16px">Turn on the camera?</b><p class="mu">While the camera is on, a frame can be attached to your next question.</p><p>${
+    state.t.camlocal
+      ? "Only a model that runs on this machine may see a frame. Nothing leaves your computer."
+      : `The frame is sent to the provider of the selected model (${escapeHtml(model?.p || "the selected model")}), which can be a cloud service.`
+  }</p><div class="row"><span class="sp"></span><button class="ol" data-a="mx">Cancel</button><button class="pb" data-a="camok">Turn on</button></div></div>`;
+}
+
+/* Ask for a name.
+   The browser's own prompt is not used: it is a window outside the app, it
+   cannot be styled, and it is not part of the reference. */
+export function promptModal() {
+  const ask = state.prompt;
+  if (!ask) return "";
+  return `<div class="md" style="width:min(420px,94vw)"><div class="row"><b style="font-size:16px">${escapeHtml(ask.title || "Name")}</b><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div>${ask.description ? `<p class="mu sm" style="margin:10px 0 0">${escapeHtml(ask.description)}</p>` : ""}<input class="in" id="pn" data-a="pn" type="${ask.type === "password" ? "password" : "text"}" style="margin-top:12px" placeholder="${escapeHtml(ask.placeholder || "Name")}" value="${escapeHtml(ask.value || "")}" /><div class="row" style="margin-top:16px"><span class="sp"></span><button class="ol" data-a="mx">Cancel</button><button class="pb" data-a="pok">${escapeHtml(ask.confirm || "Save")}</button></div></div>`;
+}

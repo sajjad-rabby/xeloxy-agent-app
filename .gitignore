@@ -20,3 +20,10 @@ probe-profile/
 # The per-screen mockup HTML is unpacked from docs/ui-mockup/mockup-bundle.html
 # by docs/ui-mockup/unpack.js. The bundle and the rendered PNGs are committed.
 /docs/ui-mockup/pages/
+# The local run logs of the desktop shell and the pixel-comparison output are
+# written by the tools and are regenerated on every run.
+/app-err.txt
+/app-out.txt
+/docs/visual/
+/docs/issues/*.png
+

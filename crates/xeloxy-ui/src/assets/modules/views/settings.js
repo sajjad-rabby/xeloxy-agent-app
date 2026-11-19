@@ -1,0 +1,267 @@
+/* The settings screen: the navigation and every settings page. */
+
+import { state } from "../state.js";
+import { ic } from "../components/icons.js";
+import { escapeHtml } from "../dom.js";
+
+const GROUPS = [
+  [
+    "Workspace",
+    [
+      ["prefs", "Preferences", "Default model, reasoning and compaction."],
+      ["perms", "Permissions", "Authorized folders and file access."],
+      ["adv", "Advanced", "Runtime, engines and recovery options."],
+    ],
+  ],
+  [
+    "Global",
+    [
+      ["providers", "AI Providers", "Connect services that provide AI models."],
+      ["ollama", "Ollama", "Local models on this machine."],
+      ["voice", "Voice & avatar", "Speech, avatar and camera."],
+      ["skills", "Skills", "Folders, loading and trust for skills."],
+      ["integrations", "Integrations", "Kiri containers and other tools on this machine."],
+      ["appearance", "Appearance", "Theme, language and window."],
+      ["keys", "Keyboard shortcuts", "Keys that switch to your saved models."],
+      ["updates", "Updates", "App and engine versions, with rollback."],
+    ],
+  ],
+  ["Profile", [["account", "Account", "Local profile, password and lock."]]],
+];
+
+/* The name a screen reader reads for each switch.
+   A switch carries no text of its own, so without this it has no name at
+   all and the person cannot tell what it turns on. */
+const TOGGLE_NAMES = {
+  reason: "Show model reasoning",
+  compact: "Auto context compaction",
+  hidebar: "Hide titlebar",
+  menubar: "Display menu bar",
+  chk: "Check for updates automatically",
+  dl: "Download updates automatically",
+  dev: "Developer mode",
+  lock: "Lock the profile",
+  showav: "Show the avatar",
+  speakout: "Speak the replies out loud",
+  camlocal: "Keep camera frames on this device",
+  kiri: "Use Kiri",
+  kiriShell: "Run shell commands in a container",
+  kiriMcp: "Run local MCP servers in a container",
+  skkiri: "Run skill scripts in a container",
+  skauto: "Let the agent pick skills automatically",
+  skshow: "Show which skills a chat used",
+  sktrust: "Ask before running bundled scripts",
+};
+
+/* A switch. */
+export function toggle(key) {
+  return `<button class="tg ${state.t[key] ? "on" : ""}" data-a="tg" data-v="${key}" role="switch" aria-checked="${!!state.t[key]}" aria-label="${escapeHtml(TOGGLE_NAMES[key] || key)}"><i></i></button>`;
+}
+
+/* A labelled row. */
+export function row(title, description, control) {
+  return `<div class="sr"><div><b>${title}</b><div class="mu sm">${description || ""}</div></div>${control || ""}</div>`;
+}
+
+const heading = (title, description) =>
+  `<h1 style="margin:0">${title}</h1><div class="mu" style="margin-bottom:18px">${description}</div>`;
+
+const CLOUD = [
+  ["MiniMax", "https://api.minimax.io/v1"],
+  ["OpenAI", "https://api.openai.com/v1"],
+  ["Groq", "https://api.groq.com/openai/v1"],
+  ["ElevenLabs", "https://api.elevenlabs.io/v1"],
+  ["Deepgram", "https://api.deepgram.com/v1"],
+  ["Cartesia", "https://api.cartesia.ai/v1"],
+];
+
+const VOICES = [
+  ["Kokoro TTS (local)", "kokoro · en-US", 0],
+  ["Piper TTS (local)", "piper · en-US", 0],
+  ["whisper.cpp STT (local)", "whisper-cpp · en-US", 0],
+  ["Whisper STT (local, Python)", "whisper-python · en-US", 1],
+  ["Windows SAPI TTS (local)", "sapi · en-US", 1],
+];
+
+function voiceSettings() {
+  const select = (options) => `<select class="in" style="width:260px">${options.map((option) => `<option>${option}</option>`).join("")}</select>`;
+
+  return `<h1 style="margin:0">Voice & avatar</h1><div class="mu" style="margin-bottom:18px">Speech, the avatar and the camera.</div>
+<b>Voice</b><div class="cd pad" style="margin:10px 0 22px">${row("Speech output", "Spoken on this machine", select(["Windows SAPI TTS (local)", "Kokoro TTS (local)", "Piper TTS (local)"]))}${row("Speech input", "Speech to text", select(["Whisper STT (local, Python)", "whisper.cpp STT (local)"]))}${row("Brain for voice", "A fast model for spoken replies", '<span class="mu">Nemotron 3.5 Bolt 4B (NIM) · 90 ms TTFT</span>')}<div class="row" style="margin-top:12px"><input class="in" value="Hello, I am your assistant."><button class="pb" data-a="speak">Try the voice</button></div><p class="mu sm">Nemotron 3.5 Bolt 4B (NIM) + Windows SAPI TTS (local) + Whisper STT (local, Python) for speech input. The voice is spoken on this machine and the face follows the sound.</p></div>
+<b>Cloud voice providers</b><p class="mu sm">A cloud voice needs a key for its provider. The key goes to the operating system's credential store, never to a file the app owns.</p><div class="cd" style="margin-bottom:22px">${CLOUD.map(
+    (cloud, index) =>
+      `<div class="sr" style="padding:12px 16px;${index ? "" : "border-top:0"}"><div><b>${cloud[0]}</b><div class="mu sm">${cloud[1]}</div></div>${
+        state.vprov.includes(cloud[0])
+          ? `<span class="row"><span class="ok sm">● Connected</span><button class="ol" data-a="vc" data-v="${cloud[0]}">Disconnect</button></span>`
+          : `<button class="ol" data-a="vc" data-v="${cloud[0]}">Connect</button>`
+      }</div>`,
+  ).join("")}</div>
+<b>Available voices</b><div class="cd" style="margin:10px 0 22px">${VOICES.map(
+    (voice, index) =>
+      `<div class="sr" style="padding:12px 16px;${index ? "" : "border-top:0"}"><div><b>${voice[0]}</b><div class="mu sm">${voice[1]}</div></div><span class="sm ${voice[2] ? "ok" : "mu"}">● on this machine · ${voice[2] ? "ready" : "not available"}</span></div>`,
+  ).join("")}</div>
+<b>Avatar</b><div class="cd pad" style="margin:10px 0 22px">${row("Show the avatar", "The nano-cube face is the app's own. It needs WebGL; without it the panel says so instead of showing another face.", toggle("showav"))}${row("Speak the replies out loud", "Replies from typed chat are spoken too", toggle("speakout"))}<p class="mu sm">When the face speaks, the mouth follows the voice engine's viseme frames on the audio clock, so the lips stay in step with the sound.</p></div>
+<b>Camera</b><div class="cd pad" style="margin-top:10px">${row("Keep camera frames on this device", "With this on, only a model that runs on this machine may see a camera frame. A frame that would leave the machine is not sent, and the reply says so.", toggle("camlocal"))}<p class="mu sm">${state.t.camlocal ? "On: frames stay on this machine." : "Off: the frame goes to the provider named in the consent, which is shown when the camera is turned on."}</p></div>`;
+}
+
+function skillSettings() {
+  return `<h1 style="margin:0">Skills</h1><div class="mu" style="margin-bottom:18px">Where skills come from and how the agent uses them.</div><b>Skill folders</b><div class="cd pad" style="margin:10px 0 22px">${row("My skills", "Stored in your XELOXY profile", '<span class="mu sm">profile/skills</span>')}${row("Workspace skills", "Each workspace can add skills in its own folder", '<span class="mu sm"><workspace>/.xeloxy/skills</span>')}<div class="row" style="margin-top:12px"><button class="ol" data-a="T" data-v="Opens the native folder picker">Add a skills folder</button></div></div><b>Behavior</b><div class="cd pad" style="margin-top:10px">${row("Let the agent pick skills automatically", "Matches skills to the task by name and description", toggle("skauto"))}${row("Show which skills a chat used", "A small chip in the transcript", toggle("skshow"))}${row("Ask before running bundled scripts", "Scripts that come with a skill need approval each time", toggle("sktrust"))}${row("Default scope for new skills", "Where a new skill is available", '<select class="in" style="width:190px"><option>All workspaces</option><option>Current workspace only</option></select>')}<div class="mu sm" style="margin-top:8px">Skills work with both engines. A skill can never grant itself permissions.</div></div>`;
+}
+
+function integrations() {
+  const status = state.kiriSt;
+  const found = status !== "missing";
+  const labels = {
+    missing: ["wn", "● Not found on this computer"],
+    stopped: ["wn", "● Installed, not running"],
+    running: ["ok", "● Running"],
+  };
+  const label = labels[status] || labels.missing;
+  const on = state.t.kiri && found;
+
+  return `<h1 style="margin:0">Integrations</h1><div class="mu" style="margin-bottom:18px">Optional tools on this machine that XELOXY can connect to.</div><div class="cd pad"><div class="row"><div style="flex:1"><b>Kiri</b> <span class="mu sm">container runtime, separate download</span><div class="mu sm">A small Docker-compatible runtime. XELOXY can run risky commands and local MCP servers inside containers.</div></div><button class="tg ${on ? "on" : ""}" ${found ? "" : 'disabled style="opacity:.4"'} data-a="tg" data-v="kiri" role="switch" aria-checked="${!!on}" aria-label="Use Kiri" title="${found ? "" : "Install Kiri first"}"><i></i></button></div>${row("Status", "Found by looking for the kiri command and its Docker context", `<span class="${label[0]}">${label[1]}</span>`)}${found ? "" : row("Get Kiri", "Download and install it yourself; XELOXY never downloads or installs it", '<button class="pb" data-a="kget">Download Kiri</button>')}<div class="row" style="margin-top:12px"><button class="ol" data-a="kdet">Re-check</button>${found ? '<button class="ol" data-a="kopen">Open Kiri</button>' : ""}</div></div>
+${on ? `<div class="cd pad" style="margin-top:14px"><b>How XELOXY uses Kiri</b>${row("Run agent shell commands in a container", "Fresh container with only the folders you authorized", toggle("kiriShell"))}${row("Run local MCP servers in a container", "Chosen per server when you add it", toggle("kiriMcp"))}${row("Run skill scripts in a container", "Scripts bundled with a skill", toggle("skkiri"))}${row("Network inside containers", "Off unless you allow it", '<select class="in" style="width:170px"><option>Off</option><option>Allowed hosts only</option><option>On</option></select>')}${row("Authorized folders", "Read-only unless the workspace allows writing", '<select class="in" style="width:170px"><option>Read-only</option><option>Read and write</option></select>')}${row("Default image", "Used when a task does not name one", '<input class="in" style="width:170px" value="ubuntu:24.04">')}<div class="mu sm" style="margin-top:8px">Every action still goes through the approval gate first. A container isolates an action; it does not permit it. If Kiri stops, tasks that need it fail visibly instead of running on this computer.</div></div><div class="cd pad" style="margin-top:14px"><b>Containers started by XELOXY</b>${status === "running" ? '<div class="sr"><span>xeloxy-task-4 (sample)<div class="mu sm">ubuntu:24.04 · running</div></span><button class="ol" data-a="T" data-v="Stops the container">Stop</button></div>' : '<div class="mu sm" style="margin-top:8px">Kiri is not running. Start it to run containers.</div>'}</div>` : ""}`;
+}
+
+export function settings() {
+  const nav = `<nav class="sd"><button class="it" data-a="nav" data-v="new">${ic("bk")}<span class="lb">Back to app</span></button>${GROUPS.map(
+    (group) =>
+      `<div class="grp">${group[0]}</div>` +
+      group[1]
+        .map(
+          (item) =>
+            `<button class="it ${state.sub === item[0] ? "on" : ""}" data-a="sub" data-v="${item[0]}"><span class="lb">${item[1]}</span></button>`,
+        )
+        .join(""),
+  ).join("")}</nav>`;
+
+  let content = "";
+
+  if (state.sub === "home") {
+    content =
+      heading("Settings", "Overview of all settings") +
+      GROUPS.map(
+        (group) =>
+          `<div class="grp" style="padding-left:0">${group[0].toUpperCase()}</div><div class="g2">${group[1]
+            .map(
+              (item) =>
+                `<button class="cd pad" style="text-align:left" data-a="sub" data-v="${item[0]}"><b>${item[1]}</b><div class="mu sm">${item[2]}</div></button>`,
+            )
+            .join("")}</div>`,
+      ).join("");
+  }
+
+  if (state.sub === "prefs") {
+    content =
+      heading("Preferences", "Default model, reasoning and compaction") +
+      row("Show model reasoning", "Expand reasoning traces when a model exposes them.", toggle("reason")) +
+      row("Auto context compaction", "Applies to OpenCode runs; reload the engine after changing it.", toggle("compact")) +
+      row("Default model", "Used for new sessions", '<button class="chip" data-a="sub" data-v="providers">Default ▾</button>') +
+      row("Notify me", "Native desktop notifications", '<select class="in" style="width:140px"><option>All</option><option>None</option></select>') +
+      row("Open links in", "Where links open by default", '<select class="in" style="width:170px"><option>External browser</option><option>In app</option></select>');
+  }
+
+  if (state.sub === "perms") {
+    content =
+      heading("Permissions", "Authorized folders and file access") +
+      `<div class="row"><b>Authorized folders</b><span class="sp"></span><button class="pb" data-a="T" data-v="Opens the native folder picker">+ Add folder</button></div>` +
+      state.folders
+        .map(
+          (folder, index) =>
+            `<div class="cd pad row" style="margin-top:10px"><div><b>${escapeHtml(folder.split("/").pop())}</b> ${index ? "" : '<span class="chip sm">Project root</span>'}<div class="mu sm">${escapeHtml(folder)}</div></div><span class="sp"></span>${index ? `<button data-a="fr" data-v="${index}" aria-label="Remove">×</button>` : ""}</div>`,
+        )
+        .join("") +
+      `<div style="margin-top:22px"><b>Always allowed</b></div>` +
+      state.grants
+        .map((grant, index) => `<div class="sr"><span>${escapeHtml(grant)}</span><button class="ol" data-a="gr" data-v="${index}">Revoke</button></div>`)
+        .join("") +
+      (state.grants.length ? "" : '<div class="mu">No grants.</div>') +
+      row("New tool requests", "Shell and network stay off until you allow them", '<select class="in" style="width:200px"><option>Ask every time</option><option>Ask for writes and shell</option><option>Read-only</option></select>');
+  }
+
+  if (state.sub === "adv") {
+    content =
+      heading("Advanced", "Runtime health, engines and developer options") +
+      `<b>Runtime</b>` +
+      row("OpenCode engine", "Local runtime for agents and tools", '<span class="ok">● Connected</span>') +
+      row("Rig engine", "In-process Rust agent", '<span class="ok">● Ready</span>') +
+      row("Default engine", "Auto routes by task; you can always override", '<select class="in" style="width:140px"><option>Auto</option><option>OpenCode</option><option>Rig</option></select>') +
+      `<div style="margin-top:22px"><b>How agents run here</b></div>` +
+      [["Shell commands", "Asks you"], ["File edits", "Asks you"], ["Web fetches", "Asks you"], ["MCP tools", "Asks you"], ["Files outside authorized folders", "Asks you"], [".env files", "Asks you"]]
+        .map((item) => row(item[0], 0, item[1]))
+        .join("") +
+      `<div style="margin-top:22px"><b>Developer</b></div>` +
+      row("Developer mode", "Debug tools and diagnostics", toggle("dev")) +
+      row("Local cache", "Fix startup issues caused by stale data", '<button class="ol" data-a="T" data-v="Repairs the cache">Repair</button>') +
+      row("Repair and reset", "Progress, cancel, repair and reset", '<button class="ol" data-a="T" data-v="Opens the repair surface">Open</button>');
+  }
+
+  if (state.sub === "providers") {
+    content = `<div class="row"><div><h1 style="margin:0">AI Providers</h1><div class="mu">Keys stay on this device.</div></div><span class="sp"></span><button class="pb" data-a="pa">Connect a provider</button></div><div class="cd" style="margin-top:18px">${state.prov
+      .map(
+        (provider) =>
+          `<div class="row sr" style="padding:14px 16px"><div><b>${escapeHtml(provider.n)}</b> <span class="ok sm">● Ready to use</span><div class="mu sm">${escapeHtml(provider.d)}</div></div><span class="sp"></span><button data-a="pd" data-v="${provider.id}">Disconnect</button></div>`,
+      )
+      .join("")}</div>`;
+  }
+
+  if (state.sub === "ollama") {
+    content =
+      heading("Ollama", "Connect to Ollama and manage local models") +
+      `<div class="cd pad"><div class="row"><b>Configuration</b><span class="sp"></span><button data-a="T" data-v="Refreshed" aria-label="Refresh">${ic("cl")}</button></div><div class="cd pad ok" style="margin:12px 0">● Ollama running (${state.oll.length} models)</div>${state.oll
+        .map(
+          (model, index) =>
+            `<button class="pr cd" style="margin-bottom:6px" data-a="os" data-v="${index}"><span class="dot" style="background:${state.ollSel === index ? "var(--ac)" : "var(--ln)"}"></span><b style="flex:1">${escapeHtml(model.n)}</b><span class="mu sm">${escapeHtml(model.s)} · ${escapeHtml(model.f)}</span></button>`,
+        )
+        .join("")}<div class="mu sm">Fit is estimated for this machine's VRAM.</div></div>`;
+  }
+
+  if (state.sub === "appearance") {
+    content =
+      heading("Appearance", "Theme, language and window") +
+      `<b>Theme</b><div class="row" role="radiogroup" aria-label="Theme" style="margin:10px 0 18px">${["system", "light", "dark"]
+        .map(
+          (theme) =>
+            `<button class="cd pad" role="radio" aria-checked="${state.theme === theme}" style="width:130px;${state.theme === theme ? "border-color:var(--ac)" : ""}" data-a="th" data-v="${theme}">${theme[0].toUpperCase() + theme.slice(1)}</button>`,
+        )
+        .join("")}</div>` +
+      row("Language", "Preferred language", '<select class="in" style="width:150px"><option>English</option></select>') +
+      row("Hide titlebar", "Useful for tiling windows", toggle("hidebar")) +
+      row("Display menu bar", "Show the native menu bar", toggle("menubar"));
+  }
+
+  if (state.sub === "keys") {
+    content =
+      heading("Keyboard shortcuts", "Keys that switch to the models you use most") +
+      `<div class="row"><b>Model shortcuts</b> <span class="mu sm">0 of ${state.models.length} keys set</span><span class="sp"></span><button class="pb" data-a="T" data-v="Adds a model shortcut">+ Add model shortcut</button></div>` +
+      state.models.map((model) => row(model.n, 0, '<span class="mu">Unassigned</span>')).join("") +
+      `<div style="margin-top:22px"><b>Chat</b></div>` +
+      [["New chat", "Ctrl+N"], ["Command palette", "Ctrl+K"], ["Next saved model", "Ctrl+Shift+M"], ["Cycle reasoning", "Ctrl+Alt+T"]]
+        .map((key) => row(key[0], 0, `<span class="kb">${key[1]}</span>`))
+        .join("");
+  }
+
+  if (state.sub === "updates") {
+    content =
+      heading("Updates", "App and engine versions. Updates are off until you turn them on.") +
+      `<div class="cd pad"><b>XELOXY app</b>${row("Current version", 0, '<span class="mu">0.1.0</span>')}${row("Latest version", 0, '<span class="mu">Not checked</span>')}<div class="row"><button class="ol" data-a="T" data-v="Checks the official source">Check now</button><button class="ol" disabled title="Check for an update first">Download</button></div>${row("Check automatically", "Looks for new versions in the background", toggle("chk"))}${row("Download automatically", "Installs when you quit", toggle("dl"))}</div><div class="cd pad" style="margin-top:14px"><b>OpenCode engine</b> <span class="mu sm">XELOXY-managed copy</span>${row("Installed version", 0, '<span class="mu">2.0.26</span>')}${row("Update mode", "Off by default; no requests while off", '<select class="in" style="width:170px"><option>Off</option><option>Notify me</option><option>Install when idle</option></select>')}<div class="row"><button class="ol" data-a="T" data-v="Checks the official source">Check now</button><button class="ol" data-a="T" data-v="Restores the previous version and its state backup">Roll back</button></div><div class="mu sm" style="margin-top:10px">Each update is tested in a temporary profile first and rolls back automatically if the health check fails.</div></div><div class="cd pad" style="margin-top:14px"><b>Rig engine</b>${row("Built-in version", 0, '<span class="mu">0.46</span>')}<div class="mu sm">Rig is updated together with XELOXY releases.</div></div>`;
+  }
+
+  if (state.sub === "account") {
+    content =
+      heading("Account", "Local profile. Everything stays on this device.") +
+      `<div class="cd pad row"><span class="logo" style="border-radius:50%;width:40px;height:40px">S</span><div><b>Sajjad</b><div class="mu sm">Local profile</div></div><span class="sp"></span><button class="ol" data-a="T" data-v="Edit display name">Edit name</button></div>` +
+      row("Password", "Locks access to the app. Provider keys stay in the Windows vault.", '<button class="ol" data-a="T" data-v="Set or change password">Set password</button>') +
+      row("Auto-lock", "Lock after inactivity", '<select class="in" style="width:150px"><option>Never</option><option>5 minutes</option><option>30 minutes</option></select>') +
+      row("Lock now", 0, '<button class="ol" data-a="T" data-v="Locks the profile">Lock</button>') +
+      row("Switch profile", "Each profile has its own data folder", '<button class="ol" data-a="T" data-v="Switch profile">Switch</button>') +
+      row("Back up or restore", "Export this profile to a file", '<button class="ol" data-a="T" data-v="Export">Export</button>') +
+      row("Delete profile", "Removes this profile and its data after confirmation", '<button class="ol er" data-a="T" data-v="Asks for confirmation">Delete</button>');
+  }
+
+  if (state.sub === "voice") content = voiceSettings();
+  if (state.sub === "skills") content = skillSettings();
+  if (state.sub === "integrations") content = integrations();
+
+  return `<div class="set">${nav}<div class="sc"><div style="max-width:760px;margin:0 auto">${content}</div></div></div>`;
+}

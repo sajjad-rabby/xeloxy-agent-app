@@ -1,0 +1,351 @@
+/* Load the real data from the backend into the store.
+
+   The backend is the source of truth. This module only translates the
+   shapes the API returns into the shapes the views read, so a view never
+   has to know how the API is shaped. */
+
+import { state } from "./state.js";
+import { api } from "./api.js";
+import { LABELS } from "./views/board.js";
+
+/* The colours the workspaces are marked with. */
+const COLORS = ["#7f77dd", "#5ad1c8", "#e0a050", "#f0706b", "#4cc38a", "#8b8b95"];
+
+/* A stable colour for a path, so a workspace keeps its colour between
+   runs. */
+function colorFor(text) {
+  let hash = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    hash = (hash * 31 + text.charCodeAt(index)) >>> 0;
+  }
+  return COLORS[hash % COLORS.length];
+}
+
+function lastPart(path) {
+  const parts = String(path || "").split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] || "Workspace";
+}
+
+/* The day a date falls on, as the date field of the interface wants it. */
+function dateText(milliseconds) {
+  if (!milliseconds) return "";
+  const date = new Date(Number(milliseconds));
+  if (Number.isNaN(date.getTime())) return "";
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+function titleCase(value) {
+  return value ? value.charAt(0).toUpperCase() + value.slice(1) : value;
+}
+
+/* The engine names the interface uses. */
+const ENGINE_NAMES = { opencode: "OpenCode", rig: "Rig", auto: "Auto" };
+
+/* Every workspace gets a number of its own for the interface.
+   The backend gives the workspaces it knows a string id, and the ones that
+   come from the conversations have no id at all, so the interface keeps its
+   own number. The number stays with the folder, so a refresh does not
+   shuffle the sidebar and two workspaces are never confused for one
+   another. */
+const workspaceKeys = new Map();
+let nextWorkspaceKey = 100000;
+
+function workspaceKey(path) {
+  if (!workspaceKeys.has(path)) {
+    nextWorkspaceKey += 1;
+    workspaceKeys.set(path, nextWorkspaceKey);
+  }
+  return workspaceKeys.get(path);
+}
+
+/* Put the conversations into the workspaces.
+   The workspaces that are already known keep their identity, their colour
+   and whether they are open, so a refresh does not shuffle the sidebar. */
+function applySessions(sessions, settings) {
+  const workspaces = new Map();
+  const expanded = settings?.settings?.expanded_workspaces || [];
+
+  /* The workspaces that are already on screen keep their name, their id and
+     whether they are open, so a refresh does not shuffle the sidebar. */
+  const known = new Map(state.ws.map((workspace) => [workspace.path, workspace]));
+
+  const add = (path, name, id, open) => {
+    const previous = known.get(path);
+    workspaces.set(path, {
+      /* The id the backend knows the workspace by. It is sent back when the
+         workspace is renamed or removed. */
+      id: previous?.id || id || path,
+      /* The number the interface uses to point at the workspace. */
+      key: workspaceKey(path),
+      n: previous?.n || name || lastPart(path),
+      path,
+      c: previous?.c || colorFor(path),
+      open: previous ? previous.open : open,
+      chats: [],
+    });
+  };
+
+  for (const workspace of settings?.settings?.workspaces || []) {
+    add(workspace.folder, workspace.name, workspace.id, expanded.includes(workspace.folder));
+  }
+  for (const path of sessions?.workspaces || []) {
+    if (!workspaces.has(path)) add(path, null, null, false);
+  }
+  for (const session of sessions?.sessions || []) {
+    const workspace = workspaces.get(session.workspace);
+    if (!workspace) continue;
+    workspace.chats.push({
+      id: session.id,
+      t: session.title || "New session",
+      model: session.model,
+      engine: session.engine,
+      effort: session.effort,
+    });
+  }
+
+  state.ws = [...workspaces.values()];
+  state.pins = (sessions?.sessions || []).filter((session) => session.pinned).map((session) => session.id);
+  if (!state.ws.some((workspace) => workspace.key === state.nws)) {
+    state.nws = state.ws.length ? state.ws[0].key : null;
+  }
+}
+
+/* Watch the conversations.
+   A session made in another window, or by the engine, shows up in the
+   sidebar without a reload. It reports whether anything changed, so the
+   screen is only drawn again when it has to be. */
+export async function refreshSessions() {
+  /* In fixture mode the sample data is the point, so the live list does
+     not replace it. */
+  if (state.fixtures) return false;
+  const sessions = await api("/api/sessions").catch(() => null);
+  if (!sessions) return false;
+
+  const before = JSON.stringify(
+    state.ws.map((workspace) => [workspace.key, workspace.n, (workspace.chats || []).map((chat) => [chat.id, chat.t])]),
+  );
+  applySessions(sessions, null);
+  const after = JSON.stringify(
+    state.ws.map((workspace) => [workspace.key, workspace.n, (workspace.chats || []).map((chat) => [chat.id, chat.t])]),
+  );
+  return before !== after;
+}
+
+/* Put the board into the store.
+   The backend is the source of truth for the board, so the cards are read
+   from it rather than guessed at. */
+export function applyBoard(board) {
+  if (!board?.columns) return;
+  const columns = board.columns.map((column) => ({
+    id: column.id,
+    n: column.title,
+    cards: [],
+  }));
+  for (const card of board.cards || []) {
+    const column = columns.find((item) => item.id === card.column);
+    if (!column) continue;
+    column.cards.push({
+      id: card.id,
+      t: card.title || "",
+      d: card.body || "",
+      /* The backend keeps the labels as names; the interface keeps them as
+         the numbers of the labels it shows. */
+      lb: (card.labels || [])
+        .map((label) => LABELS.findIndex(([, name]) => name === label))
+        .filter((index) => index >= 0),
+      due: dateText(card.due_at),
+      /* The board has no checklist and no comment list of its own yet. */
+      ck: [],
+      cm: [],
+      dep: (card.depends_on || [])[0] || 0,
+    });
+  }
+  state.board = columns;
+}
+
+/* Read the board again, after something was added or removed. */
+export async function refreshBoard() {
+  /* In fixture mode the sample board is the point, so the live board does
+     not replace it. */
+  if (state.fixtures) return false;
+  const board = await api("/api/board").catch(() => null);
+  if (!board) return false;
+  applyBoard(board);
+  return true;
+}
+
+/* Put the MCP servers into the store. */
+export function applyMcp(mcp) {
+  if (!mcp?.servers) return;
+  state.mcp = mcp.servers.map((server) => {
+    /* The backend names the states its own way; the interface shows three
+       kinds of state: it works, it needs a sign-in, or it failed. */
+    const state = server.state || "idle";
+    const s =
+      state === "connected"
+        ? "ok"
+        : state === "needs_sign_in"
+          ? "auth"
+          : state === "failed"
+            ? "fail"
+            : "idle";
+    return {
+      id: server.id,
+      n: server.name,
+      f: server.transport_label || server.transport || "",
+      d: server.state_label || server.state_detail || server.state || "",
+      s,
+    };
+  });
+}
+
+/* Read the MCP servers again, after one was added or removed. */
+export async function refreshMcp() {
+  const mcp = await api("/api/mcp/servers").catch(() => null);
+  if (!mcp) return false;
+  applyMcp(mcp);
+  return true;
+}
+
+/* Fetch everything the interface shows. A failure in one call does not take
+   the others down: the part that failed keeps its empty state. */
+export async function loadAll() {
+  const [status, settings, sessions, models, providers, skills, board, approvals, grants, engines, mcp, voices, profile] =
+    await Promise.all([
+      api("/api/status").catch(() => null),
+      api("/api/settings").catch(() => null),
+      api("/api/sessions").catch(() => null),
+      api("/api/models").catch(() => null),
+      api("/api/providers").catch(() => null),
+      api("/api/skills").catch(() => null),
+      api("/api/board").catch(() => null),
+      api("/api/approvals").catch(() => null),
+      api("/api/approvals/grants").catch(() => null),
+      api("/api/engines").catch(() => null),
+      api("/api/mcp/servers").catch(() => null),
+      api("/api/voices").catch(() => null),
+      api("/api/profile").catch(() => null),
+    ]);
+
+  /* ---- the profile ---- */
+  if (profile?.profile) {
+    state.profileName = profile.profile.name || "Local profile";
+  }
+
+  /* ---- the models ---- */
+  if (models?.models) {
+    state.models = models.models.map((model) => ({
+      id: model.id,
+      n: model.display_name || model.id,
+      p: model.provider_name || (model.local ? "Local" : "Provider"),
+      e: (model.effort_levels || []).map(titleCase),
+      model: model.model,
+      local: !!model.local,
+    }));
+  }
+
+  /* The model that is in use. */
+  const active = status?.engine?.active_model;
+  const activeModel = state.models.find((model) => model.model === active) || state.models[0];
+  if (activeModel) state.model = activeModel.id;
+
+  /* ---- the engine ---- */
+  if (status?.engine_choice) {
+    state.engine = ENGINE_NAMES[status.engine_choice] || "Auto";
+  }
+
+  /* ---- the providers ---- */
+  if (providers?.providers) {
+    const connected = [];
+    const open = [];
+    for (const provider of providers.providers) {
+      const definition = provider.definition || {};
+      const name = definition.name || definition.id || "Provider";
+      if (provider.connected) {
+        connected.push({ id: definition.id || name, n: name, d: "Key stored in the vault", on: 1 });
+      } else {
+        open.push(name);
+      }
+    }
+    state.prov = connected;
+    state.allp = open;
+  }
+
+  /* ---- the workspaces and the conversations ---- */
+  applySessions(sessions, settings);
+
+  /* ---- the board ---- */
+  applyBoard(board);
+
+  /* ---- the skills ---- */
+  if (skills?.skills) {
+    state.skills = skills.skills.map((skill) => ({
+      id: skill.id || skill.name,
+      n: skill.name || skill.id,
+      d: skill.description || "",
+      src: skill.source || "Built in",
+      on: skill.enabled === false ? 0 : 1,
+      scope: skill.scope || "All workspaces",
+      tools: skill.tools || [],
+      used: skill.used || 0,
+      body: skill.body || skill.instructions || "",
+    }));
+  }
+
+  /* ---- the approvals ---- */
+  if (approvals?.pending) {
+    state.approvals = approvals.pending;
+  }
+  if (Array.isArray(grants?.grants)) {
+    state.grants = [...grants.grants];
+  }
+
+  /* ---- the engines ---- */
+  if (engines?.engines) {
+    const map = {};
+    for (const engine of engines.engines) {
+      map[engine.id] = {
+        label: engine.status,
+        ok: /running|ready|connected/i.test(engine.status || ""),
+        version: engine.version,
+      };
+    }
+    state.engines = map;
+  }
+
+  /* ---- the MCP servers ---- */
+  applyMcp(mcp);
+
+  /* ---- the voices ---- */
+  if (voices?.voices) {
+    state.vprov = voices.voices.filter((voice) => voice.available).map((voice) => voice.id);
+  }
+
+  /* ---- the settings ---- */
+  const preferences = settings?.settings || {};
+  if (preferences.theme) state.theme = preferences.theme;
+  if (preferences.avatar_enabled !== undefined) state.t.showav = preferences.avatar_enabled ? 1 : 0;
+  if (preferences.speak_replies !== undefined) state.t.speakout = preferences.speak_replies ? 1 : 0;
+  if (preferences.keep_frames_on_device !== undefined) state.t.camlocal = preferences.keep_frames_on_device ? 1 : 0;
+  if (preferences.stage_collapsed !== undefined) state.avOpen = !preferences.stage_collapsed;
+  if (Array.isArray(preferences.pinned_models)) state.mpin = [...preferences.pinned_models];
+  if (Array.isArray(preferences.todos)) {
+    /* The backend keeps the tasks in its own shape; the interface keeps them
+       in the shape the reference uses. */
+    state.todos = preferences.todos.map((entry, index) => ({
+      id: index + 1,
+      t: entry.text || "",
+      done: entry.done ? 1 : 0,
+      due: entry.due || 0,
+      type: entry.kind || "note",
+      fired: 0,
+    }));
+  }
+  if (Array.isArray(preferences.workspaces)) {
+    state.folders = preferences.workspaces.map((workspace) => workspace.folder || workspace);
+  }
+
+  return state;
+}

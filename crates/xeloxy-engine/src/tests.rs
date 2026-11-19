@@ -288,6 +288,9 @@ fn session_created() -> String {
 }
 
 /// The answer the event stream carries for one session.
+///
+/// The terminal event is the one the V2 server actually sends:
+/// `session.execution.succeeded`.
 fn event_stream_with(session_id: &str, text: &str) -> String {
     format!(
         "data: {}\n\ndata: {}\n\n",
@@ -301,7 +304,7 @@ fn event_stream_with(session_id: &str, text: &str) -> String {
             }
         }),
         serde_json::json!({
-            "type": "session.idle",
+            "type": "session.execution.succeeded",
             "data": { "sessionID": session_id }
         })
     )
@@ -416,6 +419,67 @@ async fn an_answering_model_is_reported_model_ready_with_the_transport_it_used()
 fn the_minimal_prompt_is_answerable_without_tools() {
     assert!(MINIMAL_PROMPT.contains("ready"));
     assert!(MINIMAL_PROMPT.len() < 80);
+}
+
+/// The run ends on the event the V2 server actually sends.
+///
+/// The answer arrives on `session.text.delta` and the run ends on
+/// `session.execution.succeeded`. Waiting for an event the server does not
+/// send is what made every run take the whole timeout, so the wait has to
+/// end on the execution event.
+#[tokio::test]
+async fn a_run_ends_on_the_execution_event() {
+    let mut routes = HashMap::new();
+    routes.insert(
+        "/api/event".to_string(),
+        (200, event_stream_with("ses_test", "ready")),
+    );
+    let port = spawn_canned_server(routes).await;
+
+    let client = EngineClient::new(format!("http://127.0.0.1:{port}"));
+    let stream = client.open_events().await.expect("the stream opens");
+    let started = std::time::Instant::now();
+    let reply = client
+        .read_reply(stream, "ses_test", Duration::from_secs(30))
+        .await
+        .expect("the run finishes");
+
+    assert_eq!(reply.as_deref(), Some("ready"));
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "the wait must end on the execution event, not on the timeout"
+    );
+}
+
+/// A run the server reports as failed gives the reason, not a timeout.
+#[tokio::test]
+async fn a_failed_run_gives_the_reason() {
+    let body = format!(
+        "data: {}\n\n",
+        serde_json::json!({
+            "type": "session.execution.failed",
+            "data": {
+                "sessionID": "ses_test",
+                "error": { "message": "the provider refused the request" }
+            }
+        })
+    );
+    let mut routes = HashMap::new();
+    routes.insert("/api/event".to_string(), (200, body));
+    let port = spawn_canned_server(routes).await;
+
+    let client = EngineClient::new(format!("http://127.0.0.1:{port}"));
+    let stream = client.open_events().await.expect("the stream opens");
+    let error = client
+        .read_reply(stream, "ses_test", Duration::from_secs(30))
+        .await
+        .expect_err("a failed run is an error");
+
+    let message = error.to_string();
+    assert!(
+        message.contains("the provider refused the request"),
+        "the reason must reach the person: {message}"
+    );
 }
 
 /// The permissions the sidecar remembered are listed with the shape the

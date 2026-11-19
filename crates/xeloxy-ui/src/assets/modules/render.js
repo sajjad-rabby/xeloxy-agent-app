@@ -1,0 +1,140 @@
+/* Drawing.
+   The whole interface is drawn from the store into #root. This module owns
+   that drawing and nothing else, so the views, the actions and the entry
+   point all agree on what is on screen. */
+
+import { state } from "./state.js";
+import { $ } from "./dom.js";
+import { shell } from "./views/shell.js";
+import { newView } from "./views/new-session.js";
+import { chatView } from "./views/chat.js";
+import { dash } from "./views/dashboard.js";
+import { autos, autoModal } from "./views/automations.js";
+import { boardView, cardModal } from "./views/board.js";
+import { skills, skillModal } from "./views/skills.js";
+import { tools, mcpModal } from "./views/tools.js";
+import { settings } from "./views/settings.js";
+import { provModal, modelsModal, wsModal, delModal, camModal, promptModal } from "./views/modals.js";
+import { accountMenu, sessionMenu, workspaceMenu } from "./components/menus.js";
+import { ensureAvatar } from "./avatar.js";
+import { signInScreen, setupScreen } from "./gate.js";
+
+/* The toast, the way the reference shows it. */
+let toastTimer = null;
+
+export function toast(message, isError = false) {
+  state.toast = message;
+  state.toastError = isError;
+  render();
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    state.toast = "";
+    render();
+  }, 2200);
+}
+
+/* The view that is on screen. */
+function view() {
+  if (state.view === "settings") return settings();
+  const views = {
+    new: newView,
+    chat: chatView,
+    tools,
+    dash,
+    auto: autos,
+    board: boardView,
+    skills,
+  };
+  const renderView = views[state.view] || newView;
+  return shell(renderView());
+}
+
+/* The floating menus. */
+function popovers() {
+  if (!state.pop) return "";
+  if (state.pop.t === "acct") return accountMenu();
+  if (state.pop.t === "chat") return sessionMenu();
+  if (state.pop.t === "wm") return workspaceMenu();
+  return "";
+}
+
+/* The modal host. */
+function modalHost() {
+  /* The prompt is its own host: it is asked for on top of whatever screen
+     is open, and it closes back to that screen. */
+  if (state.prompt) return `<div class="ov" data-a="ovx">${promptModal()}</div>`;
+  if (!state.modal) return "";
+  const modals = {
+    mcp: mcpModal,
+    prov: provModal,
+    models: modelsModal,
+    ws: wsModal,
+    cam: camModal,
+    auto: autoModal,
+    card: cardModal,
+    skill: skillModal,
+  };
+  const body = (modals[state.modal] || delModal)();
+  return `<div class="ov" data-a="ovx">${body}</div>`;
+}
+
+/* The reminder that is firing. */
+function alarmBox() {
+  if (!state.alarm) return "";
+  return `<div class="cd pad fx" style="top:16px;right:16px;z-index:60;width:300px;border-color:var(--ac)"><b>${state.alarm.type === "alarm" ? "Alarm" : "Reminder"}</b><div style="margin:6px 0 12px">${state.alarm.t}</div><div class="row"><button class="ol" data-a="snz">Snooze 5 min</button><button class="pb" data-a="dis">Dismiss</button></div></div>`;
+}
+
+/* Draw everything. */
+export function render() {
+  const draft = $("#dr");
+  if (draft) state.draft = draft.value;
+
+  /* The field the person is typing in keeps the focus and the caret when
+     the screen is drawn again. */
+  const focused = document.activeElement;
+  const focusedId = focused && focused.id ? focused.id : "";
+  const caret = focused && typeof focused.selectionStart === "number" ? focused.selectionStart : 0;
+
+  const root = $("#root");
+
+  /* The avatar's canvas is kept across draws. A new canvas would lose the
+     WebGL context, and the face would blink on every change. */
+  const oldCanvas = document.querySelector("#av");
+
+  /* The profile gate comes first: the app behind it is not drawn until the
+     person has signed in. */
+  if (state.locked) {
+    root.innerHTML = signInScreen(state.gateError);
+    document.documentElement.dataset.theme = state.theme === "light" ? "light" : "dark";
+    return;
+  }
+  if (state.needsSetup) {
+    root.innerHTML = setupScreen(state.gateError);
+    document.documentElement.dataset.theme = state.theme === "light" ? "light" : "dark";
+    return;
+  }
+
+  root.innerHTML =
+    view() +
+    popovers() +
+    modalHost() +
+    alarmBox() +
+    (state.toast ? `<div class="tst">${state.toast}</div>` : "");
+
+  const newCanvas = document.querySelector("#av");
+  if (oldCanvas && newCanvas && oldCanvas !== newCanvas) {
+    newCanvas.replaceWith(oldCanvas);
+  }
+
+  document.documentElement.dataset.theme = state.theme === "light" ? "light" : "dark";
+
+  if (focusedId) {
+    const next = document.getElementById(focusedId);
+    if (next) {
+      next.focus();
+      if (typeof next.setSelectionRange === "function") next.setSelectionRange(caret, caret);
+    }
+  }
+
+  ensureAvatar();
+}

@@ -277,6 +277,13 @@ pub struct RemoveColumnRequest {
     pub id: String,
 }
 
+/// Rename a column.
+#[derive(Debug, Deserialize)]
+pub struct RenameColumnRequest {
+    pub id: String,
+    pub title: String,
+}
+
 /// The whole board: its columns and its cards.
 pub async fn board(State(state): State<SharedState>) -> Json<Value> {
     let columns = state.board.columns().unwrap_or_default();
@@ -779,6 +786,52 @@ pub async fn remove_column(
     }
 }
 
+/// Rename a column. The id stays the same, so the cards in it keep their
+/// place and nothing that points at the column breaks.
+pub async fn rename_column(
+    State(state): State<SharedState>,
+    Json(request): Json<RenameColumnRequest>,
+) -> Response {
+    let title = request.title.trim();
+    if title.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Give the column a title." })),
+        )
+            .into_response();
+    }
+
+    let Some(mut column) = state
+        .board
+        .columns()
+        .unwrap_or_default()
+        .into_iter()
+        .find(|column| column.id == request.id)
+    else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": "That column is not on the board." })),
+        )
+            .into_response();
+    };
+
+    column.title = title.to_string();
+
+    if let Err(err) = state.board.add_column(column) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("The column could not be saved: {err}") })),
+        )
+            .into_response();
+    }
+
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": true, "message": "The column was renamed." })),
+    )
+        .into_response()
+}
+
 /// Turn a title into a stable, filesystem-safe id.
 fn slugify(title: &str) -> String {
     let mut out = String::new();
@@ -1016,6 +1069,66 @@ mod tests {
         )
         .await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn a_column_can_be_renamed_and_keeps_its_cards() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let state = test_state(dir.path()).await;
+        let card = add_card(&state, "Write the spec", "backlog").await;
+
+        let response = rename_column(
+            State(state.clone()),
+            Json(RenameColumnRequest {
+                id: "backlog".to_string(),
+                title: "To do".to_string(),
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let columns = state.board.columns().unwrap();
+        let backlog = columns
+            .iter()
+            .find(|column| column.id == "backlog")
+            .expect("the column is still there");
+        assert_eq!(backlog.title, "To do");
+
+        // The card did not move.
+        let card = state.board.card(&card).unwrap().unwrap();
+        assert_eq!(card.column, "backlog");
+    }
+
+    #[tokio::test]
+    async fn a_column_with_no_title_is_refused() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let state = test_state(dir.path()).await;
+
+        let response = rename_column(
+            State(state.clone()),
+            Json(RenameColumnRequest {
+                id: "backlog".to_string(),
+                title: "   ".to_string(),
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn a_column_that_is_not_on_the_board_is_refused() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let state = test_state(dir.path()).await;
+
+        let response = rename_column(
+            State(state.clone()),
+            Json(RenameColumnRequest {
+                id: "missing".to_string(),
+                title: "To do".to_string(),
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]

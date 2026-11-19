@@ -586,6 +586,12 @@ impl EngineClient {
     /// Only the events of the named session are read; the stream carries
     /// every session's events.
     ///
+    /// The V2 server ends a run with `session.execution.succeeded` (or
+    /// `session.execution.failed`). The answer itself arrives earlier, on
+    /// `session.text.delta` and `session.text.ended`. Waiting for an event
+    /// the server does not send is what made a run take the whole timeout,
+    /// so the execution event is what ends the wait.
+    ///
     /// Returns `None` when the session went idle without an answer, which
     /// is not the same as an empty answer: it means the model behind the
     /// session did not produce one.
@@ -636,11 +642,19 @@ impl EngineClient {
                             answer = text.to_string();
                         }
                     }
-                    "session.idle" => return Ok(Some(answer)),
-                    "session.error" => {
-                        return Err(XeloxyError::Engine(
-                            "the engine reported an error while answering".to_string(),
-                        ))
+                    // The V2 server ends a run with an execution event. The
+                    // answer is already complete when it arrives, so the
+                    // wait ends here instead of running to the deadline.
+                    // `session.idle` is kept for builds that still send it.
+                    "session.execution.succeeded" | "session.idle" => {
+                        return Ok(if answer.trim().is_empty() {
+                            None
+                        } else {
+                            Some(answer)
+                        });
+                    }
+                    "session.execution.failed" | "session.error" => {
+                        return Err(XeloxyError::Engine(failure_reason(&event)));
                     }
                     _ => {}
                 }
@@ -698,6 +712,27 @@ impl EngineClient {
             .await
             .map_err(|e| XeloxyError::Engine(format!("POST {path} returned invalid JSON: {e}")))
     }
+}
+
+/// The reason a failed run gives, read from the event that reported it.
+///
+/// The server puts the reason in a few places depending on the failure, so
+/// each one is tried and a plain sentence is used when none of them fits.
+fn failure_reason(event: &Value) -> String {
+    for pointer in [
+        "/data/error/message",
+        "/data/error",
+        "/data/reason",
+        "/data/outcome",
+    ] {
+        if let Some(text) = event.pointer(pointer).and_then(Value::as_str) {
+            let text = text.trim();
+            if !text.is_empty() {
+                return format!("the engine reported an error while answering: {text}");
+            }
+        }
+    }
+    "the engine reported an error while answering".to_string()
 }
 
 /// Pull assistant text out of the several shapes the server may return.

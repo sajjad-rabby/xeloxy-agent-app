@@ -98,6 +98,79 @@ const THREE_ADDONS: &[(&str, &str)] = &[
     ),
 ];
 
+/// The frontend modules, keyed by their path under `assets/modules`.
+///
+/// The interface is split into small modules so each one can be read on its
+/// own. They are embedded in the binary, so a release build needs nothing on
+/// disk; in development mode they are read from the source tree instead.
+const MODULE_FILES: &[(&str, &str)] = &[
+    ("state.js", include_str!("assets/modules/state.js")),
+    ("dom.js", include_str!("assets/modules/dom.js")),
+    ("api.js", include_str!("assets/modules/api.js")),
+    ("fixtures.js", include_str!("assets/modules/fixtures.js")),
+    ("avatar.js", include_str!("assets/modules/avatar.js")),
+    ("actions.js", include_str!("assets/modules/actions.js")),
+    ("gate.js", include_str!("assets/modules/gate.js")),
+    ("loader.js", include_str!("assets/modules/loader.js")),
+    ("render.js", include_str!("assets/modules/render.js")),
+    (
+        "components/icons.js",
+        include_str!("assets/modules/components/icons.js"),
+    ),
+    (
+        "components/avatar-panel.js",
+        include_str!("assets/modules/components/avatar-panel.js"),
+    ),
+    (
+        "components/composer.js",
+        include_str!("assets/modules/components/composer.js"),
+    ),
+    (
+        "components/menus.js",
+        include_str!("assets/modules/components/menus.js"),
+    ),
+    (
+        "views/shell.js",
+        include_str!("assets/modules/views/shell.js"),
+    ),
+    (
+        "views/new-session.js",
+        include_str!("assets/modules/views/new-session.js"),
+    ),
+    (
+        "views/chat.js",
+        include_str!("assets/modules/views/chat.js"),
+    ),
+    (
+        "views/dashboard.js",
+        include_str!("assets/modules/views/dashboard.js"),
+    ),
+    (
+        "views/automations.js",
+        include_str!("assets/modules/views/automations.js"),
+    ),
+    (
+        "views/board.js",
+        include_str!("assets/modules/views/board.js"),
+    ),
+    (
+        "views/skills.js",
+        include_str!("assets/modules/views/skills.js"),
+    ),
+    (
+        "views/tools.js",
+        include_str!("assets/modules/views/tools.js"),
+    ),
+    (
+        "views/settings.js",
+        include_str!("assets/modules/views/settings.js"),
+    ),
+    (
+        "views/modals.js",
+        include_str!("assets/modules/views/modals.js"),
+    ),
+];
+
 /// Build the axum router.
 pub fn router(state: SharedState) -> Router {
     Router::new()
@@ -108,6 +181,7 @@ pub fn router(state: SharedState) -> Router {
         .route("/assets/avatar/nanocube.js", get(nanocube_js))
         .route("/assets/avatar/portrait.jpg", get(portrait_jpg))
         .route("/assets/vendor/three/addons/{*path}", get(three_addon))
+        .route("/assets/modules/{*path}", get(module_script))
         .route("/api/status", get(status))
         .route("/api/hal", get(hal))
         .route("/api/providers", get(providers))
@@ -212,6 +286,7 @@ pub fn router(state: SharedState) -> Router {
         )
         .route("/api/board/dependencies", post(board_api::set_dependencies))
         .route("/api/board/columns", post(board_api::add_column))
+        .route("/api/board/columns/rename", post(board_api::rename_column))
         .route("/api/board/columns/remove", post(board_api::remove_column))
         .route(
             "/api/connectors/slack/scopes",
@@ -321,12 +396,22 @@ fn serve_source(relative: &str, embedded: &str, content_type: &'static str) -> R
 
 /// The source file when the development mode is on, else `None`.
 fn dev_asset(relative: &str) -> Option<String> {
-    let enabled = std::env::var("XELOXY_DEV_UI").ok()?;
-    if enabled.is_empty() || enabled == "0" {
+    if !dev_ui_enabled() {
         return None;
     }
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/assets");
     std::fs::read_to_string(root.join(relative)).ok()
+}
+
+/// Whether the development UI is on.
+///
+/// The frontend uses this to decide whether sample data may be loaded. A
+/// release build never shows sample data, whatever the page asks for.
+fn dev_ui_enabled() -> bool {
+    matches!(
+        std::env::var("XELOXY_DEV_UI").as_deref(),
+        Ok(value) if !value.is_empty() && value != "0"
+    )
 }
 
 /// The vendored Three.js build used by the nano-cube avatar.
@@ -371,6 +456,21 @@ async fn three_addon(axum::extract::Path(path): axum::extract::Path<String>) -> 
             .into_response(),
         None => (StatusCode::NOT_FOUND, "unknown addon").into_response(),
     }
+}
+
+/// One of the frontend modules.
+///
+/// The list is fixed, so a request for a file that is not in it is refused
+/// rather than read from disk.
+async fn module_script(axum::extract::Path(path): axum::extract::Path<String>) -> Response {
+    let Some((_, content)) = MODULE_FILES.iter().find(|(name, _)| *name == path) else {
+        return (StatusCode::NOT_FOUND, "unknown module").into_response();
+    };
+    serve_source(
+        &format!("modules/{path}"),
+        content,
+        "application/javascript; charset=utf-8",
+    )
 }
 
 async fn status(State(state): State<SharedState>) -> Json<Value> {
@@ -443,6 +543,7 @@ async fn status_payload(state: &SharedState) -> Value {
         "mcp_servers": state.mcp.running_servers().len(),
         "memory_enabled": config.memory_enabled,
         "python_enabled": config.python_enabled,
+        "dev": dev_ui_enabled(),
     })
 }
 

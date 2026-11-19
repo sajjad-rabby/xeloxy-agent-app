@@ -1,0 +1,419 @@
+#!/usr/bin/env node
+// XELOXY visual comparison.
+//
+// It captures the reference prototype and the running app at the same
+// viewport, screen by screen, and compares them pixel by pixel. The
+// avatar panel is excluded from the count: the app shows the real
+// nano-cube face there and the reference shows a placeholder, so that
+// region is expected to differ.
+//
+// Usage:
+//   node tools/visual/compare.js [--port 9222] [--out docs/visual]
+//                                [--tolerance 0.05] [--no-capture]
+//
+// The desktop shell must be running with the remote debugging port open:
+//
+//   $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9222"
+//   $env:XELOXY_HOME = "E:\XELOXY-Rust\profile-wpc"
+//   & "target\release\xeloxy-desktop.exe"
+//
+// The app is captured in fixture mode (?fixtures=1), which the backend
+// only serves when the development UI is on. A release build never shows
+// sample data, so a release capture would compare real data against the
+// reference's sample data and every screen would differ.
+//
+// It exits 0 when every screen is within tolerance and 1 when one is
+// not, so it can be run before every UI commit.
+
+const fs = require("fs");
+const http = require("http");
+const path = require("path");
+
+const args = process.argv.slice(2);
+const argValue = (name, fallback) => {
+  const index = args.indexOf(name);
+  return index >= 0 && args[index + 1] ? args[index + 1] : fallback;
+};
+
+const CDP_PORT = argValue("--port", process.env.XELOXY_CDP_PORT || "9222");
+const CDP_LIST = `http://127.0.0.1:${CDP_PORT}/json`;
+const OUT = argValue("--out", "docs/visual");
+const TOLERANCE = Number(argValue("--tolerance", "0.05"));
+const DO_CAPTURE = !args.includes("--no-capture");
+const WIDTH = Number(argValue("--width", "1440"));
+const HEIGHT = Number(argValue("--height", "900"));
+/* The avatar panel starts here; the real face is not the placeholder. */
+const EXCLUDE_FROM_X = Number(argValue("--exclude-from-x", "1080"));
+const REFERENCE = path.resolve(
+  argValue(
+    "--reference",
+    "docs/ui-reference/XELOXY_UI_REFERENCE.html",
+  ),
+);
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/* The screens, in the order the reference puts them in. Each entry names
+   the script that brings the screen up; the same script drives the
+   reference and the app, because the app copied the reference's actions. */
+const SCREENS = [
+  ["new", `document.querySelector('[data-a="nav"][data-v="new"]')?.click()`],
+  ["dash", `document.querySelector('[data-a="nav"][data-v="dash"]')?.click()`],
+  ["auto", `document.querySelector('[data-a="nav"][data-v="auto"]')?.click()`],
+  ["board", `document.querySelector('[data-a="nav"][data-v="board"]')?.click()`],
+  ["skills", `document.querySelector('[data-a="nav"][data-v="skills"]')?.click()`],
+  ["tools", `document.querySelector('[data-a="nav"][data-v="tools"]')?.click()`],
+  ["chat", `document.querySelector('[data-a="chat"]')?.click()`],
+  [
+    "settings",
+    `document.querySelector('[data-a="acct"]')?.click(); setTimeout(() => document.querySelector('[data-a="sub2"]')?.click(), 200)`,
+  ],
+];
+
+async function findPage() {
+  const res = await fetch(CDP_LIST);
+  const targets = await res.json();
+  const page = targets.find(
+    (t) => t.type === "page" && t.url.startsWith("http://127.0.0.1:"),
+  );
+  if (!page) throw new Error("no XELOXY page target on the debugging port");
+  return page;
+}
+
+class Cdp {
+  constructor(ws) {
+    this.ws = ws;
+    this.id = 0;
+    this.pending = new Map();
+    ws.addEventListener("message", (event) => {
+      const message = JSON.parse(event.data);
+      if (message.id && this.pending.has(message.id)) {
+        const { resolve, reject } = this.pending.get(message.id);
+        this.pending.delete(message.id);
+        if (message.error) reject(new Error(JSON.stringify(message.error)));
+        else resolve(message.result);
+      }
+    });
+  }
+
+  send(method, params = {}) {
+    const id = ++this.id;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.ws.send(JSON.stringify({ id, method, params }));
+      setTimeout(() => {
+        if (this.pending.has(id)) {
+          this.pending.delete(id);
+          reject(new Error(`timeout: ${method}`));
+        }
+      }, 120000);
+    });
+  }
+
+  async eval(expression) {
+    const result = await this.send("Runtime.evaluate", {
+      expression,
+      returnByValue: true,
+      awaitPromise: true,
+    });
+    if (result.exceptionDetails) {
+      throw new Error(
+        `eval threw: ${JSON.stringify(
+          result.exceptionDetails.exception?.description ||
+            result.exceptionDetails.text,
+        )}`,
+      );
+    }
+    return result.result.value;
+  }
+
+  async shot() {
+    const data = await this.send("Page.captureScreenshot", { format: "png" });
+    return Buffer.from(data.data, "base64");
+  }
+}
+
+/* The comparison runs inside the page: the browser already knows how to
+   decode a PNG, and a canvas gives the pixels back. */
+const COMPARE = `
+(async (spec) => {
+  const load = (dataUrl) =>
+    new Promise((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error("the image did not load"));
+      image.src = dataUrl;
+    });
+
+  const [left, right] = await Promise.all([load(spec.a), load(spec.b)]);
+  if (left.width !== right.width || left.height !== right.height) {
+    return { error: "size mismatch: " + left.width + "x" + left.height + " vs " + right.width + "x" + right.height };
+  }
+
+  const canvasA = document.createElement("canvas");
+  canvasA.width = left.width;
+  canvasA.height = left.height;
+  const canvasB = document.createElement("canvas");
+  canvasB.width = right.width;
+  canvasB.height = right.height;
+  const contextA = canvasA.getContext("2d");
+  const contextB = canvasB.getContext("2d");
+  contextA.drawImage(left, 0, 0);
+  contextB.drawImage(right, 0, 0);
+  const pixelsA = contextA.getImageData(0, 0, left.width, left.height).data;
+  const pixelsB = contextB.getImageData(0, 0, right.width, right.height).data;
+
+  const diff = document.createElement("canvas");
+  diff.width = left.width;
+  diff.height = left.height;
+  const contextDiff = diff.getContext("2d");
+  const out = contextDiff.createImageData(left.width, left.height);
+
+  let total = 0;
+  let changed = 0;
+  let totalBody = 0;
+  let changedBody = 0;
+  let worst = 0;
+  let worstAt = "";
+
+  for (let y = 0; y < left.height; y++) {
+    for (let x = 0; x < left.width; x++) {
+      const i = (y * left.width + x) * 4;
+      const delta =
+        Math.abs(pixelsA[i] - pixelsB[i]) +
+        Math.abs(pixelsA[i + 1] - pixelsB[i + 1]) +
+        Math.abs(pixelsA[i + 2] - pixelsB[i + 2]);
+      total++;
+      if (x < spec.excludeFromX) totalBody++;
+      const o = i;
+      if (delta > 24) {
+        changed++;
+        if (x < spec.excludeFromX) changedBody++;
+        if (delta > worst) {
+          worst = delta;
+          worstAt = x + "," + y;
+        }
+        out.data[o] = 255;
+        out.data[o + 1] = 0;
+        out.data[o + 2] = 0;
+        out.data[o + 3] = 255;
+      } else {
+        const grey = Math.max(0, 255 - ((pixelsA[i] + pixelsA[i + 1] + pixelsA[i + 2]) / 3 / 3));
+        out.data[o] = grey;
+        out.data[o + 1] = grey;
+        out.data[o + 2] = grey;
+        out.data[o + 3] = 255;
+      }
+    }
+  }
+
+  const pct = total ? (100 * changed) / total : 0;
+  const pctBody = totalBody ? (100 * changedBody) / totalBody : 0;
+  return {
+    width: left.width,
+    height: left.height,
+    changed,
+    total,
+    pct: Math.round(pct * 1000) / 1000,
+    changedBody,
+    totalBody,
+    pctBody: Math.round(pctBody * 1000) / 1000,
+    worst,
+    worstAt,
+    diffPng: diff.toDataURL("image/png"),
+  };
+})
+`;
+
+(async () => {
+  if (!fs.existsSync(REFERENCE)) {
+    console.error(`the reference was not found: ${REFERENCE}`);
+    process.exit(2);
+  }
+
+  const page = await findPage();
+  console.log("XELOXY visual comparison");
+  console.log(`target: ${page.url}`);
+
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.addEventListener("open", resolve);
+    ws.addEventListener("error", reject);
+  });
+  const cdp = new Cdp(ws);
+  await cdp.send("Runtime.enable");
+  await cdp.send("Page.enable");
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: WIDTH,
+    height: HEIGHT,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+
+  const outDir = path.resolve(OUT);
+  fs.mkdirSync(path.join(outDir, "reference"), { recursive: true });
+  fs.mkdirSync(path.join(outDir, "app"), { recursive: true });
+  fs.mkdirSync(path.join(outDir, "diff"), { recursive: true });
+
+  const shots = { reference: {}, app: {} };
+
+  if (DO_CAPTURE) {
+    /* The reference is served over a local HTTP server, because a file
+       URL would not run its module script. */
+    const root = path.dirname(REFERENCE);
+    const server = http.createServer((req, res) => {
+      const name = path.basename(new URL(req.url, "http://x").pathname);
+      const target = path.join(root, name);
+      if (!fs.existsSync(target)) {
+        res.writeHead(404).end("not found");
+        return;
+      }
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(fs.readFileSync(target));
+    });
+    await new Promise((resolve) => server.listen(8099, "127.0.0.1", resolve));
+
+    console.log("capturing the reference…");
+    await cdp.send("Page.navigate", {
+      url: "http://127.0.0.1:8099/" + path.basename(REFERENCE),
+    });
+    await sleep(4000);
+    for (const [name, script] of SCREENS) {
+      await cdp.eval(script);
+      await sleep(1400);
+      shots.reference[name] = (await cdp.shot()).toString("base64");
+      console.log(`  reference/${name}.png`);
+    }
+
+    console.log("capturing the app…");
+    const appUrl = new URL(page.url);
+    appUrl.search = "?fixtures=1";
+    await cdp.send("Page.navigate", { url: appUrl.toString() });
+    await sleep(9000);
+
+    /* The profile gate is a lock screen, so the capture signs in the same
+       way a person does. */
+    const gateUp = await cdp.eval(`!!document.querySelector('#gate-form')`);
+    if (gateUp) {
+      const password = process.env.XELOXY_SMOKE_PASSWORD || "";
+      if (!password) throw new Error("the gate is up and XELOXY_SMOKE_PASSWORD is not set");
+      await cdp.eval(`(() => {
+        const field = document.querySelector('#gate-password');
+        field.value = ${JSON.stringify(password)};
+        field.dispatchEvent(new Event('input', {bubbles:true}));
+        const submit = document.querySelector('#gate-form button[type="submit"]');
+        if (submit) submit.click();
+        return true;
+      })()`);
+      await sleep(2500);
+    }
+
+    await cdp.eval(`(async () => {
+      for (let i = 0; i < 80; i++) {
+        if (document.querySelector('main.main')) return true;
+        await new Promise(r => setTimeout(r, 250));
+      }
+      return false;
+    })()`);
+    await sleep(1500);
+
+    for (const [name, script] of SCREENS) {
+      await cdp.eval(script);
+      await sleep(1400);
+      shots.app[name] = (await cdp.shot()).toString("base64");
+      console.log(`  app/${name}.png`);
+    }
+
+    server.close();
+  } else {
+    for (const [name] of SCREENS) {
+      shots.reference[name] = fs
+        .readFileSync(path.join(outDir, "reference", `${name}.png`))
+        .toString("base64");
+      shots.app[name] = fs
+        .readFileSync(path.join(outDir, "app", `${name}.png`))
+        .toString("base64");
+    }
+  }
+
+  for (const [name] of SCREENS) {
+    fs.writeFileSync(
+      path.join(outDir, "reference", `${name}.png`),
+      Buffer.from(shots.reference[name], "base64"),
+    );
+    fs.writeFileSync(
+      path.join(outDir, "app", `${name}.png`),
+      Buffer.from(shots.app[name], "base64"),
+    );
+  }
+
+  console.log("\ncomparing…");
+  const rows = [];
+  let failures = 0;
+
+  for (const [name] of SCREENS) {
+    const result = await cdp.eval(
+      `(${COMPARE})(${JSON.stringify({
+        a: "data:image/png;base64," + shots.reference[name],
+        b: "data:image/png;base64," + shots.app[name],
+        excludeFromX: EXCLUDE_FROM_X,
+      })})`,
+    );
+
+    if (result.error) {
+      console.log(`  ${name}: [FAIL] ${result.error}`);
+      failures++;
+      rows.push({ screen: name, error: result.error });
+      continue;
+    }
+
+    fs.writeFileSync(
+      path.join(outDir, "diff", `${name}.png`),
+      Buffer.from(result.diffPng.split(",")[1], "base64"),
+    );
+
+    const ok = result.pctBody <= TOLERANCE;
+    if (!ok) failures++;
+    const note = result.pctBody > 0 ? ` (${result.changedBody} px, worst ${result.worst} at ${result.worstAt})` : "";
+    console.log(
+      `  ${name}: body ${result.pctBody}%${note} ${ok ? "[ok]" : "[FAIL]"}`,
+    );
+    rows.push({
+      screen: name,
+      pctBody: result.pctBody,
+      changedBody: result.changedBody,
+      totalBody: result.totalBody,
+      pctOverall: result.pct,
+      worst: result.worst,
+      worstAt: result.worstAt,
+      ok,
+    });
+  }
+
+  fs.writeFileSync(
+    path.join(outDir, "comparison.json"),
+    JSON.stringify(
+      {
+        viewport: `${WIDTH}x${HEIGHT}`,
+        tolerance: TOLERANCE,
+        excludeFromX: EXCLUDE_FROM_X,
+        screens: rows,
+      },
+      null,
+      2,
+    ),
+  );
+
+  console.log("");
+  if (failures === 0) {
+    console.log(`every screen is within tolerance: ${SCREENS.length} compared`);
+  } else {
+    console.log(`${failures} screen(s) are outside the tolerance of ${TOLERANCE}%`);
+  }
+  console.log(`written to ${outDir}`);
+
+  process.exit(failures === 0 ? 0 : 1);
+})().catch((err) => {
+  console.error(`the comparison failed: ${err && err.message ? err.message : err}`);
+  process.exit(2);
+});

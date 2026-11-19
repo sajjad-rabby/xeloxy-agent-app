@@ -1,0 +1,914 @@
+/* The actions.
+   Every control in the interface maps to one entry here. The reference's
+   action map is the starting point; the entries that have a backend behind
+   them call it, and the entries that do not yet have one keep the reference's
+   behaviour and say so in the interface. */
+
+import { state, setState } from "./state.js";
+import { api } from "./api.js";
+import { $ } from "./dom.js";
+import { setAvatarState, setAvatarMouth } from "./avatar.js";
+import { render, toast } from "./render.js";
+import { refreshBoard, refreshMcp } from "./loader.js";
+import { LABELS } from "./views/board.js";
+
+/* Ask the backend for something, and report a failure honestly. */
+async function call(path, options, failureMessage) {
+  try {
+    return await api(path, options);
+  } catch (err) {
+    toast(failureMessage || err.message || "That did not work.", true);
+    return null;
+  }
+}
+
+/* The workspace a chat belongs to. */
+function workspaceOf(chatId) {
+  for (const workspace of state.ws) {
+    for (const chat of workspace.chats || []) {
+      if (chat.id === chatId) return workspace;
+    }
+  }
+  return null;
+}
+
+/* Keep the tasks in the shape the backend keeps them in. */
+function todoEntries() {
+  return state.todos.map((task) => ({
+    text: task.t || "",
+    done: !!task.done,
+    due: task.due || null,
+    kind: task.type || "note",
+  }));
+}
+
+/* Save the tasks. */
+async function saveTodos() {
+  await call("/api/settings", { method: "POST", body: { todos: todoEntries() } }, "The task could not be saved.");
+}
+
+/* The interface names the settings its own way; the backend names them its
+   own way too. The settings that are not in this list have no place in the
+   backend yet. */
+const SETTING_NAMES = {
+  showav: "avatar_enabled",
+  speakout: "speak_replies",
+  camlocal: "keep_frames_on_device",
+};
+
+export const actions = {
+  /* ---- navigation ---- */
+  nav(value) {
+    state.view = value;
+    state.pop = null;
+    state.mcpSel = 0;
+    /* The board is written to from other places too, so it is read again
+       whenever it is opened. */
+    if (value === "board") refreshBoard().then(() => render());
+  },
+  sub(value) {
+    state.view = "settings";
+    state.sub = value;
+    state.pop = null;
+    state.modal = null;
+  },
+  sub2() {
+    state.view = "settings";
+    state.sub = "home";
+    state.pop = null;
+  },
+  T(value) {
+    toast(value);
+  },
+
+  /* ---- workspaces ---- */
+  ws(value) {
+    const workspace = state.ws.find((item) => item.key === Number(value));
+    if (workspace) workspace.open = !workspace.open;
+  },
+  wn(value) {
+    state.nws = Number(value);
+    state.view = "new";
+    state.pop = null;
+  },
+  wsAdd() {
+    state.modal = "ws";
+    state.wstep = 0;
+    state.folder = "";
+    state.pop = null;
+  },
+  wm(value, element) {
+    const box = element.getBoundingClientRect();
+    state.pop = { t: "wm", id: Number(value), x: box.right - 6, y: box.bottom };
+  },
+  async wren() {
+    const workspace = state.ws.find((item) => item.key === state.pop?.id);
+    state.pop = null;
+    if (!workspace) return;
+    state.prompt = {
+      title: "Rename workspace",
+      description: "The name is shown in the sidebar. The folder on disk does not change.",
+      value: workspace.n,
+      placeholder: "Workspace name",
+      confirm: "Rename",
+      action: "workspace",
+      id: workspace.key,
+    };
+    render();
+  },
+  async wopen() {
+    const workspace = state.ws.find((item) => item.key === state.pop?.id);
+    state.pop = null;
+    if (!workspace) return;
+    await call("/api/workspace/reveal", { method: "POST", body: { folder: workspace.path || workspace.n } }, "The folder could not be opened.");
+  },
+  async wrm() {
+    const workspace = state.ws.find((item) => item.key === state.pop?.id);
+    state.pop = null;
+    if (!workspace) return;
+    if (!window.confirm("Remove this workspace from the list? Files are not deleted.")) return;
+    state.ws = state.ws.filter((item) => item.key !== workspace.key);
+    await call("/api/settings/workspaces/remove", { method: "POST", body: { id: workspace.id } }, "The workspace could not be removed.");
+  },
+  wnext() {
+    state.wstep = 1;
+  },
+  wback() {
+    state.wstep = 0;
+  },
+  async wpick() {
+    const picked = await call("/api/workspace/pick-folder", { method: "POST", body: {} }, "The folder could not be opened.");
+    if (picked && (picked.path || picked.folder)) {
+      state.folder = picked.path || picked.folder;
+      render();
+    }
+  },
+  async wcreate() {
+    if (!state.folder) return;
+    const created = await call("/api/workspaces", { method: "POST", body: { path: state.folder } }, "The workspace could not be created.");
+    if (created) {
+      const workspace = {
+        /* The backend names the workspace by its folder until the settings
+           are read again. */
+        id: created.id || state.folder,
+        key: Date.now(),
+        n: created.name || state.folder.split(/[\\/]/).filter(Boolean).pop(),
+        c: created.color || "#e0a050",
+        open: true,
+        chats: [],
+        path: state.folder,
+      };
+      state.ws.push(workspace);
+      state.nws = workspace.key;
+      state.modal = null;
+      render();
+    }
+  },
+  wsel(value) {
+    state.nws = Number(value);
+    state.pop = null;
+  },
+  wchip() {
+    state.pop = state.pop && state.pop.t === "wsp" ? null : { t: "wsp" };
+  },
+
+  /* ---- models ---- */
+  mdl() {
+    state.pop = state.pop && state.pop.t === "model" ? null : { t: "model" };
+    state.q = "";
+  },
+  mq() {},
+  pm(value) {
+    state.model = value;
+    state.pop = null;
+    call("/api/models/select", { method: "POST", body: { model: value } }, "The model could not be selected.");
+  },
+  mp(value) {
+    state.mpin = state.mpin.includes(value) ? state.mpin.filter((item) => item !== value) : [...state.mpin, value];
+  },
+  pe() {
+    state.pop = { t: "model", sub: "eff" };
+  },
+  popm() {
+    state.pop = { t: "model" };
+  },
+  se(value) {
+    state.eff[state.model] = value;
+    state.pop = null;
+  },
+  se2(value) {
+    state.eff[state.model] = value;
+  },
+  pg() {
+    state.pop = { t: "model", sub: "eng" };
+  },
+  eng() {
+    state.pop = state.pop && state.pop.t === "eng" ? null : { t: "eng" };
+  },
+  sg(value) {
+    state.engine = value;
+    state.pop = null;
+    call("/api/engine/select", { method: "POST", body: { engine: value } }, "The engine could not be selected.");
+  },
+  allm() {
+    state.pop = null;
+    state.modal = "models";
+  },
+
+  /* ---- chats ---- */
+  async chat(value) {
+    state.cur = value;
+    state.view = "chat";
+    state.msgs = [];
+    /* In fixture mode the sample conversation is the point, so the live
+       transcript is not read. */
+    if (state.fixtures) {
+      state.msgs = state.fixtureMsgs.map((message) => ({ ...message }));
+      render();
+      return;
+    }
+    const session = await call(`/api/sessions/${value}`, {}, "The chat could not be opened.");
+    const messages = session?.session?.messages;
+    /* The conversation is read while the person may already be typing. The
+       transcript is only replaced when nothing has been said in it yet, so
+       a message that was sent in the meantime is not lost. */
+    if (Array.isArray(messages) && state.msgs.length === 0) {
+      /* The backend keeps the messages as roles; the interface keeps them
+         as the two sides of a conversation. */
+      state.msgs = messages.map((message) => ({
+        k: message.role === "user" ? "me" : "ai",
+        t: message.content || "",
+      }));
+    }
+    render();
+  },
+  cm(value, element) {
+    const box = element.getBoundingClientRect();
+    state.pop = { t: "chat", id: value, x: box.right - 6, y: box.top };
+  },
+  pin() {
+    const id = state.pop?.id;
+    state.pins = state.pins.includes(id) ? state.pins.filter((item) => item !== id) : [...state.pins, id];
+    state.pop = null;
+  },
+  ren() {
+    const id = state.pop?.id;
+    const workspace = workspaceOf(id);
+    const chat = workspace?.chats?.find((item) => item.id === id);
+    state.pop = null;
+    if (!chat) return;
+    state.prompt = {
+      title: "Rename chat",
+      description: "The title is shown in the sidebar.",
+      value: chat.t,
+      placeholder: "Chat title",
+      confirm: "Rename",
+      action: "chat",
+      id,
+    };
+    render();
+  },
+  dm() {
+    state.del = state.pop?.id;
+    state.pop = null;
+    state.modal = "del";
+  },
+  async dok() {
+    const target = state.del;
+    state.modal = null;
+    state.prompt = null;
+    /* A list is deleted through its own confirmation. */
+    if (target && typeof target === "object") {
+      await call("/api/board/columns/remove", { method: "POST", body: { id: target.id } }, "The list could not be deleted.");
+      await refreshBoard();
+      render();
+      return;
+    }
+    const id = target;
+    state.pins = state.pins.filter((item) => item !== id);
+    for (const workspace of state.ws) {
+      workspace.chats = (workspace.chats || []).filter((chat) => chat.id !== id);
+    }
+    if (state.cur === id) state.view = "new";
+    await call(`/api/sessions/${id}`, { method: "DELETE" }, "The chat could not be deleted.");
+  },
+
+  /* ---- composer ---- */
+  async send() {
+    const field = $("#dr");
+    const text = (field || { value: "" }).value.trim();
+    if (state.view === "new") {
+      if (!text) {
+        toast("Type a task first");
+        return;
+      }
+      const workspace = state.ws.find((item) => item.key === state.nws) || state.ws[0];
+      const created = await call(
+        "/api/sessions",
+        { method: "POST", body: { title: text.slice(0, 40), workspace: workspace?.path } },
+        "The session could not be created.",
+      );
+      /* The backend answers with the session it made. */
+      const session = created?.session;
+      const chat = { id: session?.id ?? Date.now(), t: session?.title || text.slice(0, 40) };
+      if (workspace) {
+        workspace.chats = [chat, ...(workspace.chats || [])];
+        workspace.open = true;
+      }
+      state.cur = chat.id;
+      state.msgs = [];
+      state.view = "chat";
+    }
+    state.msgs.push({ k: "me", t: text || "Continue" });
+    state.draft = "";
+    state.run = 1;
+    render();
+
+    const reply = await call(
+      "/api/chat",
+      { method: "POST", body: { message: text, conversation: state.cur } },
+      "The answer could not be fetched.",
+    );
+    state.run = 0;
+    if (reply) {
+      /* The backend wraps the answer: {ok, reply: {reply: "…"}}. */
+      const body = reply.reply && typeof reply.reply === "object" ? reply.reply : reply;
+      const answer = body.reply || body.text || body.message || "";
+      if (answer) state.msgs.push({ k: "ai", t: String(answer) });
+      else state.msgs.push({ k: "ai", t: "The engine returned no answer.", error: 1 });
+    } else {
+      /* The failure belongs in the transcript, not only in a toast that is
+         gone by the time it is read. */
+      state.msgs.push({ k: "ai", t: "The request failed. The engine did not answer.", error: 1 });
+    }
+    render();
+  },
+  stop() {
+    state.run = 0;
+  },
+  starter(value) {
+    /* The starter puts its text in the field, so the screen is drawn again
+       and the field is focused: the person can carry on typing.
+       The field is written first, because a draw reads the field back into
+       the store. */
+    const text = `${value}: `;
+    const field = $("#dr");
+    if (field) {
+      field.value = text;
+      field.focus();
+      if (typeof field.setSelectionRange === "function") {
+        field.setSelectionRange(text.length, text.length);
+      }
+    }
+    state.draft = text;
+  },
+
+  /* ---- dashboard ---- */
+  async tdadd() {
+    const title = ($("#tdt")?.value || "").trim();
+    if (!title) {
+      toast("Type a task first");
+      return;
+    }
+    const task = { id: Date.now(), t: title, due: 0, type: "none", done: 0, fired: 0 };
+    state.todos.push(task);
+    await saveTodos();
+  },
+  tdn(value) {
+    const task = state.todos.find((item) => item.id === Number(value));
+    if (task) task.done = task.done ? 0 : 1;
+    saveTodos();
+  },
+  tdx(value) {
+    state.todos = state.todos.filter((item) => item.id !== Number(value));
+    saveTodos();
+  },
+  tdtest() {
+    toast("Windows notifications are not available yet.");
+  },
+  snz() {
+    const task = state.todos.find((item) => item.id === state.alarm?.id);
+    if (task) {
+      task.due = Date.now() + 300000;
+      task.fired = 0;
+    }
+    state.alarm = 0;
+  },
+  dis() {
+    const task = state.todos.find((item) => item.id === state.alarm?.id);
+    if (task) task.done = 1;
+    state.alarm = 0;
+  },
+
+  /* ---- board ---- */
+  cardo(value) {
+    state.cardSel = value;
+    state.modal = "card";
+  },
+  async cadd(value) {
+    const columnId = value;
+    const title = ($(`#nc${columnId}`)?.value || "").trim();
+    if (!title) {
+      toast("Give the card a title.");
+      return;
+    }
+    const created = await call("/api/board/cards", { method: "POST", body: { title, column: columnId } }, "The card could not be added.");
+    if (created) {
+      await refreshBoard();
+      render();
+    }
+  },
+  async lst() {
+    state.prompt = {
+      title: "Add a list",
+      description: "A list is a column on the board.",
+      value: "",
+      placeholder: "List name",
+      confirm: "Add list",
+      action: "list",
+    };
+    render();
+  },
+  async lren(value) {
+    const column = state.board.find((item) => item.id === value);
+    if (!column) return;
+    state.prompt = {
+      title: "Rename list",
+      description: "Clear the name to delete the list and its cards.",
+      value: column.n,
+      placeholder: "List name",
+      confirm: "Rename",
+      action: "list",
+      id: column.id,
+    };
+    render();
+  },
+  async clb(value) {
+    const card = state.board.flatMap((item) => item.cards).find((item) => item.id === state.cardSel);
+    if (!card) return;
+    const index = Number(value);
+    card.lb = card.lb.includes(index) ? card.lb.filter((item) => item !== index) : [...card.lb, index];
+    await call(
+      "/api/board/cards/update",
+      { method: "POST", body: { id: card.id, labels: card.lb.map((item) => LABELS[item][1]) } },
+      "The card could not be updated.",
+    );
+  },
+  async ckt(value) {
+    const card = state.board.flatMap((item) => item.cards).find((item) => item.id === state.cardSel);
+    if (!card) return;
+    card.ck[Number(value)].done = card.ck[Number(value)].done ? 0 : 1;
+    await call("/api/board/cards/update", { method: "POST", body: { id: card.id } }, "The card could not be updated.");
+  },
+  async cka() {
+    const card = state.board.flatMap((item) => item.cards).find((item) => item.id === state.cardSel);
+    const title = ($("#cki")?.value || "").trim();
+    if (!card || !title) return;
+    card.ck.push({ t: title, done: 0 });
+    await call("/api/board/cards/update", { method: "POST", body: { id: card.id } }, "The card could not be updated.");
+  },
+  async cma() {
+    const card = state.board.flatMap((item) => item.cards).find((item) => item.id === state.cardSel);
+    const comment = ($("#cmi")?.value || "").trim();
+    if (!card || !comment) return;
+    card.cm.push(comment);
+    await call("/api/board/comments", { method: "POST", body: { card_id: card.id, body: comment } }, "The comment could not be added.");
+  },
+  crun() {
+    toast("Starts a session in the workspace and links the run to this card");
+  },
+  async cdel() {
+    const card = state.board.flatMap((item) => item.cards).find((item) => item.id === state.cardSel);
+    if (!card) return;
+    if (!window.confirm("Delete this card?")) return;
+    state.modal = null;
+    await call("/api/board/cards/remove", { method: "POST", body: { id: card.id } }, "The card could not be deleted.");
+    await refreshBoard();
+    render();
+  },
+  async setCardField(field, value) {
+    const card = state.board.flatMap((item) => item.cards).find((item) => item.id === state.cardSel);
+    if (!card) return;
+
+    /* The interface names the fields its own way; the backend names them its
+       own way too. */
+    if (field === "t") {
+      card.t = value;
+      await call("/api/board/cards/update", { method: "POST", body: { id: card.id, title: value } }, "The card could not be updated.");
+      return;
+    }
+    if (field === "d") {
+      card.d = value;
+      await call("/api/board/cards/update", { method: "POST", body: { id: card.id, body: value } }, "The card could not be updated.");
+      return;
+    }
+    if (field === "due") {
+      card.due = value;
+      const due = value ? Date.parse(`${value}T00:00:00`) : null;
+      await call("/api/board/cards/update", { method: "POST", body: { id: card.id, due_at: Number.isNaN(due) ? null : due } }, "The card could not be updated.");
+      return;
+    }
+    if (field === "dep") {
+      card.dep = value === "0" ? 0 : value;
+      await call("/api/board/dependencies", { method: "POST", body: { card_id: card.id, depends_on: card.dep ? [card.dep] : [] } }, "The card could not be updated.");
+      return;
+    }
+    card[field] = value;
+    await call("/api/board/cards/update", { method: "POST", body: { id: card.id, [field]: card[field] } }, "The card could not be updated.");
+  },
+  async moveCard(cardId, columnId, before) {
+    let moved = null;
+    let from = null;
+    for (const column of state.board) {
+      const found = column.cards.find((card) => card.id === cardId);
+      if (found) {
+        moved = found;
+        from = column;
+      }
+    }
+    if (!moved) return;
+    if (before && before.dataset.card === moved.id) return;
+    from.cards = from.cards.filter((card) => card !== moved);
+    const to = state.board.find((column) => column.id === columnId);
+    if (!to) return;
+    const index = before ? to.cards.findIndex((card) => card.id === before.dataset.card) : -1;
+    if (index < 0) to.cards.push(moved);
+    else to.cards.splice(index, 0, moved);
+    state.drag = 0;
+    await call("/api/board/cards/update", { method: "POST", body: { id: moved.id, column: columnId } }, "The card could not be moved.");
+  },
+
+  /* ---- automations ---- */
+  asel(value) {
+    state.autoSel = Number(value);
+  },
+  aback() {
+    state.autoSel = 0;
+  },
+  aon(value) {
+    const automation = state.autos.find((item) => item.id === Number(value));
+    if (automation) automation.on = automation.on ? 0 : 1;
+  },
+  arun(value) {
+    const automation = state.autos.find((item) => item.id === Number(value));
+    if (!automation) return;
+    const run = { t: "Just now", s: "Running" };
+    automation.runs.unshift(run);
+    setTimeout(() => {
+      run.s = "Succeeded";
+    }, 2000);
+  },
+  adel(value) {
+    if (!window.confirm("Delete this automation?")) return;
+    state.autos = state.autos.filter((item) => item.id !== Number(value));
+    state.autoSel = 0;
+  },
+  aadd() {
+    toast("Scheduled runs are not available yet.");
+  },
+  asave() {
+    const name = ($("#an")?.value || "").trim();
+    const prompt = ($("#ap")?.value || "").trim();
+    if (!name || !prompt) {
+      toast("Name and prompt are required");
+      return;
+    }
+    state.autos.push({
+      id: Date.now(),
+      n: name,
+      p: prompt,
+      ws: Number($("#aw")?.value),
+      type: $("#as")?.value,
+      time: $("#at")?.value || "09:00",
+      day: $("#ad")?.value,
+      every: Number($("#ae")?.value) || 60,
+      on: 1,
+      nf: $("#anf")?.checked,
+      runs: [],
+    });
+    state.modal = null;
+  },
+
+  /* ---- skills ---- */
+  skon(value) {
+    const skill = state.skills.find((item) => String(item.id) === String(value));
+    if (skill) skill.on = skill.on ? 0 : 1;
+  },
+  sksel(value) {
+    state.skSel = value;
+  },
+  skback() {
+    state.skSel = 0;
+  },
+  skf(value) {
+    state.skF = value;
+    render();
+  },
+  skadd() {
+    state.modal = "skill";
+  },
+  skdel(value) {
+    if (!window.confirm("Remove this skill?")) return;
+    state.skills = state.skills.filter((item) => String(item.id) !== String(value));
+    state.skSel = 0;
+  },
+  skimp() {
+    toast("Importing a skill folder is not available yet.");
+  },
+  sksave() {
+    const name = ($("#sn")?.value || "").trim();
+    if (!name) {
+      toast("Give the skill a name");
+      return;
+    }
+    state.skills.push({
+      id: String(Date.now()),
+      n: name,
+      d: $("#sd")?.value || "No description",
+      src: "Mine",
+      on: 1,
+      scope: $("#ss")?.value || "All workspaces",
+      tools: [],
+      used: 0,
+      body: $("#si")?.value || `# ${name}`,
+    });
+    state.modal = null;
+  },
+
+  /* ---- integrations ---- */
+  kdet() {
+    state.kiriSt = { missing: "stopped", stopped: "running", running: "missing" }[state.kiriSt] || "missing";
+    if (state.kiriSt === "missing") state.t.kiri = 0;
+  },
+  kget() {
+    toast("Opens the Kiri download page in your browser; XELOXY never installs it");
+  },
+  kopen() {
+    toast("Opens the Kiri app");
+  },
+
+  /* ---- settings ---- */
+  tg(value) {
+    state.t[value] = state.t[value] ? 0 : 1;
+    const name = SETTING_NAMES[value];
+    if (!name) {
+      /* The backend has no setting for this one yet, so it holds for this
+         run only. The interface says so rather than pretending. */
+      toast("This setting is not saved yet.");
+      return;
+    }
+    call("/api/settings", { method: "POST", body: { [name]: !!state.t[value] } }, "The setting could not be saved.");
+  },
+  th(value) {
+    state.theme = value;
+    /* The theme is drawn by the document, so the screen is drawn again for
+       the change to be seen. */
+    render();
+  },
+  fr(value) {
+    state.folders.splice(Number(value), 1);
+  },
+  async gr(value) {
+    const grant = state.grants[Number(value)];
+    if (!grant) return;
+    state.grants.splice(Number(value), 1);
+    await call("/api/approvals/revoke", { method: "POST", body: { capability: grant } }, "The grant could not be withdrawn.");
+  },
+  os(value) {
+    state.ollSel = Number(value);
+  },
+  pa() {
+    state.modal = "prov";
+  },
+  pc(value) {
+    /* The key is asked for in the app, then handed straight to the backend,
+       which puts it in the vault. It is never kept in the page. */
+    state.modal = null;
+    state.prompt = {
+      title: `Connect ${value}`,
+      description: "The key is stored in the Windows vault on this device. It is never written to a file the app owns.",
+      value: "",
+      placeholder: "API key",
+      confirm: "Connect",
+      type: "password",
+      action: "provider",
+      id: value,
+    };
+    render();
+  },
+  async pd(value) {
+    /* The provider id is a name, not a number: the backend keys the
+       credential by the provider's id. */
+    const id = String(value);
+    const provider = state.prov.find((item) => String(item.id) === id);
+    if (!provider) return;
+    const done = await call("/api/providers/disconnect", { method: "POST", body: { id } }, "The provider could not be disconnected.");
+    if (!done) return;
+    state.prov = state.prov.filter((item) => String(item.id) !== id);
+    state.allp = state.allp.includes(provider.n) ? state.allp : [...state.allp, provider.n];
+  },
+
+  /* ---- voice and camera ---- */
+  vc(value) {
+    state.vprov = state.vprov.includes(value) ? state.vprov.filter((item) => item !== value) : [...state.vprov, value];
+  },
+  cam() {
+    if (state.camOn) {
+      state.camOn = 0;
+      return;
+    }
+    state.modal = "cam";
+  },
+  camok() {
+    state.camOn = 1;
+    state.modal = null;
+  },
+  async speak() {
+    const text = ($("#dr")?.value || "").trim() || "Hello, I am your assistant.";
+    const spoken = await call("/api/voice/speak", { method: "POST", body: { text } }, "The voice could not speak.");
+    if (!spoken) return;
+    state.speaking = 1;
+    setAvatarState("speaking");
+    render();
+    const frames = spoken.frames || [];
+    const started = performance.now();
+    const drive = () => {
+      if (!state.speaking) return;
+      const elapsed = performance.now() - started;
+      let frame = null;
+      for (let index = frames.length - 1; index >= 0; index -= 1) {
+        if (frames[index].time_ms <= elapsed) {
+          frame = frames[index];
+          break;
+        }
+      }
+      if (frame) setAvatarMouth(frame.openness, frame.viseme);
+      requestAnimationFrame(drive);
+    };
+    requestAnimationFrame(drive);
+    setTimeout(() => {
+      state.speaking = 0;
+      setAvatarMouth(0, "rest");
+      setAvatarState("idle");
+    }, spoken.audio?.duration_ms || 2500);
+  },
+
+  /* ---- avatar ---- */
+  avt() {
+    state.avOpen = !state.avOpen;
+  },
+  to(value) {
+    const message = state.msgs[Number(value)];
+    if (message) message.o = message.o ? 0 : 1;
+  },
+
+  /* ---- account ---- */
+  acct() {
+    state.pop = state.pop && state.pop.t === "acct" ? null : { t: "acct" };
+  },
+
+  /* ---- the in-app prompt ---- */
+  async pok() {
+    const ask = state.prompt;
+    if (!ask) return;
+    const name = ($("#pn")?.value ?? ask.value ?? "").trim();
+    state.prompt = null;
+
+    if (ask.action === "workspace") {
+      const workspace = state.ws.find((item) => item.key === ask.id);
+      if (!workspace || !name) {
+        render();
+        return;
+      }
+      workspace.n = name;
+      await call("/api/settings/workspaces/rename", { method: "POST", body: { id: workspace.id, name } }, "The workspace could not be renamed.");
+      render();
+      return;
+    }
+
+    if (ask.action === "chat") {
+      const workspace = workspaceOf(ask.id);
+      const chat = workspace?.chats?.find((item) => item.id === ask.id);
+      if (!chat || !name) {
+        render();
+        return;
+      }
+      chat.t = name;
+      await call(`/api/sessions/${ask.id}`, { method: "PATCH", body: { title: name } }, "The chat could not be renamed.");
+      render();
+      return;
+    }
+
+    if (ask.action === "provider") {
+      const id = ask.id;
+      if (!id) {
+        render();
+        return;
+      }
+      const done = await call("/api/providers/connect", { method: "POST", body: { id, key: name } }, "The provider could not be connected.");
+      if (!done) {
+        render();
+        return;
+      }
+      state.prov = [...state.prov.filter((item) => String(item.id) !== String(id)), { id, n: id, d: "Key stored in the vault", on: 1 }];
+      state.allp = state.allp.filter((item) => item !== id);
+      render();
+      return;
+    }
+
+    if (ask.action === "list") {
+      if (ask.id) {
+        /* An empty name deletes the list, which is what the reference
+           says the field does. */
+        const column = state.board.find((item) => item.id === ask.id);
+        if (!column) {
+          render();
+          return;
+        }
+        if (!name) {
+          state.modal = "del";
+          state.del = { kind: "list", id: column.id };
+          render();
+          return;
+        }
+        column.n = name;
+        await call("/api/board/columns/rename", { method: "POST", body: { id: column.id, title: name } }, "The list could not be renamed.");
+        await refreshBoard();
+        render();
+        return;
+      }
+      if (!name) {
+        render();
+        return;
+      }
+      const created = await call("/api/board/columns", { method: "POST", body: { title: name } }, "The list could not be added.");
+      if (created) {
+        await refreshBoard();
+      }
+      render();
+    }
+  },
+
+  /* ---- modals ---- */
+  mx() {
+    state.modal = null;
+    state.prompt = null;
+  },
+  ovx(value, element, event) {
+    if (event.target.classList.contains("ov")) {
+      state.modal = null;
+      state.prompt = null;
+    }
+  },
+
+  /* ---- MCP ---- */
+  mcpa() {
+    state.modal = "mcp";
+    state.mcpType = "remote";
+    state.oauth = 0;
+  },
+  mt(value) {
+    state.mcpType = value;
+  },
+  mo() {
+    state.oauth = state.oauth ? 0 : 1;
+  },
+  async ms() {
+    const name = $("#mn")?.value || "new-server";
+    const target = ($("#mu")?.value || "").trim();
+    /* The backend takes the transport it knows and the address that goes
+       with it. */
+    const remote = state.mcpType === "remote";
+    const body = remote
+      ? { name, transport: "http", url: target }
+      : {
+          name,
+          transport: "stdio",
+          command: target.split(/\s+/)[0] || target,
+          args: target.split(/\s+/).slice(1).filter(Boolean),
+        };
+    const created = await call(
+      "/api/mcp/servers",
+      { method: "POST", body },
+      "The server could not be added.",
+    );
+    if (created) {
+      /* The backend is the source of truth for the servers, so the list is
+         read again rather than guessed at. */
+      await refreshMcp();
+      state.modal = null;
+      render();
+    }
+  },
+  mcpd(value) {
+    state.mcpSel = value;
+  },
+  mcpb() {
+    state.mcpSel = 0;
+  },
+  async mcpr(value) {
+    state.mcp = state.mcp.filter((item) => item.id !== value);
+    state.mcpSel = 0;
+    await call("/api/mcp/servers/remove", { method: "POST", body: { id: value } }, "The server could not be removed.");
+  },
+};

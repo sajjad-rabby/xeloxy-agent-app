@@ -1,0 +1,157 @@
+/* The one store.
+   Every view reads from this object; every action writes to it. There is no
+   second copy of the state anywhere in the frontend. */
+
+const listeners = new Set();
+
+export const state = {
+  /* navigation */
+  view: "new",
+  sub: "home",
+  pop: null,
+  modal: null,
+  toast: "",
+
+  /* the profile gate */
+  locked: false,
+  needsSetup: false,
+  gateError: "",
+  profileName: "Local profile",
+
+  /* shell */
+  theme: "dark",
+  avOpen: true,
+  speaking: 0,
+  run: 0,
+  cur: null,
+  model: null,
+  engine: "Auto",
+  nws: null,
+  wstep: 0,
+  camOn: 0,
+  q: "",
+  draft: "",
+
+  /* skills */
+  kiriSt: "missing",
+  skF: "All",
+  skq: "",
+  skSel: 0,
+  skills: [],
+
+  /* board */
+  bq: "",
+  drag: 0,
+  cardSel: 0,
+  board: [],
+
+  /* automations */
+  autoSel: 0,
+  autos: [],
+
+  /* dashboard */
+  folder: "",
+  alarm: 0,
+  todos: [],
+
+  /* settings toggles */
+  t: {
+    reason: 1,
+    compact: 1,
+    hidebar: 0,
+    menubar: 0,
+    chk: 0,
+    dl: 0,
+    dev: 0,
+    lock: 0,
+    showav: 1,
+    speakout: 0,
+    camlocal: 0,
+    kiri: 0,
+    kiriShell: 0,
+    kiriMcp: 0,
+    skkiri: 0,
+    skauto: 1,
+    skshow: 1,
+    sktrust: 1,
+  },
+
+  /* per-model effort and pins */
+  eff: {},
+  pins: [],
+  mpin: [],
+
+  /* data */
+  ws: [],
+  models: [],
+  msgs: [],
+  mcp: [],
+  prov: [],
+  allp: [],
+  oll: [],
+  ollSel: 0,
+  vprov: [],
+  grants: [],
+  folders: [],
+  approvals: [],
+  engines: {},
+  recent: [],
+
+  /* True while the development fixtures are on screen. The live data does
+     not replace them, so the sample screens stay the same from one draw to
+     the next. */
+  fixtures: false,
+  /* The sample transcript, kept aside so opening a sample chat can put it
+     back after the transcript is cleared. */
+  fixtureMsgs: [],
+
+  /* transient modal state */
+  mcpSel: 0,
+  mcpType: "remote",
+  oauth: 0,
+  del: null,
+  /* the in-app prompt: {title, description, value, placeholder, action, id} */
+  prompt: null,
+};
+
+/* Merge a patch into the store and tell the views. */
+export function setState(patch) {
+  Object.assign(state, patch);
+  notify();
+}
+
+export function notify() {
+  for (const listener of listeners) listener(state);
+}
+
+export function subscribe(listener) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+/* The model that is selected, or null when none is known yet. */
+export function currentModel() {
+  return state.models.find((m) => m.id === state.model) || null;
+}
+
+/* The effort of the selected model. Models without effort levels show none. */
+export function currentEffort() {
+  const model = currentModel();
+  if (!model || !model.e.length) return "";
+  return state.eff[state.model] || "Default";
+}
+
+/* The workspace a new session would use. */
+export function currentWorkspace() {
+  return state.ws.find((w) => w.key === state.nws) || state.ws[0] || null;
+}
+
+/* The title and workspace of the open chat. */
+export function chatTitle() {
+  for (const workspace of state.ws) {
+    for (const chat of workspace.chats || []) {
+      if (chat.id === state.cur) return [chat.t, workspace.n];
+    }
+  }
+  return ["New session", currentWorkspace()?.n || ""];
+}

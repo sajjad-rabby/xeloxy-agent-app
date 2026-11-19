@@ -1,0 +1,72 @@
+/* The board: columns, cards, drag and drop, and the card modal. */
+
+import { state } from "../state.js";
+import { ic } from "../components/icons.js";
+import { escapeHtml } from "../dom.js";
+
+export const LABELS = [
+  ["#4cc38a", "Ready"],
+  ["#f2b24c", "Needs review"],
+  ["#f0706b", "Blocked"],
+  ["#7f77dd", "Idea"],
+  ["#5ad1c8", "Agent"],
+];
+
+export function findCard(id) {
+  for (const column of state.board) {
+    for (const card of column.cards) {
+      if (card.id === id) return [column, card];
+    }
+  }
+  return [];
+}
+
+/* A card that waits on another card in a later column is blocked by it. */
+function blockedBy(card) {
+  if (!card.dep) return null;
+  const [column, dependency] = findCard(card.dep);
+  return dependency && column !== state.board[state.board.length - 1] ? dependency : null;
+}
+
+function cardFace(card) {
+  const blocker = blockedBy(card);
+  const checklist = card.ck.length ? `${card.ck.filter((item) => item.done).length}/${card.ck.length}` : "";
+  return `<div class="bc" draggable="true" data-card="${card.id}" data-a="cardo" data-v="${card.id}"><div class="row" style="flex-wrap:wrap;gap:4px">${card.lb
+    .map((index) => `<span class="lbp"><span class="dot" style="background:${LABELS[index][0]};width:7px;height:7px"></span>${LABELS[index][1]}</span>`)
+    .join("")}</div><div style="margin:6px 0">${escapeHtml(card.t)}</div><div class="mu sm row" style="gap:10px;flex-wrap:wrap">${card.due ? `<span>Due ${escapeHtml(card.due)}</span>` : ""}${checklist ? `<span>Checklist ${checklist}</span>` : ""}${card.cm.length ? `<span>${card.cm.length} comments</span>` : ""}${blocker ? `<span class="er">Blocked by: ${escapeHtml(blocker.t)}</span>` : ""}</div></div>`;
+}
+
+export function boardView() {
+  const query = state.bq.toLowerCase();
+  const columns = state.board
+    .map(
+      (column) =>
+        `<div class="bl" data-list="${column.id}"><div class="row"><b style="flex:1">${escapeHtml(column.n)}</b><span class="mu sm">${column.cards.length}</span><button data-a="lren" data-v="${column.id}" aria-label="List menu">${ic("dt")}</button></div>${column.cards
+          .filter((card) => card.t.toLowerCase().includes(query))
+          .map(cardFace)
+          .join("")}<div class="row"><input class="in" id="nc${column.id}" placeholder="Add a card" style="flex:1"><button class="ol" data-a="cadd" data-v="${column.id}">Add</button></div></div>`,
+    )
+    .join("");
+
+  return `<div class="hd"><b>Board</b><span class="mu">· XELOXY app</span><span class="sp"></span><input class="in" style="width:220px" data-a="bq" placeholder="Filter cards" value="${escapeHtml(state.bq)}"><button class="ol" data-a="lst">+ Add list</button></div><div class="bd">${columns}</div>`;
+}
+
+export function cardModal() {
+  const [column, card] = findCard(state.cardSel);
+  if (!card) return "";
+  const others = state.board.flatMap((item) => item.cards).filter((item) => item.id !== card.id);
+
+  return `<div class="md" style="width:min(560px,94vw)"><div class="row"><span class="mu sm">in ${escapeHtml(column.n)}</span><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div><input class="in" data-f="t" value="${escapeHtml(card.t)}" style="font-size:16px;font-weight:600;margin:8px 0"><div class="mu sm">Labels</div><div class="row" style="flex-wrap:wrap;margin:6px 0">${LABELS.map(
+    (label, index) =>
+      `<button class="chip" data-a="clb" data-v="${index}" style="${card.lb.includes(index) ? "background:var(--hv)" : ""}"><span class="dot" style="background:${label[0]}"></span>${label[1]}${card.lb.includes(index) ? " ✓" : ""}</button>`,
+  ).join("")}</div><div class="mu sm">Description</div><textarea class="in" data-f="d" style="min-height:70px" placeholder="Add a description">${escapeHtml(card.d)}</textarea><div class="g2" style="margin-top:10px"><div><div class="mu sm">Due date</div><input class="in" type="date" data-f="due" value="${escapeHtml(card.due)}"></div><div><div class="mu sm">Blocked by</div><select class="in" data-f="dep"><option value="0">Nothing</option>${others.map(
+    (other) => `<option value="${other.id}" ${card.dep === other.id ? "selected" : ""}>${escapeHtml(other.t)}</option>`,
+  ).join("")}</select></div></div><div class="mu sm" style="margin-top:12px">Checklist</div>${card.ck
+    .map(
+      (item, index) =>
+        `<div class="row"><button data-a="ckt" data-v="${index}">${item.done ? "☑" : "☐"}</button><span style="${item.done ? "text-decoration:line-through;color:var(--mu)" : ""}">${escapeHtml(item.t)}</span></div>`,
+    )
+    .join("")}<div class="row"><input class="in" id="cki" placeholder="Add an item"><button class="ol" data-a="cka">Add</button></div><div class="mu sm" style="margin-top:12px">Comments</div>${card.cm
+    .map((comment) => `<div class="cd pad sm" style="margin:6px 0">${escapeHtml(comment)}</div>`)
+    .join("")}<div class="row"><input class="in" id="cmi" placeholder="Write a comment"><button class="ol" data-a="cma">Add</button></div><div class="row" style="margin-top:16px"><button class="ol" data-a="crun">Run with agent</button><button class="ol er" data-a="cdel">Delete card</button><span class="sp"></span><button class="pb" data-a="mx">Done</button></div></div>`;
+}
