@@ -1,315 +1,491 @@
-# XELOXY master to-do list
+# XELOXY — Master project plan (clean frontend rebuild and commercial Windows release)
 
-This file is the single place that says what is done, what is in flight and what is
-still open. It is updated at every commit. The source of truth for the UI is
-`docs/UI_SPEC.md`; the record of UI decisions is `docs/UI_DECISIONS.md`; the
-evidence matrix is `BUILD_STATUS.md`.
+**This is the authoritative execution checklist.** It replaces the old P1/P2/P3
+plan, which is preserved at `docs/history/MASTER_TODO-pre-rebuild-2026-11-19.md`.
 
-Last updated: 2026-11-18, at the smoke-fixes and answer-cap commit.
+Plan date: 2026-11-19 · Branch `wip/phase0-2026-11-07` · Baseline `afcd872`
 
-## Status legend
+## How to read this plan
 
 | Status | Meaning |
-|---|---|
-| DONE | Implemented and verified with evidence (a test, a command, an API result or a screenshot). |
-| IN PROGRESS | Being worked on right now. |
-| OPEN | Not started. |
-| CARRIED GAP | Known defect or missing evidence that survives from an earlier package. |
-| NEEDS USER | Blocked on the person: a credential, hardware, a deletion approval or a missing file. |
+| --- | --- |
+| NOT STARTED | No work done |
+| IN PROGRESS | Work underway, not yet accepted |
+| BLOCKED | Cannot proceed; the blocker is named |
+| VERIFIED | Work done and checked, but not yet accepted as final |
+| COMPLETE | Accepted against its acceptance criteria, with evidence recorded |
 
-## Packages
+Size: **small** (hours) · **medium** (days) · **large** (a week or more).
 
-### WP-A: walking skeleton — DONE
+Rules that apply to every item:
 
-Vault to providers, readiness truth, canonical store, engine router, model
-selection, approval gate, chat end to end, live NIM and Rig runs.
+- Code that exists is not COMPLETE. COMPLETE means the acceptance criteria are
+  met and the evidence is recorded in `docs/BUILD_STATUS.md`.
+- Every commit passes the gate that applies to it (Rust gate, frontend gate,
+  visual gate, or release gate).
+- Nothing ships with unknown redistribution rights.
+- No visible control may be decorative: it works, or it is truthfully disabled
+  with a reason, or it is hidden.
+- All work stays on `E:`. `D:\Xeloxy` and `E:\Xeloxy` are never touched.
 
-Evidence: commits `e0b32b0` (feat) and `6a4ee3f` (docs audit). Full gate green:
-`cargo fmt --all --check` clean, `cargo clippy --workspace --all-targets` clean,
-`cargo test --workspace` 720 passed, 0 failed, 2 ignored. Live chat verified
-twice against the real sidecar. Screenshots in `docs/screenshots/`.
+---
 
-### WP-B: UI shell redo, B1 to B4, avatar — IN PROGRESS
+## 1. Project safety and backup
 
-The shell is now the OpenWork desktop structure, read with REA and then
-looked at in the running application. The evidence is in
-`research/openwork-ui/`: the structure notes and the screenshots of the real
-app. The side-by-side images are in `docs/screenshots/parity/`.
+### S-1 Inspect the repository and Git state — COMPLETE
+- **Description:** branch, HEAD, working tree, staged changes, untracked files, recent history.
+- **Dependencies:** none · **Deliverables:** inspection record.
+- **Acceptance:** branch `wip/phase0-2026-11-07`, HEAD `afcd872`, 12 modified + 18 untracked files identified and split into backend vs frontend.
+- **Tests:** `git status --porcelain=v1 -b`, `git log --oneline`.
+- **Blockers:** none · **Size:** small.
 
-| Sub-step | Status | Notes |
-|---|---|---|
-| B1 shell (rail, top bar, status bar, views) | DONE | The OpenWork frame: a 256 px sidebar, a 40 px top bar, the content and the right panel. The rail carries the titlebar row, the brand row, New session, the navigation, the workspace groups, "Show N more" and the profile footer. |
-| B2 chat (streaming, Stop, Retry, Copy, inline approval card, sessions CRUD and search, drafts) | IN PROGRESS | The inline approval card is done and was captured from a real pending request. Stop, Retry and Copy are in the transcript. Streaming replies are done on Rig: each text fragment carries the run id, the transcript fills in, and the finished answer replaces the fragments; the OpenCode sidecar answers in one piece, so its replies arrive whole. Sessions: create, open, rename, pin, delete behind an in-app confirmation, and search across titles and workspaces are done; a new conversation is named from its first message and a blank name is refused. Drafts are done too: a draft is kept on its conversation, comes back when that conversation is opened again, and never reorders the rail. The command palette is done: Ctrl+K searches the screens, the conversations and the actions, Ctrl+N starts a new session and Ctrl+Shift+F opens the session search. The room comes back as it was left: the window opens at the size and the place it was left at, the avatar stage comes back minimized if it was minimized, and the project that was open last is the one that opens now. A minimized window is not remembered as a place or a size, so the window never opens at no size. The effort follows the model: changing the model re-checks the level, and a level the new model does not take is reset with a notice. |
-| B3 Tools & MCP plus Settings | IN PROGRESS | The MCP screen follows the mockup with the real supervisor states. The settings are the OpenWork hub with eight screens. A separate Local models screen, a pinned group and a command palette are still to do. |
-| Avatar (renders at all sizes, real states, WebGL fallback) | IN PROGRESS | The face lives in the right panel and is built only when the panel has a box. The lip sync is driven by the voice engine's viseme frames on the audio clock. The real states are partly wired. |
-| Narrow-layout fixes | DONE | The rail becomes icons, the right panel becomes a tile and the composer stacks under 640 px. |
-| B4 mockup parity | DONE | The mockup parity images are in `docs/screenshots/parity/`. The OpenWork parity images are beside them. |
-| The local profile (name, local password, local sign-in) | DONE | The name is in the profile directory, the password in the OS vault, and the app asks for the password before it opens. |
-| The workspace system | DONE | Named folders that can be added, renamed and removed. |
-| The engine update card | IN PROGRESS | The card, the mode and the note are real; the updater itself is WP-H. |
-| The voice providers | DONE | The local engines and the cloud providers are both offered, and the cloud ones ask for their key. |
-| The effort control | DONE | The levels come from each provider's own documentation, with the source URL and the date, marked "catalog, unverified". A model with no documented levels gets no control. With OpenCode the chip says the effort is not applied; with Rig it says the adapter maps it. |
-| The data honesty audit | DONE | `docs/DATA_HONESTY.md` names the endpoint behind Recent, Projects, Pinned, the profile footer, the Tasks badge and the status bar, and what each one shows when there is no data. |
-| The first run and the empty states | DONE | The local profile gate asks for the name and an optional password before anything else, and every surface has an empty state that says so. |
+### S-2 Full recovery backup — COMPLETE
+- **Description:** complete, independently recoverable copy of the repository including uncommitted work and untracked files that matter.
+- **Dependencies:** S-1 · **Deliverables:** `E:\XELOXY-Rust\backups\xeloxy-app-pre-rebuild-20261119\repo`.
+- **Acceptance:** 30,680 files / 1.368 GB copied with 0 failures; backup HEAD matches `afcd872`; backup working-tree entry count matches (30); `git fsck` clean.
+- **Tests:** robocopy report, `git log`, `git status`, `git fsck`.
+- **Blockers:** none · **Size:** small.
 
-WP-B sub-items that are also tracked on their own:
+### S-3 Recovery-point commits — COMPLETE
+- **Description:** preserve the valuable uncommitted backend fix and the last frontend state before destructive work.
+- **Dependencies:** S-2 · **Deliverables:** `149c329` (HAL hang fix + settings todos), `8d97a8b` (P1 UI WIP snapshot).
+- **Acceptance:** the HAL process-timeout / worker-starvation fix is in history; the old frontend is recoverable from history.
+- **Tests:** `cargo fmt --check` 0, `cargo clippy --workspace --all-targets -D warnings` 0, `cargo test --workspace` 876 passed / 0 failed / 2 ignored, secret scan clean on both staged diffs.
+- **Blockers:** none · **Size:** small.
 
-| Item | Status | Notes |
-|---|---|---|
-| Remove voice, vision and usage pills from the top bar; move that information into the status chip details | DONE | The pills are gone from the top bar. Voice, vision, usage and migration are rows inside the status chip details panel. |
-| Prove the model chosen in the UI is the model used for chat, shown in status details and telemetry | DONE | The frontend now sends the chosen model and effort with every message. The status details show "Model chosen" and "Model used" side by side, and the run binding records the model in telemetry. Verified live: chosen "Nemotron 3.5 Super VL 120B (NIM)", used "nvidia/nemotron-3.5-super-vl-120b-a12b". |
-| First-run setup (welcome, connect a provider, pick model and effort, live test) | OPEN | |
-| Empty states with one clear action | IN PROGRESS | The new-chat empty state is done: the heading, the project chip, the four starter cards and the note, all on real data. A "no provider connected" empty state is still to do. |
-| Toasts | IN PROGRESS | Toasts exist and are used for background results, but none was captured from a live action in this package. |
-| Remember window size, position, minimized-stage state and last project | DONE | The window opens at the size and the place it was left at, the stage comes back minimized if it was minimized, and the project that was open last is the one that opens now. A minimized window is not remembered as a place or a size, so the window never opens at no size. |
-| Ctrl+K command palette and Ctrl+N new chat | OPEN | The palette and the shortcut exist in the shell and are covered by the smoke test; they are not yet in the mockup's visual language and are not yet covered by a screenshot. |
-| Bundle Inter locally or use system-ui; no remote fonts, scripts or images | DONE | The `system-ui` stack is used. Nothing is fetched from a remote host; the favicon is an inline data-URI SVG and the select arrows are inline data-URI SVG. |
-| Section 15 honesty items (effort notice for OpenCode, effort reset on model change, pending approvals survive restart, revocation truth test) | DONE | The effort chip says that OpenCode does not apply effort. Changing the model re-checks the level and resets it with a notice, and a level asked for by name is refused with its own error kind. A request that was waiting when the app was closed is shown again, named as abandoned. Withdrawing a grant deletes the sidecar's own saved permission, and the answer says what happened there. |
-| The sidecar has its own data and configuration, separate from the OpenWork sidecar | DONE | The sidecar is started with `XDG_DATA_HOME` and `XDG_CONFIG_HOME` pointing inside the XELOXY profile, so it owns its database and its configuration instead of sharing the 4.53 GB OpenCode data directory with the OpenWork app. The provider keys are handed over in the environment and never written down. The v2 prompt route answers now: HTTP 200 in 10 ms. The cause, the evidence and the fix are in `docs/SIDECAR_ISOLATION.md`. |
-| The WP-B checkpoint report | DONE | `docs/WP_B_CHECKPOINT.md` names each item with its evidence or says "not done": the session rename, pin, search and delete confirmation are done and captured; the OpenWork extraction is in `research/openwork-ui/` and not in `docs/openwork-ui/`; `OPENWORK_EXCLUSIONS.md` and `LICENSE_NOTE.md` are not written; the responsive pass, the first-run flow, a live error state and the lip-sync frames are done and captured. |
+### S-4 Backup and recovery record — COMPLETE
+- **Description:** record backup path, commit, branch and recovery instructions.
+- **Dependencies:** S-2, S-3 · **Deliverables:** `docs/BACKUP_RECOVERY.md`.
+- **Acceptance:** a reader can restore the repository from the document alone.
+- **Tests:** manual read-through · **Blockers:** none · **Size:** small.
 
-WP-B, the MCP add-server sheet and the server table (version 3 decisions):
+### S-5 E:-only working rule — VERIFIED
+- **Description:** all project work, backups and scratch files stay on `E:`.
+- **Dependencies:** none · **Deliverables:** scratch at `E:\XELOXY-Rust\work\`.
+- **Acceptance:** no new file on `C:`; `D:\Xeloxy` and `E:\Xeloxy` untouched.
+- **Tests:** directory audit before each commit · **Blockers:** none · **Size:** small.
 
-| Item | Status | Notes |
-|---|---|---|
-| Add sheet: empty name with a placeholder, segmented Remote/Local, Remote gets a Server URL, Local gets one command line, the sign-in row only for Remote, one-line footer buttons, the body scrolls while the title and footer stay | DONE | The name starts empty, the placeholder is "e.g. files", the local mode has one command field, and the footer buttons are on one line each. |
-| No Permissions & network row and no permission copy in the add sheet | DONE | The add sheet has no permission or network field at all. The reason is answered in `docs/UI_DECISIONS.md`. |
-| Safe defaults on every new server, the origin derived from the URL, private addresses blocked until the person allows one | DONE | The backend decides the defaults and ignores what the form sends. A refused server is recorded and reports the reason. |
-| Details view with a Permissions section, the real allowed host, the amber "Private network allowed" label, no network toggle for a local server | DONE | The details panel spans the table width under its row. |
-| State plainly what is ENFORCED for a local server and what is only RECORDED and checked at call time | DONE | The table is in `docs/UI_DECISIONS.md`, and the details panel says a local server is not put in a sandbox. |
-| OAuth section: the fields the client can really use | DONE | The section holds the access token, which is stored in the vault and sent with every request. The Client ID, Client secret and Scopes fields stay hidden: the OAuth client in WP-C registers itself with the server and asks for the scopes it needs, so there is nothing for the person to type. |
-| Test connection detects a sign-in requirement | DONE | The probe performs the real handshake against a throwaway actor; a 401 is reported as Needs sign-in and the sign-in section opens by itself. |
-| Optional Environment variables row for a local server, vault-stored and masked | OPEN | Deferred: the vault can hold it, but nothing in the MCP transport reads an environment map yet. |
-| Table: fixed columns, no wrapping names or types, plain status text, one page title | DONE | The status column holds no raw HTTP status, URL or transport error. |
-| Row actions by status: Connected, Needs sign-in, Failed, Starting | DONE | Disable and Details, Sign in and Details, Retry and Details, and a Starting label with no button. |
-| `allow_private` only in the throwaway profile, never as a default and never in shipped config | DONE | The default refuses a private address, and a test proves it. The fixture profile is the only place the address is allowed. |
-| Rust tests for every new endpoint and logic change | DONE | 810 passed, 0 failed, 2 ignored. |
+---
 
-WP-B, the engines screen and the update card (version 3, added later):
+## 2. New reference intake and UI specification
 
-| Item | Status | Notes |
-|---|---|---|
-| Settings -> Engines: one card per engine, with a one-line note of what it connects to | DONE | The note names the destination: the OpenCode sidecar, the connected providers over HTTPS. The OpenCode card names the binary that is really in use: until WP-H ships a copy, that is the sidecar the OpenWork app installed, and the card says so instead of claiming a XELOXY-managed copy. |
-| The OpenCode update card: installed version, source, status, update mode (Off / Notify me / Install when idle), Check for updates, last checked, available version, Install update, previous versions with Roll back | OPEN | The layout and honest states are built in WP-B. The behaviour is WP-H. |
-| The Rig card: built-in version, "Updated with XELOXY releases", compatibility status | OPEN | Rig is not a separate program. |
-| The status chip details show the engine version in use | DONE | The details panel reads "Version 1.18.30" for the sidecar, next to the state, the model chosen, the model used, the transport and the reason. `docs/screenshots/wp-b-engine-details.png`. |
-| Settings -> Permissions: an Outbound connections list (connected providers, added MCP servers, the updater host) | OPEN | Real data only, with an empty state. |
-| ARCHITECTURE.md: a table of every outbound destination per component, who controls each one and where the person sees it | OPEN | |
-| UI_DECISIONS.md: where the "Permissions & network" row in the add sheet came from, and that the Rig adapter has no bearing on it | OPEN | |
+### R-1 Verify the supplied reference — COMPLETE
+- **Description:** confirm filename, readability, byte size, SHA-256.
+- **Dependencies:** none · **Deliverables:** hash record.
+- **Acceptance:** `XELOXY_UI_REFERENCE.html`, 76,019 bytes, SHA-256 `D738B02240C50D940D643237D0BF4DEDD36CD9D88BB53EA0BBABCBBC78518747`, fully readable.
+- **Tests:** `Get-FileHash`, full read of all 201 lines · **Blockers:** none · **Size:** small.
 
-### WP-C: MCP completion and Kanban — DONE
+### R-2 Install the immutable reference copy — COMPLETE
+- **Description:** save an unmodified copy in the repository.
+- **Dependencies:** R-1 · **Deliverables:** `docs/ui-reference/XELOXY_UI_REFERENCE.html`.
+- **Acceptance:** installed hash equals the source hash; the file is never edited.
+- **Tests:** hash comparison after install and after every UI commit · **Blockers:** none · **Size:** small.
 
-MCP beyond the interface: the registry lives in the XELOXY profile, and
-`E:\XeloxyGameFactory\opencode.jsonc` is never hand-edited. The OAuth sign-in
-flow, if the MCP client cannot do it in WP-B. Kanban: dependencies, comments,
-events, runs, persistence tied to real tasks.
+### R-3 Reference implementation inventory — IN PROGRESS
+- **Description:** inventory every screen, layout, component, modal, popover, navigation item, interaction, state and responsive rule; use it as the acceptance checklist.
+- **Dependencies:** R-1 · **Deliverables:** `docs/REFERENCE_INVENTORY.md`.
+- **Acceptance:** every reference screen and control is listed with its exact wording, its state set, and its backend requirement; nothing in the reference is unlisted.
+- **Tests:** cross-check the inventory against the reference source line by line · **Blockers:** none · **Size:** medium.
 
-**Study the OpenWork backend and map it onto the Rust dual engine.** The
-OpenWork renderer and its API surface were read with REA
-(`research/openwork-ui/structure.md`). Its backend — the session, task,
-artifact and extension model behind the interface — is to be studied and
-mapped onto the Rust system: the two engines (OpenCode and Rig) share one
-registry, one approval gate and one audit log, and the OpenWork features that
-fit that model are reimplemented in Rust rather than copied. The map is
-`docs/WP_C_MAPPING.md`; the checkpoint is `docs/WP_C_CHECKPOINT.md`.
+### R-4 Reference screenshot baseline — NOT STARTED
+- **Description:** capture the reference rendering at the target viewports and states, to be the visual baseline.
+- **Dependencies:** R-3 · **Deliverables:** `docs/visual/reference/*.png`.
+- **Acceptance:** a baseline exists for every screen and every state listed in R-3.
+- **Tests:** image files exist and are non-empty · **Blockers:** none · **Size:** medium.
 
-| Item | Status | Notes |
-|---|---|---|
-| MCP OAuth client: find the authorization server from the protected resource metadata | DONE | `crates/xeloxy-mcp/src/oauth.rs` reads the protected resource metadata, then the authorization server metadata, and falls back to the OpenID configuration path. A server that publishes none is refused with a named reason. |
-| Register this app as a client when the server allows it | DONE | RFC 7591 dynamic registration. The client id and secret stay in the session; the person is not asked for them. |
-| Sign the request with PKCE (S256) | DONE | The code challenge is base64url(SHA256) and matches the RFC 7636 test vector. |
-| Trade the code for a token, and refresh it | DONE | The token set holds the access token, the refresh token and the expiry. A refresh uses the refresh token and returns a new set. |
-| The app's own sign-in route and callback | DONE | `POST /api/mcp/servers/{id}/oauth/start` opens the browser at the authorization URL; `GET /api/mcp/oauth/callback` takes the code back. The callback accepts a loopback host only. |
-| The token goes to the vault, and the server is asked again | DONE | The access token is stored as `mcp/{id}/access_token` and the refresh token as `mcp/{id}/refresh_token`; the supervisor is reconciled with the new credential. |
-| The interface starts the flow instead of asking for a token | DONE | The Sign in button posts to the start route and opens the browser. The manual token field stays as the fallback for a server that runs no authorization flow. |
-| Kanban: a card carries the cards it waits for | DONE | `depends_on` on the card, checked on create and on update. A card cannot wait for itself, and an unknown card id is refused. |
-| Kanban: a card cannot enter a finished column while a dependency is open | DONE | The move is refused with 409 and the refusal names the blocking card. A dependency that no longer exists is not treated as a blocker. |
-| Kanban: comments on a card | DONE | Comments live in their own redb table, are listed newest first, and can be removed. |
-| Kanban: a card can stand for a real task | DONE | `task_id` links the card to a task in the task store; the board shows the task state and the card panel shows the task. |
-| The card panel shows the whole card | DONE | Body, column, dependencies, linked task, comments and history, with a comment box. The board's top action is New card. |
-| Tests | DONE | 6 new tests in `xeloxy-tasks`, 6 in the board API, 6 in the MCP OAuth crate, 3 in the MCP UI API, 2 in the Rig adapter and 3 in the chat path. The workspace is 822 passed, 0 failed, 2 ignored, and the UI smoke suite is 85/85. |
-| The OpenWork backend study | CARRIED GAP | The renderer and its API surface were read and the model is mapped in `docs/WP_C_MAPPING.md`. The backend study itself (session, task, artifact and extension model) is not finished and moves to WP-D. |
+---
 
-### WP-D: workspace and agent UX — IN PROGRESS
+## 3. Avatar extraction and protection
 
-Projects, file explorer, editor, diff, terminal, Git, task timeline, approvals
-inbox.
+### A-1 Identify the Avatar implementation — COMPLETE
+- **Description:** find the rendering code, assets, runtime dependencies, lifecycle, configuration and backend dependencies.
+- **Dependencies:** none · **Deliverables:** findings in `docs/AVATAR_MODULE.md`.
+- **Acceptance:** `nanocube.js`, `portrait.jpg`, vendored Three.js + bloom addons, the SSE state events, the viseme mouth path, the camera endpoints and the settings fields are all identified.
+- **Tests:** source inspection of `assets/avatar/`, `assets/vendor/`, `app.js`, `voice_api.rs`, `settings_api.rs`, `lib.rs` · **Blockers:** none · **Size:** small.
 
-The first slice is done: the Projects screen opens a workspace and shows its
-files. The `xeloxy-workspace` crate already had the backend — a tree walker, a
-sandboxed file service, a differ, a Git service and a terminal manager — and
-none of it was reachable from the interface. Two routes now reach it:
+### A-2 Isolate and back up the Avatar module — COMPLETE
+- **Description:** create an independently backed-up copy of the Avatar and its runtime.
+- **Dependencies:** A-1 · **Deliverables:** `E:\XELOXY-Rust\backups\avatar-module-20261119\assets` (13 files, 1,492.9 KB).
+- **Acceptance:** all 13 files byte-identical to source (SHA-256 compared file by file).
+- **Tests:** per-file hash comparison · **Blockers:** none · **Size:** small.
 
-- `GET /api/workspace/tree?folder=<path>` walks a bound folder and returns the
-  tree, four levels deep and five hundred entries at most.
-- `GET /api/workspace/file?folder=<path>&path=<relative>` opens one file.
+### A-3 Verify the Avatar backup works independently — COMPLETE
+- **Description:** prove the backup is usable on its own.
+- **Dependencies:** A-2 · **Deliverables:** verification output.
+- **Acceptance:** all 12 modules parse as ESM; all 16 import edges resolve inside the backup tree alone (relative imports against their own importer, bare `three` through the importmap).
+- **Tests:** `node --check` per module; import-graph resolver (`E:\XELOXY-Rust\work\verify-avatar-backup.mjs`) · **Blockers:** none · **Size:** small.
 
-Two rules hold on both routes. The folder has to be one the person bound in
-the settings, compared on its canonical path, because a path that was never
-bound is not a workspace. And the file has to be inside that folder: the file
-service resolves the path against the root and refuses anything that climbs
-out of it, so `..\..\Windows\System32` never reaches a file. The viewer is
-read-only — it uses the read-only permission set, so it cannot write, delete
-or reach outside the folder even if a route were given a path it should not
-have.
+### A-4 Write the Avatar integration contract — COMPLETE
+- **Description:** specify how the new UI mounts, drives and falls back from the Avatar, and what must not be carried over.
+- **Dependencies:** A-1 · **Deliverables:** `docs/AVATAR_MODULE.md`.
+- **Acceptance:** mount/lifecycle, SSE states, viseme mouth, fallback, camera endpoints, settings fields, and the explicit exclusion of the old shell are all specified.
+- **Tests:** review against the source · **Blockers:** none · **Size:** small.
 
-The Projects screen grew an **Open** button on each bound workspace. It opens
-the explorer: the tree on the left, the file on the right. The top level of
-the tree is open and the levels under it are closed, so a large folder does
-not arrive as a wall of names. A binary file says so instead of showing
-nothing, and a file over half a megabyte is shown from the start and says
-that it was cut short.
+### A-5 Integrate the real Avatar into the new panel — NOT STARTED
+- **Description:** replace the reference's placeholder canvas with the preserved module, inside the reference's `.av` panel.
+- **Dependencies:** U-3, A-4 · **Deliverables:** `modules/avatar.js` adapter + the panel markup.
+- **Acceptance:** the real face renders in the reference's panel; the old panel markup and CSS are gone; the fallback shows a reason instead of an empty box.
+- **Tests:** visual comparison (V-2), console-error check, WebGL-loss path test · **Blockers:** none · **Size:** medium.
 
-Still open in WP-D: the editor (writing a file back), the diff view, the
-terminal, the Git panel, the task timeline and the approvals inbox. The
-backend for the diff, the Git service and the terminal manager is in the
-crate and is not wired to the interface yet.
+### A-6 Verify Avatar behaviour against the live backend — NOT STARTED
+- **Description:** confirm real state events and the viseme mouth work end to end.
+- **Dependencies:** A-5, I-8 · **Deliverables:** test evidence.
+- **Acceptance:** `avatar_state` events change the face; spoken replies move the mouth on the audio clock; `avatar_enabled` and `stage_collapsed` persist.
+- **Tests:** live SSE observation, voice speak + frame inspection, settings round-trip · **Blockers:** none · **Size:** medium.
 
-The second slice, done on 2026-11-18, is the smoke suite catching up with
-the interface and one real defect in the chat path. The conversation row
-menu lost its "Move to workspace" item — one conversation belongs to one
-workspace, so the item could not be honoured — and gained the divider the
-reference shows. Leaving a conversation now saves its draft and empties
-the composer, so the next conversation never opens with the previous
-one's words in it. The chat answer cap went from 120 seconds to 300,
-because a real run on this machine was still working at 120 seconds and
-the cap reported a failure for a request that was being served; the live
-probe got its answer at 301 seconds. The smoke test learned to wait for
-an externally created conversation to reach the rail, to read only the
-workspace rows in its pin check, and to assert the new-session screen
-that Ctrl+N actually opens. The full gate ran green: 871 tests passed,
-the crawler found nothing wrong on 14 screens, and the secret scan of the
-staged diff came back empty.
+---
 
-### WP-E: security, vision, voice, memory — OPEN
+## 4. Complete old frontend removal
 
-Python audit gaps: the environment allowlist for the voice helpers, the SAPI
-timeout, `python_enabled` enforced, and plugin execution either wired or
-disabled. The sidecar uses the vault key, not the global NVIDIA key.
-Prompt-injection coverage. Screen capture and its consent. Speech-avatar sync.
-Memory governance.
+### F-1 Audit the frontend/backend boundary — COMPLETE
+- **Description:** determine exactly which files and which Rust code are frontend.
+- **Dependencies:** none · **Deliverables:** `docs/FRONTEND_BOUNDARY.md`.
+- **Acceptance:** the 3 old frontend files, the 13 preserved Avatar/vendor files, the asset-serving code, the ~100 API routes and the desktop shell are each classified.
+- **Tests:** source inspection · **Blockers:** none · **Size:** small.
 
-The camera is done. The webcam opens against the real hardware, the consent is
-asked in the app's own dialog, and the frame travels with a chat message to a
-model that can see it. The consent names the provider and says whether the
-frames stay on this machine or go somewhere else. The grant is per session and
-can be withdrawn while the camera keeps running. The frame that will be sent is
-shown above the composer and can be taken off. The desktop shell only lets the
-webview open the camera or the microphone for the app's own page, and only
-while the person has agreed in the app. A frame is never written to disk, to a
-log or to the repository. The "Keep camera frames on this device" setting
-leaves out every model that runs elsewhere, and the reply says why when no
-local model can see the frame.
+### F-2 Archive the previous frontend — COMPLETE
+- **Description:** keep the old frontend recoverable before removal.
+- **Dependencies:** S-2, S-3 · **Deliverables:** git history at `8d97a8b` + the file backup.
+- **Acceptance:** the old `index.html`, `styles.css` and `app.js` can be restored byte-for-byte.
+- **Tests:** `git show 8d97a8b:crates/xeloxy-ui/src/assets/app.js` resolves · **Blockers:** none · **Size:** small.
 
-Later, not started: a live camera feed into the avatar's eyes, so the face
-reacts to what the camera sees in real time rather than to a frame that rides
-along with a message. That is a different thing from what the camera does now,
-and it is not part of this work.
+### F-3 Remove the old frontend from the active app — NOT STARTED
+- **Description:** delete the old files and repoint the asset routes at the new frontend.
+- **Dependencies:** U-1 (the new frontend exists) · **Deliverables:** deleted `app.js`/`index.html`/`styles.css`, updated `lib.rs` asset routes.
+- **Acceptance:** no old file remains in the active app; no old CSS rule survives; no old view function or event handler survives; the app still builds and starts.
+- **Tests:** `cargo build --release --workspace`, grep for old selectors/classes, smoke run · **Blockers:** none · **Size:** medium.
 
-### WP-F: integrations — OPEN
+### F-4 Prove there is no second frontend — NOT STARTED
+- **Description:** confirm no old implementation hides behind the new one.
+- **Dependencies:** F-3 · **Deliverables:** audit note in `docs/BUILD_STATUS.md`.
+- **Acceptance:** one HTML entry point, one stylesheet, one module graph; no dead handlers; no orphaned assets.
+- **Tests:** asset inventory diff, route inventory, crawler walk · **Blockers:** none · **Size:** small.
 
-Slack comes through an MCP server, not as a separate feature. The person
-decided this on 2026-11-12: there is no Slack panel, no Slack OAuth flow and
-no Slack code path of its own. Slack is added the way any other server is
-added, on the Tools & MCP screen, and it uses the same registry, the same
-approval gate and the same audit log as everything else. The Slack connector
-crate stays in the tree for the MCP server to use, but the app does not expose
-it as a first-class integration.
+---
 
-OpenCode Zen login. Optional Kiri detection with no install. Python extension
-boundary test.
+## 5. Clean frontend architecture
 
-### WP-G: hardware and performance — OPEN
+### N-1 Module layout and state store — NOT STARTED
+- **Description:** split the frontend into views, components, a single store, and one API client.
+- **Dependencies:** F-1 · **Deliverables:** `assets/modules/{state,api,dom}.js`, `assets/modules/views/*`, `assets/modules/components/*`.
+- **Acceptance:** no file is a monolith; the store has one shape; only `api.js` performs network calls; views are pure render functions over the store.
+- **Tests:** module import graph resolves; no `fetch(` outside `api.js` · **Blockers:** none · **Size:** medium.
 
-Cached HAL, avatar FPS, memory and VRAM on the Arc A380, resource governor.
+### N-2 Design tokens and base styles — NOT STARTED
+- **Description:** carry the reference's tokens and base rules over verbatim.
+- **Dependencies:** R-3 · **Deliverables:** `assets/styles.css` token block.
+- **Acceptance:** every colour, radius, spacing and typography value matches the reference exactly.
+- **Tests:** token-by-token comparison with the reference CSS · **Blockers:** none · **Size:** small.
 
-### WP-H: release — OPEN
+### N-3 Accessible primitives — NOT STARTED
+- **Description:** buttons, inputs, toggles, modals, popovers, toasts with correct roles, labels, focus handling and keyboard support.
+- **Dependencies:** N-1 · **Deliverables:** `modules/components/*`.
+- **Acceptance:** every interactive element is reachable and operable by keyboard; every control has an accessible name; focus is visible.
+- **Tests:** accessibility audit of each screen · **Blockers:** none · **Size:** medium.
 
-Installer defaults to `E:\XELOXY-Rust\app` and profile. Apps & Features
-registration with uninstall. Start Menu shortcut. Staged idempotent install.
-WebView2 data dir on E:. Ship our own `opencode.exe` copy after a license check.
-Reinstall, smoke tests, then the exact C: cleanup list for approval.
+### N-4 Development fixtures, isolated — NOT STARTED
+- **Description:** deterministic sample data for UI-first work, clearly separated from production.
+- **Dependencies:** N-1 · **Deliverables:** `modules/fixtures.js`, loaded only in development mode.
+- **Acceptance:** fixtures never load in a release build; no fake provider, engine, MCP, automation or connection status can appear in production.
+- **Tests:** release build serves no fixture module; grep the release bundle · **Blockers:** none · **Size:** small.
 
-The engine manager lives here: safe engine updates and rollback. Opt-in only,
-and with the update mode Off the app makes no update request at all. The source
-is the project's official release channel over HTTPS with the host pinned in
-the config, and the source, the licence check and the terms are recorded in
-`THIRD_PARTY_NOTICES.md`. A published checksum, and a signature when one
-exists, is verified before anything runs. Versions are staged side by side in
-an engines folder inside the XELOXY profile or app directory and switched with
-an atomic pointer file, keeping the current version and the previous two.
-Before activation a new version runs a compatibility probe in a temporary
-profile on a free port: start, authenticate, the readiness ladder reaching
-model ready with an explicit model, the permission contract and one real chat
-round trip. Only a version inside the tested compatibility range installs
-automatically; a newer one is shown as "Available, not yet tested with
-XELOXY" and needs a manual confirmation. A switch never happens while a task
-is running. After the switch a health check runs, and a failed check rolls
-back automatically and says why. Rollback restores the previous pointer and
-the sidecar state backup taken before the switch, and the interface says
-plainly what is restored and that XELOXY keeps the conversations in its own
-store. Rig is updated only through XELOXY releases; its roll back control
-appears only when the installer keeps the previous app version. The tests use
-a local fake update server: a verified update is staged and activated, a
-checksum mismatch is rejected and nothing runs, a failed health check rolls
-back, a manual roll back restores the previous version and its state, no
-update happens while a task is running, the Off mode makes zero requests, and
-a version outside the tested range needs a manual confirmation.
+---
 
-### WP-I: docs — OPEN
+## 6. Full reference-accurate UI implementation
 
-`BUILD_STATUS.md`, `ARCHITECTURE.md` with the dual-engine diagram and the
-Ctrl+Alt+Space note, `REFERENCE_ANALYSIS.md`, `INSTALLATION.md`,
-`THIRD_PARTY_NOTICES.md`, checksums.
+Each item below is checked against the reference by screenshot comparison (Phase 7).
 
-## The continuation queue
+### U-1 Shell, sidebar, header — NOT STARTED
+- **Description:** app grid (248px / 1fr / auto), sidebar with logo row, nav, pinned sessions, workspaces, account row; header with title, workspace and status chip.
+- **Dependencies:** N-1, N-2 · **Size:** medium.
+- **Acceptance:** nav order `New session, Dashboard, Automations, Board, Skills, Tools & MCP`; workspace rows show dot, name, chevron, hover `+` and `…`; account row opens Settings / Log out.
 
-The work that came out of the post-build audit, in the order it is done.
+### U-2 New session, composer, model popover — NOT STARTED
+- **Description:** centered prompt, model chip `<model> · <effort>`, workspace chip, 4 starter cards, the note that starters only fill the composer; model popover with search, Pinned, All models, Effort (Ctrl+Alt+T), Engine row on new sessions only.
+- **Dependencies:** U-1 · **Size:** large.
+- **Acceptance:** exact wording and geometry; Up/Down/Enter/Esc work; pins persist; models are deduped; the engine reason appears in the tooltip.
 
-| Item | Status | Notes |
-|---|---|---|
-| 0 Housekeeping | DONE | The section-15 work is committed with `docs/SIDECAR_ISOLATION.md`. The temporary sidecar password file on C: was deleted. A secret scan over the whole history (70 commits, 13 819 blobs) found one NVIDIA-shaped fixture in `crates/xeloxy-security/src/redact.rs`; it is replaced forward with an obviously synthetic value, and scrubbing the history is the person's call. |
-| 1 Camera privacy and consent | DONE | Committed as `fba1424`. The consent names the provider and says whether the frames stay on this machine. The grant is per session and can be withdrawn. The frame that will be sent is shown above the composer. The desktop shell only lets the webview open the camera for the app's own page, and only while the person has agreed. A frame is never written to disk, to a log or to the repository. |
-| 2 UI audit and crawler sprint | DONE | `tools/ui-crawl/crawl.js` walks every screen, reads every interactive control, clicks it, and reports the controls that do nothing, the controls with no accessible name, the disabled controls with no readable reason, the duplicate ids, the native dialogs and the page errors. It crawls the dialogs that open and puts the profile back the way it found it. The run of 2026-11-15 covered 15 screens and found nothing wrong. The sprint also fixed the defects it found: the Retry button was dead in a conversation opened from history, the "Run task" button was live with an empty composer, three native `prompt()` calls were replaced by the app's own value dialog, a screen filled from data was not redrawn when the data arrived, and the MCP "Cancel" button was live with nothing to cancel. |
-| 3 Sidecar model resolution | DONE | The sidecar is now the OpenCode V2 engine, and only V2. The app writes a native V2 configuration (a `permissions` array, an `agents.xeloxy` entry with the system prompt, a `default_agent`, and one `providers` entry per configured provider with `package: aisdk:@ai-sdk/openai-compatible`, `settings.baseURL` and `settings.apiKey: "{env:XELOXY_PROVIDER_<ID>}"`). The models are keyed by the bare name and carry `modelID: "<provider>/<model>"`, which is what V2 expects. The engine is found by looking for `opencode2` and never for the V1 `opencode`; the version is read from `GET /api/info` and the app refuses to start on anything that is not V2. The server password is passed as `OPENCODE_PASSWORD` and the username is always `opencode`. Every request is scoped to the working directory with `?location[directory]=<path>`, the agent is switched with `POST /api/session/{id}/agent`, and the answer is read from the global `GET /api/event` stream, which is opened **before** the message is sent so that no event is missed. The live run answers on `nvidia/nemotron-3.5-lightning-30b-a3b` with `prompt_transport "v2"`. |
-| 4 Profile hardening | DONE | The sidecar is given an environment of its own: `XDG_DATA_HOME`, `XDG_CONFIG_HOME`, `XDG_CACHE_HOME` and `XDG_STATE_HOME` all point inside the profile, and the directories are made before the child starts. The cache and the state were the two that were still shared. The last gap was the home directory: some paths are not XDG-scoped and are resolved from the home directory instead, and the `~/.agents/skills` directory that the agent tools share is one of them. The sidecar was watching `C:\Users\Sajjad\.agents\skills` and loading those skills into XELOXY's agent. It is now given a home of its own inside the profile, and the live sidecar's log shows no path outside the profile. |
-| 5 WP-C to WP-I | IN PROGRESS | WP-C is done. WP-D has its first slice: the Projects screen opens a workspace and shows its files, over two new routes (`/api/workspace/tree` and `/api/workspace/file`) that only reach folders the person bound and files inside them. The second slice (2026-11-18) fixed the smoke suite's stale checks, trimmed the conversation row menu to pin, rename and delete, made a draft save and clear when its conversation is left, and raised the chat answer cap to 300 seconds after a live run proved 120 was not enough. The editor, the diff view, the terminal, the Git panel, the task timeline and the approvals inbox are still to come. WP-E to WP-I are open. |
+### U-3 Chat view and Avatar panel — NOT STARTED
+- **Description:** header `<title> · <workspace>` + status chip; message transcript with thinking/read/edit/answer blocks; composer; the `.av` panel with bar, canvas, footer chips and minimize.
+- **Dependencies:** U-1, A-5 · **Size:** large.
+- **Acceptance:** the real Avatar renders in the reference's panel; the old panel shell is gone.
 
-## Carried gaps
+### U-4 Dashboard — NOT STARTED
+- **Description:** 4 stat tiles, Engines + Recent activity, To-do and reminders with due/kind/test controls.
+- **Dependencies:** U-1 · **Size:** medium.
+- **Acceptance:** tile order and wording match; reminder controls are truthfully disabled until the backend supports them.
 
-| Gap | Status | Notes |
-|---|---|---|
-| Rig contract tests (streaming, cancellation, restart) not all green | CARRIED GAP | |
-| Hermes Kanban schema read for WP-C | CARRIED GAP | |
-| The LAI decision engine is not built | CARRIED GAP | Auto now picks the engine by what the task needs, using the router's task classifier: a task that needs tools goes to OpenCode, a task with an effort level goes to Rig, and anything else goes to OpenCode when it is ready. The wider decision engine that scores engines against a task, records the decision and learns from it is still to come. The manual switch (Auto, OpenCode, Rig) is complete. |
-| Rig has no tools registered | CARRIED GAP | The in-process engine runs with an empty tool list, so it cannot serve a task that needs files, the shell or MCP servers. Auto refuses to fall back to it for those tasks. The tools are wired in WP-D. |
-| The reasoning effort is not applied on the OpenCode path | CARRIED GAP | The effort chip says so in the interface: "OpenCode does not apply the effort in this version. Rig maps it to the provider's own option." The level is chosen, recorded in the run binding and shown, but the OpenCode V2 engine is not given it, so the model does not see it. The chip is honest, but the control is still a promise the engine does not keep. The fix is to find the V2 contract that carries the effort — the provider's own option, the way the Rig adapter does it — and to prove it with a live call that shows the difference. Until then the notice stays. |
+### U-5 Automations — NOT STARTED
+- **Description:** list, empty state, create modal, detail view with schedule, workspace, notify toggle, prompt and run history.
+- **Dependencies:** U-1 · **Size:** large.
+- **Acceptance:** "New automation" is truthfully disabled with a reason until the backend exists.
 
-## Needs user
+### U-6 Board — NOT STARTED
+- **Description:** kanban columns, add card row, card modal (labels, description, due, dependency, checklist, comments, run, delete), drag and drop, list menu.
+- **Dependencies:** U-1 · **Size:** large.
+- **Acceptance:** column widths, card styling, drag behaviour and modal contents match the reference.
 
-| Item | Status | Notes |
-|---|---|---|
-| Slack OAuth credentials | NEEDS USER | Only if a Slack MCP server is wanted. Slack is reached through MCP, not as a separate feature. |
-| Webcam hardware test | DONE | The Logi C270 HD WebCam on this machine was opened by the app, read at 640x480 and closed again, and a vision model was given a frame and described the scene. |
-| The real camera, again, with the person present | NEEDS USER | The automated checks use a synthetic camera, so no test takes the real webcam. The real camera is only opened by a person, in the app, with the consent in front of them. A person-present pass would confirm the new consent wording, the indicator and the revoke button against the Logi C270. |
-| Arc A380 hardware test | NEEDS USER | The person has to be present. |
-| The C: cleanup | APPROVED, DEFERRED | The exact list is in `docs/C_CLEANUP.md`. The removal runs after the WP-H reinstall passes its smoke tests. |
-| The Credential Manager test entries | DONE | The seven test entries were removed on 2026-11-12. The three real entries were checked and kept. |
+### U-7 Skills — NOT STARTED
+- **Description:** filter chips (All, Enabled, Built in, Mine, Workspace), search, skill cards, skill detail with source/scope/tools/usage and the SKILL.md body, Add skill modal.
+- **Dependencies:** U-1 · **Size:** large.
+- **Acceptance:** only real, tested skills are listed as Built in; imported personal skills are "Mine".
 
-## Working rules that stay in force
+### U-8 Tools & MCP — NOT STARTED
+- **Description:** filter chips, search, refresh, server table, MCP settings details, Add MCP modal (remote/local, URL/command, OAuth panel, Kiri checkbox), server detail view.
+- **Dependencies:** U-1 · **Size:** large.
+- **Acceptance:** the Kiri checkbox appears only when Kiri is enabled and available.
 
-- Rust-first (Tauri v2 plus Rust crates). Python only as an optional isolated
-  extension.
-- Evidence for every status claim in `BUILD_STATUS.md`. Mocks and test doubles
-  never count as done.
-- No Hermes or OpenWork code, assets, strings or pixel layout. No tokens in
-  localStorage.
-- WebView2 data directory on E:. Nothing new written to C:.
-- XELOXY's OpenCode sidecar uses its own port, credentials, workdir, data
-  directory and configuration, separate from the OpenWork sidecar.
-- Never write to `D:\Xeloxy`. Keep `E:\Xeloxy` as it is.
-- No install or data removal before the replacement passes smoke tests. The C:
-  cleanup is last and needs approval of the exact list.
-- Ask only for: deleting or moving anything the agent did not create, real
-  credentials it does not have, hardware tests that need the person present, and
-  security, cost or irreversible changes.
+### U-9 Settings — NOT STARTED
+- **Description:** settings shell (240px nav + content) and 13 pages: home, Preferences, Permissions, Advanced, AI Providers, Ollama, Voice & avatar, Skills, Integrations, Appearance, Keyboard shortcuts, Updates, Account.
+- **Dependencies:** U-1 · **Size:** large.
+- **Acceptance:** group structure is Workspace / Global / Profile with the reference's exact entries and descriptions.
+
+### U-10 Modals and popovers — NOT STARTED
+- **Description:** MCP, provider, models, workspace (two-step), camera, automation, card, skill, delete; model, workspace, account, session and workspace-menu popovers.
+- **Dependencies:** U-2..U-9 · **Size:** large.
+- **Acceptance:** every modal and popover matches the reference's size, placement, wording and close behaviour.
+
+### U-11 Theme and responsive rules — NOT STARTED
+- **Description:** dark and light themes; the 1100px and 800px breakpoints (avatar collapses to a 72px tile; sidebar collapses to 56px; labels and groups hide).
+- **Dependencies:** U-1..U-10 · **Size:** medium.
+- **Acceptance:** the reference's breakpoints behave identically.
+
+### U-12 Keyboard and focus behaviour — NOT STARTED
+- **Description:** Ctrl+N, Ctrl+K, Ctrl+Shift+F, Ctrl+Alt+T, Enter to send, Shift+Enter newline, Esc to close, arrow navigation in popovers, visible focus rings.
+- **Dependencies:** U-2, U-10 · **Size:** medium.
+- **Acceptance:** every shortcut in the reference works; no shortcut fires while typing in a field.
+
+---
+
+## 7. Screen-by-screen visual verification
+
+### V-1 Screenshot comparison harness — NOT STARTED
+- **Description:** render the reference and the app at identical viewports and capture both.
+- **Dependencies:** R-4, U-1 · **Deliverables:** `tools/visual/compare.js` + `docs/visual/`.
+- **Acceptance:** same viewport, zoom and scale; both images captured per screen and state.
+- **Tests:** harness self-test on one screen · **Blockers:** none · **Size:** medium.
+
+### V-2 Per-screen comparison — NOT STARTED
+- **Description:** compare every screen and state; fix every material difference.
+- **Dependencies:** V-1, U-1..U-12 · **Deliverables:** `docs/VISUAL_VERIFICATION.md`.
+- **Acceptance:** no known unexplained visual or structural deviation; each row records reference image, app image, differences, fixes and final status.
+- **Tests:** overlay and difference images per screen · **Blockers:** none · **Size:** large.
+
+### V-3 State coverage — NOT STARTED
+- **Description:** normal, hover, selected, active nav, open dropdown, open popover, open modal, empty, populated, disabled, dark, light, responsive.
+- **Dependencies:** V-2 · **Size:** large.
+- **Acceptance:** every state in R-3 has a comparison row.
+
+### V-4 Avatar visual verification — NOT STARTED
+- **Description:** the Avatar panel compared against the reference's placement and surroundings, with the real face in place of the placeholder.
+- **Dependencies:** A-5, V-2 · **Size:** medium.
+- **Acceptance:** panel geometry, bar, footer and minimize match; the face is the real one.
+
+---
+
+## 8. Backend API and functionality audit
+
+### B-1 Audit method — NOT STARTED
+- **Description:** read the source and run the endpoint; never trust documentation or memory.
+- **Dependencies:** U-1..U-12 · **Deliverables:** `docs/BACKEND_GAP_MAP.md`.
+- **Acceptance:** every reference control and screen has a row with status VERIFIED / PARTIAL / MISSING, the module or endpoint, the actual test evidence, what is missing, the owner phase and the size.
+- **Tests:** live endpoint calls recorded with request and response · **Blockers:** none · **Size:** large.
+
+### B-2 Domains to audit — NOT STARTED
+- **Description:** chat and conversations; task storage; workspaces; profiles, password and lock; providers; model discovery and selection; engine execution and lifecycle (OpenCode V2 + Rig); Ollama; MCP servers and OAuth; permissions and approvals; vault and credentials; settings persistence; skills; integrations and Kiri; automations and scheduling; notifications and reminders; board and task execution; dashboard data; voice; avatar; updates and engine management; file and workspace operations; logging and diagnostics.
+- **Dependencies:** B-1 · **Size:** large.
+- **Acceptance:** every domain listed above is covered, including the ones the old UI did not expose.
+
+### B-3 Known gaps to confirm — NOT STARTED
+- **Description:** confirm by running, not by reading the route table alone: automations/scheduling, notifications/reminders, Kiri detection, dashboard aggregate, model pins and shortcuts, per-profile vault, backend-enforced lock.
+- **Dependencies:** B-1 · **Size:** medium.
+- **Acceptance:** each is marked VERIFIED, PARTIAL or MISSING with evidence.
+
+---
+
+## 9. UI / backend integration
+
+### I-1 API client and error handling — NOT STARTED
+- **Description:** one client, typed responses, correct error reporting, loading and empty states.
+- **Dependencies:** N-1, B-1 · **Size:** medium.
+- **Acceptance:** no silent failure; a control never claims success the backend did not confirm.
+
+### I-2 Chat and sessions — NOT STARTED
+- **Description:** send, stream, cancel, pin, rename, delete, workspace scoping, drafts.
+- **Dependencies:** I-1 · **Size:** large.
+- **Acceptance:** one chat belongs to one workspace; orphans migrate to General after a store backup; the workspace chip is read-only in a chat.
+
+### I-3 Workspaces and files — NOT STARTED
+- **Description:** list, create, rename, remove, open files, reveal in File Explorer.
+- **Dependencies:** I-1 · **Size:** medium.
+- **Acceptance:** the workspace menu's three actions work against the real store.
+
+### I-4 Settings persistence — NOT STARTED
+- **Description:** every toggle, select and field on the 13 settings pages persists through `/api/settings`.
+- **Dependencies:** I-1, U-9 · **Size:** large.
+- **Acceptance:** a restart keeps every setting; no setting is written to an ordinary file instead of the profile store.
+
+### I-5 Board — NOT STARTED
+- **Description:** columns, cards, dependencies, checklists, comments, run-with-agent.
+- **Dependencies:** I-1, U-6 · **Size:** large.
+- **Acceptance:** every board action persists through the existing board routes.
+
+### I-6 MCP and OAuth — NOT STARTED
+- **Description:** list, add, test, remove, credentials, OAuth start and callback, permissions.
+- **Dependencies:** I-1, U-8 · **Size:** large.
+- **Acceptance:** credentials go to the vault; OAuth uses the existing start/callback routes.
+
+### I-7 Skills — NOT STARTED
+- **Description:** list real skills, enable/disable, scope, import from a folder as "Mine".
+- **Dependencies:** I-1, U-7 · **Size:** medium.
+- **Acceptance:** only tested skills are Built in; personal skills are copies in the profile, never bundled into the installer.
+
+### I-8 Voice and Avatar — NOT STARTED
+- **Description:** speak, transcribe, viseme frames, avatar states, camera consent.
+- **Dependencies:** I-1, A-5 · **Size:** large.
+- **Acceptance:** the mouth follows the audio clock; the camera gate stays in the backend.
+
+### I-9 Profile, lock and account — NOT STARTED
+- **Description:** profile display, password, lock, switch, export, delete.
+- **Dependencies:** I-1, U-9 · **Size:** medium.
+- **Acceptance:** lock is enforced by the backend, not by hiding a button.
+
+### I-10 Dashboard data — NOT STARTED
+- **Description:** compose the tiles from real sources.
+- **Dependencies:** I-1, U-4 · **Size:** medium.
+- **Acceptance:** no sample content is presented as real.
+
+### I-11 Automations and reminders — NOT STARTED
+- **Description:** implement the missing backend, then wire the screen.
+- **Dependencies:** B-3, U-5, U-4 · **Size:** large.
+- **Acceptance:** a schedule really runs; a reminder really notifies. Until then the controls stay truthfully disabled.
+
+### I-12 Integrations and Kiri — NOT STARTED
+- **Description:** detect Kiri, expose its state, and run containers only when the user has approved it.
+- **Dependencies:** B-3, U-9 · **Size:** large.
+- **Acceptance:** detection is read-only; container execution needs explicit approval; XELOXY never installs Kiri itself.
+
+---
+
+## 10. Security, reliability and performance
+
+### S2-1 Security audit — NOT STARTED
+- **Description:** authentication, password hashing, session and profile isolation, vault encryption and key handling, redaction, filesystem access, command execution boundaries, MCP permissions, approval enforcement, localhost API security, IPC and WebView communication, input validation, path traversal, process lifecycle, dependency vulnerabilities, logging, update verification, crash recovery, data integrity.
+- **Dependencies:** I-1..I-12 · **Size:** large.
+- **Acceptance:** no unresolved critical or high issue; authorization is enforced by the backend.
+
+### S2-2 Reliability and performance — NOT STARTED
+- **Description:** bounded child processes (the HAL fix stays), no worker starvation, no unbounded waits, responsive UI under load, restart recovery.
+- **Dependencies:** I-1..I-12 · **Size:** medium.
+- **Acceptance:** the `/api/hal` starvation cannot recur; every external process has a timeout.
+
+### S2-3 Secret scanning — VERIFIED (ongoing)
+- **Description:** scan every staged diff and the release package.
+- **Dependencies:** none · **Acceptance:** no credential in any commit or artifact.
+- **Tests:** pattern scan on staged diffs before each commit · **Blockers:** the historical NVIDIA-shaped fixture in `crates/xeloxy-security/src/redact.rs` (since `af3f7806`) is a known false positive; scrubbing history is the user's decision · **Size:** small.
+
+---
+
+## 11. Dependency and licensing review
+
+### L-1 Third-party inventory and SBOM — NOT STARTED
+- **Description:** every bundled, downloaded, embedded or required dependency.
+- **Dependencies:** none · **Deliverables:** `docs/COMMERCIAL_READINESS.md` + an SBOM file.
+- **Acceptance:** OpenCode binary, Rig and other crates, WebView2, Windows redistributables, engine sidecars, voice engines, speech models, avatar assets and portrait, fonts, icons, media, installer framework and runtime libraries are each listed with version, source, owner, license, commercial use, redistribution, modification, attribution, bundling restrictions, source-disclosure obligations, separate-license requirement, evidence and a decision (APPROVED / RESTRICTED / UNKNOWN / REJECTED).
+- **Tests:** each license checked against its official source · **Blockers:** the avatar portrait's rights are unknown and must be resolved before shipping · **Size:** large.
+
+### L-2 Notices and attribution — NOT STARTED
+- **Description:** third-party notices shipped in the installer and the installed application.
+- **Dependencies:** L-1 · **Size:** medium.
+- **Acceptance:** every APPROVED component's required notice text is included.
+
+### L-3 Unknown-rights gate — NOT STARTED
+- **Description:** nothing with unknown or incompatible rights may ship.
+- **Dependencies:** L-1 · **Size:** small.
+- **Acceptance:** the release checklist fails if any shipped component is UNKNOWN or REJECTED.
+
+---
+
+## 12. Windows release build
+
+### R2-1 Clean release build — NOT STARTED
+- **Description:** Windows x64 release build from the established architecture.
+- **Dependencies:** U-1..U-12, I-1..I-12 · **Size:** medium.
+- **Acceptance:** `cargo build --release --workspace` clean; the executable starts; the shell, WebView2, backend, engine sidecar discovery, config paths, database creation, providers, MCP, voice, Avatar, updates, logging, shutdown and restart all work.
+
+### R2-2 Remove developer-machine dependencies — NOT STARTED
+- **Description:** no hardcoded paths, no dependency on the source repo, the dev toolchain, OpenWork, or a manually started server.
+- **Dependencies:** R2-1 · **Size:** medium.
+- **Acceptance:** the release runs from its install directory with only its data directory.
+
+---
+
+## 13. Windows installer and dependency packaging
+
+### I2-1 Choose the installer technology — NOT STARTED
+- **Description:** inspect the existing packaging system first; do not add a framework for preference.
+- **Dependencies:** R2-1 · **Size:** small.
+- **Acceptance:** the choice is recorded with its reason and its redistribution terms.
+
+### I2-2 Build the installer — NOT STARTED
+- **Description:** product name and version, icon and metadata, x64, install directory choice, runtime checks, dependency install or provisioning, WebView2 handling, sidecar packaging, resource packaging, license and notice files, safe upgrade and uninstall, user-data preservation, clear failures, no admin requirement, no hidden services or startup entries, no unexpected network activity.
+- **Dependencies:** I2-1, L-2 · **Size:** large.
+- **Acceptance:** every requirement in the directive is met and recorded.
+
+---
+
+## 14. Clean-machine installation testing
+
+### T-1 Installation acceptance suite — NOT STARTED
+- **Description:** fresh install, launch, restart, data persistence, engine startup and execution, provider configuration, MCP operation, Avatar operation, voice where dependencies exist, upgrade, uninstall, reinstall, standard user account, missing optional dependencies, offline behaviour where claimed.
+- **Dependencies:** I2-2 · **Size:** large.
+- **Acceptance:** every scenario has recorded evidence; user data survives upgrade and uninstall.
+
+---
+
+## 15. Commercial release readiness
+
+### C-1 Release documentation — NOT STARTED
+- **Description:** MASTER_TODO, BUILD_STATUS, PLAN_RECHECK, UI_DECISIONS, BACKEND_GAP_MAP, COMMERCIAL_READINESS, third-party notices, SBOM, build instructions, installation instructions, upgrade/uninstall instructions, troubleshooting, data-location documentation, release notes.
+- **Dependencies:** all prior phases · **Size:** medium.
+- **Acceptance:** every document exists and is accurate.
+
+### C-2 Release artifacts — NOT STARTED
+- **Description:** Windows x64 binaries, installer, dependency documentation, SHA-256 checksums, SBOM, licensing report, functional test report, visual verification report, installation report, remaining limitations.
+- **Dependencies:** T-1, C-1 · **Size:** medium.
+- **Acceptance:** every artifact exists with its hash recorded.
+
+### C-3 Release gate — NOT STARTED
+- **Description:** no unexplained failing test, no unresolved critical or high security issue, no known visual deviation, no fake production functionality, no missing required dependency, no unknown redistribution rights, no hardcoded developer path, no secret, no user-data loss.
+- **Dependencies:** C-2 · **Size:** small.
+- **Acceptance:** every gate item is checked with evidence. If code signing is unavailable, the installer is stated to be unsigned.
+
+---
+
+## Carried items from the old roadmap
+
+Nothing from the old plan is dropped. Each old item is merged into the new plan:
+
+| Old item | New home |
+| --- | --- |
+| P1 UI rework (nav, menus, pickers, settings pages) | Superseded by U-1..U-12 — the reference is the specification now |
+| P2 core loop, profile/lock/vault, MCP OAuth, Skills | I-2, I-6, I-7, I-9, B-2 |
+| P3 automations/reminders, Board runs, updates/engine manager | I-11, I-5, R2-1, B-2 |
+| Workspace tools (Git, diff, terminal, task timeline, approvals inbox) | I-3, I-5, B-2 — preserved as planned capabilities |
+| Security hardening, integrations incl. Kiri, performance | S2-1, S2-2, I-12 |
+| Skills import from the user's existing folders | I-7 — read-only discovery, copied as "Mine", never bundled |
+| `docs/BACKEND_GAP_MAP.md` | B-1..B-3 |
+| `docs/COMMERCIAL_READINESS.md` | L-1..L-3 |
+| `docs/SKILLS.md`, `docs/KIRI_INTEGRATION.md` | I-7, I-12 |
+| `docs/PLAN_RECHECK.md`, `docs/BUILD_STATUS.md`, `docs/UI_DECISIONS.md` | Kept current after every phase |
+
+## Open decisions that need the user
+
+| Decision | Blocks | Note |
+| --- | --- | --- |
+| Scrub the historical NVIDIA-shaped fixture from git history | S2-3 | Irreversible; the user's call |
+| Avatar portrait redistribution rights | L-1 | Unknown today; nothing ships until resolved |
+| Which imported skills may become Built in | I-7 | Requires a rights and personal-data review |
+| Kiri installation for the live test | I-12 | XELOXY never installs it by itself |
+| Background reminder service / startup entry | I-11 | Needs explicit approval |
+| Code signing certificate | C-3 | If unavailable, the installer ships unsigned and says so |
