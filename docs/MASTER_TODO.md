@@ -89,7 +89,7 @@ Rules that apply to every item:
 - **Tests:** cross-check the inventory against the reference source line by line · **Blockers:** none · **Size:** medium.
 
 ### R-4 Reference screenshot baseline — IN PROGRESS
-- **Progress:** The reference and the app were captured at 1440×900 and compared pixel by pixel. The harness is now `tools/visual/compare.js`. The captures are not filed under `docs/visual/` yet.
+- **Progress:** The reference and the app were captured at 1440x900 and compared pixel by pixel. The harness is `tools/visual/compare.js` and it writes the reference, app and difference images to `docs/visual/`. That folder is generated output and is gitignored; the harness regenerates it on every run.
 - **Description:** capture the reference rendering at the target viewports and states, to be the visual baseline.
 - **Dependencies:** R-3 · **Deliverables:** `docs/visual/reference/*.png`.
 - **Acceptance:** a baseline exists for every screen and every state listed in R-3.
@@ -161,7 +161,7 @@ Rules that apply to every item:
 - **Tests:** `cargo build --release --workspace`, grep for old selectors/classes, smoke run · **Blockers:** none · **Size:** medium.
 
 ### F-4 Prove there is no second frontend — IN PROGRESS
-- **Progress:** One HTML entry point, one stylesheet and one module graph. The crawler walk that proves no dead handler survives is being rewritten for the new selectors.
+- **Progress:** One HTML entry point, one stylesheet and one module graph. The crawler walk was rewritten for the new selectors and now covers 20 screens with 0 problems. It skips destructive controls and checks the connected provider set before and after, so it cannot disconnect a provider.
 - **Description:** confirm no old implementation hides behind the new one.
 - **Dependencies:** F-3 · **Deliverables:** audit note in `docs/BUILD_STATUS.md`.
 - **Acceptance:** one HTML entry point, one stylesheet, one module graph; no dead handlers; no orphaned assets.
@@ -186,7 +186,7 @@ Rules that apply to every item:
 - **Tests:** token-by-token comparison with the reference CSS · **Blockers:** none · **Size:** small.
 
 ### N-3 Accessible primitives — IN PROGRESS
-- **Progress:** Every control has a name and the modals and popovers close on Escape. The full keyboard audit of every screen is not finished.
+- **Progress:** Every control has a name and the modals and popovers close on Escape. The toggles carry `aria-label`, the skill filter chips carry `aria-pressed`, the theme buttons are a radiogroup with `aria-checked`, and the in-app prompt submits on Enter and closes on Escape. The full keyboard audit of every screen is not finished.
 - **Description:** buttons, inputs, toggles, modals, popovers, toasts with correct roles, labels, focus handling and keyboard support.
 - **Dependencies:** N-1 · **Deliverables:** `modules/components/*`.
 - **Acceptance:** every interactive element is reachable and operable by keyboard; every control has an accessible name; focus is visible.
@@ -260,7 +260,7 @@ Each item below is checked against the reference by screenshot comparison (Phase
 - **Acceptance:** group structure is Workspace / Global / Profile with the reference's exact entries and descriptions.
 
 ### U-10 Modals and popovers — IN PROGRESS
-- **Progress:** The MCP, provider, models, workspace, camera, automation, card, skill and delete modals and the five popovers are drawn. Each one is compared against the reference in the visual pass.
+- **Progress:** The MCP, provider, models, workspace, camera, automation, card, skill and delete modals and the five popovers are drawn. The browser's own prompt is gone: `state.prompt` holds the request, `promptModal()` draws it on its own overlay, and `pok` dispatches on the requested action. The typed text survives a redraw. Each modal is compared against the reference in the visual pass.
 - **Description:** MCP, provider, models, workspace (two-step), camera, automation, card, skill, delete; model, workspace, account, session and workspace-menu popovers.
 - **Dependencies:** U-2..U-9 · **Size:** large.
 - **Acceptance:** every modal and popover matches the reference's size, placement, wording and close behaviour.
@@ -272,7 +272,7 @@ Each item below is checked against the reference by screenshot comparison (Phase
 - **Acceptance:** the reference's breakpoints behave identically.
 
 ### U-12 Keyboard and focus behaviour — IN PROGRESS
-- **Progress:** Ctrl+N, Enter, Shift+Enter and Escape work. The full shortcut list is not audited yet.
+- **Progress:** Ctrl+N, Enter, Shift+Enter and Escape work, and the in-app prompt adds Enter to submit and Escape to close. The full shortcut list is not audited yet.
 - **Description:** Ctrl+N, Ctrl+K, Ctrl+Shift+F, Ctrl+Alt+T, Enter to send, Shift+Enter newline, Esc to close, arrow navigation in popovers, visible focus rings.
 - **Dependencies:** U-2, U-10 · **Size:** medium.
 - **Acceptance:** every shortcut in the reference works; no shortcut fires while typing in a field.
@@ -289,7 +289,7 @@ Each item below is checked against the reference by screenshot comparison (Phase
 - **Tests:** harness self-test on one screen · **Blockers:** none · **Size:** medium.
 
 ### V-2 Per-screen comparison — IN PROGRESS
-- **Progress:** Seven screens measure 0 % difference at 1440×900 and the dashboard measures 0.019 % (180 px). The remaining states are not compared yet.
+- **Progress:** Eight screens are compared at 1440x900 and all are within the 0.05 % tolerance: new, auto, board, skills, tools and chat measure 0 %, the dashboard measures 0.033 % (317 px), and settings measures 0 %. The remaining states in the directive's list of 26 are not compared yet.
 - **Description:** compare every screen and state; fix every material difference.
 - **Dependencies:** V-1, U-1..U-12 · **Deliverables:** `docs/VISUAL_VERIFICATION.md`.
 - **Acceptance:** no known unexplained visual or structural deviation; each row records reference image, app image, differences, fixes and final status.
@@ -318,13 +318,13 @@ Each item below is checked against the reference by screenshot comparison (Phase
 - **Tests:** live endpoint calls recorded with request and response · **Blockers:** none · **Size:** large.
 
 ### B-2 Domains to audit — IN PROGRESS
-- **Progress:** Chat, sessions, workspaces, settings, board, MCP, skills, todos, voice and the profile gate were audited. Automations, notifications, Kiri detection and the dashboard aggregate are still to be run.
+- **Progress:** Chat, sessions, workspaces, settings, board, MCP, skills, todos, voice and the profile gate were audited. The route table was read in full and the gaps were confirmed by running: there is no automations or scheduling route, no notification or reminder route, no Kiri detection route and no dashboard aggregate route. The board's comment write works but the frontend never reads `/api/board/cards/{id}`, and `UpdateCardRequest` has no checklist field.
 - **Description:** chat and conversations; task storage; workspaces; profiles, password and lock; providers; model discovery and selection; engine execution and lifecycle (OpenCode V2 + Rig); Ollama; MCP servers and OAuth; permissions and approvals; vault and credentials; settings persistence; skills; integrations and Kiri; automations and scheduling; notifications and reminders; board and task execution; dashboard data; voice; avatar; updates and engine management; file and workspace operations; logging and diagnostics.
 - **Dependencies:** B-1 · **Size:** large.
 - **Acceptance:** every domain listed above is covered, including the ones the old UI did not expose.
 
 ### B-3 Known gaps to confirm — IN PROGRESS
-- **Progress:** Automations and scheduling, notifications and reminders, Kiri detection and the dashboard aggregate are missing from the backend. The model pins and shortcuts are held in the interface only.
+- **Progress:** Confirmed missing from the backend: automations and scheduling, notifications and reminders, Kiri detection and the dashboard aggregate. The model pins and shortcuts are held in the interface only. The MCP OAuth callback route exists but the start route does not, so the sign-in flow cannot be driven from the UI. The voice routes exist and are not wired to the composer.
 - **Description:** confirm by running, not by reading the route table alone: automations/scheduling, notifications/reminders, Kiri detection, dashboard aggregate, model pins and shortcuts, per-profile vault, backend-enforced lock.
 - **Dependencies:** B-1 · **Size:** medium.
 - **Acceptance:** each is marked VERIFIED, PARTIAL or MISSING with evidence.
@@ -358,25 +358,25 @@ Each item below is checked against the reference by screenshot comparison (Phase
 - **Acceptance:** a restart keeps every setting; no setting is written to an ordinary file instead of the profile store.
 
 ### I-5 Board — IN PROGRESS
-- **Progress:** Columns, cards, labels, due dates, dependencies and drag and drop persist. The checklist and comments do not.
+- **Progress:** Columns, cards, labels, due dates, dependencies and drag and drop persist. A column can be renamed through `POST /api/board/columns/rename`, which keeps the column id and its cards. Comments persist in the store but the frontend never reads the card detail route, so a posted comment leaves the screen on the next refresh. The checklist has no field in `UpdateCardRequest` and is not persisted at all.
 - **Description:** columns, cards, dependencies, checklists, comments, run-with-agent.
 - **Dependencies:** I-1, U-6 · **Size:** large.
 - **Acceptance:** every board action persists through the existing board routes.
 
 ### I-6 MCP and OAuth — IN PROGRESS
-- **Progress:** The list, the add sheet and the removal work. The OAuth start and callback are not wired.
+- **Progress:** The list, the add sheet and the removal work, and the detail screen is a screen rather than a modal. The OAuth callback route exists but the start route does not, so the sign-in flow cannot be driven from the UI. The Edit permissions, Sign in and Retry buttons on the detail screen are still toasts.
 - **Description:** list, add, test, remove, credentials, OAuth start and callback, permissions.
 - **Dependencies:** I-1, U-8 · **Size:** large.
 - **Acceptance:** credentials go to the vault; OAuth uses the existing start/callback routes.
 
 ### I-7 Skills — IN PROGRESS
-- **Progress:** The list, the toggle and the removal work on the skill's name. The import from a folder is not available yet.
+- **Progress:** The list, the toggle and the removal work on the skill's name. There is no write path: the Add skill sheet does not save, the import from a folder is not available, and the front matter is not validated.
 - **Description:** list real skills, enable/disable, scope, import from a folder as "Mine".
 - **Dependencies:** I-1, U-7 · **Size:** medium.
 - **Acceptance:** only tested skills are Built in; personal skills are copies in the profile, never bundled into the installer.
 
 ### I-8 Voice and Avatar — IN PROGRESS
-- **Progress:** The face mounts and the settings round-trip works. The viseme mouth on the audio clock is not yet observed.
+- **Progress:** The face mounts and the settings round-trip works. `/api/voice/speak`, `/api/voice/transcribe` and `/api/hardware/microphone` exist and are not wired to the composer, so the microphone button and the Speak button are still toasts. The viseme mouth on the audio clock is not yet observed.
 - **Description:** speak, transcribe, viseme frames, avatar states, camera consent.
 - **Dependencies:** I-1, A-5 · **Size:** large.
 - **Acceptance:** the mouth follows the audio clock; the camera gate stays in the backend.
@@ -394,13 +394,13 @@ Each item below is checked against the reference by screenshot comparison (Phase
 - **Acceptance:** no sample content is presented as real.
 
 ### I-11 Automations and reminders — IN PROGRESS
-- **Progress:** The screen is drawn and the controls are truthfully disabled. The backend does not exist yet.
+- **Progress:** The screen is drawn and the controls are truthfully disabled. A search of `crates/*/src/*.rs` for `automation`, `scheduler` and `cron` returns only the frontend file name, so the backend does not exist.
 - **Description:** implement the missing backend, then wire the screen.
 - **Dependencies:** B-3, U-5, U-4 · **Size:** large.
 - **Acceptance:** a schedule really runs; a reminder really notifies. Until then the controls stay truthfully disabled.
 
 ### I-12 Integrations and Kiri — IN PROGRESS
-- **Progress:** The detection is read-only and the page never installs Kiri. The container execution is not wired.
+- **Progress:** The page never installs Kiri and the toggle is disabled with a reason when Kiri is absent. The detection is not real: the state comes from the frontend, and the only genuine Kiri check in the repository is in `crates/xeloxy-installer/src/stages.rs`. The container execution is not wired.
 - **Description:** detect Kiri, expose its state, and run containers only when the user has approved it.
 - **Dependencies:** B-3, U-9 · **Size:** large.
 - **Acceptance:** detection is read-only; container execution needs explicit approval; XELOXY never installs Kiri itself.
@@ -499,6 +499,134 @@ Each item below is checked against the reference by screenshot comparison (Phase
 - **Description:** no unexplained failing test, no unresolved critical or high security issue, no known visual deviation, no fake production functionality, no missing required dependency, no unknown redistribution rights, no hardcoded developer path, no secret, no user-data loss.
 - **Dependencies:** C-2 · **Size:** small.
 - **Acceptance:** every gate item is checked with evidence. If code signing is unavailable, the installer is stated to be unsigned.
+
+---
+
+## 16. The master continuity directive (2026-11-20)
+
+The directive of 2026-11-20 is the authority for the work that follows. The
+full requirement table is `docs/PLAN_RECHECK.md`; the state of each item is
+`docs/CONTINUATION_AUDIT.md`. These are the items the directive added that
+the sections above did not carry.
+
+### D-1 The engine response delay - COMPLETE
+- **Description:** the V2 server ends a run with `session.execution.succeeded` and never sends `session.idle`, which is what the old code waited for. Every answer ran to the 300 second deadline.
+- **Dependencies:** none - **Deliverables:** `crates/xeloxy-engine/src/client.rs`, `crates/xeloxy-engine/src/tests.rs`.
+- **Acceptance:** a live reply completes in seconds, not in the timeout, and a failed run gives the reason the server reported.
+- **Tests:** `cargo test -p xeloxy-engine` 47 passed; a live chat reply measured at 2 seconds.
+- **Blockers:** none - **Size:** small.
+
+### D-2 The frontend rebuild - COMPLETE
+- **Description:** the app is drawn into `#root` from one store across 24 modules, with the profile gate first and the backend as the only source of data.
+- **Dependencies:** none - **Deliverables:** `crates/xeloxy-ui/src/assets/modules/`, `crates/xeloxy-ui/src/lib.rs`.
+- **Acceptance:** the gate, the smoke test, the crawler and the visual comparison all pass.
+- **Tests:** fmt 0, clippy 0, `cargo test --workspace` 881 passed / 0 failed / 2 ignored, release build 0, smoke 38 of 38, crawler 20 screens 0 problems, visual 8 of 8 within tolerance.
+- **Blockers:** none - **Size:** large.
+
+### D-3 The board column rename - COMPLETE
+- **Description:** a list on the board can be renamed without losing its id or its cards.
+- **Dependencies:** none - **Deliverables:** `POST /api/board/columns/rename`.
+- **Acceptance:** an empty title is refused, an unknown column is refused, and the cards stay in the column.
+- **Tests:** `cargo test -p xeloxy-ui board_api` 10 passed.
+- **Blockers:** none - **Size:** small.
+
+### D-4 The provider connect and disconnect - COMPLETE
+- **Description:** the provider screen connects and disconnects against the real routes instead of changing local state.
+- **Dependencies:** none - **Deliverables:** `pc` and `pd` in `modules/actions.js`.
+- **Acceptance:** a key goes to the vault, the provider reports connected, and disconnecting removes the credential.
+- **Tests:** a live connect and disconnect against `nvidia-nim`; the crawler confirms the connected set is unchanged by a crawl.
+- **Blockers:** none - **Size:** small.
+
+### D-5 The session row overrides - NOT STARTED
+- **Description:** the three-dot button comes off every chat row, and the hover pin and delete icons go on.
+- **Dependencies:** U-1 - **Deliverables:** `modules/views/shell.js`.
+- **Acceptance:** no three-dot button on a chat row; the hover icons appear on pointer and on focus; the right-click menu still offers Pin, Rename and Delete with a confirmation.
+- **Tests:** the visual comparison at the hover state; the smoke test checks the row has no three-dot button.
+- **Blockers:** none - **Size:** small.
+
+### D-6 The sidebar structure and the resizer - NOT STARTED
+- **Description:** the sidebar becomes a fixed top, a scrolling middle with a hidden scrollbar, and a fixed bottom, with a draggable separator and a persisted width.
+- **Dependencies:** U-1 - **Deliverables:** `modules/views/shell.js`, `assets/styles.css`.
+- **Acceptance:** the profile never moves when the workspace list scrolls; the separator expands and shrinks smoothly between sensible limits; the width survives a restart; the layout does not overlap the main content; the sidebar collapses on a narrow screen.
+- **Tests:** the visual comparison at three viewport widths; the smoke test drags the separator and checks the width.
+- **Blockers:** none - **Size:** medium.
+
+### D-7 The model menu in existing chats - NOT STARTED
+- **Description:** the Engine row appears in an existing chat, the model list scrolls on its own, and the popover is anchored to the chip and clamped to the viewport.
+- **Dependencies:** U-2 - **Deliverables:** `modules/components/composer.js`, `assets/styles.css`.
+- **Acceptance:** the new and the existing composer offer the same menu; Effort, Engine, Connect more providers and All models stay visible while the list scrolls; the popover never leaves the visible area.
+- **Tests:** the visual comparison of the model menu, the effort submenu and the engine submenu in both views.
+- **Blockers:** none - **Size:** medium.
+
+### D-8 The avatar panel rework - NOT STARTED
+- **Description:** the word "Avatar" comes off the header, the bottom controls are reworked, and the Speak action calls the voice route.
+- **Dependencies:** A-5, I-8 - **Deliverables:** `modules/components/avatar-panel.js`.
+- **Acceptance:** the header carries no word "Avatar"; the camera and minimize controls stay aligned; the model name does not wrap; the speaking state appears only while audio is active; the Speak button speaks.
+- **Tests:** the visual comparison of the panel; a live speak call.
+- **Blockers:** none - **Size:** small.
+
+### D-9 The microphone and speech - NOT STARTED
+- **Description:** the microphone button records, transcribes and puts the text in the composer.
+- **Dependencies:** I-8 - **Deliverables:** `modules/actions.js`, `modules/components/composer.js`.
+- **Acceptance:** permission is asked for, the listening state is visible, the transcript lands in the composer, a missing device gives a readable error, and the user can cancel.
+- **Tests:** a live recording with the person present.
+- **Blockers:** the person must be present for the live test.
+
+### D-10 The board checklist and the comment read path - NOT STARTED
+- **Description:** the checklist persists, and a posted comment comes back on the next refresh.
+- **Dependencies:** I-5 - **Deliverables:** `crates/xeloxy-ui/src/board_api.rs`, `modules/loader.js`.
+- **Acceptance:** a checklist survives a restart; a comment posted in the card detail is still there after the board reloads.
+- **Tests:** a Rust test for the checklist field; a live post and reload.
+- **Blockers:** none - **Size:** medium.
+
+### D-11 The automations scheduler - NOT STARTED
+- **Description:** a persistent scheduler with daily, weekly, interval and one-time schedules, run history, retry and missed-run handling.
+- **Dependencies:** B-3, I-11 - **Deliverables:** a new Rust module and the routes.
+- **Acceptance:** a schedule really runs; a scheduled run uses the same permission gate as an interactive one; nothing is approved automatically.
+- **Tests:** a Rust test with a fake clock; a live run.
+- **Blockers:** none for the scheduler. A background service or a Windows startup entry needs the person's approval.
+
+### D-12 The notifications and reminders - NOT STARTED
+- **Description:** a Windows notification, an alarm sound, dismiss and snooze.
+- **Dependencies:** I-11 - **Deliverables:** a Rust module and the routes.
+- **Acceptance:** a reminder fires even when the window is closed.
+- **Tests:** a live reminder.
+- **Blockers:** a background service needs the person's approval.
+
+### D-13 The Kiri detection - NOT STARTED
+- **Description:** a read-only runtime check with three honest states.
+- **Dependencies:** I-12 - **Deliverables:** a detection route and a Docker Engine API client.
+- **Acceptance:** the state comes from the executable, the Docker context and a genuine health check; the toggle is disabled with a reason when Kiri is absent; XELOXY never installs Kiri.
+- **Tests:** a fake Docker Engine API server.
+- **Blockers:** the live test needs Kiri installed and the person present.
+
+### D-14 The MCP OAuth start and the permissions editor - NOT STARTED
+- **Description:** the sign-in flow can be driven from the UI, and Edit opens a working permission editor.
+- **Dependencies:** I-6 - **Deliverables:** an OAuth start route and the editor screen.
+- **Acceptance:** the credentials go to the vault; the editor changes the real permissions.
+- **Tests:** a fixture OAuth server.
+- **Blockers:** none.
+
+### D-15 The model pin and session selection persistence - NOT STARTED
+- **Description:** the model, engine and effort persist per session and come back when the chat is reopened.
+- **Dependencies:** I-4 - **Deliverables:** the settings store and the session record.
+- **Acceptance:** a reopened chat shows the selection it had.
+- **Tests:** a live select, close, reopen.
+- **Blockers:** none.
+
+### D-16 Streaming and cancellation - NOT STARTED
+- **Description:** the run streams its progress and can be cancelled.
+- **Dependencies:** I-2 - **Deliverables:** the event route and the chat path.
+- **Acceptance:** the first progress event appears before the answer; the stop button cancels the run; the conversation is recoverable after an interruption.
+- **Tests:** a live run with the timings recorded.
+- **Blockers:** none.
+
+### D-17 The licensing audit, the SBOM and the installer - NOT STARTED
+- **Description:** the dependency and licence audit, the software bill of materials, the third-party notices and the Windows installer.
+- **Dependencies:** the P2 work - **Deliverables:** `docs/THIRD_PARTY_NOTICES.md`, the SBOM, the installer.
+- **Acceptance:** every shipped component has a known licence and a commercial-use answer; the installer installs to `E:\XELOXY-Rust\app` with the profile at `E:\XELOXY-Rust\profile`; the install, upgrade, rollback and reinstall all pass.
+- **Tests:** the installer acceptance suite.
+- **Blockers:** the portrait redistribution rights and the code-signing certificate are the person's calls.
 
 ---
 

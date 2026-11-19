@@ -1,0 +1,341 @@
+# XELOXY plan recheck
+
+Written 2026-11-20 against the master continuity directive of the same date.
+One row per requirement. The evidence column names the file, route, test or
+measurement that backs the status; the commit column names the commit that
+carries the work.
+
+Statuses:
+
+- **DONE** — implemented, with a commit and actual verification evidence.
+- **PARTLY DONE** — the implementation or the verification is incomplete.
+- **NOT DONE** — not implemented.
+- **BLOCKED** — an explicit dependency or user action prevents completion.
+
+The directive's section numbers are used in the owner column. The audit that
+sits behind this table is `docs/CONTINUATION_AUDIT.md`.
+
+## 0. Direction and recovery
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| Preserve completed work, commits, user data, backups and the avatar | DONE | Backup at `E:\XELOXY-Rust\backups\xeloxy-app-pre-rebuild-20261119\repo`, 30,680 files, `git fsck` clean; avatar backup byte-identical | `149c329` | 1 | None |
+| Do not restart P1 or rewrite the frontend from scratch | DONE | The rebuild reused the reference markup and the existing Rust services; no route was replaced by a mock | `df8539b` | 1 | None |
+| A smoke test is not proof of visual parity | DONE | `tools/visual/compare.js` compares 8 screens against the reference at 0.05 % tolerance | `df8539b` | 14.1 | Extend the screen list in section 14.1 |
+| A route or sample item is not proof of a working feature | DONE | Every row below names a verification, not a file | `df8539b` | 13 | Keep this rule for the remaining rows |
+| No backend replaced by frontend simulation | DONE | `modules/loader.js` reads the live API; the fixtures load only when `?fixtures=1` and the backend reports `dev` | `df8539b` | 6 | None |
+| No missing backend skipped because the UI looks complete | PARTLY DONE | The audit lists 11 backend gaps that the UI still draws | `df8539b` | 6 | Close the gaps in the P2 order |
+| No installer phase before functionality, licensing and release verification | DONE | No installer work has started | n/a | 7, 8 | Keep the order |
+| Do not ask the user to repeat information already given | DONE | The Needs-user list in section 16 is carried forward unchanged | `fbad023` | 16 | None |
+
+## 1. Reference intake
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| Verify the attached HTML against the installed fingerprint | DONE | Both files are 76,019 bytes with SHA-256 `D738B022…8747` | `e03100e` | 2 | None |
+| Replace the installed copy only if it differs | DONE | It does not differ, so the copy was left alone | `e03100e` | 2 | None |
+| Re-read the named reference sections | DONE | `side()`, `skills()`, `skillModal()`, `skillSettings()`, `integrations()`, `SN`, `mcpModal()`, `popModel()`, `avatar()` read from `docs/ui-reference/XELOXY_UI_REFERENCE.html` | `df8539b` | 2 | None |
+| Reproduce the layout, not the sample data | PARTLY DONE | The layout is reproduced; the sample skills, automations, board cards, providers and Kiri states are not shipped | `df8539b` | 2 | Replace the remaining sample-driven screens with live data |
+| Document every intentional difference | DONE | `docs/UI_DECISIONS.md` Part A evidence column and Part D, D24 to D42 | `df8539b` | 2 | Append the new decisions from this pass |
+
+## 2. P1 user interface
+
+### 2.1 Sidebar
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| Logo, search, notifications, six nav items, pinned, workspaces, profile | DONE | `modules/views/shell.js` matches the reference markup | `df8539b` | 3.1 | None |
+| Three regions, only the middle scrolls | NOT DONE | `.sd` scrolls as one element in `assets/styles.css` | n/a | 3.1 | Split the sidebar into a fixed top, a scrolling middle and a fixed bottom |
+| The profile never moves when the list scrolls | NOT DONE | Follows from the single scrolling region | n/a | 3.1 | Same change |
+| Invisible scrollbar on a genuine scroll element | NOT DONE | No scrollbar styling on `.sd` | n/a | 3.1 | Style the middle region with a hidden scrollbar |
+| Draggable separator, sensible limits, persisted width | NOT DONE | No separator element exists | n/a | 3.1 | Add the separator, the drag handler and the persisted width |
+| Keyboard accessibility and narrow-screen collapse | PARTLY DONE | The reference's 800 px collapse to a 56 px rail is in `assets/styles.css`; the resizer is not | `df8539b` | 3.1 | Add keyboard resizing once the separator exists |
+
+### 2.2 Session rows
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| One-line titles with ellipsis | DONE | `.chip` and the session title rules in `assets/styles.css` | `df8539b` | 3.2 | None |
+| Hover pin and delete icons, no archive icon | NOT DONE | `chatRow()` in `modules/views/shell.js` draws no hover icons | n/a | 3.2 | Add the hover icons |
+| No three-dot button on a chat row | NOT DONE | `chatRow()` still draws `data-a="cm"` | n/a | 3.2 | Remove the button and keep the right-click menu |
+| Right-click menu with Pin, Rename, Delete | DONE | `app.js` opens the menu on `contextmenu`; `modules/components/menus.js` draws the three entries | `df8539b` | 3.2 | None |
+| Delete asks for confirmation | DONE | `delModal()` and `dok()` in `modules/views/modals.js` | `df8539b` | 3.2 | None |
+| Pinned sessions keep their workspace | DONE | `applySessions()` in `modules/loader.js` keeps the workspace id, name, colour and open state | `df8539b` | 3.2 | None |
+| A deleted conversation leaves the pinned index and the workspace list | DONE | `dok()` in `modules/actions.js` removes it from both | `df8539b` | 3.2 | None |
+| Removing a workspace does not delete its folder | DONE | `wrm` removes the entry only | `df8539b` | 3.2 | None |
+
+### 2.3 Model selection
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| The same menu in new and existing sessions | PARTLY DONE | `popModel()` is shared, but the Engine row is drawn only when `state.view === "new"` | `df8539b` | 3.3 | Draw Engine in both views |
+| Searchable model list, pinned models, all models | DONE | `popModel()` in `modules/components/composer.js` | `df8539b` | 3.3 | None |
+| Effort submenu where the model supports it | DONE | The submenu reads `model.e`, which comes from the live `/api/models` effort levels | `df8539b` | 3.3 | None |
+| Engine selection with Auto, OpenCode V2 and Rig | PARTLY DONE | The submenu lists the three; it is hidden in existing chats | `df8539b` | 3.3 | Show it in both views |
+| Connect more providers and All models stay reachable | PARTLY DONE | Both are in the popover, but the whole popover scrolls | `df8539b` | 3.3 | Split the list from the fixed action area |
+| The popover opens inside the visible area and flips | NOT DONE | The popover uses a fixed `left:18px;bottom:100%` | n/a | 3.3 | Anchor to the chip and clamp to the viewport |
+| Only the model list scrolls | NOT DONE | `.pop` carries `max-height:420px;overflow:auto` | n/a | 3.3 | Give the list its own scroll region |
+| The chosen model, engine and effort persist per session | NOT DONE | `state.model`, `state.engine` and `state.eff` are in memory only | n/a | 3.3 | Persist them and restore them when a chat is reopened |
+| Only effort levels the live API proves | DONE | The levels come from `/api/models`; the frontend does not invent them | `df8539b` | 3.3 | None |
+
+### 2.4 MCP details and management
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| Details opens a dedicated screen, not a modal | DONE | `tools()` in `modules/views/tools.js` returns a full screen when `state.mcpSel` is set | `df8539b` | 3.4 | None |
+| The screen shows name, badge, type, authentication, status, permissions | DONE | The same function | `df8539b` | 3.4 | None |
+| Edit opens a working permission editor | NOT DONE | The Edit button is a `data-a="T"` toast | n/a | 3.4 | Build the editor against `/api/mcp/permissions` |
+| Sign in and Retry act on the connector | NOT DONE | Both are toasts | n/a | 3.4 | Add the OAuth start route and the retry call |
+| Back returns to the list with the live state | DONE | `mcpb` clears `state.mcpSel`; `refreshMcp()` reloads the list | `df8539b` | 3.4 | None |
+| Status comes from the supervisor | DONE | `applyMcp()` in `modules/loader.js` maps the live server states | `df8539b` | 3.4 | None |
+| The add sheet matches the reference | DONE | `mcpModal()` in `modules/views/tools.js` | `df8539b` | 3.4 | None |
+| The Kiri checkbox appears only for local servers when Kiri is on | DONE | `mcpModal()` gates it on `!remote && state.t.kiri` | `df8539b` | 3.4 | None |
+| The Kiri checkbox is not shown as active when Kiri is unavailable | PARTLY DONE | The toggle is disabled with a reason, but the Kiri state is not detected for real | `df8539b` | 3.4 | Add the runtime detection route |
+| Remote and local configuration, reconnection, failure and removal are tested | PARTLY DONE | The crawler walks the sheet; no fixture server test exists | `df8539b` | 3.4 | Write the fixture server test |
+
+### 2.5 Tools beyond MCP
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| Reuse the existing REA analysis | DONE | `research/hermes-openwork/` and the installed REA at `E:\Game Factory Installation\tools\rea` | `fbad023` | 3.5 | None |
+| A Rust-backed connector registry with the full lifecycle | PARTLY DONE | `/api/connectors` lists connectors; the lifecycle fields are missing | `df8539b` | 3.5 | Add identity, transport, authentication, readiness, retry, discovery, permissions, secrets, removal and audit |
+| No decorative cards for tools that cannot connect | DONE | The Tools screen shows the live MCP server list | `df8539b` | 3.5 | None |
+| Document the architecture | NOT DONE | `docs/REFERENCE_ANALYSIS.md` and `docs/ARCHITECTURE.md` do not exist | n/a | 3.5 | Write both |
+
+### 2.6 Avatar panel and camera
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| The real avatar is preserved | DONE | `assets/avatar/nanocube.js`, `portrait.jpg` and the Three.js vendor files are byte-identical to the backup | `e03100e` | 3.6 | None |
+| The word "Avatar" is gone from the panel header | NOT DONE | `avatarPanel()` still draws `<b class="sm">Avatar</b>` | n/a | 3.6 | Remove it |
+| The bottom control area is reworked | NOT DONE | The footer still uses the reference's chips | n/a | 3.6 | Rebuild the footer |
+| The model name does not wrap | DONE | The chip rules in `assets/styles.css` | `df8539b` | 3.6 | None |
+| Speaking state only when audio is active | DONE | `state.speaking` is set from the `avatar_state` event | `df8539b` | 3.6 | None |
+| A working Speak action | NOT DONE | The Speak button is a label | n/a | 3.6 | Call `/api/voice/speak` |
+| The control area is responsive when minimized | PARTLY DONE | The reference's minimized rules are in the stylesheet; the footer is not reworked | `df8539b` | 3.6 | Rework the footer with the responsive rules |
+| Camera permission, consent, indicator, start and stop | PARTLY DONE | `/api/vision/capture` and `/api/hardware/camera` exist; the consent modal is drawn | `df8539b` | 3.6 | Verify the live path with the person present |
+| Frames are released when the camera is disabled and never leave the machine silently | PARTLY DONE | The backend has the consent policy; no live test has been run | `df8539b` | 3.6 | Live test with the person present |
+
+### 2.7 Microphone and voice
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| Real voice input with permission, start and stop, listening state | NOT DONE | The microphone button is a `data-a="T"` toast | n/a | 3.7 | Wire `/api/hardware/microphone` and `/api/voice/transcribe` |
+| Transcription into the composer | NOT DONE | No path exists | n/a | 3.7 | Put the transcript into `#dr` |
+| Error and device-unavailable handling | NOT DONE | No path exists | n/a | 3.7 | Add the error states |
+| Voice output uses the configured TTS | PARTLY DONE | `/api/voice/speak` exists; the Speak button does not call it | `df8539b` | 3.7 | Wire the button |
+| Real audio-clock and viseme synchronization | NOT DONE | No path exists | n/a | 3.7 | Verify against the voice engine's viseme frames |
+
+## 3. Workspaces, sessions and permissions
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| A workspace is a real existing directory | DONE | `POST /api/workspaces` registers a path; the reveal route opens it | `df8539b` | 4.1 | None |
+| The folder picker is native | PARTLY DONE | `wpick` calls `/api/workspace/pick-folder`; the route is not in the route table | n/a | 4.1 | Add the route |
+| No phantom workspace | DONE | The workspace list comes from the backend | `df8539b` | 4.1 | None |
+| New session creates nothing until the prompt is sent | DONE | `send()` in `modules/actions.js` creates the session on submit | `df8539b` | 4.2 | None |
+| The new conversation joins the selected workspace | DONE | The workspace key travels with the request | `df8539b` | 4.2 | None |
+| No empty conversations from opening New session or changing the model | DONE | The session is created only in `send()` | `df8539b` | 4.2 | None |
+| An existing chat loads its history, workspace and selection | PARTLY DONE | The history and the workspace load; the model, engine and effort do not restore | `df8539b` | 4.3 | Persist and restore the selection |
+| The same composer and voice controls in both views | DONE | `composer()` is shared | `df8539b` | 4.3 | None |
+| The stable conversation id is used for every message | DONE | `state.cur` is the backend session id | `df8539b` | 4.3 | None |
+| No message lost to a late response, no duplicates | DONE | `applySessions()` keeps the loaded transcript | `df8539b` | 4.3 | None |
+| XELOXY owns the conversation identity and history | DONE | The store is XELOXY's; the engine id is a run reference | `df8539b` | 4.4 | None |
+| An authorized folder is not asked about again | PARTLY DONE | `/api/approvals/grants` lists the grants and `/api/approvals/revoke` removes them; the grant is not consulted on every path operation | `df8539b` | 4.5 | Enforce the grant in the Rust path services |
+| Read-only grants do not permit writes | PARTLY DONE | The capability model exists in `crates/xeloxy-security`; the path services do not consult it | `df8539b` | 4.5 | Enforce it in the Rust services |
+| Grants are persistent and revocable | DONE | The grants route and the revoke route | `df8539b` | 4.5 | None |
+| The backend enforces the policy | PARTLY DONE | The approval engine is in Rust; the path services do not use it | `df8539b` | 4.5 | Same change as above |
+
+## 4. Execution engines
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| OpenCode V2 and Rig only, no V1 | DONE | The sidecar reports `opencode v2.0.26`; the live OpenAPI contract is 3.1.0 | `df8539b` | 5 | None |
+| The live API contract is verified, not assumed | DONE | `E:\XELOXY-Rust\work\probe-openapi.mjs` read the live `/doc`; the status route reports `api_compat` | `df8539b` | 5.1 | None |
+| Readiness reflects the real backend state | DONE | The status route reports `model_ready` with the active model | `df8539b` | 5.1 | None |
+| Sidecar credentials stay out of the browser and the repository | DONE | The password comes from the vault; the secret scan is clean | `df8539b` | 5.1 | None |
+| The 300 second answer delay is fixed at the cause | DONE | The run ends on `session.execution.succeeded`; a live reply takes 2 seconds | `df8539b` | 5.2 | None |
+| Prompt submission responds immediately and the UI shows a running state | PARTLY DONE | The send button turns into a stop button; the request itself is still one blocking call | `df8539b` | 5.2 | Stream the run over the event route |
+| Progress and tool events appear as they happen | NOT DONE | The transcript shows the final answer only | n/a | 5.2 | Wire the event stream to the transcript |
+| Cancellation works | NOT DONE | The stop button clears the local state; the run is not cancelled | n/a | 5.2 | Add the cancel call |
+| The measured timings are recorded | PARTLY DONE | The total duration is measured; time to first response, first progress event and first output are not | `df8539b` | 5.2 | Instrument the four timings |
+| Rig is a real second adapter | PARTLY DONE | `crates/xeloxy-rig/` has the engine, permissions, provider and tools; no live run is recorded | `df8539b` | 5.3 | Run a live Rig session and record it |
+| Both engines use the same shared services | PARTLY DONE | The Rig adapter has its own permission layer; the shared router, store and audit are not proven | `df8539b` | 5.3 | Route Rig through the shared services |
+| Rig tool calls pass the same permission and audit system | PARTLY DONE | `crates/xeloxy-rig/permission.rs` exists; the shared audit path is not proven | `df8539b` | 5.3 | Same change |
+| Rig failure does not break startup or OpenCode | PARTLY DONE | The engine choice is separate; no failure test is recorded | `df8539b` | 5.3 | Add the failure test |
+| Auto routing is explainable and shown in telemetry | NOT DONE | The engine choice is a setting; there is no routing decision record | n/a | 5.4 | Record the routing decision |
+| Effort is passed only where the live API proves it | PARTLY DONE | The effort is recorded in the run binding; the OpenCode path cannot pass it to the provider call | `df8539b` | 5.5 | Prove the variant on the live sidecar |
+
+## 5. Backend completion
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| Every visible control is classified | PARTLY DONE | The audit classifies the controls it found; the full sweep is not finished | `df8539b` | 6 | Finish the sweep |
+| Dashboard counts come from real data | DONE | The dashboard reads the live session, board and provider lists | `df8539b` | 6.1 | None |
+| Real pending approvals on the dashboard | PARTLY DONE | `/api/approvals` exists; the dashboard does not show the count | `df8539b` | 6.1 | Add the count |
+| Recent activity, to-dos and reminders | PARTLY DONE | The to-dos persist; the activity feed and the reminders do not exist | `df8539b` | 6.1 | Add the activity route and the reminder path |
+| Windows notifications, alarm, dismiss and snooze | NOT DONE | No route and no implementation | n/a | 6.1 | Implement |
+| A persistent automation scheduler | NOT DONE | No scheduler in the Rust backend | n/a | 6.2 | Build it |
+| Scheduled runs use the same permission gate | NOT DONE | Follows from the missing scheduler | n/a | 6.2 | Build it with the gate |
+| No background service or startup entry without approval | DONE | None was created | n/a | 6.2 | Keep it that way |
+| Board lists, cards, drag and drop, labels, due dates, dependencies | DONE | The routes exist and the crawler and smoke test exercise them | `df8539b` | 6.3 | None |
+| Board checklists persist | NOT DONE | `UpdateCardRequest` has no checklist field | n/a | 6.3 | Add the field and the store |
+| Board comments persist and come back | PARTLY DONE | The write works; the frontend never reads `/api/board/cards/{id}` | `df8539b` | 6.3 | Read the detail route |
+| Board events, runs and attachments | NOT DONE | No route | n/a | 6.3 | Build them |
+| The board survives a restart | DONE | The board is in the task store | `df8539b` | 6.3 | None |
+| MCP local and remote transports | PARTLY DONE | The supervisor and the routes exist; the remote transport is not proven live | `df8539b` | 6.4 | Prove the remote transport |
+| MCP authentication and OAuth | PARTLY DONE | The callback route exists; the start route does not | `df8539b` | 6.4 | Add the start route |
+| MCP connection testing, statuses, reconnection and error detail | PARTLY DONE | The test route exists; reconnection is not proven | `df8539b` | 6.4 | Prove reconnection |
+| MCP per-tool permission checking and tool discovery | PARTLY DONE | The permissions route exists; discovery is not proven | `df8539b` | 6.4 | Prove discovery |
+| MCP audit logging and persistent configuration | PARTLY DONE | The configuration persists; the audit is not proven | `df8539b` | 6.4 | Prove the audit |
+| The file explorer and editor | PARTLY DONE | `/api/workspace/tree` and `/api/workspace/file` exist; there is no editor | `df8539b` | 6.5 | Build the editor |
+| Diff, preview, Git, terminal, task timeline, approvals inbox | NOT DONE | No route or screen | n/a | 6.5 | Build them |
+| Every applicable setting persists | PARTLY DONE | The settings that have a field in `SaveSettingsRequest` persist; the rest toast | `df8539b` | 6.6 | Add the missing fields |
+| The profile lock, auto-lock, switch, export, delete and recovery key | PARTLY DONE | The lock and the password work; auto-lock, switch, export, delete and the recovery key do not | `df8539b` | 6.6 | Build them |
+| Argon2id hashing and a backend-enforced lock | DONE | The vault and the sign-in route | `df8539b` | 6.6 | None |
+
+## 6. Skills
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| The Skills screen matches the reference | DONE | `modules/views/skills.js` | `df8539b` | 7.1 | None |
+| The detail view shows source, scope, tools, usage and SKILL.md | DONE | The same file | `df8539b` | 7.1 | None |
+| The Add skill sheet has name, description, instructions, scope and folder import | PARTLY DONE | The sheet is drawn; the folder import and the save are not wired | `df8539b` | 7.1 | Wire the import and the save |
+| A skill is a folder with a SKILL.md | PARTLY DONE | `GET /api/skills` reads real folders; the write path does not exist | `df8539b` | 7.2 | Add the write path |
+| Front matter is validated and a bad skill shows a readable error | NOT DONE | No validation | n/a | 7.2 | Add the validation |
+| The sample skills are not shipped | DONE | The fixtures are development-only | `df8539b` | 7.2 | None |
+| Enabled state, scope, source, metadata and usage persist | PARTLY DONE | The screen reads them; the write path does not exist | `df8539b` | 7.2 | Add the write path |
+| OpenCode V2 and Rig both honor the enabled state and the scope | NOT DONE | No test | n/a | 7.3 | Write the tests |
+| `docs/SKILLS.md` explains how each engine consumes a skill | NOT DONE | The file does not exist | n/a | 7.3 | Write it |
+| Skill content is untrusted, and a skill cannot grant itself access | PARTLY DONE | The approval engine exists; the skill path is not proven through it | `df8539b` | 7.4 | Prove it with a test |
+| Import rejects traversal and size bombs | NOT DONE | No import path | n/a | 7.4 | Add it with the import |
+| The tests cover validation, scope, enabling, script approval and traversal | NOT DONE | No skill tests | n/a | 7.4 | Write them |
+
+## 7. Kiri
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| The Integrations page matches the reference | DONE | `integrations()` in `modules/views/settings.js` | `df8539b` | 8 | None |
+| Read-only detection with three honest states | NOT DONE | The state comes from the frontend | n/a | 8.2 | Add the detection route |
+| The toggle is disabled with a reason when Kiri is absent | DONE | The toggle carries the reason | `df8539b` | 8.2 | None |
+| The Download button opens the official page only | PARTLY DONE | The button is a toast | `df8539b` | 8.2 | Open the page in the browser |
+| XELOXY never installs Kiri | DONE | No install path exists | n/a | 8.1 | None |
+| A direct Docker Engine API client | NOT DONE | No client | n/a | 8.3 | Build it |
+| Container execution with mounts, limits and cleanup | NOT DONE | No implementation | n/a | 8.4 | Build it |
+| The approval gate runs before the container | NOT DONE | No container path | n/a | 8.4 | Build it with the gate |
+| Only XELOXY-managed containers are listed or stopped | NOT DONE | No implementation | n/a | 8.4 | Use the `xeloxy.managed=true` label |
+| A fake Docker server test | NOT DONE | No test | n/a | 8.5 | Write it |
+| `docs/KIRI_INTEGRATION.md` | NOT DONE | The file does not exist | n/a | 8.1 | Write it |
+
+## 8. Security, privacy and data governance
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| The vault, redaction, per-profile entries, the approval gate, grants, audit, network policy, camera consent, memory governance, sidecar authentication, MCP isolation and the profile lock | PARTLY DONE | The services exist in `crates/xeloxy-security`, `crates/xeloxy-memory` and `crates/xeloxy-mcp`; the sweep against the directive's list is not finished | `df8539b` | 9 | Finish the sweep |
+| Every execution surface uses the same permission engine | PARTLY DONE | OpenCode, native tools and MCP are wired; skills, scheduled tasks and containers are not built | `df8539b` | 9 | Wire each surface as it is built |
+| The NVIDIA-shaped fixture is preserved and recorded | DONE | `crates/xeloxy-security/src/redact.rs` is unchanged; the item is on the Needs-user list | `fbad023` | 9, 16 | The person's decision |
+| No hidden camera or microphone recording | PARTLY DONE | The consent path exists; the microphone path is not built | `df8539b` | 9 | Build it with the consent |
+| The Python boundary is respected | DONE | `crates/xeloxy-py` is an extension boundary; the core stays in Rust | `fbad023` | 9 | None |
+
+## 9. Reference analysis and REA
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| The existing REA analysis is reused | DONE | `research/hermes-openwork/` | `fbad023` | 10 | None |
+| REA is not reinstalled | DONE | The installed copy at `E:\Game Factory Installation\tools\rea` is used | `fbad023` | 10 | None |
+| The distinction between a listed tool, a connected tool and a working tool is respected | PARTLY DONE | The MCP list shows the live states; the connector registry does not carry the full lifecycle | `df8539b` | 10 | Extend the registry |
+| `docs/REFERENCE_ANALYSIS.md` | NOT DONE | The file does not exist | n/a | 10 | Write it |
+
+## 10. Work packages
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| WP-C: Kanban dependencies, persistent comments, events, runs | PARTLY DONE | Dependencies and the comment write exist; the read path, the events and the runs do not | `df8539b` | 11 | Finish WP-C |
+| WP-C: MCP OAuth against a fixture server, integration and restart tests | NOT DONE | No fixture server | n/a | 11 | Write it |
+| WP-D: file explorer, editor, diff, Git, terminal, task timeline, approvals inbox, revocable grants | PARTLY DONE | The tree and file routes and the grants exist; the rest does not | `df8539b` | 11 | Build the rest |
+| WP-E: prompt-injection coverage, camera and screen consent, memory governance, Python audit gaps, sidecar vault integration, speech and avatar synchronization | PARTLY DONE | The services exist; the coverage and the synchronization do not | `df8539b` | 11 | Write the tests |
+| WP-F: Slack through an MCP connector, OpenCode Zen login, Kiri containers, the Python boundary test | NOT DONE | `docs/slack-connector.md` is a plan | n/a | 11 | Build them |
+| WP-G: avatar FPS, memory, GPU and VRAM, Arc A380, cached HAL, resource governor, no console flashes, minimized behavior | PARTLY DONE | `/api/hal` and `/api/hardware` exist; the measurements are not recorded | `df8539b` | 11 | Measure and record |
+| WP-H: the installer, the E: defaults, the registration, the shortcuts, the sidecar lifecycle, the idempotent install, the upgrade, the backup, the rollback, the uninstall, the reinstall and the user-data preservation | NOT DONE | `crates/xeloxy-installer` has stages but no installer | n/a | 11 | Build it |
+| WP-I: `BUILD_STATUS.md`, `ARCHITECTURE.md`, `REFERENCE_ANALYSIS.md`, `INSTALLATION.md`, `THIRD_PARTY_NOTICES.md`, the licence audit, the SBOM, the checksums and the test records | NOT DONE | None of the files exist | n/a | 11 | Write them |
+
+## 11. Documentation
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| `docs/UI_DECISIONS.md` | DONE | Parts A to D, with the evidence column and D24 to D42 | `df8539b` | 12 | Append as decisions are taken |
+| `docs/UI_WIRING.md` | NOT DONE | The file does not exist | n/a | 12 | Write it |
+| `docs/QUEUE_STATUS.md` | DONE | 14 rows, last updated 2026-11-18 | `fbad023` | 12 | Update it with this pass |
+| `docs/MASTER_TODO.md` | DONE | 40 items with progress notes | `df8539b` | 12 | Update the statuses as the work lands |
+| `docs/PLAN_RECHECK.md` | DONE | This file | `df8539b` | 13 | Keep it current |
+| `docs/SKILLS.md` | NOT DONE | The file does not exist | n/a | 12 | Write it |
+| `docs/KIRI_INTEGRATION.md` | NOT DONE | The file does not exist | n/a | 12 | Write it |
+| `docs/openwork-ui/COVERAGE.md` | NOT DONE | The directory does not exist | n/a | 12 | Write it |
+| `docs/LICENSE_NOTE.md` | NOT DONE | The file does not exist | n/a | 12 | Write it |
+| `docs/OPENWORK_EXCLUSIONS.md` | NOT DONE | The file does not exist | n/a | 12 | Write it |
+| `docs/CONTINUATION_AUDIT.md` | DONE | Written 2026-11-20 | `df8539b` | 1 | Keep it current |
+| `docs/REFERENCE_ANALYSIS.md` | NOT DONE | The file does not exist | n/a | 12 | Write it |
+| `docs/ARCHITECTURE.md` | NOT DONE | The file does not exist | n/a | 12 | Write it |
+| `docs/BUILD_STATUS.md` | NOT DONE | The file does not exist | n/a | 12 | Write it |
+| `docs/INSTALLATION.md` | NOT DONE | The file does not exist | n/a | 12 | Write it |
+| `docs/THIRD_PARTY_NOTICES.md` | NOT DONE | The file does not exist | n/a | 12 | Write it |
+| `docs/BACKUP_RECOVERY.md`, `docs/AVATAR_MODULE.md`, `docs/FRONTEND_BOUNDARY.md` are retained | DONE | All three are in the repository | `fbad023` | 12 | None |
+
+## 12. Visual verification and gates
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| A screenshot comparison at matching dimensions | DONE | `tools/visual/compare.js`, 8 screens, 0.05 % tolerance | `df8539b` | 14.1 | Extend to the full list in 14.1 |
+| The full screen list in 14.1 | PARTLY DONE | 8 of the 26 named states are compared | `df8539b` | 14.1 | Add the rest |
+| Different viewport sizes and 100 % to 150 % scaling | NOT DONE | One viewport is used | n/a | 14.1 | Add the sizes |
+| Screenshots from the release build, not only development mode | NOT DONE | The comparison runs against the development build | n/a | 14.1 | Run it against the release build |
+| The smoke test and crawler are extended for Skills, Integrations, Kiri, MCP details, hover, right-click, the existing-session menu, the responsive layout, the sticky sidebar and the resizing | PARTLY DONE | The crawler walks 20 screens and the smoke test has 38 checks; the named interactions are not all covered | `df8539b` | 14.2 | Add the named checks |
+| The crawler never triggers a destructive action in the real profile | DONE | The destructive controls are skipped and the provider set is checked before and after | `df8539b` | 14.2 | None |
+| The Rust gate runs at each checkpoint | DONE | fmt, clippy, test and release build all pass on `df8539b` | `df8539b` | 14.3 | Repeat at each commit |
+| A live sidecar test covers authentication, compatibility, readiness, execution and events | PARTLY DONE | The live run covers authentication, compatibility, readiness and execution; the event delivery is covered by the unit test | `df8539b` | 14.3 | Add the live event check |
+| The report separates unit, integration, live-provider, hardware and visual tests | PARTLY DONE | The audit separates them; the release report does not exist yet | `df8539b` | 14.3 | Write it into `docs/BUILD_STATUS.md` |
+
+## 13. Licensing and distribution
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| The Rust, JavaScript, Three.js, avatar, Rig, OpenCode V2, MCP, Kiri, font, icon, runtime and installer licences are audited | NOT DONE | No audit exists | n/a | 15 | Run the audit |
+| The avatar stays unchanged in the development build | DONE | The files are byte-identical to the backup | `e03100e` | 15 | None |
+| The portrait redistribution question is documented as a blocker | DONE | The Needs-user list in the audit | `df8539b` | 15, 16 | The person's decision |
+| A software bill of materials is generated | NOT DONE | No SBOM exists | n/a | 15 | Generate it |
+| The third-party notices, the licence inventory and the distribution permissions are prepared | NOT DONE | None exist | n/a | 15 | Write them |
+| The signing status is stated truthfully | DONE | No certificate is available, so the installer will ship unsigned and say so | n/a | 15 | Keep it that way |
+
+## 14. Needs-user items
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| The NVIDIA-shaped fixture decision | BLOCKED | `crates/xeloxy-security/src/redact.rs` is unchanged | `fbad023` | 16 | The person's decision |
+| The Slack live credentials | BLOCKED | No credentials are held | n/a | 16 | The person supplies them |
+| The webcam test with the person present | BLOCKED | The consent path is built; the live test is not run | `df8539b` | 16 | The person is present |
+| The Arc A380 performance validation | BLOCKED | No measurement is recorded | n/a | 16 | The person is present |
+| Installing Kiri for the live test | BLOCKED | Kiri is not installed | n/a | 16 | The person installs it |
+| Approval for a background reminder service | BLOCKED | None was created | n/a | 16 | Approval |
+| Approval for a Windows startup entry | BLOCKED | None was created | n/a | 16 | Approval |
+| The C: cleanup after the E: install and reinstall | BLOCKED | The installer does not exist yet | n/a | 16 | Approval after the installer passes |
+
+## 15. Excluded features
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| No Usage, Environment, Library, Help, Cloud or Analytics sections | DONE | The Settings navigation in `modules/views/settings.js` has none of them | `df8539b` | 17 | None |
+| No OpenCode V1 option | DONE | The engine list has Auto, OpenCode and Rig | `df8539b` | 17 | None |
+| No dead navigation or decorative screens | PARTLY DONE | The Automations screen is drawn with no scheduler behind it | `df8539b` | 17 | Build the scheduler or mark the screen honestly |
+
+## 16. The order of work
+
+| Step | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| Step 1: inspect the repository and the application | DONE | The audit records the state | `df8539b` | 20 | None |
+| Step 2: finish the atomic operation, run the gate, smoke and crawler, commit | DONE | The gate, the smoke, the crawler and the visual comparison all pass; the WIP is `df8539b` | `df8539b` | 20 | None |
+| Step 3: verify the reference and review Skills, Integrations, the MCP sheet and Settings | DONE | The checksum matches; the four sections were read against the implementation | `df8539b` | 20 | None |
+| Step 4: reconcile the four documents and write this table | PARTLY DONE | `docs/QUEUE_STATUS.md`, `docs/MASTER_TODO.md` and `docs/UI_DECISIONS.md` were read; `docs/openwork-ui/UI_WIRING.md` does not exist | `df8539b` | 20 | Write the missing wiring document |
+| Step 5: validate P1 visually, including the directive's fixes | NOT DONE | The P1 overrides are listed above and are not implemented | n/a | 20 | Implement them |
+| Step 6: reprioritize the P2 and WP-C to WP-I queue | DONE | The P2 order is in the directive; the engine delay is fixed and measured | `df8539b` | 20 | Keep the order |
+| Step 7: implement and test every remaining feature | NOT DONE | The rows above show what is left | n/a | 20 | Work down the P2 list |
+| Step 8: licensing, SBOM, release build, installer, update, rollback and reinstall | NOT DONE | Nothing has started | n/a | 20 | Start after P2 |
