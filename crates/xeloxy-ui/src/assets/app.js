@@ -47,9 +47,13 @@ const state = {
   lastUsedModel: null,
   lastUsedEngine: null,
   view: "chat",
+  /* The screen the file explorer was opened from, so Back goes there. */
+  viewBeforeFiles: "dashboard",
   engineChoice: "auto",
   activeProject: null,
   expandedWorkspaces: [],
+  /* The text the board's filter is set to. */
+  boardFilter: "",
   /* The models the person pinned, kept in the profile. */
   pinnedModels: [],
   approvals: [],
@@ -188,7 +192,7 @@ function askForText(title, note, placeholder, initial = "") {
     $("#value-title").textContent = title;
     body.innerHTML = `
       ${note ? `<p class="section-note">${escapeHtml(note)}</p>` : ""}
-      <input id="value-input" type="text" placeholder="${escapeHtml(placeholder || "")}" value="${escapeHtml(initial)}" />
+      <input id="value-input" type="text" aria-labelledby="value-title" placeholder="${escapeHtml(placeholder || "")}" value="${escapeHtml(initial)}" />
       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">
         <button class="connect-btn" id="value-no">Not now</button>
         <button class="connect-btn" id="value-yes">Save</button>
@@ -210,12 +214,9 @@ function askForText(title, note, placeholder, initial = "") {
   });
 }
 
-/* Ask for a workspace: a name and a folder.
-   The folder is chosen with the operating system's own folder browser, so
-   every drive on this machine is reachable and no path has to be typed.
-   The promise settles once: the button answers it, and closing the dialog
-   any other way answers "no". */
-function askForWorkspace() {
+/* Ask for a password. It is never echoed back and never written to the
+   page: the value goes straight to the vault. */
+function askForPassword(title, note) {
   return new Promise((resolve) => {
     const backdrop = $("#value-backdrop");
     const body = $("#value-body");
@@ -223,68 +224,133 @@ function askForWorkspace() {
       resolve(null);
       return;
     }
-    let folder = "";
     const answer = (value) => {
       backdrop.hidden = true;
       body.innerHTML = "";
       resolve(value);
     };
-    $("#value-title").textContent = "Add a workspace";
+    $("#value-title").textContent = title;
     body.innerHTML = `
-      <p class="section-note">A workspace binds conversations to a folder on this machine.</p>
-      <label class="field-label" for="workspace-name">Name</label>
-      <input id="workspace-name" type="text" placeholder="e.g. Documents" />
-      <label class="field-label" for="workspace-folder">Folder</label>
-      <div class="folder-picker">
-        <button class="connect-btn" id="workspace-choose" data-opens-native-picker>Choose a folder</button>
-        <span class="folder-picker-path" id="workspace-folder">No folder chosen yet</span>
-      </div>
+      ${note ? `<p class="section-note">${escapeHtml(note)}</p>` : ""}
+      <input id="value-password" type="password" placeholder="Password" autocomplete="new-password" />
       <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px">
         <button class="connect-btn" id="value-no">Not now</button>
-        <button class="connect-btn primary" id="value-yes" title="Choose a folder first." disabled>Add workspace</button>
+        <button class="connect-btn" id="value-yes">Save</button>
       </div>`;
     backdrop.hidden = false;
-
-    const nameField = $("#workspace-name");
-    const folderField = $("#workspace-folder");
-    const addButton = $("#value-yes");
-    const chooseButton = $("#workspace-choose");
-
-    const refresh = () => {
-      addButton.disabled = !folder;
-    };
-    refresh();
-
-    chooseButton?.addEventListener("click", async () => {
-      chooseButton.disabled = true;
-      folderField.textContent = "Waiting for the folder picker…";
-      try {
-        const result = await api("/api/workspace/pick-folder", { method: "POST" });
-        if (result.cancelled) {
-          folderField.textContent = folder || "No folder chosen yet";
-        } else {
-          folder = result.folder || "";
-          folderField.textContent = folder;
-          /* The name of the folder is a good name for the workspace, and
-             the person can change it. */
-          if (!nameField.value.trim()) {
-            const parts = folder.replace(/[\\/]+$/, "").split(/[\\/]/);
-            nameField.value = parts[parts.length - 1] || "";
-          }
-        }
-      } catch (err) {
-        folderField.textContent = err.message || "the folder could not be chosen.";
+    const field = $("#value-password");
+    field?.focus();
+    field?.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        $("#value-yes")?.click();
       }
-      chooseButton.disabled = false;
-      refresh();
     });
-
     $("#value-no")?.addEventListener("click", () => answer(null));
-    addButton?.addEventListener("click", () => {
-      const name = (nameField?.value || "").trim();
-      if (!folder) return;
-      answer({ name: name || projectName(folder), folder });
+    $("#value-yes")?.addEventListener("click", () => {
+      answer((field?.value || "") || null);
     });
+  });
+}
+
+/* Ask for a workspace: a name and a folder.
+   The folder is chosen with the operating system's own folder browser, so
+   every drive on this machine is reachable and no path has to be typed.
+   The promise settles once: the button answers it, and closing the dialog
+   any other way answers "no". */
+/* The Create Workspace dialog, in two steps.
+ *
+ * The first step says what a workspace is. The second one picks the folder
+ * with the operating system's own browser, so every drive on this machine
+ * is reachable and no path has to be typed. The promise settles once: the
+ * button answers it, and closing the dialog any other way answers "no". */
+function askForWorkspace() {
+  return new Promise((resolve) => {
+    let folder = "";
+    let settled = false;
+    const answer = (value) => {
+      if (settled) return;
+      settled = true;
+      modal.close();
+      resolve(value);
+    };
+
+    const firstStep = () => {
+      modal.onClose = () => answer(null);
+      modal.open(
+        "Create Workspace",
+        `<p class="section-note">Initialize a new folder-based workspace.</p>
+         <button class="card-tile workspace-kind" id="workspace-local">
+           <span class="workspace-kind-text">
+             <strong>Local workspace</strong>
+             <span class="section-note">Create a workspace on this device.</span>
+           </span>
+           <span class="workspace-kind-chev">›</span>
+         </button>`,
+      );
+      $("#workspace-local")?.addEventListener("click", secondStep);
+    };
+
+    const secondStep = () => {
+      modal.open(
+        "Local workspace",
+        `<p class="section-note">Create a workspace on this device.</p>
+         <div class="panel workspace-pick">
+           <strong>Pick a folder</strong>
+           <p class="section-note">This folder becomes your workspace. XELOXY will be able to:</p>
+           <ul class="workspace-pick-list">
+             <li>Read files you put in there</li>
+             <li>Create and edit files for you (writes still ask first)</li>
+             <li>Work with spreadsheets, docs and images in the folder</li>
+           </ul>
+           <div class="folder-picker">
+             <button class="connect-btn" id="workspace-choose" data-opens-native-picker>Select folder</button>
+             <span class="folder-picker-path" id="workspace-folder">No folder selected yet.</span>
+           </div>
+         </div>
+         <div class="modal-actions">
+           <button class="connect-btn" id="workspace-back">Back</button>
+           <button class="connect-btn" id="workspace-cancel">Cancel</button>
+           <button class="connect-btn primary" id="workspace-create" disabled title="Choose a folder first.">Create Workspace</button>
+         </div>`,
+      );
+
+      const folderField = $("#workspace-folder");
+      const createButton = $("#workspace-create");
+      const chooseButton = $("#workspace-choose");
+
+      const refresh = () => {
+        createButton.disabled = !folder;
+      };
+      refresh();
+
+      chooseButton?.addEventListener("click", async () => {
+        chooseButton.disabled = true;
+        folderField.textContent = "Waiting for the folder picker…";
+        try {
+          const result = await api("/api/workspace/pick-folder", { method: "POST" });
+          if (result.cancelled) {
+            folderField.textContent = folder || "No folder selected yet.";
+          } else {
+            folder = result.folder || "";
+            folderField.textContent = folder;
+          }
+        } catch (err) {
+          folderField.textContent = err.message || "the folder could not be chosen.";
+        }
+        chooseButton.disabled = false;
+        refresh();
+      });
+
+      $("#workspace-back")?.addEventListener("click", firstStep);
+      $("#workspace-cancel")?.addEventListener("click", () => answer(null));
+      createButton?.addEventListener("click", () => {
+        if (!folder) return;
+        answer({ name: projectName(folder), folder });
+      });
+    };
+
+    firstStep();
   });
 }
 
@@ -447,13 +513,12 @@ const VIEW_TITLES = {
   dashboard: "Dashboard",
   chat: "Sessions",
   new: "New session",
-  projects: "Workspaces",
   board: "Board",
   automations: "Automations",
-  library: "Library",
   activity: "Activity",
   mcp: "Tools & MCP",
   settings: "Settings",
+  files: "Files",
 };
 
 function showView(view) {
@@ -489,11 +554,9 @@ function showView(view) {
   if (action) {
     const actions = {
       dashboard: ["+ Add to dashboard", null],
-      automations: ["+ New Automation", null],
-      projects: ["+ Add workspace", () => $("#add-workspace")?.click()],
-      board: ["+ New card", () => $("#board-add-card")?.click()],
-      library: ["+ Install a skill", null],
-      mcp: ["+ Add server", () => $("#mcp-add-top")?.click()],
+      automations: ["+ New automation", () => openAutomationModal()],
+      board: ["+ New card", () => openNewBoardCard()],
+      mcp: ["+ Add MCP server", () => $("#mcp-add-top")?.click()],
     }[view];
     if (actions) {
       action.textContent = actions[0];
@@ -506,10 +569,8 @@ function showView(view) {
   }
 
   if (view === "dashboard") openDashboard();
-  if (view === "projects") openProjects();
   if (view === "board") openBoard();
   if (view === "automations") openAutomations();
-  if (view === "library") openLibrary();
   if (view === "activity") openActivity();
   if (view === "mcp") openMcpManager();
   if (view === "settings") openSettings();
@@ -571,38 +632,25 @@ function renderRail() {
       row.className = "sidebar-row workspace-row";
 
       const link = document.createElement("button");
-      link.className = "session-link";
+      link.className = "session-link workspace-toggle";
+      link.setAttribute("aria-expanded", expanded ? "true" : "false");
       const dot = document.createElement("span");
       dot.className = "session-dot project";
       const label = document.createElement("span");
       label.className = "label";
       label.textContent = projectName(workspace);
       label.title = workspace;
-      link.append(dot, label);
-      link.addEventListener("click", async (event) => {
-        event.stopPropagation();
-        state.activeProject = workspace;
-        showActiveProject();
-        /* The project is remembered, so the app opens where it was left.
-           The save is awaited, so the screen that opens next reads the
-           project that was just chosen and not the one before it. */
-        await saveSettings({ last_project: workspace });
-        showView("projects");
-      });
-      row.appendChild(link);
-
-      /* Expand / collapse the sessions that belong to this workspace. */
-      const arrow = document.createElement("button");
-      arrow.className = "icon-btn tiny workspace-arrow";
-      arrow.textContent = expanded ? "▾" : "▸";
-      arrow.title = expanded ? `Collapse ${projectName(workspace)}` : `Expand ${projectName(workspace)}`;
-      arrow.setAttribute("aria-label", arrow.title);
-      arrow.setAttribute("aria-expanded", expanded ? "true" : "false");
-      arrow.addEventListener("click", (event) => {
+      /* The chevron belongs to the row: the whole row opens and closes
+         the workspace's conversations, the way the reference does it. */
+      const chevron = document.createElement("span");
+      chevron.className = "workspace-chevron";
+      chevron.textContent = expanded ? "▾" : "▸";
+      link.append(dot, label, chevron);
+      link.addEventListener("click", (event) => {
         event.stopPropagation();
         toggleWorkspace(workspace);
       });
-      row.appendChild(arrow);
+      row.appendChild(link);
 
       /* A conversation belongs to the workspace it was made in, so the
          workspace carries the button that starts one. */
@@ -772,12 +820,12 @@ function openSessionMenu(anchor, session) {
     menu.appendChild(item);
   };
 
-  addItem(session.pinned ? "Unpin" : "Pin to top", () => setSessionPinned(session, !session.pinned));
-  addItem("Rename", () => renameSession(session));
+  addItem(session.pinned ? "Unpin session" : "Pin session", () => setSessionPinned(session, !session.pinned));
+  addItem("Rename session", () => renameSession(session));
   const divider = document.createElement("div");
   divider.className = "session-menu-divider";
   menu.appendChild(divider);
-  addItem("Delete", () => confirmDeleteSession(session), true);
+  addItem("Delete session", () => confirmDeleteSession(session), true);
 
   document.body.appendChild(menu);
   const rect = anchor.getBoundingClientRect();
@@ -816,7 +864,7 @@ function openWorkspaceMenu(anchor, folder) {
   };
 
   addItem("Rename", () => renameWorkspace(folder));
-  addItem("Open files", () => revealWorkspace(folder));
+  addItem("Open files", () => openWorkspaceExplorer(folder));
   addItem("Remove from list", () => removeWorkspace(folder), true);
 
   document.body.appendChild(menu);
@@ -1122,11 +1170,17 @@ async function refreshSessions() {
   try {
     const data = await api("/api/sessions");
     const sessions = data.sessions || [];
+    const workspaces = data.workspaces || [];
     /* The screen is redrawn only when the list really changed, so the
-       poll does not redraw the screen under the person's hands. */
-    if (JSON.stringify(sessions) !== JSON.stringify(state.sessions)) {
+       poll does not redraw the screen under the person's hands. The
+       workspaces are compared on their own, because a workspace that was
+       just added has to reach the rail even when no conversation
+       changed. */
+    const sessionsChanged = JSON.stringify(sessions) !== JSON.stringify(state.sessions);
+    const workspacesChanged = JSON.stringify(workspaces) !== JSON.stringify(state.workspaces);
+    if (sessionsChanged || workspacesChanged) {
       state.sessions = sessions;
-      state.workspaces = data.workspaces || [];
+      state.workspaces = workspaces;
       renderRail();
       redrawCurrentView();
     }
@@ -1630,13 +1684,13 @@ $("#chat-workspace")?.addEventListener("click", () => {
 });
 
 /** Move a conversation to another workspace. */
-/* The engine is a small chip beside the model. The reason for the routing
-   sits in the tooltip, so the chip stays short. */
+/* The engine is chosen on the new-session screen, where its row lives.
+   Here the choice is only kept in step with what the engine reports. */
 function renderEngineSelect() {
-  const label = $("#chat-engine-label");
-  if (!label) return;
   const choice = state.status?.engine_choice || state.engineChoice || "auto";
   state.engineChoice = choice === "open_code" ? "opencode" : String(choice).toLowerCase();
+  const label = $("#chat-engine-label");
+  if (!label) return;
   label.textContent =
     state.engineChoice === "rig" ? "Rig" : state.engineChoice === "opencode" ? "OpenCode" : "Auto";
   const button = $("#chat-engine");
@@ -1653,45 +1707,6 @@ function engineReason(choice) {
   }
   return "Auto picks by what the task needs: OpenCode for tasks that use tools, Rig when an effort level must be applied.";
 }
-
-$("#chat-engine")?.addEventListener("click", () => {
-  const choice = state.engineChoice;
-  modal.open(
-    "Engine",
-    `<p class="section-note" style="margin-bottom:12px">The engine that runs this task. Rig runs in this process; OpenCode runs as the supervised sidecar.</p>
-     <div class="grid-cards">
-       <button class="card-tile" data-engine-choice="auto" style="text-align:left">
-         <strong>Auto${choice === "auto" ? " ✓" : ""}</strong>
-         <span>${escapeHtml(engineReason("auto"))}</span>
-       </button>
-       <button class="card-tile" data-engine-choice="opencode" style="text-align:left">
-         <strong>OpenCode${choice === "opencode" ? " ✓" : ""}</strong>
-         <span>${escapeHtml(engineReason("opencode"))}</span>
-       </button>
-       <button class="card-tile" data-engine-choice="rig" style="text-align:left">
-         <strong>Rig${choice === "rig" ? " ✓" : ""}</strong>
-         <span>${escapeHtml(engineReason("rig"))}</span>
-       </button>
-     </div>`,
-  );
-  $$("[data-engine-choice]", $("#modal-body")).forEach((button) => {
-    button.addEventListener("click", async () => {
-      const engine = button.dataset.engineChoice;
-      try {
-        await api("/api/engine/select", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ engine }),
-        });
-        state.engineChoice = engine;
-        await refreshStatus();
-        modal.close();
-      } catch (err) {
-        toast(err.message || "the engine could not be changed", true);
-      }
-    });
-  });
-});
 
 $("#chat-model")?.addEventListener("click", () => openModelPicker($("#chat-model")));
 
@@ -1870,23 +1885,12 @@ function openModelPicker(anchor) {
   const pinned = models.filter((model) => (state.pinnedModels || []).includes(model.id));
   const rest = models.filter((model) => !(state.pinnedModels || []).includes(model.id));
 
-  /* The models are grouped by the provider that serves them, so a long
-     list can be read at a glance. */
-  const groups = new Map();
-  for (const model of rest) {
-    const key = model.provider_name || model.provider_id || "Other";
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(model);
-  }
-
-  const groupHtml = [...groups.entries()]
-    .map(
-      ([provider, list]) => `<div class="model-group">
-        <div class="model-group-head">${escapeHtml(provider)}</div>
-        ${list.map((model) => modelRow(model, model.id === state.selectedModel)).join("")}
-      </div>`,
-    )
-    .join("");
+  /* The list is flat: one "All models" group, the provider named under
+     each model, the way the reference does it. */
+  const groupHtml = `<div class="model-group">
+        <div class="model-group-head">All models</div>
+        ${rest.map((model) => modelRow(model, model.id === state.selectedModel)).join("")}
+      </div>`;
 
   const pop = document.createElement("div");
   pop.className = "popover model-popover";
@@ -1958,8 +1962,95 @@ function openModelPicker(anchor) {
   });
   $("#model-all-models")?.addEventListener("click", () => {
     closeModelPopover();
+    openModelsWindow();
+  });
+}
+
+/** The Models window: every model, the effort, and the way to the
+ *  connections. It is what the "All models" link opens. */
+function openModelsWindow() {
+  const models = visibleModels();
+  const pinned = models.filter((model) => (state.pinnedModels || []).includes(model.id));
+  const rest = models.filter((model) => !(state.pinnedModels || []).includes(model.id));
+  const model = state.modelOptions.find((m) => m.id === state.selectedModel);
+  const levels = (model && model.effort_levels) || [];
+
+  modal.open(
+    "Models",
+    `<input type="text" id="models-search" placeholder="Search models." />
+     <div class="models-list" id="models-list">
+       ${pinned.length ? `<div class="model-group"><div class="model-group-head">Pinned</div>${pinned.map((item) => modelRow(item, item.id === state.selectedModel)).join("")}</div>` : ""}
+       <div class="model-group"><div class="model-group-head">All models</div>${rest.map((item) => modelRow(item, item.id === state.selectedModel)).join("")}</div>
+     </div>
+     <details class="models-advanced" open>
+       <summary><strong>Advanced options</strong></summary>
+       ${
+         levels.length
+           ? `<div class="mcp-detail-line"><strong>Effort</strong><span>${escapeHtml(
+               state.selectedEffort || "Default",
+             )}</span></div>
+              <div class="engine-update-actions">${levels
+                .map(
+                  (level) =>
+                    `<button class="connect-btn${state.selectedEffort === level ? " primary" : ""}" data-models-effort="${escapeHtml(level)}">${escapeHtml(
+                      level.charAt(0).toUpperCase() + level.slice(1),
+                    )}</button>`,
+                )
+                .join("")}</div>`
+           : `<p class="section-note" style="margin-top:8px">This model has no effort levels.</p>`
+       }
+     </details>
+     <div class="modal-actions">
+       <button class="connect-btn" id="models-connect">Connect more providers</button>
+       <button class="connect-btn" id="models-connections">My model connections</button>
+       <button class="connect-btn primary" id="models-done">Done</button>
+     </div>`,
+  );
+
+  const search = $("#models-search");
+  search?.addEventListener("input", () => {
+    const needle = (search.value || "").trim().toLowerCase();
+    $$(".model-row", $("#models-list")).forEach((row) => {
+      row.hidden = needle.length > 0 && !row.textContent.toLowerCase().includes(needle);
+    });
+    $$(".model-group", $("#models-list")).forEach((group) => {
+      group.hidden = !$$(".model-row", group).some((row) => !row.hidden);
+    });
+  });
+
+  $$("[data-model-id]", $("#models-list")).forEach((row) => {
+    row.addEventListener("click", async (event) => {
+      if (event.target.closest("[data-pin-model]")) return;
+      await selectModel(row.dataset.modelId || null, null, true);
+      openModelsWindow();
+    });
+  });
+
+  $$("[data-pin-model]", $("#models-list")).forEach((button) => {
+    button.addEventListener("click", async (event) => {
+      event.stopPropagation();
+      await togglePinnedModel(button.dataset.pinModel);
+      openModelsWindow();
+    });
+  });
+
+  $$("[data-models-effort]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      await selectModel(state.selectedModel, button.dataset.modelsEffort || null);
+      openModelsWindow();
+    });
+  });
+
+  $("#models-connect")?.addEventListener("click", () => {
+    modal.close();
+    openProviderDirectory();
+  });
+  $("#models-connections")?.addEventListener("click", () => {
+    modal.close();
+    settingsTab = "ai-providers";
     showView("settings");
   });
+  $("#models-done")?.addEventListener("click", () => modal.close());
 }
 
 /** Pin a model, or let it fall back. The pins are kept in the profile. */
@@ -2050,6 +2141,16 @@ document.addEventListener("keydown", (event) => {
     closeModelPopover();
     return;
   }
+  /* Ctrl+Alt+T opens the effort submenu straight from the model list,
+     the way the reference binds it. */
+  if (event.ctrlKey && event.altKey && (event.key === "t" || event.key === "T")) {
+    event.preventDefault();
+    const anchor = $("#chat-model") || $("#new-setup");
+    if (anchor && modelPopover.classList.contains("model-popover")) {
+      openEffortMenu(anchor);
+    }
+    return;
+  }
   /* The list is walked with the arrow keys, and the row under the cursor
      is chosen with Enter. */
   const rows = $$(".model-row:not([hidden]), .effort-row, .setup-choice", modelPopover);
@@ -2099,12 +2200,15 @@ function renderModelSelect() {
   if (!label) return;
   const model = state.modelOptions.find((m) => m.id === state.selectedModel);
   const name = model ? model.display_name : "Auto";
-  const effort = state.selectedEffort ? ` · ${state.selectedEffort}` : "";
-  label.textContent = `${name}${effort}`;
+  /* The chip carries the model and the effort together, the way the
+     reference does it: the effort is always named, and "Default" is the
+     name of the level a model takes when none was chosen. */
+  const effort = state.selectedEffort || "Default";
+  label.textContent = `${name} · ${effort}`;
 }
 
 /* The effort lives in the model picker, so the composer carries one chip
-   for the model and one for the engine. */
+   for the model and the effort together. */
 function renderEffortSelect() {
   const value = $("#model-effort-value");
   if (value) value.textContent = state.selectedEffort || "Default";
@@ -2187,20 +2291,25 @@ const SETTINGS_GROUPS = [
   {
     label: "Workspace",
     items: [
-      ["providers", "Preferences", "Default model, providers and reasoning."],
+      ["preferences", "Preferences", "Default model, reasoning and compaction."],
       ["permissions", "Permissions", "Authorised folders and standing grants."],
-      ["library", "Library", "The skills this machine holds."],
-      ["advanced", "Advanced", "Runtime, hardware and outbound connections."],
+      ["advanced", "Advanced", "Runtime, engines and recovery options."],
     ],
   },
   {
     label: "Global",
     items: [
-      ["engines", "Engines", "The two engines, and their updates."],
+      ["ai-providers", "AI Providers", "Connect services that provide AI models."],
       ["local-models", "Ollama", "The local models and their fit."],
+      ["voice", "Voice & avatar", "Speech, avatar and camera."],
       ["appearance", "Appearance", "Theme, accent and display."],
-      ["voice", "Voice & avatar", "The voice and the face."],
+      ["shortcuts", "Keyboard shortcuts", "Keys that switch to your saved models."],
+      ["updates", "Updates", "App and engine versions, with rollback."],
     ],
+  },
+  {
+    label: "Profile",
+    items: [["account", "Account", "Local profile, password and lock."]],
   },
 ];
 
@@ -2284,18 +2393,72 @@ async function renderSettingsTab() {
   }
 
   body.innerHTML = `<p class="section-note">Loading…</p>`;
-  if (settingsTab === "providers") await settingsProviders(body);
+  if (settingsTab === "preferences") await settingsPreferences(body);
+  if (settingsTab === "ai-providers") await settingsAiProviders(body);
   if (settingsTab === "local-models") await settingsLocalModels(body);
-  if (settingsTab === "engines") await settingsEngines(body);
+  if (settingsTab === "updates") await settingsUpdates(body);
   if (settingsTab === "permissions") await settingsPermissions(body);
   if (settingsTab === "voice") await settingsVoice(body);
   if (settingsTab === "appearance") await settingsAppearance(body);
   if (settingsTab === "advanced") await settingsAdvanced(body);
-  if (settingsTab === "library") await settingsLibrary(body);
+  if (settingsTab === "shortcuts") settingsShortcuts(body);
+  if (settingsTab === "account") await settingsAccount(body);
 }
 
-/* Providers and models */
-async function settingsProviders(body) {
+/* The default model, the reasoning effort and the compaction. */
+async function settingsPreferences(body) {
+  await refreshModels();
+  const model = state.modelOptions.find((m) => m.id === state.selectedModel);
+  const levels = (model && model.effort_levels) || [];
+
+  const models = state.modelOptions.length
+    ? state.modelOptions
+        .slice(0, 12)
+        .map(
+          (item) => `<div class="card-tile">
+            <strong>${escapeHtml(item.display_name || item.model)}</strong>
+            <span>${escapeHtml(item.provider_name || item.provider_id || "")}</span>
+            <span>${item.local ? "local" : "remote"}${
+              item.effort_levels?.length ? " · effort levels" : ""
+            }</span>
+          </div>`,
+        )
+        .join("")
+    : `<p class="section-note">No models are available yet.</p>`;
+
+  const effortRows = levels.length
+    ? levels
+        .map(
+          (level) => `<button class="connect-btn${state.selectedEffort === level ? " primary" : ""}" data-pref-effort="${escapeHtml(level)}">${escapeHtml(
+            level.charAt(0).toUpperCase() + level.slice(1),
+          )}</button>`,
+        )
+        .join("")
+    : `<p class="section-note">This model reports no effort levels.</p>`;
+
+  body.innerHTML = `
+    <div class="panel"><h3>Default model</h3>
+      <div class="grid-cards">${models}</div>
+      <p class="section-note" style="margin-top:10px">The composer changes the model for one conversation at a time.</p>
+    </div>
+    <div class="panel"><h3>Reasoning effort</h3>
+      <div class="engine-update-actions">${effortRows}</div>
+      <p class="section-note" style="margin-top:10px">The effort belongs to the model. A model that does not take a level resets it and says so.</p>
+    </div>
+    <div class="panel"><h3>Compaction</h3>
+      <p class="section-note">The engine decides when a long conversation is compacted. The threshold is not a setting yet.</p>
+    </div>`;
+
+  $$("[data-pref-effort]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      await selectModel(state.selectedModel, button.dataset.prefEffort || null);
+      await renderSettingsTab();
+    });
+  });
+}
+
+/* The providers that serve the models. */
+async function settingsAiProviders(body) {
   await refreshProviders();
   await refreshModels();
   const rows = state.providers.length
@@ -2311,21 +2474,6 @@ async function settingsProviders(body) {
         .join("")
     : `<p class="section-note">No providers are known.</p>`;
 
-  const models = state.modelOptions.length
-    ? state.modelOptions
-        .slice(0, 12)
-        .map(
-          (model) => `<div class="card-tile">
-            <strong>${escapeHtml(model.display_name || model.model)}</strong>
-            <span>${escapeHtml(model.provider_name || model.provider_id || "")}</span>
-            <span>${model.local ? "local" : "remote"}${
-              model.effort_levels?.length ? " · effort levels" : ""
-            }</span>
-          </div>`,
-        )
-        .join("")
-    : `<p class="section-note">No models are available yet.</p>`;
-
   body.innerHTML = `
     <div class="panel"><h3>Providers</h3>
       <div class="grid-cards">${rows}</div>
@@ -2335,13 +2483,118 @@ async function settingsProviders(body) {
       <div class="engine-update-actions" style="margin-top:12px">
         <button class="connect-btn" id="providers-connect">Connect a provider</button>
       </div>
-    </div>
-    <div class="panel"><h3>Default model</h3>
-      <div class="grid-cards">${models}</div>
-      <p class="section-note" style="margin-top:10px">The composer changes the model for one conversation at a time.</p>
     </div>`;
 
   $("#providers-connect")?.addEventListener("click", () => openProviderDirectory());
+}
+
+/* The keys the app answers to. */
+function settingsShortcuts(body) {
+  const rows = [
+    ["Ctrl + N", "Start a new session"],
+    ["Ctrl + K", "Open the command palette"],
+    ["Ctrl + Shift + F", "Search the sessions"],
+    ["Ctrl + B", "Collapse or open the sidebar"],
+    ["Ctrl + Alt + T", "Open the effort levels from the model list"],
+    ["Esc", "Close the menu, the popover or the dialog"],
+  ];
+  body.innerHTML = `
+    <div class="panel"><h3>Keyboard shortcuts</h3>
+      <div class="mcp-detail-line"><strong>Keys</strong><span>They switch to your saved models and screens.</span></div>
+      ${rows
+        .map(
+          ([keys, what]) =>
+            `<div class="mcp-detail-line"><strong>${escapeHtml(keys)}</strong><span>${escapeHtml(what)}</span></div>`,
+        )
+        .join("")}
+    </div>`;
+}
+
+/* The local profile: its name, its password and the lock. */
+async function settingsAccount(body) {
+  await refreshProfile();
+  const profile = state.profile || {};
+  body.innerHTML = `
+    <div class="panel"><h3>Local profile</h3>
+      <div class="mcp-detail-line"><strong>Name</strong><span>${escapeHtml(profile.name || "Local profile")}</span></div>
+      <div class="mcp-detail-line"><strong>Password</strong><span>${
+        profile.has_password ? "Set. It is kept in the Windows credential store." : "Not set."
+      }</span></div>
+      <div class="mcp-detail-line"><strong>Where</strong><span>This machine only. Nothing is sent anywhere.</span></div>
+      <div class="engine-update-actions" style="margin-top:12px">
+        <button class="connect-btn" id="account-rename">Change the name</button>
+        <button class="connect-btn" id="account-password">${
+          profile.has_password ? "Change the password" : "Set a password"
+        }</button>
+        ${
+          profile.has_password
+            ? `<button class="connect-btn danger" id="account-remove-password">Remove the password</button>`
+            : ""
+        }
+        <button class="connect-btn" id="account-lock">Lock now</button>
+      </div>
+    </div>
+    <div class="panel"><h3>Other profiles</h3>
+      <p class="section-note">This build holds one local profile. Switching, exporting, importing and deleting profiles arrive with the profile work.</p>
+    </div>`;
+
+  $("#account-rename")?.addEventListener("click", async () => {
+    const name = await askForText(
+      "Change the name",
+      "The name this profile is shown under.",
+      "Local profile",
+      profile.name || "Local profile",
+    );
+    if (!name) return;
+    try {
+      await api("/api/profile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, password: "" }),
+      });
+      await refreshProfile();
+      await renderSettingsTab();
+    } catch (err) {
+      toast(err.message || "the name could not be changed.", true);
+    }
+  });
+
+  $("#account-password")?.addEventListener("click", async () => {
+    const password = await askForPassword(
+      profile.has_password ? "Change the password" : "Set a password",
+      "It is kept in the Windows credential store on this machine.",
+    );
+    if (!password) return;
+    try {
+      await api("/api/profile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: profile.name || "Local profile", password }),
+      });
+      await refreshProfile();
+      await renderSettingsTab();
+    } catch (err) {
+      toast(err.message || "the password could not be stored.", true);
+    }
+  });
+
+  $("#account-remove-password")?.addEventListener("click", async () => {
+    const answer = await askInModal(
+      "Remove the password?",
+      `<p class="section-note">The profile stays on this machine, but it opens without a password.</p>`,
+      "Remove",
+    );
+    if (!answer) return;
+    try {
+      await api("/api/profile/password", { method: "POST" });
+      await refreshProfile();
+      await renderSettingsTab();
+    } catch (err) {
+      toast(err.message || "the password could not be removed.", true);
+    }
+  });
+
+  $("#account-lock")?.addEventListener("click", () => checkProfile());
 }
 
 /* Local models */
@@ -2419,7 +2672,7 @@ async function settingsLocalModels(body) {
 }
 
 /* Engines, with the update cards */
-async function settingsEngines(body) {
+async function settingsUpdates(body) {
   const data = await api("/api/engines");
   const engines = data.engines || [];
   const update = data.update || {};
@@ -2497,8 +2750,8 @@ async function settingsEngines(body) {
 
   body.innerHTML = `
     <div class="panel">
-      <h3>Engines</h3>
-      <p class="section-note">Two engines, one conversation. The engine that answered is shown on every task, and in the status details. There is no silent fallback.</p>
+      <h3>Updates</h3>
+      <p class="section-note">The app and the engines, with the versions that are kept for a rollback. Two engines, one conversation. The engine that answered is shown on every task, and in the status details. There is no silent fallback.</p>
     </div>
     ${cards}`;
 
@@ -2937,7 +3190,6 @@ async function saveSettings(body) {
 /* The dashboard */
 function openDashboard() {
   const board = state.board || { columns: [], cards: [] };
-  const recent = state.sessions.slice(0, 6);
   const tiles = [
     `<div class="card-tile"><strong>${state.sessions.length}</strong><span>Conversations on this machine</span></div>`,
     `<div class="card-tile"><strong>${board.cards.length}</strong><span>Cards on the board</span></div>`,
@@ -2945,17 +3197,24 @@ function openDashboard() {
     `<div class="card-tile"><strong>${state.status?.providers_connected || 0}</strong><span>Providers connected</span></div>`,
   ].join("");
 
-  const sessions = recent.length
-    ? recent
-        .map(
-          (session) =>
-            `<button class="card-tile" data-session-open="${escapeHtml(session.id)}" style="text-align:left">
-              <strong>${escapeHtml(session.title || "Conversation")}</strong>
-              <span>${escapeHtml(projectName(session.workspace) || "This machine")} · ${session.message_count || 0} messages</span>
-            </button>`,
-        )
-        .join("")
-    : `<p class="section-note">No conversations yet.</p>`;
+  /* The engines say what is running, in the person's words. */
+  const engine = state.status?.engine || {};
+  const engineState = engine.state || "stopped";
+  const sidecarUp = engineState === "model_ready" || engineState === "ready";
+  const engines = `<div class="panel"><h3>Engines</h3>
+      <div class="section-note">OpenCode · ${sidecarUp ? "Connected" : "Not running"} · Rig · Ready</div>
+    </div>`;
+
+  /* The activity is what really happened, so it is empty until
+     something happens. */
+  const activity = (state.activity || []).slice(0, 5);
+  const recent = `<div class="panel"><h3>Recent activity</h3>${
+    activity.length
+      ? activity
+          .map((entry) => `<div class="mcp-detail-line"><span>${escapeHtml(entry)}</span></div>`)
+          .join("")
+      : `<p class="section-note">Real events only; empty until something happens.</p>`
+  }</div>`;
 
   screenHtml(
     "dashboard",
@@ -2963,79 +3222,109 @@ function openDashboard() {
        <div><h2>Dashboard</h2><p class="section-note">What is on this machine right now.</p></div>
      </div>
      <div class="grid-cards" style="margin-bottom:16px">${tiles}</div>
-     <div class="panel"><h3>Recent conversations</h3><div class="grid-cards">${sessions}</div></div>`,
+     <div class="grid-two">${engines}${recent}</div>
+     ${dashboardTodos()}`,
   );
 
-  $$("[data-session-open]").forEach((button) => {
-    button.addEventListener("click", () => openSession(button.dataset.sessionOpen));
+  wireDashboardTodos();
+}
+
+/* ------------------------------------------------------------
+   The to-do list on the dashboard
+   ------------------------------------------------------------ */
+
+/** The tasks, in the order they were added. */
+function dashboardTodoList() {
+  return state.settings?.todos || [];
+}
+
+/** When a task is due, in the person's own date and time. */
+function todoDueText(todo) {
+  if (!todo.due) return "No time";
+  const date = new Date(todo.due);
+  if (Number.isNaN(date.getTime())) return "No time";
+  return date.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** The to-do panel. The tasks live in the profile, so they are on this
+ *  machine and come back when the app opens. */
+function dashboardTodos() {
+  const todos = dashboardTodoList();
+  const rows = todos.length
+    ? todos
+        .map(
+          (todo, index) => `<div class="todo-row${todo.done ? " done" : ""}">
+            <button class="todo-check" data-todo-toggle="${index}" role="checkbox" aria-checked="${todo.done ? "true" : "false"}" title="${todo.done ? "Mark as not done" : "Mark as done"}" aria-label="${todo.done ? "Mark as not done" : "Mark as done"}">${todo.done ? "✓" : ""}</button>
+            <div class="todo-text">
+              <span>${escapeHtml(todo.text || "")}</span>
+              <span class="section-note">${escapeHtml(todoDueText(todo))}${todo.kind === "alarm" ? " · Alarm" : todo.kind === "note" ? " · Notification" : ""}</span>
+            </div>
+            <button class="todo-delete" data-todo-delete="${index}" title="Delete this task" aria-label="Delete this task">×</button>
+          </div>`,
+        )
+        .join("")
+    : `<p class="section-note">No tasks yet.</p>`;
+
+  return `<div class="panel" style="margin-top:16px">
+      <div class="panel-head-row">
+        <h3>To-do and reminders</h3>
+        <button class="connect-btn" id="todo-test" disabled title="The notification service arrives with the functional pass.">Test reminder in 5 s</button>
+      </div>
+      <div class="todo-add-row">
+        <input type="text" id="todo-text" placeholder="Add a task" />
+        <input type="datetime-local" id="todo-due" disabled title="Reminders need the notification service, which arrives with the functional pass." />
+        <select id="todo-kind" disabled title="Reminders need the notification service, which arrives with the functional pass.">
+          <option value="note">Notification</option>
+          <option value="alarm">Alarm</option>
+        </select>
+        <button class="connect-btn primary" id="todo-add">Add</button>
+      </div>
+      ${rows}
+      <p class="section-note">A reminder shows a Windows notification, and an alarm plays its sound, even when the window is closed. The notification service arrives with the functional pass, so the time and the kind are not live yet.</p>
+    </div>`;
+}
+
+/** Wire the to-do panel to the profile. */
+function wireDashboardTodos() {
+  const add = $("#todo-add");
+  const input = $("#todo-text");
+  const addTodo = async () => {
+    const text = (input?.value || "").trim();
+    if (!text) {
+      toast("Type a task first.");
+      return;
+    }
+    const todos = [...dashboardTodoList(), { text, done: false, due: null, kind: "note" }];
+    if (await saveSettings({ todos })) {
+      input.value = "";
+      openDashboard();
+    }
+  };
+  add?.addEventListener("click", addTodo);
+  input?.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      addTodo();
+    }
   });
-}
 
-/* The library, inside the settings */
-async function settingsLibrary(body) {
-  let skills = [];
-  try {
-    const data = await api("/api/skills");
-    skills = data.skills || data.items || [];
-  } catch (err) {
-    console.warn("skills failed", err);
-  }
-  const rows = skills.length
-    ? skills
-        .map(
-          (skill) => `<div class="card-tile">
-            <strong>${escapeHtml(skill.name || skill.id || "")}</strong>
-            <span>${escapeHtml(skill.description || "")}</span>
-            ${skill.path ? `<span class="section-note">${escapeHtml(skill.path)}</span>` : ""}
-          </div>`,
-        )
-        .join("")
-    : `<p class="section-note">No skill is installed yet. A skill is a folder with a SKILL.md in it, and it is read from this machine only.</p>`;
+  $$("[data-todo-toggle]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const index = Number(button.dataset.todoToggle);
+      const todos = dashboardTodoList().map((todo, at) =>
+        at === index ? { ...todo, done: !todo.done } : todo,
+      );
+      if (await saveSettings({ todos })) openDashboard();
+    });
+  });
 
-  body.innerHTML = `
-    <h2 style="font-size:18px;font-weight:600">Library</h2>
-    <p class="section-note" style="margin-bottom:16px">The skills this machine holds. A skill cannot grant itself a permission: every tool call still goes through the approval gate.</p>
-    <div class="grid-cards">${rows}</div>`;
-}
-
-/* The library: the skills the machine holds */
-async function openLibrary() {
-  const section = $("#view-library");
-  if (!section) return;
-  section.innerHTML = `<div class="screen"><div class="screen-inner"><p class="section-note">Loading…</p></div></div>`;
-  const body = $("#view-library .screen-inner");
-  let skills = [];
-  try {
-    const data = await api("/api/skills");
-    skills = data.skills || data.items || [];
-  } catch (err) {
-    console.warn("skills failed", err);
-  }
-  const rows = skills.length
-    ? skills
-        .map(
-          (skill) => `<div class="card-tile">
-            <strong>${escapeHtml(skill.name || skill.id || "")}</strong>
-            <span>${escapeHtml(skill.description || "")}</span>
-            ${skill.path ? `<span class="section-note">${escapeHtml(skill.path)}</span>` : ""}
-          </div>`,
-        )
-        .join("")
-    : `<div class="empty-card">
-        <span class="empty-card-icon">◫</span>
-        <h3>No skill is installed yet</h3>
-        <p class="section-note">A skill is a folder with a SKILL.md in it. It is read from this machine only, and it cannot grant itself a permission.</p>
-      </div>`;
-
-  body.innerHTML = `
-    <div class="screen-head">
-       <div><h2>Library</h2><p class="section-note">The skills this machine holds. Everything here runs locally.</p></div>
-     </div>
-     ${
-       skills.length
-         ? `<div class="grid-cards">${rows}</div>`
-         : rows
-     }`;
+  $$("[data-todo-delete]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const index = Number(button.dataset.todoDelete);
+      const todos = dashboardTodoList().filter((_, at) => at !== index);
+      if (await saveSettings({ todos })) openDashboard();
+    });
+  });
 }
 
 /* The composer's add menu. Only the entries that do something are here. */
@@ -3165,168 +3454,167 @@ function openActivity() {
   );
 }
 
-/* The automations: the tasks the machine can run */
+/* The automations: the tasks the machine can run on a schedule. */
 async function openAutomations() {
-  await refreshBoard();
-  const columns = state.board.columns || [];
-  const cards = state.board.cards || [];
+  const automations = state.automations || [];
+  const rows = automations.length
+    ? automations
+        .map(
+          (auto) => `<div class="auto-row">
+            <button class="auto-open" data-auto-open="${escapeHtml(auto.id || "")}">
+              <strong>${escapeHtml(auto.name || "Automation")}</strong>
+              <span class="section-note">${escapeHtml(automationScheduleText(auto))} · ${escapeHtml(auto.workspace_name || "This machine")}</span>
+            </button>
+            <span class="section-note">${auto.last_run ? escapeHtml(auto.last_run) : "Never run"}</span>
+            <button class="connect-btn" data-auto-run="${escapeHtml(auto.id || "")}">Run now</button>
+            <button class="toggle${auto.on ? " on" : ""}" data-auto-toggle="${escapeHtml(auto.id || "")}" role="switch" aria-checked="${auto.on ? "true" : "false"}" aria-label="Turn this automation on or off"><i></i></button>
+          </div>`,
+        )
+        .join("")
+    : `<div class="empty-card">
+        <h3>No automations yet</h3>
+        <p class="section-note">Run a task on a schedule, on this computer.</p>
+        <button class="connect-btn primary" id="auto-add-empty">New automation</button>
+      </div>`;
+
   screenHtml(
     "automations",
     `<div class="screen-head">
        <div><h2>Automations</h2><p class="section-note">The tasks this machine can run, and the ones that are waiting. A task that needs a person says so.</p></div>
      </div>
-     <div class="panel"><h3>Waiting for you</h3>${
-       (state.approvals || []).length
-         ? state.approvals
-             .map(
-               (item) =>
-                 `<div class="card-tile" style="margin-bottom:6px"><strong>${escapeHtml(
-                   item.summary || item.capability,
-                 )}</strong><span>${escapeHtml(item.detail || "")}</span></div>`,
-             )
-             .join("")
-         : `<p class="section-note">Nothing is waiting.</p>`
-     }</div>
-     <div class="panel"><h3>On the board</h3>${
-       columns.length
-         ? columns
-             .map((column) => {
-               const items = cards.filter((card) => card.column === column.id);
-               return `<div class="mcp-detail-line"><strong>${escapeHtml(
-                 column.name,
-               )}</strong><span>${items.length} card${items.length === 1 ? "" : "s"}</span></div>`;
-             })
-             .join("")
-         : `<p class="section-note">The board has no columns yet.</p>`
-     }</div>`,
+     ${rows}`,
   );
+
+  $("#auto-add-empty")?.addEventListener("click", () => openAutomationModal());
+  $$("[data-auto-open]").forEach((button) => {
+    button.addEventListener("click", () => openAutomationDetail(button.dataset.autoOpen));
+  });
 }
 
-/* The workspaces: the folders conversations can be bound to */
-async function openProjects() {
-  await refreshSessions();
-  await refreshSettings();
-  const registry = state.settings?.workspaces || [];
-  const known = new Set(registry.map((entry) => entry.folder));
-  /* The project that was open last says so, so the screen and the top
-     bar agree about where the person is. */
-  const openMark = (folder) =>
-    folder === state.activeProject ? `<span class="chip">Open</span>` : "";
-  const folders = [
-    ...registry.map(
-      (entry) =>
-        `<div class="card-tile">
-          <strong>${escapeHtml(entry.name)}</strong>
-          <span>${escapeHtml(entry.folder)}</span>
-          <span>${state.sessions.filter((s) => s.workspace === entry.folder).length} conversations</span>
-          ${openMark(entry.folder)}
-          <div class="engine-update-actions">
-            <button class="connect-btn primary" data-workspace-open="${escapeHtml(entry.folder)}">Open</button>
-            <button class="connect-btn" data-workspace-rename="${escapeHtml(entry.id)}">Rename</button>
-            <button class="connect-btn danger" data-workspace-remove="${escapeHtml(entry.id)}">Remove</button>
-          </div>
-        </div>`,
-    ),
-    ...(state.workspaces || [])
-      .filter((folder) => !known.has(folder))
-      .map(
-        (folder) => `<div class="card-tile">
-          <strong>${escapeHtml(projectName(folder))}</strong>
-          <span>${escapeHtml(folder)}</span>
-          <span>${state.sessions.filter((s) => s.workspace === folder).length} conversations</span>
-          ${openMark(folder)}
-        </div>`,
-      ),
-  ];
+/** When an automation runs, in the person's words. */
+function automationScheduleText(auto) {
+  const repeat = auto.repeat || "daily";
+  const time = auto.time || "";
+  if (repeat === "once") return time ? `Once at ${time}` : "Once";
+  if (repeat === "interval") return `Every ${auto.interval || 60} minutes`;
+  if (repeat === "weekly") return `Every ${auto.day || "week"} at ${time || "09:00"}`;
+  return `Every day at ${time || "09:00"}`;
+}
 
-  screenHtml(
-    "projects",
-    `<div class="screen-head">
-       <div><h2>Workspaces</h2><p class="section-note">The folders conversations can be bound to on this machine.</p></div>
-       <button class="connect-btn primary" id="add-workspace">Add workspace</button>
-     </div>
-     ${
-       folders.length
-         ? `<div class="grid-cards">${folders.join("")}</div>`
-         : `<p class="section-note">No folder is bound yet. A conversation can be started without one, and the folder it works in is chosen in the composer.</p>`
-     }`,
+/** The form for a new automation.
+ *
+ *  The scheduler itself arrives with the functional pass, so the button
+ *  that would create one says so instead of pretending.
+ */
+function openAutomationModal() {
+  const workspaces = (state.settings?.workspaces || []).map(
+    (entry) => `<option value="${escapeHtml(entry.folder)}">${escapeHtml(entry.name)}</option>`,
   );
+  modal.open(
+    "New automation",
+    `<div class="field-label">Name</div>
+     <input type="text" id="auto-name" placeholder="e.g. Morning summary" />
+     <div class="field-label">What should it do?</div>
+     <textarea id="auto-prompt" rows="3" placeholder="Describe the task"></textarea>
+     <div class="auto-fields">
+       <div>
+         <div class="field-label">Workspace</div>
+         <select id="auto-workspace">${workspaces.join("") || '<option value="">This machine</option>'}</select>
+       </div>
+       <div>
+         <div class="field-label">Repeat</div>
+         <select id="auto-repeat">
+           <option value="daily">Every day</option>
+           <option value="weekly">Every week</option>
+           <option value="interval">Every N minutes</option>
+           <option value="once">Once</option>
+         </select>
+       </div>
+       <div>
+         <div class="field-label">Time</div>
+         <input type="time" id="auto-time" value="09:00" />
+       </div>
+       <div>
+         <div class="field-label">Day or interval</div>
+         <div class="auto-day-row">
+           <select id="auto-day">
+             <option>Mon</option><option>Tue</option><option>Wed</option><option>Thu</option>
+             <option>Fri</option><option>Sat</option><option>Sun</option>
+           </select>
+           <input type="number" id="auto-interval" min="1" value="60" />
+         </div>
+       </div>
+     </div>
+     <label class="auto-notify">
+       <input type="checkbox" id="auto-notify" checked />
+       <span>Notify me when it finishes</span>
+     </label>
+     <p class="section-note">Model and engine come from your defaults. Actions that need approval wait for you; nothing is approved automatically.</p>
+     <div class="modal-actions">
+       <button class="connect-btn" id="auto-cancel">Cancel</button>
+       <button class="connect-btn primary" id="auto-create" disabled title="The scheduler arrives with the functional pass.">Create</button>
+     </div>`,
+  );
+  $("#auto-cancel")?.addEventListener("click", () => modal.close());
+}
 
-  $("#add-workspace")?.addEventListener("click", async () => {
-    /* The folder is picked with the folder browser the operating system
-       has, so every drive on this machine is reachable. The name is asked
-       in the app's own dialog, because the browser's own prompt cannot be
-       styled and, on a machine where nobody is watching the window, it is
-       never answered. */
-    await addWorkspace();
-    await openProjects();
-  });
-
-  $$("[data-workspace-open]").forEach((button) => {
-    button.addEventListener("click", () => openWorkspaceExplorer(button.dataset.workspaceOpen));
-  });
-
-  $$("[data-workspace-rename]").forEach((button) => {
-    button.addEventListener("click", async () => {
-      const id = button.dataset.workspaceRename;
-      const entry = registry.find((item) => item.id === id);
-      const name = await askForText(
-        "Rename the workspace",
-        "The conversations bound to it keep their history.",
-        entry?.name || "",
-        entry?.name || "",
-      );
-      if (!name) return;
-      try {
-        await api("/api/settings/workspaces/rename", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id, name }),
-        });
-        await refreshSettings();
-        await openProjects();
-      } catch (err) {
-        toast(err.message || "the workspace could not be renamed.", true);
-      }
-    });
-  });
-
-  $$("[data-workspace-remove]").forEach((button) => {
-    button.addEventListener("click", async () => {
-      const id = button.dataset.workspaceRemove;
-      const entry = registry.find((item) => item.id === id);
-      if (!confirm(`Remove the workspace "${entry?.name || ""}"? Its conversations are kept.`)) return;
-      try {
-        await api("/api/settings/workspaces/remove", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id }),
-        });
-        await refreshSettings();
-        await openProjects();
-      } catch (err) {
-        toast(err.message || "the workspace could not be removed.", true);
-      }
-    });
-  });
+/** One automation, with its runs. */
+function openAutomationDetail(id) {
+  const auto = (state.automations || []).find((item) => item.id === id);
+  if (!auto) {
+    toast("That automation is not here any more.", true);
+    return;
+  }
+  const runs = auto.runs || [];
+  screenHtml(
+    "automations",
+    `<div class="screen-head">
+       <div><h2>${escapeHtml(auto.name || "Automation")}</h2><p class="section-note">${escapeHtml(automationScheduleText(auto))} · ${escapeHtml(auto.workspace_name || "This machine")}</p></div>
+     </div>
+     <div class="panel">
+       <div class="mcp-detail-line"><strong>Schedule</strong><span>${escapeHtml(automationScheduleText(auto))}</span></div>
+       <div class="mcp-detail-line"><strong>Workspace</strong><span>${escapeHtml(auto.workspace_name || "This machine")}</span></div>
+       <div class="mcp-detail-line"><strong>Notify</strong><span>Windows notification · ${auto.notify ? "On" : "Off"}</span></div>
+       <div class="mcp-detail-line"><strong>Unattended</strong><span>Actions that need approval wait for you and notify you. Nothing is approved automatically.</span></div>
+       <div class="field-label" style="margin-top:10px">Prompt</div>
+       <div>${escapeHtml(auto.prompt || "")}</div>
+     </div>
+     <div class="panel"><h3>Run history</h3>${
+       runs.length
+         ? runs
+             .map(
+               (run) => `<div class="mcp-detail-line"><span>${escapeHtml(run.time || "")}</span><span>${escapeHtml(run.status || "")}</span></div>`,
+             )
+             .join("")
+         : `<p class="section-note">No runs yet.</p>`
+     }</div>`,
+  );
 }
 
 /* The file explorer: the folders a workspace holds, and the files in them.
    The tree comes from the workspace service, which only walks folders the
    person bound, and the viewer only opens files inside that folder. */
 async function openWorkspaceExplorer(folder) {
+  state.viewBeforeFiles = state.view === "files" ? state.viewBeforeFiles : state.view;
   screenHtml(
-    "projects",
+    "files",
     `<div class="screen-head">
        <div><h2>${escapeHtml(projectName(folder))}</h2><p class="section-note">${escapeHtml(folder)}</p></div>
-       <button class="connect-btn" id="workspace-back">All workspaces</button>
+       <div class="engine-update-actions">
+         <button class="connect-btn" id="files-reveal">Open in File Explorer</button>
+         <button class="connect-btn" id="workspace-back">Back</button>
+       </div>
      </div>
      <div class="workspace-explorer">
        <aside class="file-tree" id="file-tree"><p class="section-note">Reading the folder…</p></aside>
        <section class="file-viewer" id="file-viewer"><p class="section-note">Choose a file to read it.</p></section>
      </div>`,
   );
-  $("#workspace-back")?.addEventListener("click", openProjects);
+  showView("files");
+  $("#workspace-back")?.addEventListener("click", () => {
+    showView(state.viewBeforeFiles || "dashboard");
+  });
+  $("#files-reveal")?.addEventListener("click", () => revealWorkspace(folder));
 
   let result;
   try {
@@ -3400,21 +3688,61 @@ function formatBytes(bytes) {
 async function openBoard() {
   await refreshBoard();
   const columns = state.board.columns || [];
-  const cards = state.board.cards || [];
+  const filter = (state.boardFilter || "").toLowerCase();
   const body = columns.length
-    ? `<div class="board-columns">${columns.map(boardColumn).join("")}</div>`
+    ? `<div class="board-columns">${columns.map((column) => boardColumn(column, filter)).join("")}</div>`
     : `<p class="section-note">The board has no columns yet.</p>`;
   screenHtml(
     "board",
     `<div class="screen-head">
        <div><h2>Board</h2><p class="section-note">Cards are stored on this machine and survive a restart.</p></div>
-       <button class="connect-btn primary" id="board-add-card">New card</button>
+       <div class="board-tools">
+         <input type="text" id="board-filter" placeholder="Filter cards" value="${escapeHtml(state.boardFilter || "")}" />
+         <button class="connect-btn" id="board-add-list">+ Add list</button>
+       </div>
      </div>
      ${body}`,
   );
   wireBoard();
-  $("#board-add-card")?.addEventListener("click", openNewBoardCard);
+
+  const filterInput = $("#board-filter");
+  filterInput?.addEventListener("input", () => {
+    state.boardFilter = filterInput.value;
+    const needle = state.boardFilter.trim().toLowerCase();
+    $$(".board-card").forEach((card) => {
+      const title = card.dataset.boardTitle || "";
+      card.hidden = needle.length > 0 && !title.toLowerCase().includes(needle);
+    });
+    $$(".board-list").forEach((list) => {
+      const any = $$(".board-card", list).some((card) => !card.hidden);
+      list.classList.toggle("empty", !any);
+    });
+  });
+
+  $("#board-add-list")?.addEventListener("click", async () => {
+    const title = await askForText("Add a list", "The name of the new list.", "", "");
+    if (!title) return;
+    try {
+      await api("/api/board/columns", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title }),
+      });
+      await openBoard();
+    } catch (err) {
+      toast(err.message || "The list could not be added.", true);
+    }
+  });
 }
+
+/* The labels a card can carry, with the colour each one wears. */
+const BOARD_LABELS = [
+  ["Ready", "#4cc38a"],
+  ["Needs review", "#f2b24c"],
+  ["Blocked", "#f0706b"],
+  ["Idea", "#7f77dd"],
+  ["Agent", "#5ad1c8"],
+];
 
 function openNewBoardCard() {
   const columns = state.board.columns || [];
@@ -3473,16 +3801,31 @@ function openNewBoardCard() {
   });
 }
 
-function boardColumn(column) {
+/** One list on the board: its cards, and the row that adds one. */
+function boardColumn(column, filter) {
   const cards = (state.board.cards || []).filter((card) => card.column === column.id);
   const title = column.title || column.name || column.id;
-  return `<div class="panel"><h3>${escapeHtml(title)}${
-    column.finished ? ` <span class="v-badge local">Finished</span>` : ""
-  }</h3>${
-    cards.length
-      ? cards.map(boardCardTile).join("")
-      : `<p class="section-note">Nothing here yet.</p>`
-  }</div>`;
+  const shown = filter
+    ? cards.filter((card) => String(card.title || "").toLowerCase().includes(filter))
+    : cards;
+  return `<div class="panel board-list" data-board-list="${escapeHtml(column.id)}">
+      <div class="board-list-head">
+        <h3>${escapeHtml(title)}${column.finished ? ` <span class="v-badge local">Finished</span>` : ""}</h3>
+        <span class="section-note">${cards.length}</span>
+        <button class="icon-btn tiny" data-board-list-menu="${escapeHtml(column.id)}" title="List menu" aria-label="List menu">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>
+        </button>
+      </div>
+      ${
+        shown.length
+          ? shown.map(boardCardTile).join("")
+          : `<p class="section-note">Nothing here yet.</p>`
+      }
+      <div class="board-add-row">
+        <input type="text" placeholder="Add a card" data-board-new-title="${escapeHtml(column.id)}" />
+        <button class="connect-btn" data-board-new-add="${escapeHtml(column.id)}">Add</button>
+      </div>
+    </div>`;
 }
 
 function boardCardTile(card) {
@@ -3507,7 +3850,19 @@ function boardCardTile(card) {
   if (card.priority_label) {
     badges.push(`<span class="v-badge">${escapeHtml(card.priority_label)}</span>`);
   }
-  return `<button class="card-tile board-card" data-board-card="${escapeHtml(card.id)}">
+  for (const label of card.labels || []) {
+    const known = BOARD_LABELS.find(([name]) => name === label);
+    badges.push(
+      `<span class="v-badge board-label"${known ? ` style="border-color:${known[1]};color:${known[1]}"` : ""}>${escapeHtml(label)}</span>`,
+    );
+  }
+  if (card.due_at) {
+    const due = new Date(card.due_at);
+    if (!Number.isNaN(due.getTime())) {
+      badges.push(`<span class="v-badge">Due ${escapeHtml(due.toLocaleDateString())}</span>`);
+    }
+  }
+  return `<button class="card-tile board-card" data-board-card="${escapeHtml(card.id)}" data-board-title="${escapeHtml(card.title || "")}">
       <strong>${escapeHtml(card.title)}</strong>
       <span>${escapeHtml(card.body || "")}</span>
       ${
@@ -3521,6 +3876,56 @@ function boardCardTile(card) {
 function wireBoard() {
   document.querySelectorAll("[data-board-card]").forEach((button) => {
     button.addEventListener("click", () => openBoardCard(button.dataset.boardCard));
+  });
+
+  /* The row at the foot of a list adds a card to that list. */
+  $$("[data-board-new-add]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const column = button.dataset.boardNewAdd;
+      const input = $(`[data-board-new-title="${CSS.escape(column)}"]`);
+      const title = (input?.value || "").trim();
+      if (!title) {
+        toast("Give the card a title.", true);
+        return;
+      }
+      try {
+        await api("/api/board/cards", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title, body: "", column }),
+        });
+        if (input) input.value = "";
+        await openBoard();
+      } catch (err) {
+        toast(err.message || "The card could not be added.", true);
+      }
+    });
+  });
+
+  /* The list menu removes a list. */
+  $$("[data-board-list-menu]").forEach((button) => {
+    button.addEventListener("click", async () => {
+      const id = button.dataset.boardListMenu;
+      const column = (state.board.columns || []).find((item) => item.id === id);
+      const title = column?.title || column?.name || id;
+      const cards = (state.board.cards || []).filter((card) => card.column === id).length;
+      const answer = await askInModal(
+        "Remove this list?",
+        `<p class="section-note">"${escapeHtml(title)}" and the ${cards} card${cards === 1 ? "" : "s"} in it are removed from this machine.</p>`,
+        "Remove",
+      );
+      if (!answer) return;
+      try {
+        await api("/api/board/columns/remove", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ id }),
+        });
+        await openBoard();
+      } catch (err) {
+        toast(err.message || "The list could not be removed.", true);
+      }
+    });
   });
 }
 
@@ -3580,31 +3985,49 @@ async function openBoardCard(cardId) {
         .join("")
     : `<p class="section-note">Nothing has happened to this card yet.</p>`;
 
+  const labelChips = BOARD_LABELS.map(
+    ([name, colour]) => `<button class="board-label-chip${(card.labels || []).includes(name) ? " on" : ""}" data-board-label="${escapeHtml(name)}" style="--label-colour:${colour}">
+        <span class="dot" style="background:${colour}"></span>${escapeHtml(name)}${(card.labels || []).includes(name) ? " ✓" : ""}
+      </button>`,
+  ).join("");
+
+  const dueValue = card.due_at ? new Date(card.due_at).toISOString().slice(0, 10) : "";
+
   modal.open(
     card.title || "Card",
     `<div class="board-detail">
       <div class="board-detail-section">
-        <div>${escapeHtml(card.body || "This card has no description.")}</div>
-        ${
-          card.blocking && card.blocking.length
-            ? `<p class="section-note">This card still waits for ${escapeHtml(
-                card.blocking.join(", "),
-              )}.</p>`
-            : ""
-        }
+        <div class="section-note">in ${escapeHtml(
+          columns.find((column) => column.id === card.column)?.title || card.column || "the board",
+        )}</div>
+        <input type="text" class="board-title-input" value="${escapeHtml(card.title || "")}" data-board-title-input />
       </div>
       <div class="board-detail-section">
-        <h4>Column</h4>
-        <select data-board-column>
-          ${columns
-            .map(
-              (column) =>
-                `<option value="${escapeHtml(column.id)}" ${
-                  column.id === card.column ? "selected" : ""
-                }>${escapeHtml(column.title || column.id)}</option>`,
-            )
-            .join("")}
-        </select>
+        <h4>Labels</h4>
+        <div class="board-label-row">${labelChips}</div>
+      </div>
+      <div class="board-detail-section">
+        <h4>Description</h4>
+        <textarea rows="3" placeholder="Add a description" data-board-body-input>${escapeHtml(card.body || "")}</textarea>
+      </div>
+      <div class="board-detail-section board-two">
+        <div>
+          <h4>Due date</h4>
+          <input type="date" value="${escapeHtml(dueValue)}" data-board-due-input />
+        </div>
+        <div>
+          <h4>Column</h4>
+          <select data-board-column>
+            ${columns
+              .map(
+                (column) =>
+                  `<option value="${escapeHtml(column.id)}" ${
+                    column.id === card.column ? "selected" : ""
+                  }>${escapeHtml(column.title || column.id)}</option>`,
+              )
+              .join("")}
+          </select>
+        </div>
       </div>
       <div class="board-detail-section">
         <h4>Waits for</h4>
@@ -3635,6 +4058,53 @@ async function openBoardCard(cardId) {
       </div>
     </div>`,
   );
+
+  /* The title, the description and the due date are saved as they are
+     changed, so nothing is lost by closing the card. */
+  const saveCard = async (changes) => {
+    try {
+      await api("/api/board/cards/update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: card.id, ...changes }),
+      });
+      await openBoard();
+    } catch (err) {
+      toast(err.message || "The card could not be saved.", true);
+    }
+  };
+
+  const titleInput = $("[data-board-title-input]");
+  titleInput?.addEventListener("change", () => {
+    const title = (titleInput.value || "").trim();
+    if (!title) {
+      toast("A card needs a title.", true);
+      titleInput.value = card.title || "";
+      return;
+    }
+    saveCard({ title });
+  });
+
+  const bodyInput = $("[data-board-body-input]");
+  bodyInput?.addEventListener("change", () => saveCard({ body: bodyInput.value || "" }));
+
+  const dueInput = $("[data-board-due-input]");
+  dueInput?.addEventListener("change", () => {
+    const due = dueInput.value ? new Date(`${dueInput.value}T09:00:00`).getTime() : null;
+    saveCard({ due_at: due });
+  });
+
+  $$("[data-board-label]").forEach((chip) => {
+    chip.addEventListener("click", async () => {
+      const name = chip.dataset.boardLabel;
+      const labels = [...(card.labels || [])];
+      const index = labels.indexOf(name);
+      if (index >= 0) labels.splice(index, 1);
+      else labels.push(name);
+      await saveCard({ labels });
+      await openBoardCard(card.id);
+    });
+  });
 
   const columnSelect = $("[data-board-column]");
   columnSelect?.addEventListener("change", async () => {
@@ -3828,7 +4298,46 @@ $("#gate-name")?.addEventListener("keydown", (event) => {
 });
 
 $("#profile-button")?.addEventListener("click", () => showView("settings"));
-$("#profile-more")?.addEventListener("click", () => showView("settings"));
+/* The account menu holds the two things the reference gives it: the
+   settings and the way back to the sign-in screen. */
+function openAccountMenu(anchor) {
+  closeSessionMenu();
+  const menu = document.createElement("div");
+  menu.className = "session-menu";
+  menu.setAttribute("role", "menu");
+
+  const addItem = (text, action) => {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "session-menu-item";
+    item.setAttribute("role", "menuitem");
+    item.textContent = text;
+    item.addEventListener("click", (event) => {
+      event.stopPropagation();
+      closeSessionMenu();
+      action();
+    });
+    menu.appendChild(item);
+  };
+
+  addItem("Settings", () => showView("settings"));
+  /* Logging out hands the screen back to the gate. When the profile is
+     locked, the sign-in screen comes back; when it is not, the check
+     simply runs again and the app stays open. */
+  addItem("Log out", () => checkProfile());
+
+  document.body.appendChild(menu);
+  const rect = anchor.getBoundingClientRect();
+  menu.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - menu.offsetWidth - 8))}px`;
+  menu.style.top = `${Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - menu.offsetHeight - 8))}px`;
+  sessionMenu = menu;
+  menu.querySelector(".session-menu-item")?.focus();
+}
+
+$("#profile-more")?.addEventListener("click", (event) => {
+  event.stopPropagation();
+  openAccountMenu(event.currentTarget);
+});
 
 /* ------------------------------------------------------------
    The session search
@@ -4066,8 +4575,11 @@ function renderNewSessionSelects() {
   if (chip) {
     const model = state.modelOptions.find((m) => m.id === state.newSession.model);
     const name = model ? model.display_name : "Choose a model";
-    const effort = state.newSession.effort ? ` · ${state.newSession.effort}` : "";
-    chip.textContent = `${name}${effort}`;
+    /* The chip carries the model and the effort together, the way the
+       reference does it: the effort is always named, and "Default" is the
+       name of the level a model takes when none was chosen. */
+    const effort = state.newSession.effort || "Default";
+    chip.textContent = `${name} · ${effort}`;
   }
   const workspace = $("#new-workspace-label");
   if (workspace) {
@@ -4131,6 +4643,13 @@ function openSetupMenu(anchor) {
   const chosen = state.modelOptions.find((m) => m.id === state.newSession.model);
   const levels = (chosen && chosen.effort_levels) || [];
 
+  /* The list is flat: one "All models" group, the provider named under
+     each model, the way the reference does it. */
+  const groupHtml = `<div class="model-group">
+            <div class="model-group-head">All models</div>
+            ${rest.map((model) => modelRow(model, model.id === state.newSession.model)).join("")}
+          </div>`;
+
   const pop = document.createElement("div");
   pop.className = "popover setup-popover";
   pop.setAttribute("role", "dialog");
@@ -4142,14 +4661,7 @@ function openSetupMenu(anchor) {
     </div>
     <div class="popover-list" id="setup-list">
       ${pinned.length ? `<div class="model-group"><div class="model-group-head">Pinned</div>${pinned.map((model) => modelRow(model, model.id === state.newSession.model)).join("")}</div>` : ""}
-      ${[...groups.entries()]
-        .map(
-          ([provider, list]) => `<div class="model-group">
-            <div class="model-group-head">${escapeHtml(provider)}</div>
-            ${list.map((model) => modelRow(model, model.id === state.newSession.model)).join("")}
-          </div>`,
-        )
-        .join("") || `<p class="popover-empty">No model is available yet. Connect a provider and its models appear here.</p>`}
+      ${groupHtml || `<p class="popover-empty">No model is available yet. Connect a provider and its models appear here.</p>`}
     </div>
     <div class="setup-section">
       <div class="setup-section-head">Effort</div>
@@ -4313,7 +4825,7 @@ function openNewWorkspaceMenu(anchor) {
 
   $("#setup-add-workspace")?.addEventListener("click", () => {
     closeModelPopover();
-    showView("projects");
+    addWorkspace();
   });
 }
 
@@ -5198,18 +5710,79 @@ async function openMcpManager() {
       </table>`
     : `<div class="panel"><p class="section-note">No MCP servers are configured yet. Add one with the panel on the right. Every new server starts with no shell, no file writes and no network grants.</p></div>`;
 
+  const needsAuth = state.mcp.servers.filter((server) => server.state === "needs_sign_in").length;
+
   $("#view-mcp").innerHTML = `<div class="mcp-layout">
       <div class="mcp-main">
         <div class="mcp-head">
-          <div><h2>Tools &amp; MCP</h2><p class="section-note">Only servers reported by the supervisor appear here.</p></div>
-          <button class="connect-btn primary" id="mcp-add-top">Add server</button>
+          <div><h2>Tools & MCP</h2><p class="section-note">Only servers reported by the supervisor appear here.</p></div>
+          <button class="connect-btn primary" id="mcp-add-top">Add MCP server</button>
         </div>
+        <div class="mcp-filter-row">
+          <button class="chip active" data-mcp-filter="all" aria-pressed="true">All</button>
+          <button class="chip warn" data-mcp-filter="auth" aria-pressed="false">Needs sign-in ${needsAuth}</button>
+          <span class="mcp-filter-spacer"></span>
+          <input type="text" id="mcp-name-filter" placeholder="Filter by name" />
+          <button class="icon-btn" id="mcp-refresh" title="Refresh" aria-label="Refresh">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/></svg>
+          </button>
+        </div>
+        <div class="section-note mcp-on-this">On this computer</div>
         ${table}
+        <details class="panel mcp-settings">
+          <summary><strong>MCP settings</strong> <span class="section-note">Add and manage servers by hand</span></summary>
+          <div class="mcp-settings-body">
+            <button class="connect-btn" id="mcp-add-settings">+ Add MCP server</button>
+            <p class="section-note">Servers are stored in your XELOXY profile. New servers start with no shell, no file writes and no network grants.</p>
+          </div>
+        </details>
       </div>
       <aside class="mcp-sheet" id="mcp-sheet" aria-label="Add MCP server">${mcpSheetHtml()}</aside>
     </div>`;
 
   wireMcpSheet();
+  wireMcpFilters();
+}
+
+/** The filter row above the server table. */
+function wireMcpFilters() {
+  let mode = "all";
+  const nameInput = $("#mcp-name-filter");
+
+  const apply = () => {
+    const needle = (nameInput?.value || "").trim().toLowerCase();
+    $$("[data-mcp-row]").forEach((row) => {
+      const id = row.dataset.mcpRow;
+      const server = state.mcp.servers.find((item) => item.id === id);
+      const byMode =
+        mode === "all" || (server && server.state === "needs_sign_in");
+      const byName = !needle || String(server?.name || "").toLowerCase().includes(needle);
+      row.hidden = !(byMode && byName);
+      /* The detail row under a server follows the row it belongs to. */
+      const detail = $(`[data-mcp-detail-for="${CSS.escape(id)}"]`);
+      if (detail && row.hidden) detail.hidden = true;
+    });
+  };
+
+  $$("[data-mcp-filter]").forEach((button) => {
+    button.addEventListener("click", () => {
+      mode = button.dataset.mcpFilter;
+      $$("[data-mcp-filter]").forEach((other) => {
+        const on = other === button;
+        other.classList.toggle("active", on);
+        other.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+      apply();
+    });
+  });
+  nameInput?.addEventListener("input", apply);
+
+  $("#mcp-refresh")?.addEventListener("click", async () => {
+    await refreshMcpServers();
+    await openMcpManager();
+  });
+
+  $("#mcp-add-settings")?.addEventListener("click", () => $("#mcp-name")?.focus());
 }
 
 function mcpServerRow(server) {
@@ -5393,6 +5966,26 @@ function wireMcpSheet() {
   });
   refreshCancel();
 
+  /* A test needs something to test: a name and, depending on the type,
+     a URL or a command. Until then the button is disabled and says why,
+     the way Cancel does. */
+  const refreshTest = () => {
+    const button = $("#mcp-test");
+    if (!button) return;
+    const local = !remoteFields.hidden ? false : true;
+    const hasName = !!($("#mcp-name")?.value || "").trim();
+    const hasTarget = local
+      ? !!($("#mcp-command")?.value || "").trim()
+      : !!($("#mcp-url")?.value || "").trim();
+    const ready = hasName && hasTarget;
+    button.disabled = !ready;
+    button.title = ready
+      ? "Try the server with the details in the sheet"
+      : local
+        ? "Give the server a name and a command first."
+        : "Give the server a name and a URL first.";
+  };
+
   const setType = (kind) => {
     $$("[data-mcp-type]", typeGroup).forEach((button) => {
       const active = button.dataset.mcpType === kind;
@@ -5402,9 +5995,13 @@ function wireMcpSheet() {
     const local = kind === "local";
     remoteFields.hidden = local;
     localFields.hidden = !local;
+    refreshTest();
   };
   $$("[data-mcp-type]", typeGroup).forEach((button) => {
     button.addEventListener("click", () => setType(button.dataset.mcpType));
+  });
+  ["#mcp-name", "#mcp-url", "#mcp-command", "#mcp-token"].forEach((selector) => {
+    $(selector)?.addEventListener("input", refreshTest);
   });
   setType("remote");
 

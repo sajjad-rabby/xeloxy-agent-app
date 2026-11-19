@@ -154,7 +154,7 @@ class Cdp {
      opening a conversation in the rail, the way a person reaches it. */
   const openAConversation = async () => {
     await cdp.eval(`(() => {
-      document.querySelectorAll('#rail-projects .workspace-arrow').forEach((a) => {
+      document.querySelectorAll('#rail-projects .workspace-toggle').forEach((a) => {
         if (a.getAttribute('aria-expanded') === 'false') a.click();
       });
       const row = document.querySelector('#rail-projects .workspace-session .session-link')
@@ -256,10 +256,8 @@ class Cdp {
   for (const view of [
     "dashboard",
     "chat",
-    "projects",
     "board",
     "automations",
-    "library",
     "mcp",
     "settings",
   ]) {
@@ -271,7 +269,7 @@ class Cdp {
         ? `document.querySelector('#profile-button').click()`
         : view === "chat"
           ? `(() => {
-              document.querySelectorAll('#rail-projects .workspace-arrow').forEach((a) => {
+              document.querySelectorAll('#rail-projects .workspace-toggle').forEach((a) => {
                 if (a.getAttribute('aria-expanded') === 'false') a.click();
               });
               const row = document.querySelector('#rail-projects .workspace-session .session-link')
@@ -336,10 +334,24 @@ class Cdp {
     JSON.stringify(added).slice(0, 160),
   );
 
-  await cdp.eval(`document.querySelector('[data-view="projects"]').click()`);
-  await sleep(1800);
+  /* The explorer is reached from the workspace's own menu, the way the
+     reference does it: the workspace row carries the menu, and the menu
+     carries "Open files". */
+  await cdp.eval(`(async () => {
+    for (let i = 0; i < 40; i++) {
+      const rows = [...document.querySelectorAll('#rail-projects .workspace-row')];
+      const row = rows.find(r => (r.querySelector('.label')?.title || '') === ${JSON.stringify(explorerFolder)});
+      if (row) {
+        row.querySelector('.workspace-more')?.click();
+        return true;
+      }
+      await new Promise(r => setTimeout(r, 250));
+    }
+    return false;
+  })()`);
+  await sleep(700);
   const opened = await cdp.eval(
-    `(() => { const b = [...document.querySelectorAll('[data-workspace-open]')].find(x => x.dataset.workspaceOpen === ${JSON.stringify(explorerFolder)}); if (!b) return 'no button'; b.click(); return 'clicked'; })()`,
+    `(() => { const b = [...document.querySelectorAll('.session-menu .session-menu-item')].find(x => x.textContent.trim() === 'Open files'); if (!b) return 'no menu item'; b.click(); return 'clicked'; })()`,
   );
   await sleep(1800);
   const tree = JSON.parse(
@@ -347,11 +359,15 @@ class Cdp {
       hasTree: !!document.querySelector('#file-tree'),
       names: [...document.querySelectorAll('#file-tree .tree-file-btn')].map(b => b.textContent.trim()),
       hasViewer: !!document.querySelector('#file-viewer'),
+      view: [...document.querySelectorAll('.view')].filter(x => !x.hidden).map(x => x.id),
     })`),
   );
   check(
     "the explorer shows the files in a bound folder",
-    opened === "clicked" && tree.hasTree && tree.names.includes("smoke-note.txt"),
+    opened === "clicked" &&
+      tree.hasTree &&
+      tree.names.includes("smoke-note.txt") &&
+      tree.view.includes("view-files"),
     `${opened} — ${tree.names.join(", ")}`,
   );
 
@@ -373,17 +389,18 @@ class Cdp {
 
   await cdp.eval(`document.querySelector('#workspace-back')?.click()`);
   await sleep(1500);
-  const backToProjects = JSON.parse(
+  const backFromFiles = JSON.parse(
     await cdp.eval(`JSON.stringify({
-      hasBack: !!document.querySelector('#workspace-back'),
-      cards: document.querySelectorAll('#view-projects .card-tile').length,
-      head: document.querySelector('#view-projects h2')?.textContent.trim() || '',
+      /* The button stays in the page; what matters is that it is not on
+         screen any more, because the files screen is closed. */
+      backVisible: (() => { const b = document.querySelector('#workspace-back'); return !!b && b.getBoundingClientRect().height > 0; })(),
+      view: [...document.querySelectorAll('.view')].filter(x => !x.hidden).map(x => x.id),
     })`),
   );
   check(
-    "the explorer goes back to the list of projects",
-    !backToProjects.hasBack && backToProjects.cards >= 1 && backToProjects.head === "Workspaces",
-    `${backToProjects.head} — ${backToProjects.cards} card(s)`,
+    "the explorer goes back to the screen it was opened from",
+    !backFromFiles.backVisible && !backFromFiles.view.includes("view-files"),
+    backFromFiles.view.join(", "),
   );
 
   console.log("\n== the workspaces in the rail ==");
@@ -614,7 +631,11 @@ class Cdp {
   );
   check(
     "the navigation carries only the screens that work",
-    shell.navItems.length >= 5,
+    shell.navItems.length >= 4 &&
+      shell.navItems.includes("Dashboard") &&
+      shell.navItems.includes("Tools & MCP") &&
+      !shell.navItems.includes("Workspaces") &&
+      !shell.navItems.includes("Library"),
     shell.navItems.join(", "),
   );
   check(
@@ -645,14 +666,16 @@ class Cdp {
     tabs.tabs.join(" | "),
   );
   for (const [id, label] of [
-    ["providers", "Preferences"],
+    ["preferences", "Preferences"],
     ["local-models", "Ollama"],
-    ["engines", "Engines"],
+    ["ai-providers", "AI Providers"],
     ["permissions", "Permissions"],
     ["voice", "Voice & avatar"],
     ["appearance", "Appearance"],
     ["advanced", "Advanced"],
-    ["library", "Library"],
+    ["shortcuts", "Keyboard shortcuts"],
+    ["updates", "Updates"],
+    ["account", "Account"],
   ]) {
     await cdp.eval(`document.querySelector('[data-settings-tab="${id}"]').click()`);
     /* The screen fills itself in when its data arrives, so the check waits
@@ -684,8 +707,8 @@ class Cdp {
     );
   }
 
-  /* The engines screen carries the update card for the sidecar. */
-  await cdp.eval(`document.querySelector('[data-settings-tab="engines"]').click()`);
+  /* The updates screen carries the update card for the sidecar. */
+  await cdp.eval(`document.querySelector('[data-settings-tab="updates"]').click()`);
   await sleep(2000);
   const engines = JSON.parse(
     await cdp.eval(`JSON.stringify({
@@ -697,7 +720,7 @@ class Cdp {
     })`),
   );
   check(
-    "the engines screen shows a card for each engine",
+    "the updates screen shows a card for each engine",
     engines.cards === 2,
     `${engines.cards} cards`,
   );
@@ -876,7 +899,7 @@ class Cdp {
   for (let attempt = 0; attempt < 80 && !emptyOpened; attempt++) {
     emptyOpened = JSON.parse(
       await cdp.eval(`(() => {
-        document.querySelectorAll('#rail-projects .workspace-arrow').forEach((a) => {
+        document.querySelectorAll('#rail-projects .workspace-toggle').forEach((a) => {
           if (a.getAttribute('aria-expanded') === 'false') a.click();
         });
         const link = [...document.querySelectorAll('#rail-projects .session-link, #rail-pinned .session-link')]
@@ -900,8 +923,9 @@ class Cdp {
         placeholder: input ? input.placeholder : '',
         logEmpty: document.querySelectorAll('#chat-log .msg-user, #chat-log .msg-agent').length === 0,
         attach: !!document.querySelector('#chat-attach'),
-        enginePicker: !!document.querySelector('#chat-engine'),
         modelPicker: !!document.querySelector('#chat-model'),
+        modelLabel: document.querySelector('#chat-model-label')?.textContent.trim() || '',
+        enginePicker: !!document.querySelector('#chat-engine'),
       });
     })()`),
   );
@@ -911,8 +935,8 @@ class Cdp {
     JSON.stringify(emptyState),
   );
   check(
-    "the composer carries the engine, the model and the attach control",
-    emptyState.attach && emptyState.enginePicker && emptyState.modelPicker,
+    "the composer carries one model chip with the effort, and the attach control",
+    emptyState.attach && emptyState.modelPicker && !emptyState.enginePicker && emptyState.modelLabel.includes("·"),
     JSON.stringify(emptyState),
   );
 
@@ -1008,13 +1032,17 @@ class Cdp {
     })()`),
   );
   check(
-    "a conversation row offers rename, pin and delete",
-    menuOpened.opened && menuOpened.items.length === 3 && menuOpened.items.includes("Rename"),
+    "a conversation row offers pin, rename and delete",
+    menuOpened.opened &&
+      menuOpened.items.length === 3 &&
+      menuOpened.items.includes("Rename session") &&
+      menuOpened.items.includes("Delete session") &&
+      menuOpened.items.some((t) => t === "Pin session" || t === "Unpin session"),
     JSON.stringify(menuOpened),
   );
 
   await cdp.eval(`(() => {
-    [...document.querySelectorAll('.session-menu-item')].find((b) => b.textContent === 'Rename').click();
+    [...document.querySelectorAll('.session-menu-item')].find((b) => b.textContent === 'Rename session').click();
     const field = document.querySelector('#rename-session-input');
     field.value = '${RENAMED}';
     field.dispatchEvent(new Event('input', {bubbles:true}));
@@ -1040,7 +1068,7 @@ class Cdp {
         .find((r) => r.querySelector('.label')?.textContent === '${RENAMED}');
       if (!row) return JSON.stringify({ clicked: false });
       row.querySelector('.session-more').click();
-      [...document.querySelectorAll('.session-menu-item')].find((b) => b.textContent === 'Pin to top').click();
+      [...document.querySelectorAll('.session-menu-item')].find((b) => b.textContent === 'Pin session').click();
       return JSON.stringify({ clicked: true });
     })()`),
   );
@@ -1066,7 +1094,7 @@ class Cdp {
       .find((r) => r.querySelector('.label')?.textContent === '${RENAMED}');
     if (!row) return false;
     row.querySelector('.session-more').click();
-    [...document.querySelectorAll('.session-menu-item')].find((b) => b.textContent === 'Unpin').click();
+    [...document.querySelectorAll('.session-menu-item')].find((b) => b.textContent === 'Unpin session').click();
     return true;
   })()`);
   await sleep(1500);
@@ -1087,7 +1115,7 @@ class Cdp {
       .find((r) => r.querySelector('.label')?.textContent === '${RENAMED}');
     if (!row) return false;
     row.querySelector('.session-more').click();
-    [...document.querySelectorAll('.session-menu-item')].find((b) => b.textContent === 'Delete').click();
+    [...document.querySelectorAll('.session-menu-item')].find((b) => b.textContent === 'Delete session').click();
     return true;
   })()`);
   await sleep(800);
@@ -1582,11 +1610,11 @@ class Cdp {
     })`),
   );
   check(
-    "the model picker is a popover with a focused search, the models grouped by provider and a pin on each",
+    "the model picker is a popover with a focused search, one flat list of models and a pin on each",
     modelPopover.open &&
       modelPopover.focused === "model-search" &&
       modelPopover.rows >= 1 &&
-      modelPopover.groups.length >= 1 &&
+      modelPopover.groups.includes("All models") &&
       modelPopover.pins === modelPopover.rows &&
       /Effort/.test(modelPopover.effort) &&
       modelPopover.connect &&
@@ -1757,14 +1785,13 @@ class Cdp {
   const board = JSON.parse(
     await cdp.eval(`(async () => {
       /* The card is made through the interface, so the whole path is tried:
-         the button, the dialog, the API and the board that comes back. */
-      document.querySelector('#board-add-card').click();
-      await new Promise(r => setTimeout(r, 500));
-      const title = document.querySelector('[data-new-card-title]');
-      if (!title) return JSON.stringify({ error: 'no new card dialog' });
-      title.value = 'Smoke test card';
-      document.querySelector('[data-new-card-save]').click();
-      await new Promise(r => setTimeout(r, 1400));
+         the row at the foot of a list, the API and the board that comes
+         back. */
+      const newCard = document.querySelector('[data-board-new-title]');
+      if (!newCard) return JSON.stringify({ error: 'no add-card row' });
+      newCard.value = 'Smoke test card';
+      document.querySelector('[data-board-new-add]').click();
+      await new Promise(r => setTimeout(r, 1600));
 
       const card = document.querySelector('[data-board-card]');
       if (!card) return JSON.stringify({ error: 'no card on the board' });

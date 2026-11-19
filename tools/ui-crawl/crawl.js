@@ -153,7 +153,7 @@ const CRAWL_SCREEN = `
      measured first, so a poll that happens to land inside the click
      window is not mistaken for an answer. */
   if (!window.__crawl) {
-    window.__crawl = { fetches: [], errors: [] };
+    window.__crawl = { fetches: [], errors: [], toastsShown: 0 };
     const realFetch = window.fetch;
     window.fetch = function (...a) {
       try {
@@ -166,6 +166,14 @@ const CRAWL_SCREEN = `
       try { window.__crawl.fetches.push(String(url)); } catch (e) {}
       return realOpen.call(this, method, url, ...rest);
     };
+    /* Every toast that appears counts once, even when it repeats the
+       words of the one before it. */
+    const toasts = document.querySelector("#toasts");
+    if (toasts) {
+      new MutationObserver(() => {
+        window.__crawl.toastsShown += 1;
+      }).observe(toasts, { childList: true });
+    }
     window.addEventListener("error", (e) => window.__crawl.errors.push(String(e.message)));
     window.addEventListener("unhandledrejection", (e) =>
       window.__crawl.errors.push(String(e.reason && e.reason.message ? e.reason.message : e.reason)),
@@ -247,6 +255,15 @@ const CRAWL_SCREEN = `
   const nameOf = (node) => {
     const aria = node.getAttribute("aria-label");
     if (aria && aria.trim()) return aria.trim();
+    /* aria-labelledby points at the element that names this one. */
+    const labelledBy = node.getAttribute("aria-labelledby");
+    if (labelledBy && labelledBy.trim()) {
+      const named = document.getElementById(labelledBy.trim());
+      if (named) {
+        const namedText = (named.textContent || "").replace(/\\s+/g, " ").trim();
+        if (namedText) return namedText.slice(0, 80);
+      }
+    }
     const title = node.getAttribute("title");
     if (title && title.trim()) return title.trim();
     const text = (node.textContent || "").replace(/\\s+/g, " ").trim();
@@ -313,6 +330,7 @@ const CRAWL_SCREEN = `
     toasts: [...document.querySelectorAll("#toasts .toast")]
       .map((t) => (t.textContent || "").trim())
       .join("|"),
+    toastsShown: window.__crawl.toastsShown,
     modal: !document.querySelector("#modal-backdrop")?.hidden,
     valueModal: !document.querySelector("#value-backdrop")?.hidden,
     view: [...document.querySelectorAll(".view")].find((v) => !v.hidden)?.id || "",
@@ -472,6 +490,13 @@ const CRAWL_SCREEN = `
       }
       if (node.getAttribute("aria-current") === "page") {
         entry.skipped = "the screen that is already open";
+        found.push(entry);
+        continue;
+      }
+      /* A pressed toggle (a filter chip that is on) does nothing when it
+         is clicked again, and that is what a toggle is for. */
+      if (node.getAttribute("aria-pressed") === "true") {
+        entry.skipped = "already chosen";
         found.push(entry);
         continue;
       }

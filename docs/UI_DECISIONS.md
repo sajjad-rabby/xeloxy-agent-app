@@ -1,4 +1,63 @@
-# XELOXY UI DECISIONS
+# XELOXY UI decisions
+
+This file records the design decisions behind the XELOXY UI, with the reason and the evidence for each. It has three parts.
+
+- Part A lists the governing decisions for the UI that follows `docs/ui-reference/XELOXY_UI_REFERENCE.html`. They are decided and mostly not built yet. The agent fills the Evidence column as each one ships (a test name, a command, a screenshot path or a commit hash) and logs any deviation from the reference as a new row.
+- Part B says what happened to the rows of the earlier log: which still hold, which changed, which are superseded.
+- Part C is the earlier log, kept exactly as it was written, so the evidence is not lost. A row that Part B calls superseded no longer applies, even though it stays in Part C.
+
+Row format for new entries: Decision | Why | Evidence | Priority.
+
+## Part A. Governing decisions for the reference-based UI
+
+| ID | Decision | Why | Owner | Status and evidence |
+| --- | --- | --- | --- | --- |
+| D1 | The reference file is the law for structure, layout, copy and interaction. A deviation needs a row here that names the mechanism that forces it. Cosmetic differences are defects | The person rejected the earlier dashboard look and asked for the OpenWork-structured UI, built exactly from the reference | UI | Decided |
+| D2 | Sample content in the reference never ships. The real nano-cube avatar, lip sync and camera replace the placeholder | The reference is a prototype, not data | UI | Decided |
+| D3 | The layout of a screen may be built before its backend. Until then the screen shows an honest empty state or a visibly disabled control with a reason, and the owner is logged in UI_WIRING.md and BACKEND_GAP_MAP.md | The person wants a perfect UI first and the wiring after. This replaces the earlier rule that navigation appears only when its screen works. The no-fake-data rule is unchanged | UI | Decided |
+| D4 | New session, Ctrl+N and a workspace's "+" open the New session page and create nothing. The chat is created when the person presses Enter or the arrow, and it is stored under the chosen workspace | The person picks model, engine, effort and workspace before the chat exists | UI and sessions backend | Decided |
+| D5 | Every chat belongs to exactly one workspace. Existing chats move into a default workspace, after a backup of the session store | A chat under a workspace is the structure of the whole sidebar | Sessions backend | Decided |
+| D6 | The chat menu has three items only: Pin session, Rename session, Delete session (with confirmation). It opens on right-click and from the row's "..." button | The person chose this set | UI | Decided |
+| D7 | Pinned sits above Workspaces and is hidden when empty. A pinned chat is not repeated under its workspace. There is no Recent section | The OpenWork structure has no Recent list | UI | Decided |
+| D8 | The top-level Workspaces screen is removed. Rename, Open files and Remove from list live in each workspace's "..." menu. The group "+" opens the two-step Create Workspace modal with the native folder picker | The sidebar group already holds the workspaces | UI | Decided |
+| D9 | A running chat shows one chip, `<model> . <effort>`, or `<model> . Default` when the model has no levels. The New session page adds a workspace chip. Engine and Effort rows live inside the model popover, and the Engine row appears on the New session page only | The OpenWork composer works this way | UI | Decided |
+| D10 | Effort levels come from live engine metadata first (OpenCode V2 model variants where proven), then the catalogue marked unverified. A model with no levels shows no control. Where an engine cannot apply a level, one muted line says so. No banner, no dead control | Keeps the earlier honesty rules in the OpenWork style | UI and router | Decided |
+| D11 | The account menu has Settings and Log out only. Log out locks the profile | The person chose this set | UI | Decided |
+| D12 | The avatar, the camera and the voice features are preserved. Voice & avatar is a Settings page with the existing content in the reference's layout | The avatar is the differentiator | UI and voice | Decided |
+| D13 | Skills is a sidebar item, a screen and a Settings page. Only skills that were written, tested and cleared for redistribution ship as built in. The person's own skills are imported as Mine and are never bundled without review for rights and personal data | The installer is meant for sale, so personal skills must not ship | UI and skills backend | Decided |
+| D14 | A skill can never grant itself permissions. Its tool calls and scripts go through the approval gate, and its text is untrusted input for prompt-injection checks | Skills are instructions from files | Security | Decided |
+| D15 | Kiri is optional and detect-only. XELOXY never downloads, installs or starts it, shows the text name only, and never runs on the host when a container was required. Containers isolate an action; the approval gate still decides first | Kiri is a separate product with its own license; the person installs it | Integrations | Decided |
+| D16 | The Dashboard keeps the four real counters and adds a to-do list with reminders and alarms that produce Windows notifications. A background reminder service or startup entry needs the person's consent | The person asked for reminders that notify through Windows | Dashboard and scheduler | Decided |
+| D17 | Automations are rebuilt: list, create window, detail with run history. Unattended runs wait for approval and notify. Nothing is approved automatically. Missed runs are shown, not silently replayed | Scheduled work must not weaken the approval gate | Scheduler | Decided |
+| D18 | The Board is Trello-style: lists, drag and drop, labels, due dates, checklists, comments, dependencies and Run with agent linked to a real session | The person asked for Trello-style features | Board | Decided |
+| D19 | The local profile uses Argon2id with a per-profile salt, per-profile vault entries, a lock enforced by the backend and no cloud account. The UI states what the password protects and claims no encryption it lacks | Commercial and personal use both need a profile that is really local | Security | Decided |
+| D20 | Updates is one page with three cards: the app, OpenCode and Rig. Engine updates are opt-in, off by default, make no requests while off, and roll back automatically on a failed health check | Replaces the engine update card that sat elsewhere | Installer and engine manager | Decided |
+| D21 | Tokens follow the reference CSS variables, with measured OpenWork neutrals where they differ. The primary button is a light pill. The teal accent is used sparingly. No remote fonts, scripts or images. Icons are drawn for XELOXY | The reference is the law; offline-first; no third-party assets | UI | Decided |
+| D22 | Excluded: OpenWork Cloud, Den, Gateway, cloud sign-in, billing and usage pages, telemetry, analytics, the OpenCode V1 to V2 surfaces, Usage, Environment, Library inside Settings, Help | Dead or misleading in a local, dual-engine app | UI | Decided |
+| D23 | No asset ships with unknown rights. Every bundled component, voice, speech model, font, icon and the avatar portrait is logged in COMMERCIAL_READINESS.md with its license and owner | The product is meant to be sold | Release | Decided |
+
+## Part B. Status of the earlier rows
+
+| Earlier row (first words) | Status | Note |
+| --- | --- | --- |
+| The rail's Recent list scrolls on its own | Superseded | There is no Recent section (D7) |
+| A pinned conversation has its own group above Recent | Changed | Pinned sits above Workspaces, is hidden when empty and is not repeated under the workspace (D7). The rule that pinning does not touch the recency stamp still holds |
+| The composer shows the engine that is actually running, and the effort chip only appears | Changed | One model chip with effort or Default, engine inside the popover on the New session page (D9). The rule of no dead effort control still holds |
+| The bottom status bar is gone | Kept | The reference has no bottom bar |
+| The settings are a hub of cards with a grouped navigation | Changed | Library, Usage, Environment and Help are out; Skills and Integrations are in; Voice & avatar, Ollama and Updates are pages (Part A, D13, D15, D20) |
+| The avatar moved into the right panel | Kept | The collapsed round tile and the dock rules also hold |
+| The profile is local | Kept and extended | Per-profile vault, backend lock, recovery key (D19) |
+| A conversation row carries a menu with Rename, Pin and Delete; The conversation row menu offers pin, rename and delete, and nothing else | Kept | Matches D6; the labels are now Pin session, Rename session, Delete session |
+| The composer's add menu offers files, skills and connectors | Changed | The attach button reads a local file today; Skills now has its own screen. Revisit when real attachments exist |
+| The attach button reads a local file as text | Kept | Until native attachments and the camera frame flow are rebuilt |
+| The engine update card is built and the updater is not | Changed | The card moves to the Updates page (D20) |
+| The whole shell is rebuilt on the OpenWork desktop structure | Kept and extended | The reference file now defines every screen (D1) |
+| Slack is reached through an MCP server | Kept | Slack has no feature of its own |
+| The add sheet has no Permissions and network row; the MCP status and action rows | Kept | Matches the MCP decisions in UI_SPEC section 11 |
+| The reference file named in the prompt is the one that was attached twice | Obsolete once the updated reference is applied | Re-read the newer reference and redo the exactness pass |
+| The rows about approvals, effort, camera, window state, drafts, shortcuts, engine V2 configuration, the explorer and the smoke test | Kept | They describe mechanisms that are still in force |
+
+## Part C. Earlier log, unchanged
 
 Log of design decisions made under the UI SPEC section 11 mandate (and implementation choices the spec left open). Format: Addition | Why | Evidence (test or screenshot) | Priority.
 
