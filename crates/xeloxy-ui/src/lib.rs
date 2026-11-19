@@ -448,10 +448,15 @@ async fn status_payload(state: &SharedState) -> Value {
 
 async fn hal(State(_state): State<SharedState>) -> Json<Value> {
     // The hardware profile is detected once per process. Detection reads
-    // the machine through WMI and `nvidia-smi`, and the UI polls this
-    // route every few seconds, so re-detecting on every poll would be
-    // both slow and noisy.
-    let profile = xeloxy_hal::cached_profile().clone();
+    // the machine through WMI, PowerShell and `ollama ps`, which are
+    // blocking calls, so the first detection runs on the blocking pool and
+    // later calls return the cached profile immediately.
+    let profile = match tokio::task::spawn_blocking(xeloxy_hal::cached_profile).await {
+        Ok(profile) => profile.clone(),
+        // A failed detection must not take the panel down with it; the
+        // settings screens treat a missing payload as "not known".
+        Err(_) => return Json(json!({})),
+    };
     let governor = xeloxy_hal::Governor::new(profile.clone());
     let allocation = governor.vram_allocation();
     let environment = governor

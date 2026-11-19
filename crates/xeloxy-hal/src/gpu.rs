@@ -6,12 +6,11 @@
 //! inventory below is therefore corrected through a table of known card
 //! families, and `nvidia-smi` is preferred over WMI whenever it is available.
 
-use std::path::PathBuf;
-use std::process::Command;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use xeloxy_core::{GpuBackend, HideConsole};
+use xeloxy_core::GpuBackend;
 
 /// One gibibyte.
 const GIB: u64 = 1024 * 1024 * 1024;
@@ -426,22 +425,17 @@ fn json_u64(value: &Value) -> Option<u64> {
 #[cfg(target_os = "windows")]
 fn run_powershell(script: &str) -> Option<String> {
     for program in powershell_candidates() {
-        let output = Command::new(&program)
-            .args(["-NoProfile", "-Command", script])
-            // The inventory runs from a desktop application that polls it
-            // every few seconds. Without this flag every poll would flash
-            // a console window on the screen.
-            .hide_console()
-            .output()
-            .ok();
-        if let Some(output) = output {
-            if !output.status.success() {
-                continue;
-            }
-            let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
-            if !text.is_empty() {
-                return Some(text);
-            }
+        let Some((success, text)) =
+            crate::proc::run_captured(Path::new(&program), &["-NoProfile", "-Command", script])
+        else {
+            continue;
+        };
+        if !success {
+            continue;
+        }
+        let text = text.trim().to_string();
+        if !text.is_empty() {
+            return Some(text);
         }
     }
     None
@@ -515,22 +509,19 @@ fn probe_nvidia_smi() -> Vec<NvidiaSmiEntry> {
 
 /// Run `nvidia-smi` and return its standard output.
 fn run_nvidia_smi() -> Option<String> {
-    let output = Command::new("nvidia-smi")
-        .args([
+    let (success, text) = crate::proc::run_captured(
+        Path::new("nvidia-smi"),
+        &[
             "--query-gpu=name,memory.total,driver_version",
             "--format=csv,noheader",
-        ])
-        // A console application must not open a window when the desktop
-        // shell asks it for the hardware inventory.
-        .hide_console()
-        .output()
-        .ok()?;
+        ],
+    )?;
 
-    if !output.status.success() {
+    if !success {
         return None;
     }
 
-    let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let text = text.trim().to_string();
     if text.is_empty() {
         None
     } else {

@@ -28,6 +28,22 @@ pub struct WorkspaceEntry {
     pub folder: String,
 }
 
+/// One task on the dashboard's to-do list.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TodoEntry {
+    /// The text of the task.
+    pub text: String,
+    /// Whether the task is done.
+    #[serde(default)]
+    pub done: bool,
+    /// When the reminder is due, in milliseconds since the epoch.
+    #[serde(default)]
+    pub due: Option<i64>,
+    /// What the reminder does: `note` or `alarm`.
+    #[serde(default)]
+    pub kind: String,
+}
+
 /// Everything the person can set.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppSettings {
@@ -88,6 +104,12 @@ pub struct AppSettings {
     /// so rather than pretending the agent looked.
     #[serde(default)]
     pub keep_frames_on_device: bool,
+    /// The tasks on the dashboard's to-do list.
+    ///
+    /// The list belongs to the profile, so it is on this machine and comes
+    /// back when the app opens.
+    #[serde(default)]
+    pub todos: Vec<TodoEntry>,
 }
 
 fn default_theme() -> String {
@@ -119,6 +141,7 @@ impl Default for AppSettings {
             stage_collapsed: false,
             last_project: None,
             keep_frames_on_device: false,
+            todos: Vec::new(),
         }
     }
 }
@@ -213,6 +236,9 @@ pub struct SaveSettingsRequest {
     /// The models the person pinned in the model picker.
     #[serde(default)]
     pub pinned_models: Option<Vec<String>>,
+    /// The tasks on the dashboard's to-do list.
+    #[serde(default)]
+    pub todos: Option<Vec<TodoEntry>>,
 }
 
 fn apply(settings: &mut AppSettings, request: SaveSettingsRequest) -> Result<(), String> {
@@ -270,6 +296,9 @@ fn apply(settings: &mut AppSettings, request: SaveSettingsRequest) -> Result<(),
     }
     if let Some(pinned) = request.pinned_models {
         settings.pinned_models = pinned;
+    }
+    if let Some(todos) = request.todos {
+        settings.todos = todos;
     }
     Ok(())
 }
@@ -491,6 +520,7 @@ mod tests {
                 keep_frames_on_device: None,
                 expanded_workspaces: None,
                 pinned_models: None,
+                todos: None,
             },
         )
         .expect("the stage and the project are ordinary settings");
@@ -524,6 +554,7 @@ mod tests {
                 keep_frames_on_device: None,
                 expanded_workspaces: None,
                 pinned_models: None,
+                todos: None,
             },
         )
         .expect("an empty name is allowed");
@@ -551,6 +582,7 @@ mod tests {
                 keep_frames_on_device: Some(true),
                 expanded_workspaces: None,
                 pinned_models: None,
+                todos: None,
             },
         )
         .expect("the setting is allowed");
@@ -587,6 +619,7 @@ mod tests {
                 keep_frames_on_device: None,
                 expanded_workspaces: Some(vec!["E:\\work".to_string()]),
                 pinned_models: Some(vec!["nvidia-nim/nemotron".to_string()]),
+                todos: None,
             },
         )
         .expect("the rail state is ordinary settings");
@@ -596,5 +629,51 @@ mod tests {
             settings.pinned_models,
             vec!["nvidia-nim/nemotron".to_string()]
         );
+    }
+
+    /// The to-do list belongs to the profile, so it comes back when the app
+    /// opens.
+    #[test]
+    fn the_to_do_list_is_remembered() {
+        let mut settings = AppSettings::default();
+        assert!(settings.todos.is_empty());
+
+        apply(
+            &mut settings,
+            SaveSettingsRequest {
+                theme: None,
+                accent: None,
+                voice_id: None,
+                avatar_enabled: None,
+                default_request_policy: None,
+                speak_replies: None,
+                stage_collapsed: None,
+                last_project: None,
+                keep_frames_on_device: None,
+                expanded_workspaces: None,
+                pinned_models: None,
+                todos: Some(vec![TodoEntry {
+                    text: "Review the weekly report".to_string(),
+                    done: false,
+                    due: Some(1_800_000_000_000),
+                    kind: "note".to_string(),
+                }]),
+            },
+        )
+        .expect("the to-do list is ordinary settings");
+
+        assert_eq!(settings.todos.len(), 1);
+        assert_eq!(settings.todos[0].text, "Review the weekly report");
+        assert!(!settings.todos[0].done);
+        assert_eq!(settings.todos[0].due, Some(1_800_000_000_000));
+        assert_eq!(settings.todos[0].kind, "note");
+    }
+
+    /// A settings file written before the to-do list existed still loads.
+    #[test]
+    fn an_older_settings_file_has_no_to_do_list() {
+        let older = r#"{"theme":"dark","accent":"teal"}"#;
+        let settings: AppSettings = serde_json::from_str(older).expect("the old file parses");
+        assert!(settings.todos.is_empty());
     }
 }

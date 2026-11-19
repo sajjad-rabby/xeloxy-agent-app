@@ -34,6 +34,7 @@ mod governor;
 mod gpu;
 mod memory;
 mod ollama;
+mod proc;
 mod profile;
 
 pub use backend::{
