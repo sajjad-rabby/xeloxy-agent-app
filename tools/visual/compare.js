@@ -2,10 +2,14 @@
 // XELOXY visual comparison.
 //
 // It captures the reference prototype and the running app at the same
-// viewport, screen by screen, and compares them pixel by pixel. The
-// avatar panel is excluded from the count: the app shows the real
-// nano-cube face there and the reference shows a placeholder, so that
-// region is expected to differ.
+// viewport, screen by screen, and compares them pixel by pixel.
+//
+// The screen is read in three bands:
+//   - the sidebar, which the P1 overrides rebuilt, so it may differ by the
+//     budget recorded in tools/visual/deviations.json;
+//   - the main area, which must stay within the tolerance;
+//   - the avatar panel, which is excluded: the app shows the real nano-cube
+//     face there and the reference shows a placeholder.
 //
 // Usage:
 //   node tools/visual/compare.js [--port 9222] [--out docs/visual]
@@ -44,6 +48,11 @@ const WIDTH = Number(argValue("--width", "1440"));
 const HEIGHT = Number(argValue("--height", "900"));
 /* The avatar panel starts here; the real face is not the placeholder. */
 const EXCLUDE_FROM_X = Number(argValue("--exclude-from-x", "1080"));
+/* The sidebar was rebuilt by the P1 overrides, so it may differ from the
+   reference by the budget the deviations file records. */
+const DEVIATIONS = path.resolve(
+  argValue("--deviations", "tools/visual/deviations.json"),
+);
 const REFERENCE = path.resolve(
   argValue(
     "--reference",
@@ -173,6 +182,12 @@ const COMPARE = `
   let changed = 0;
   let totalBody = 0;
   let changedBody = 0;
+  let totalMain = 0;
+  let changedMain = 0;
+  let totalSide = 0;
+  let changedSide = 0;
+  let totalAvatar = 0;
+  let changedAvatar = 0;
   let worst = 0;
   let worstAt = "";
 
@@ -185,10 +200,16 @@ const COMPARE = `
         Math.abs(pixelsA[i + 2] - pixelsB[i + 2]);
       total++;
       if (x < spec.excludeFromX) totalBody++;
+      if (x < spec.sidebarX) totalSide++;
+      else if (x < spec.excludeFromX) totalMain++;
+      else totalAvatar++;
       const o = i;
       if (delta > 24) {
         changed++;
         if (x < spec.excludeFromX) changedBody++;
+        if (x < spec.sidebarX) changedSide++;
+        else if (x < spec.excludeFromX) changedMain++;
+        else changedAvatar++;
         if (delta > worst) {
           worst = delta;
           worstAt = x + "," + y;
@@ -209,6 +230,8 @@ const COMPARE = `
 
   const pct = total ? (100 * changed) / total : 0;
   const pctBody = totalBody ? (100 * changedBody) / totalBody : 0;
+  const pctMain = totalMain ? (100 * changedMain) / totalMain : 0;
+  const pctSide = totalSide ? (100 * changedSide) / totalSide : 0;
   return {
     width: left.width,
     height: left.height,
@@ -218,6 +241,14 @@ const COMPARE = `
     changedBody,
     totalBody,
     pctBody: Math.round(pctBody * 1000) / 1000,
+    changedMain,
+    totalMain,
+    pctMain: Math.round(pctMain * 1000) / 1000,
+    changedSide,
+    totalSide,
+    pctSide: Math.round(pctSide * 1000) / 1000,
+    changedAvatar,
+    totalAvatar,
     worst,
     worstAt,
     diffPng: diff.toDataURL("image/png"),
@@ -228,6 +259,23 @@ const COMPARE = `
 (async () => {
   if (!fs.existsSync(REFERENCE)) {
     console.error(`the reference was not found: ${REFERENCE}`);
+    process.exit(2);
+  }
+  if (!fs.existsSync(DEVIATIONS)) {
+    console.error(`the deviations file was not found: ${DEVIATIONS}`);
+    console.error("the comparison cannot pass without it");
+    process.exit(2);
+  }
+  const deviations = JSON.parse(fs.readFileSync(DEVIATIONS, "utf8"));
+  const SIDEBAR_X = Number(deviations.sidebarX);
+  const BUDGET = deviations.sidebarBudget || {};
+  const missing = SCREENS.map(([name]) => name).filter(
+    (name) => typeof BUDGET[name] !== "number",
+  );
+  if (missing.length) {
+    console.error(
+      `the deviations file has no sidebar budget for: ${missing.join(", ")}`,
+    );
     process.exit(2);
   }
 
@@ -357,6 +405,7 @@ const COMPARE = `
         a: "data:image/png;base64," + shots.reference[name],
         b: "data:image/png;base64," + shots.app[name],
         excludeFromX: EXCLUDE_FROM_X,
+        sidebarX: SIDEBAR_X,
       })})`,
     );
 
@@ -372,14 +421,34 @@ const COMPARE = `
       Buffer.from(result.diffPng.split(",")[1], "base64"),
     );
 
-    const ok = result.pctBody <= TOLERANCE;
+    /* The main area must match the reference. The sidebar may differ by the
+       budget the deviations file records. */
+    const mainOk = result.pctMain <= TOLERANCE;
+    const budget = BUDGET[name];
+    const sideOk = result.changedSide <= budget;
+    const ok = mainOk && sideOk;
     if (!ok) failures++;
-    const note = result.pctBody > 0 ? ` (${result.changedBody} px, worst ${result.worst} at ${result.worstAt})` : "";
+    const mainNote =
+      result.pctMain > 0
+        ? ` (${result.changedMain} px, worst ${result.worst} at ${result.worstAt})`
+        : "";
+    const sideNote =
+      result.changedSide > 0
+        ? ` ${result.changedSide}/${budget} px`
+        : ` 0/${budget} px`;
     console.log(
-      `  ${name}: body ${result.pctBody}%${note} ${ok ? "[ok]" : "[FAIL]"}`,
+      `  ${name}: main ${result.pctMain}%${mainNote} ${mainOk ? "[ok]" : "[FAIL]"} · sidebar${sideNote} ${sideOk ? "[ok]" : "[FAIL]"}`,
     );
     rows.push({
       screen: name,
+      pctMain: result.pctMain,
+      changedMain: result.changedMain,
+      totalMain: result.totalMain,
+      pctSide: result.pctSide,
+      changedSide: result.changedSide,
+      totalSide: result.totalSide,
+      sidebarBudget: budget,
+      changedAvatar: result.changedAvatar,
       pctBody: result.pctBody,
       changedBody: result.changedBody,
       totalBody: result.totalBody,
@@ -397,6 +466,8 @@ const COMPARE = `
         viewport: `${WIDTH}x${HEIGHT}`,
         tolerance: TOLERANCE,
         excludeFromX: EXCLUDE_FROM_X,
+        sidebarX: SIDEBAR_X,
+        deviations: path.relative(process.cwd(), DEVIATIONS),
         screens: rows,
       },
       null,

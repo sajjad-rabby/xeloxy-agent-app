@@ -14,7 +14,7 @@ import { boardView, cardModal } from "./views/board.js";
 import { skills, skillModal } from "./views/skills.js";
 import { tools, mcpModal } from "./views/tools.js";
 import { settings } from "./views/settings.js";
-import { provModal, modelsModal, wsModal, delModal, camModal, promptModal } from "./views/modals.js";
+import { provModal, modelsModal, wsModal, delModal, camModal, micModal, promptModal } from "./views/modals.js";
 import { accountMenu, sessionMenu, workspaceMenu } from "./components/menus.js";
 import { ensureAvatar } from "./avatar.js";
 import { signInScreen, setupScreen } from "./gate.js";
@@ -73,6 +73,7 @@ function modalHost() {
     auto: autoModal,
     card: cardModal,
     skill: skillModal,
+    mic: micModal,
   };
   const body = (modals[state.modal] || delModal)();
   return `<div class="ov" data-a="ovx">${body}</div>`;
@@ -82,6 +83,30 @@ function modalHost() {
 function alarmBox() {
   if (!state.alarm) return "";
   return `<div class="cd pad fx" style="top:16px;right:16px;z-index:60;width:300px;border-color:var(--ac)"><b>${state.alarm.type === "alarm" ? "Alarm" : "Reminder"}</b><div style="margin:6px 0 12px">${state.alarm.t}</div><div class="row"><button class="ol" data-a="snz">Snooze 5 min</button><button class="pb" data-a="dis">Dismiss</button></div></div>`;
+}
+
+/* The model popover is anchored to the chip it was opened from.
+   It opens above the chip when there is room and below it when there is
+   not, and it is never allowed to leave the window. */
+function placeModelPopover() {
+  const pop = document.querySelector("[data-pop=model]");
+  const chip = document.querySelector("[data-a=mdl]");
+  if (!pop || !chip) return;
+  const box = chip.getBoundingClientRect();
+  const width = pop.offsetWidth || 380;
+  const height = pop.offsetHeight || 420;
+  const gap = 8;
+  const margin = 8;
+  let top = box.top - height - gap;
+  if (top < margin) top = box.bottom + gap;
+  if (top + height > window.innerHeight - margin) {
+    top = Math.max(margin, window.innerHeight - height - margin);
+  }
+  let left = box.left;
+  if (left + width > window.innerWidth - margin) left = window.innerWidth - width - margin;
+  if (left < margin) left = margin;
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
 }
 
 /* Draw everything. */
@@ -135,6 +160,11 @@ export function render() {
       if (typeof next.setSelectionRange === "function") next.setSelectionRange(caret, caret);
     }
   }
+
+  /* The sidebar's width lives on the document, so it survives a redraw. */
+  document.documentElement.style.setProperty("--sdw", `${state.sidebarWidth}px`);
+
+  placeModelPopover();
 
   ensureAvatar();
 }

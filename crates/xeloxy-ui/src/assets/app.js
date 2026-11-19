@@ -14,6 +14,47 @@ import { actions } from "./modules/actions.js";
 import { signIn, setupProfile, readProfile } from "./modules/gate.js";
 import { loadAll, refreshSessions } from "./modules/loader.js";
 
+/* The sidebar's width. The narrowest and the widest it may be dragged. */
+const SIDEBAR_MIN = 180;
+const SIDEBAR_MAX = 480;
+
+/* Set the sidebar's width and tell the separator about it. */
+function setSidebarWidth(width) {
+  const clamped = Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, Math.round(width)));
+  state.sidebarWidth = clamped;
+  document.documentElement.style.setProperty("--sdw", `${clamped}px`);
+  const handle = document.querySelector("[data-rz]");
+  if (handle) handle.setAttribute("aria-valuenow", String(clamped));
+}
+
+/* Keep the width in the profile, so it comes back the way it was left. */
+function saveSidebarWidth() {
+  api("/api/settings", { method: "POST", body: { sidebar_width: state.sidebarWidth } }).catch(() => {});
+}
+
+/* Drag the separator. The width follows the pointer and is kept when the
+   pointer is let go. A click that does not move is not a drag, so a stray
+   click on the separator leaves the width alone. */
+function dragSidebar(event) {
+  const startX = event.clientX;
+  const startWidth = state.sidebarWidth;
+  let moved = false;
+  const move = (moveEvent) => {
+    const delta = moveEvent.clientX - startX;
+    /* The first few pixels are the hand settling, not a drag. */
+    if (!moved && Math.abs(delta) < 3) return;
+    moved = true;
+    setSidebarWidth(startWidth + delta);
+  };
+  const up = () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    if (moved) saveSidebarWidth();
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+}
+
 /* The events. */
 function wireEvents() {
   delegate(document, "click", "[data-a]", (event, target) => {
@@ -95,6 +136,28 @@ function wireEvents() {
     event.preventDefault();
     state.pop = { t: "chat", id: target.dataset.v, x: event.clientX, y: event.clientY };
     render();
+  });
+
+  /* The sidebar separator. */
+  document.addEventListener("pointerdown", (event) => {
+    const target = event.target;
+    const handle = target && typeof target.closest === "function" ? target.closest("[data-rz]") : null;
+    if (!handle) return;
+    event.preventDefault();
+    dragSidebar(event);
+  });
+
+  /* The separator is reachable with the keyboard, so the sidebar can be
+     resized without a pointer. */
+  document.addEventListener("keydown", (event) => {
+    const target = event.target;
+    const handle = target && typeof target.closest === "function" ? target.closest("[data-rz]") : null;
+    if (!handle) return;
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const step = event.key === "ArrowLeft" ? -16 : 16;
+    setSidebarWidth(state.sidebarWidth + step);
+    saveSidebarWidth();
   });
 
   /* The board's drag and drop. */

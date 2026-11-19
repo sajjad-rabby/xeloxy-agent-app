@@ -330,6 +330,7 @@ export async function loadAll() {
   if (preferences.speak_replies !== undefined) state.t.speakout = preferences.speak_replies ? 1 : 0;
   if (preferences.keep_frames_on_device !== undefined) state.t.camlocal = preferences.keep_frames_on_device ? 1 : 0;
   if (preferences.stage_collapsed !== undefined) state.avOpen = !preferences.stage_collapsed;
+  if (preferences.sidebar_width) state.sidebarWidth = preferences.sidebar_width;
   if (Array.isArray(preferences.pinned_models)) state.mpin = [...preferences.pinned_models];
   if (Array.isArray(preferences.todos)) {
     /* The backend keeps the tasks in its own shape; the interface keeps them

@@ -110,7 +110,18 @@ pub struct AppSettings {
     /// back when the app opens.
     #[serde(default)]
     pub todos: Vec<TodoEntry>,
+    /// The width of the left sidebar, in pixels.
+    ///
+    /// The sidebar can be dragged wider or narrower. The width belongs to
+    /// the profile, so it comes back the way it was left.
+    #[serde(default = "default_sidebar_width")]
+    pub sidebar_width: u32,
 }
+
+/// The narrowest the left sidebar may be dragged.
+pub const MIN_SIDEBAR_WIDTH: u32 = 180;
+/// The widest the left sidebar may be dragged.
+pub const MAX_SIDEBAR_WIDTH: u32 = 480;
 
 fn default_theme() -> String {
     "dark".to_string()
@@ -123,6 +134,9 @@ fn default_true() -> bool {
 }
 fn default_policy() -> String {
     "ask_every_time".to_string()
+}
+fn default_sidebar_width() -> u32 {
+    248
 }
 
 impl Default for AppSettings {
@@ -142,6 +156,7 @@ impl Default for AppSettings {
             last_project: None,
             keep_frames_on_device: false,
             todos: Vec::new(),
+            sidebar_width: default_sidebar_width(),
         }
     }
 }
@@ -239,6 +254,9 @@ pub struct SaveSettingsRequest {
     /// The tasks on the dashboard's to-do list.
     #[serde(default)]
     pub todos: Option<Vec<TodoEntry>>,
+    /// The width of the left sidebar, in pixels.
+    #[serde(default)]
+    pub sidebar_width: Option<u32>,
 }
 
 fn apply(settings: &mut AppSettings, request: SaveSettingsRequest) -> Result<(), String> {
@@ -299,6 +317,11 @@ fn apply(settings: &mut AppSettings, request: SaveSettingsRequest) -> Result<(),
     }
     if let Some(todos) = request.todos {
         settings.todos = todos;
+    }
+    if let Some(width) = request.sidebar_width {
+        /* The width is clamped rather than refused: a drag that goes past
+        the end of the window is still a width the person can use. */
+        settings.sidebar_width = width.clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH);
     }
     Ok(())
 }
@@ -521,6 +544,7 @@ mod tests {
                 expanded_workspaces: None,
                 pinned_models: None,
                 todos: None,
+                sidebar_width: None,
             },
         )
         .expect("the stage and the project are ordinary settings");
@@ -555,6 +579,7 @@ mod tests {
                 expanded_workspaces: None,
                 pinned_models: None,
                 todos: None,
+                sidebar_width: None,
             },
         )
         .expect("an empty name is allowed");
@@ -583,6 +608,7 @@ mod tests {
                 expanded_workspaces: None,
                 pinned_models: None,
                 todos: None,
+                sidebar_width: None,
             },
         )
         .expect("the setting is allowed");
@@ -620,6 +646,7 @@ mod tests {
                 expanded_workspaces: Some(vec!["E:\\work".to_string()]),
                 pinned_models: Some(vec!["nvidia-nim/nemotron".to_string()]),
                 todos: None,
+                sidebar_width: None,
             },
         )
         .expect("the rail state is ordinary settings");
@@ -658,6 +685,7 @@ mod tests {
                     due: Some(1_800_000_000_000),
                     kind: "note".to_string(),
                 }]),
+                sidebar_width: None,
             },
         )
         .expect("the to-do list is ordinary settings");
@@ -675,5 +703,93 @@ mod tests {
         let older = r#"{"theme":"dark","accent":"teal"}"#;
         let settings: AppSettings = serde_json::from_str(older).expect("the old file parses");
         assert!(settings.todos.is_empty());
+    }
+
+    /// The sidebar width belongs to the profile, so it comes back the way it
+    /// was left.
+    #[test]
+    fn the_sidebar_width_is_remembered() {
+        let mut settings = AppSettings::default();
+        assert_eq!(settings.sidebar_width, 248);
+
+        apply(
+            &mut settings,
+            SaveSettingsRequest {
+                theme: None,
+                accent: None,
+                voice_id: None,
+                avatar_enabled: None,
+                default_request_policy: None,
+                speak_replies: None,
+                stage_collapsed: None,
+                last_project: None,
+                keep_frames_on_device: None,
+                expanded_workspaces: None,
+                pinned_models: None,
+                todos: None,
+                sidebar_width: Some(360),
+            },
+        )
+        .expect("the sidebar width is ordinary settings");
+
+        assert_eq!(settings.sidebar_width, 360);
+    }
+
+    /// A drag that goes past the end of the window is still a width the
+    /// person can use, so it is clamped rather than refused.
+    #[test]
+    fn the_sidebar_width_is_clamped() {
+        let mut settings = AppSettings::default();
+
+        apply(
+            &mut settings,
+            SaveSettingsRequest {
+                theme: None,
+                accent: None,
+                voice_id: None,
+                avatar_enabled: None,
+                default_request_policy: None,
+                speak_replies: None,
+                stage_collapsed: None,
+                last_project: None,
+                keep_frames_on_device: None,
+                expanded_workspaces: None,
+                pinned_models: None,
+                todos: None,
+                sidebar_width: Some(9_000),
+            },
+        )
+        .expect("a wide drag is clamped, not refused");
+        assert_eq!(settings.sidebar_width, MAX_SIDEBAR_WIDTH);
+
+        apply(
+            &mut settings,
+            SaveSettingsRequest {
+                theme: None,
+                accent: None,
+                voice_id: None,
+                avatar_enabled: None,
+                default_request_policy: None,
+                speak_replies: None,
+                stage_collapsed: None,
+                last_project: None,
+                keep_frames_on_device: None,
+                expanded_workspaces: None,
+                pinned_models: None,
+                todos: None,
+                sidebar_width: Some(10),
+            },
+        )
+        .expect("a narrow drag is clamped, not refused");
+        assert_eq!(settings.sidebar_width, MIN_SIDEBAR_WIDTH);
+    }
+
+    /// A settings file written before the sidebar could be resized still
+    /// loads, with the reference's width.
+    #[test]
+    fn an_older_settings_file_has_the_reference_sidebar_width() {
+        let older = r#"{"theme":"dark","accent":"teal"}"#;
+        let settings: AppSettings = serde_json::from_str(older).expect("the old file parses");
+        assert_eq!(settings.sidebar_width, 248);
     }
 }

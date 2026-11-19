@@ -31,6 +31,13 @@ export const state = {
   camOn: 0,
   q: "",
   draft: "",
+  /* The width of the left sidebar, in pixels. The separator drags it and
+     the profile keeps it. */
+  sidebarWidth: 248,
+  /* The microphone. The recorder is not part of the store's data, but it
+     has to survive a redraw, so it is kept here. */
+  listening: 0,
+  recorder: null,
 
   /* skills */
   kiriSt: "missing",

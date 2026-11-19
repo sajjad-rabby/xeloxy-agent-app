@@ -1,8 +1,11 @@
 /* The composer and the model picker.
    The markup is the reference's, copied exactly: the chip reads
    "<model> · <effort>", the workspace chip is separate, and the model
-   popover carries search, Pinned, All models, Effort and (on a new session
-   only) Engine. */
+   popover carries search, Pinned, All models, Effort and Engine.
+
+   The popover is the same in a new session and in an existing chat. Only
+   the model list scrolls; Effort, Engine, Connect more providers and All
+   models stay in a fixed area under it, so they are always reachable. */
 
 import { state, currentModel, currentEffort, currentWorkspace } from "../state.js";
 import { ic } from "./icons.js";
@@ -22,18 +25,17 @@ export function popModel() {
   const query = state.q.toLowerCase();
   const list = state.models.filter((model) => `${model.n}${model.p}`.toLowerCase().includes(query));
   const model = currentModel();
-  const isNew = state.view === "new";
   const back = (title, description) =>
     `<button class="pr" data-a="popm"><span class="mu">${ic("bk")}</span><span><b>${title}</b><div class="mu sm">${escapeHtml(model?.n || "")}</div></span></button><div class="mu sm" style="padding:2px 12px 8px">${description}</div>`;
 
   if (state.pop.sub === "eff") {
     const efforts = model?.e || [];
-    return `<div class="pop" style="left:18px;bottom:100%;width:320px">${back("Effort", "How hard the model thinks before it answers.")}${efforts
+    return `<div class="pop pop-model" data-pop="model" style="width:320px">${back("Effort", "How hard the model thinks before it answers.")}<div class="pop-list">${efforts
       .map(
         (effort) =>
           `<button class="pr" data-a="se" data-v="${effort}"><b style="flex:1">${effort}</b>${effort === currentEffort() ? ic("ck") : ""}</button>`,
       )
-      .join("")}</div>`;
+      .join("")}</div></div>`;
   }
 
   if (state.pop.sub === "eng") {
@@ -42,19 +44,19 @@ export function popModel() {
       ["OpenCode", "Full agent with tools"],
       ["Rig", "In-process, text only for now"],
     ];
-    return `<div class="pop" style="left:18px;bottom:100%;width:320px">${back("Engine", "Auto picks by task: tools go to OpenCode.")}${engines
+    return `<div class="pop pop-model" data-pop="model" style="width:320px">${back("Engine", "Auto picks by task: tools go to OpenCode.")}<div class="pop-list">${engines
       .map(
         (engine) =>
           `<button class="pr" data-a="sg" data-v="${engine[0]}"><span style="flex:1"><b>${engine[0]}</b><div class="mu sm">${engine[1]}</div></span>${state.engine === engine[0] ? ic("ck") : ""}</button>`,
       )
-      .join("")}</div>`;
+      .join("")}</div></div>`;
   }
 
   const pinned = list.filter((model) => state.mpin.includes(model.id));
-  return `<div class="pop" style="left:18px;bottom:100%;width:380px"><input class="in" data-a="mq" placeholder="Search models…" value="${escapeHtml(state.q)}" autofocus>${pinned.length ? '<div class="grp">Pinned</div>' + pinned.map(modelRow).join("") : ""}<div class="grp">All models</div>${list
+  return `<div class="pop pop-model" data-pop="model" style="width:380px"><input class="in" data-a="mq" placeholder="Search models…" value="${escapeHtml(state.q)}" autofocus><div class="pop-list">${pinned.length ? '<div class="grp">Pinned</div>' + pinned.map(modelRow).join("") : ""}<div class="grp">All models</div>${list
     .filter((model) => !state.mpin.includes(model.id))
     .map(modelRow)
-    .join("")}<hr style="border:0;border-top:1px solid var(--ln)">${model?.e.length ? `<button class="pr" data-a="pe"><b>Effort</b><span class="sp"></span><span class="mu">${currentEffort()}</span><span class="kb">Ctrl+Alt+T</span>${ic("ch")}</button>` : ""}${isNew ? `<button class="pr" data-a="pg"><b>Engine</b><span class="sp"></span><span class="mu">${state.engine}</span>${ic("ch")}</button>` : ""}<div class="row" style="justify-content:space-between"><button class="pr mu" data-a="sub" data-v="providers" style="width:auto">Connect more providers</button><button class="pr mu" data-a="allm" style="width:auto">All models</button></div></div>`;
+    .join("")}</div><div class="pop-actions">${model?.e.length ? `<button class="pr" data-a="pe"><b>Effort</b><span class="sp"></span><span class="mu">${currentEffort()}</span><span class="kb">Ctrl+Alt+T</span>${ic("ch")}</button>` : ""}<button class="pr" data-a="pg"><b>Engine</b><span class="sp"></span><span class="mu">${state.engine}</span>${ic("ch")}</button><div class="row" style="justify-content:space-between"><button class="pr mu" data-a="sub" data-v="providers" style="width:auto">Connect more providers</button><button class="pr mu" data-a="allm" style="width:auto">All models</button></div></div></div>`;
 }
 
 /* The composer. */
@@ -73,5 +75,5 @@ export function composer() {
       : "";
 
   return `<div class="cmp">${modelPop}${workspacePop}
-<div class="cb"><textarea id="dr" placeholder="Describe your task…">${escapeHtml(state.draft || "")}</textarea><div class="row"><button data-a="T" data-v="Attach a file or use the camera" aria-label="Attach">${ic("pl")}</button><button class="chip" data-a="mdl">${escapeHtml(chipLabel())} ▾</button>${isNew ? `<button class="chip" data-a="wchip"><span class="dot" style="background:${workspace?.c || "var(--ln)"}"></span>${escapeHtml(workspace?.n || "No workspace")} ▾</button>` : ""}<span class="sp"></span><button data-a="T" data-v="Voice input" aria-label="Voice">${ic("mic")}</button><button class="pb" data-a="${state.run ? "stop" : "send"}" aria-label="${state.run ? "Stop" : "Send"}">${ic(state.run ? "sq" : "up")}</button></div></div></div>`;
+<div class="cb"><textarea id="dr" placeholder="Describe your task…">${escapeHtml(state.draft || "")}</textarea><div class="row"><button data-a="T" data-v="Attach a file or use the camera" aria-label="Attach">${ic("pl")}</button><button class="chip" data-a="mdl">${escapeHtml(chipLabel())} ▾</button>${isNew ? `<button class="chip" data-a="wchip"><span class="dot" style="background:${workspace?.c || "var(--ln)"}"></span>${escapeHtml(workspace?.n || "No workspace")} ▾</button>` : ""}<span class="sp"></span><button data-a="${state.listening ? "micstop" : "mic"}" aria-label="${state.listening ? "Stop recording" : "Voice input"}" title="${state.listening ? "Stop recording" : "Voice input"}" style="${state.listening ? "color:var(--ac)" : ""}">${ic(state.listening ? "sq" : "mic")}</button><button class="pb" data-a="${state.run ? "stop" : "send"}" aria-label="${state.run ? "Stop" : "Send"}">${ic(state.run ? "sq" : "up")}</button></div></div></div>`;
 }

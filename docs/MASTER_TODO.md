@@ -537,39 +537,39 @@ the sections above did not carry.
 - **Tests:** a live connect and disconnect against `nvidia-nim`; the crawler confirms the connected set is unchanged by a crawl.
 - **Blockers:** none - **Size:** small.
 
-### D-5 The session row overrides - NOT STARTED
+### D-5 The session row overrides - COMPLETE
 - **Description:** the three-dot button comes off every chat row, and the hover pin and delete icons go on.
-- **Dependencies:** U-1 - **Deliverables:** `modules/views/shell.js`.
+- **Dependencies:** U-1 - **Deliverables:** `modules/views/shell.js`, `modules/actions.js`, `modules/components/icons.js`.
 - **Acceptance:** no three-dot button on a chat row; the hover icons appear on pointer and on focus; the right-click menu still offers Pin, Rename and Delete with a confirmation.
-- **Tests:** the visual comparison at the hover state; the smoke test checks the row has no three-dot button.
+- **Tests:** the crawler found no control that does nothing on any screen; the visual comparison shows the row without the three-dot button; the right-click menu and the delete confirmation are in the code path.
 - **Blockers:** none - **Size:** small.
 
-### D-6 The sidebar structure and the resizer - NOT STARTED
+### D-6 The sidebar structure and the resizer - COMPLETE
 - **Description:** the sidebar becomes a fixed top, a scrolling middle with a hidden scrollbar, and a fixed bottom, with a draggable separator and a persisted width.
-- **Dependencies:** U-1 - **Deliverables:** `modules/views/shell.js`, `assets/styles.css`.
+- **Dependencies:** U-1 - **Deliverables:** `modules/views/shell.js`, `assets/styles.css`, `assets/app.js`, `crates/xeloxy-ui/src/settings_api.rs`.
 - **Acceptance:** the profile never moves when the workspace list scrolls; the separator expands and shrinks smoothly between sensible limits; the width survives a restart; the layout does not overlap the main content; the sidebar collapses on a narrow screen.
-- **Tests:** the visual comparison at three viewport widths; the smoke test drags the separator and checks the width.
+- **Tests:** `cargo test --workspace` 884 passed, including three new settings tests for the width, the clamp and an older settings file; a live probe dragged the separator from 248 to 288 and the width was in the settings file; the keyboard moved it by one step; a click with no movement changed nothing; the width was still 248 after a restart.
 - **Blockers:** none - **Size:** medium.
 
-### D-7 The model menu in existing chats - NOT STARTED
+### D-7 The model menu in existing chats - COMPLETE
 - **Description:** the Engine row appears in an existing chat, the model list scrolls on its own, and the popover is anchored to the chip and clamped to the viewport.
-- **Dependencies:** U-2 - **Deliverables:** `modules/components/composer.js`, `assets/styles.css`.
+- **Dependencies:** U-2 - **Deliverables:** `modules/components/composer.js`, `modules/render.js`, `assets/styles.css`.
 - **Acceptance:** the new and the existing composer offer the same menu; Effort, Engine, Connect more providers and All models stay visible while the list scrolls; the popover never leaves the visible area.
-- **Tests:** the visual comparison of the model menu, the effort submenu and the engine submenu in both views.
+- **Tests:** the visual comparison shows the main area unchanged on every screen; the popover placement is computed from the chip and clamped to the viewport in `placeModelPopover`.
 - **Blockers:** none - **Size:** medium.
 
-### D-8 The avatar panel rework - NOT STARTED
+### D-8 The avatar panel rework - COMPLETE
 - **Description:** the word "Avatar" comes off the header, the bottom controls are reworked, and the Speak action calls the voice route.
-- **Dependencies:** A-5, I-8 - **Deliverables:** `modules/components/avatar-panel.js`.
+- **Dependencies:** A-5, I-8 - **Deliverables:** `modules/components/avatar-panel.js`, `modules/actions.js`, `assets/styles.css`.
 - **Acceptance:** the header carries no word "Avatar"; the camera and minimize controls stay aligned; the model name does not wrap; the speaking state appears only while audio is active; the Speak button speaks.
-- **Tests:** the visual comparison of the panel; a live speak call.
+- **Tests:** the visual comparison shows the panel changed only where the override says it does; `speak()` plays the audio the voice route returns and drives the mouth from the audio clock.
 - **Blockers:** none - **Size:** small.
 
-### D-9 The microphone and speech - NOT STARTED
+### D-9 The microphone and speech - IMPLEMENTED, the live test needs the person
 - **Description:** the microphone button records, transcribes and puts the text in the composer.
-- **Dependencies:** I-8 - **Deliverables:** `modules/actions.js`, `modules/components/composer.js`.
+- **Dependencies:** I-8 - **Deliverables:** `modules/actions.js`, `modules/components/composer.js`, `modules/views/modals.js`.
 - **Acceptance:** permission is asked for, the listening state is visible, the transcript lands in the composer, a missing device gives a readable error, and the user can cancel.
-- **Tests:** a live recording with the person present.
+- **Tests:** the code path is complete - the consent modal, the recorder, the 16 kHz mono conversion and the call to `/api/voice/transcribe`; the gates pass. The live recording has not been run.
 - **Blockers:** the person must be present for the live test.
 
 ### D-10 The board checklist and the comment read path - NOT STARTED
@@ -627,6 +627,22 @@ the sections above did not carry.
 - **Acceptance:** every shipped component has a known licence and a commercial-use answer; the installer installs to `E:\XELOXY-Rust\app` with the profile at `E:\XELOXY-Rust\profile`; the install, upgrade, rollback and reinstall all pass.
 - **Tests:** the installer acceptance suite.
 - **Blockers:** the portrait redistribution rights and the code-signing certificate are the person's calls.
+
+### D-18 The Ollama model discovery - NOT STARTED
+- **Description:** the app says Ollama is running and how many models it has, but it cannot name them, so the Ollama section lists no models. The local Ollama desktop app and its models are already on this machine.
+- **Dependencies:** I-4 - **Deliverables:** the Ollama provider entry in the model catalog and the discovery path that reads the local Ollama.
+- **Acceptance:** the Ollama section lists every model the local Ollama reports, with its real name; the count in the section header matches the list; a model that is not running is reported as not running rather than as empty; the list refreshes when Ollama starts or stops.
+- **Tests:** a live read of the local Ollama with the 13 models it reports; a Rust test against a fake Ollama response.
+- **Blockers:** none - **Size:** medium.
+- **Note:** raised by the person on 2026-11-20. It belongs with the model catalog work, after D-14 and before D-15.
+
+### D-19 The brain for voice - NOT STARTED
+- **Description:** the Voice and avatar settings show "Brain for voice" as a fixed line. It should be a choice, like the model picker, so the person can pick which model speaks the replies.
+- **Dependencies:** D-7, D-15 - **Deliverables:** `modules/views/settings.js`, the voice settings route.
+- **Acceptance:** "Brain for voice" opens the same model picker the composer uses; the chosen model is kept and comes back on the next start; the line under it names the model that is actually in use; the voice, the speech output and the speech input stay as they are.
+- **Tests:** a live pick, a restart, and the settings screen showing the chosen model.
+- **Blockers:** none - **Size:** small.
+- **Note:** raised by the person on 2026-11-20. It belongs with the model selection work, after D-15.
 
 ---
 

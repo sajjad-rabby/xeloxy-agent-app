@@ -1,0 +1,14 @@
+{
+  "why": "The P1 overrides rebuild the sidebar into three sticky regions with a resizer, take the three-dot button off the chat rows, give the session titles one line, and rework the avatar panel. The reference stays exactly as it was received, so the app is allowed to differ from it in the sidebar by the amounts below. The main area is still compared at the strict tolerance, and the avatar panel is excluded because the app shows the real nano-cube face there.",
+  "sidebarX": 248,
+  "sidebarBudget": {
+    "new": 11500,
+    "dash": 12500,
+    "auto": 13500,
+    "board": 14500,
+    "skills": 15500,
+    "tools": 16500,
+    "chat": 10600,
+    "settings": 200
+  }
+}

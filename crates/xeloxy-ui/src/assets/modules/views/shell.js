@@ -1,4 +1,13 @@
-/* The application shell: the sidebar and the frame the views sit in. */
+/* The application shell: the sidebar and the frame the views sit in.
+
+   The sidebar has three regions. The top holds the header and the main
+   navigation, the middle holds the pinned sessions and the workspaces and
+   scrolls on its own, and the bottom holds the profile. Only the middle
+   scrolls, so the profile never moves when the list is long.
+
+   The sidebar can be dragged wider or narrower with the separator on its
+   right edge. The width belongs to the profile, so it comes back the way it
+   was left. */
 
 import { state } from "../state.js";
 import { ic } from "../components/icons.js";
@@ -14,9 +23,15 @@ const NAV = [
   ["tools", "Tools & MCP", "pg"],
 ];
 
+/* A session row.
+   The three-dot button is gone: the row carries a pin and a delete icon
+   that appear on hover, and the right-click menu carries the same actions.
+   The title stays on one line however long it is. */
 function chatRow(chat) {
   const active = chat.id === state.cur && state.view === "chat";
-  return `<div class="row ch"><button class="it" data-a="chat" data-v="${chat.id}" style="padding:6px 8px"><span class="${active ? "" : "mu"}">${escapeHtml(chat.t)}</span></button><button data-a="cm" data-v="${chat.id}" aria-label="Chat menu">${ic("dt")}</button></div>`;
+  const pinned = state.pins.includes(chat.id);
+  const pinLabel = pinned ? "Unpin session" : "Pin session";
+  return `<div class="row ch"><button class="it" data-a="chat" data-v="${chat.id}" style="padding:6px 8px"><span class="ch-t ${active ? "" : "mu"}">${escapeHtml(chat.t)}</span></button><button class="hv" data-a="chpin" data-v="${chat.id}" aria-label="${pinLabel}" title="${pinLabel}">${ic(pinned ? "unpin" : "pin")}</button><button class="hv" data-a="chdel" data-v="${chat.id}" aria-label="Delete session" title="Delete session">${ic("trash")}</button></div>`;
 }
 
 /* The sidebar. */
@@ -37,12 +52,14 @@ export function side() {
     })
     .join("");
 
-  return `<aside class="sd"><div class="row" style="padding:4px 6px 10px"><span class="logo">X</span><b class="lb">XELOXY</b><span class="sp"></span><button data-a="T" data-v="Search sessions (Ctrl+Shift+F)" aria-label="Search">${ic("q")}</button><button data-a="T" data-v="Notifications" aria-label="Notifications">${ic("bell")}</button></div>
-${NAV.map((n) => `<button class="it ${state.view === n[0] ? "on" : ""}" data-a="nav" data-v="${n[0]}">${ic(n[2])}<span class="lb">${n[1]}</span>${n[0] === "new" ? '<span class="sp"></span><span class="mu sm lb">Ctrl+N</span>' : ""}</button>`).join("")}
-${pinned.length ? `<div class="grp">Pinned</div>${pinned.map((chat) => chatRow(chat)).join("")}` : ""}
+  return `<aside class="sd">
+<div class="sd-top"><div class="row" style="padding:4px 6px 10px"><span class="logo">X</span><b class="lb">XELOXY</b><span class="sp"></span><button data-a="T" data-v="Search sessions (Ctrl+Shift+F)" aria-label="Search">${ic("q")}</button><button data-a="T" data-v="Notifications" aria-label="Notifications">${ic("bell")}</button></div>
+${NAV.map((n) => `<button class="it ${state.view === n[0] ? "on" : ""}" data-a="nav" data-v="${n[0]}">${ic(n[2])}<span class="lb">${n[1]}</span>${n[0] === "new" ? '<span class="sp"></span><span class="mu sm lb">Ctrl+N</span>' : ""}</button>`).join("")}</div>
+<div class="sd-mid">${pinned.length ? `<div class="grp">Pinned</div>${pinned.map((chat) => chatRow(chat)).join("")}` : ""}
 <div class="grp">Workspaces<span class="sp"></span><button data-a="wsAdd" aria-label="Add workspace">${ic("pl")}</button></div>
-${workspaces}
-<span class="sp"></span><div class="row" style="padding:8px;border-top:1px solid var(--ln)"><span class="logo" style="border-radius:50%">${escapeHtml((state.profileName || "L")[0].toUpperCase())}</span><div class="lb"><b>${escapeHtml(state.profileName || "Local profile")}</b><div class="mu sm">Local profile</div></div><span class="sp"></span><button data-a="acct" aria-label="Account menu">${ic("dt")}</button></div></aside>`;
+${workspaces}</div>
+<div class="sd-bot"><div class="row" style="padding:8px;border-top:1px solid var(--ln)"><span class="logo" style="border-radius:50%">${escapeHtml((state.profileName || "L")[0].toUpperCase())}</span><div class="lb"><b>${escapeHtml(state.profileName || "Local profile")}</b><div class="mu sm">Local profile</div></div><span class="sp"></span><button data-a="acct" aria-label="Account menu">${ic("dt")}</button></div></div>
+<div class="sd-rz" data-rz="1" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the sidebar" aria-valuemin="180" aria-valuemax="480" aria-valuenow="${state.sidebarWidth}"></div></aside>`;
 }
 
 /* The frame: sidebar, the view, and the avatar panel where the reference puts it. */

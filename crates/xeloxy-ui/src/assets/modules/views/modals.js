@@ -63,6 +63,13 @@ export function camModal() {
   }</p><div class="row"><span class="sp"></span><button class="ol" data-a="mx">Cancel</button><button class="pb" data-a="camok">Turn on</button></div></div>`;
 }
 
+/* Use the microphone.
+   The app asks in its own dialog, so the question can say what is about to
+   happen and where the audio goes. */
+export function micModal() {
+  return `<div class="md"><b style="font-size:16px">Use the microphone?</b><p class="mu">The recording is sent to the speech-to-text engine you have configured, and the transcript is put in the composer so you can edit it before you send it.</p><p>Nothing is recorded until you press Record, and the microphone is released as soon as you stop.</p><div class="row"><span class="sp"></span><button class="ol" data-a="mx">Cancel</button><button class="pb" data-a="micok">Record</button></div></div>`;
+}
+
 /* Ask for a name.
    The browser's own prompt is not used: it is a window outside the app, it
    cannot be styled, and it is not part of the reference. */

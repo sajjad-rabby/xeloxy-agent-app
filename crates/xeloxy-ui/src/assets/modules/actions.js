@@ -42,6 +42,167 @@ function todoEntries() {
   }));
 }
 
+/* ---- audio ----
+   The voice endpoints speak and listen in mono 16 bit little endian PCM.
+   The webview records a compressed container and plays raw PCM, so the
+   conversion happens here, in the page, and the bytes never leave the
+   machine except through the backend. */
+
+/* Base64 to signed 16 bit samples. */
+function base64ToInt16(base64) {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  const view = new DataView(bytes.buffer);
+  const samples = new Int16Array(Math.floor(bytes.length / 2));
+  for (let index = 0; index < samples.length; index += 1) view.getInt16(index * 2, true);
+  return samples;
+}
+
+/* Signed 16 bit samples to base64. */
+function int16ToBase64(samples) {
+  const bytes = new Uint8Array(samples.length * 2);
+  const view = new DataView(bytes.buffer);
+  for (let index = 0; index < samples.length; index += 1) view.setInt16(index * 2, samples[index], true);
+  let binary = "";
+  const chunk = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(index, index + chunk));
+  }
+  return btoa(binary);
+}
+
+/* The audio context, if the webview has one. */
+function audioContext() {
+  const Class = window.AudioContext || window.webkitAudioContext;
+  return Class ? new Class() : null;
+}
+
+/* Play the synthesised speech.
+   The mouth is driven from the same clock, so the face and the sound stay
+   in step. The clock is the audio context's, not the wall clock's. */
+async function playSpeech(spoken) {
+  const pcm = spoken.audio?.pcm_base64;
+  const rate = spoken.audio?.sample_rate || 24000;
+  const channels = spoken.audio?.channels || 1;
+  if (!pcm || !rate) return null;
+  const context = audioContext();
+  if (!context) return null;
+  const samples = base64ToInt16(pcm);
+  const frames = Math.max(1, Math.floor(samples.length / channels));
+  const buffer = context.createBuffer(channels, frames, rate);
+  for (let channel = 0; channel < channels; channel += 1) {
+    const data = buffer.getChannelData(channel);
+    for (let index = 0; index < frames; index += 1) {
+      data[index] = (samples[index * channels + channel] || 0) / 32768;
+    }
+  }
+  const source = context.createBufferSource();
+  source.buffer = buffer;
+  source.connect(context.destination);
+  source.start();
+  return { context, source, started: context.currentTime };
+}
+
+/* Decode what the microphone recorded into mono 16 bit PCM at 16 kHz,
+   which is what the transcription endpoint takes. */
+async function recordToPcm16(buffer) {
+  const context = audioContext();
+  if (!context) return null;
+  try {
+    const decoded = await context.decodeAudioData(buffer.slice(0));
+    const rate = decoded.sampleRate;
+    const frames = decoded.length;
+    if (!frames || !rate) return null;
+    /* The channels are mixed down to one. */
+    const mono = new Float32Array(frames);
+    const channels = decoded.numberOfChannels || 1;
+    for (let channel = 0; channel < channels; channel += 1) {
+      const data = decoded.getChannelData(channel);
+      for (let index = 0; index < frames; index += 1) mono[index] += data[index] / channels;
+    }
+    /* And resampled to the rate every cloud engine expects. */
+    const target = 16000;
+    const outLength = Math.max(1, Math.round((frames * target) / rate));
+    const out = new Int16Array(outLength);
+    for (let index = 0; index < outLength; index += 1) {
+      const position = (index * rate) / target;
+      const base = Math.floor(position);
+      const fraction = position - base;
+      const low = mono[Math.min(base, frames - 1)] || 0;
+      const high = mono[Math.min(base + 1, frames - 1)] || 0;
+      const sample = low + (high - low) * fraction;
+      out[index] = Math.max(-32768, Math.min(32767, Math.round(sample * 32767)));
+    }
+    return out;
+  } catch {
+    return null;
+  } finally {
+    await context.close().catch(() => {});
+  }
+}
+
+/* Start recording. The gate is already open by the time this runs. */
+async function startRecording() {
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+    toast("This build cannot open the microphone.", true);
+    return;
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch {
+    toast("The microphone is not available.", true);
+    return;
+  }
+  const recorder = new MediaRecorder(stream);
+  const chunks = [];
+  recorder.ondataavailable = (event) => {
+    if (event.data && event.data.size) chunks.push(event.data);
+  };
+  recorder.onstop = async () => {
+    for (const track of stream.getTracks()) track.stop();
+    await transcribe(chunks);
+  };
+  recorder.start();
+  state.recorder = recorder;
+  state.listening = 1;
+  render();
+}
+
+/* Send what was recorded to the speech-to-text engine and put the
+   transcript in the composer. */
+async function transcribe(chunks) {
+  if (!chunks.length) {
+    toast("Nothing was recorded.", true);
+    return;
+  }
+  const blob = new Blob(chunks, { type: chunks[0].type || "audio/webm" });
+  const buffer = await blob.arrayBuffer();
+  const pcm = await recordToPcm16(buffer);
+  if (!pcm || !pcm.length) {
+    toast("The recording could not be read.", true);
+    return;
+  }
+  const result = await call(
+    "/api/voice/transcribe",
+    { method: "POST", body: { pcm_base64: int16ToBase64(pcm), sample_rate: 16000 } },
+    "The speech could not be transcribed.",
+  );
+  if (!result) return;
+  const text = String(result.text || "").trim();
+  if (!text) {
+    toast("Nothing was heard.", true);
+    return;
+  }
+  const field = $("#dr");
+  const current = (field?.value || state.draft || "").trim();
+  const next = current ? `${current} ${text}` : text;
+  if (field) field.value = next;
+  state.draft = next;
+  render();
+}
+
 /* Save the tasks. */
 async function saveTodos() {
   await call("/api/settings", { method: "POST", body: { todos: todoEntries() } }, "The task could not be saved.");
@@ -245,6 +406,17 @@ export const actions = {
   cm(value, element) {
     const box = element.getBoundingClientRect();
     state.pop = { t: "chat", id: value, x: box.right - 6, y: box.top };
+  },
+  /* The pin and delete icons on a session row. They act on the row they
+     are on, so they do not need the menu to be open. */
+  chpin(value) {
+    const id = value;
+    state.pins = state.pins.includes(id) ? state.pins.filter((item) => item !== id) : [...state.pins, id];
+  },
+  chdel(value) {
+    state.del = value;
+    state.pop = null;
+    state.modal = "del";
   },
   pin() {
     const id = state.pop?.id;
@@ -723,6 +895,32 @@ export const actions = {
     state.camOn = 1;
     state.modal = null;
   },
+
+  /* ---- the microphone ----
+     The recording is real: the app asks in its own dialog, the backend
+     opens the hardware gate, the webview records, and the audio goes to
+     the speech-to-text engine the person has configured. */
+  mic() {
+    state.modal = "mic";
+  },
+  async micok() {
+    state.modal = null;
+    const allowed = await call(
+      "/api/hardware/microphone",
+      { method: "POST", body: { allowed: true } },
+      "The microphone could not be opened.",
+    );
+    if (!allowed) return;
+    await startRecording();
+  },
+  micstop() {
+    const recorder = state.recorder;
+    if (!recorder) return;
+    state.listening = 0;
+    state.recorder = null;
+    if (recorder.state !== "inactive") recorder.stop();
+  },
+
   async speak() {
     const text = ($("#dr")?.value || "").trim() || "Hello, I am your assistant.";
     const spoken = await call("/api/voice/speak", { method: "POST", body: { text } }, "The voice could not speak.");
@@ -730,11 +928,18 @@ export const actions = {
     state.speaking = 1;
     setAvatarState("speaking");
     render();
+
     const frames = spoken.frames || [];
-    const started = performance.now();
+    const audio = await playSpeech(spoken);
+    /* The mouth follows the sound when there is sound, and the wall clock
+       when the webview cannot play it. */
+    const started = audio ? audio.started : performance.now() / 1000;
+    const clock = () => (audio ? audio.context.currentTime : performance.now() / 1000) - started;
+
+    let finished = false;
     const drive = () => {
-      if (!state.speaking) return;
-      const elapsed = performance.now() - started;
+      if (!state.speaking || finished) return;
+      const elapsed = clock() * 1000;
       let frame = null;
       for (let index = frames.length - 1; index >= 0; index -= 1) {
         if (frames[index].time_ms <= elapsed) {
@@ -746,11 +951,25 @@ export const actions = {
       requestAnimationFrame(drive);
     };
     requestAnimationFrame(drive);
-    setTimeout(() => {
+
+    const stop = () => {
+      if (finished) return;
+      finished = true;
       state.speaking = 0;
       setAvatarMouth(0, "rest");
       setAvatarState("idle");
-    }, spoken.audio?.duration_ms || 2500);
+      if (audio) {
+        try {
+          audio.source.stop();
+        } catch {
+          /* The sound has already ended. */
+        }
+        audio.context.close().catch(() => {});
+      }
+      render();
+    };
+    if (audio) audio.source.onended = stop;
+    else setTimeout(stop, spoken.audio?.duration_ms || 2500);
   },
 
   /* ---- avatar ---- */
