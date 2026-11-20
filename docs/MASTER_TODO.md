@@ -4,7 +4,7 @@
 plan, which is preserved at `docs/history/MASTER_TODO-pre-rebuild-2026-11-19.md`.
 
 Plan date: 2026-11-19 · Branch `wip/phase0-2026-11-07` · Baseline `afcd872`
-Updated 2026-11-21 with the master continuity directive V2, which is section 17.
+Updated 2026-11-21 with the master continuity directive V2, which is section 17, including the Windows application identity and production process audit in group G.
 
 ## How to read this plan
 
@@ -759,7 +759,7 @@ counted as group E or group F work. The groups then follow.
 | 7 | V2-B2, V2-B3, V2-B4, V2-B5, V2-B6, V2-B7 The skills ecosystem | V2-B | The installation, the runtime, the interface and the persistence |
 | 8 | V2-C1 to V2-C8 The migration system | V2-C | The permanent capability that imports skills from other applications |
 | 9 | V2-D1 to V2-D7 The premium refinement | V2-D | The visual pass, after the features it has to show are real |
-| 10 | D-17, V2-F1 to V2-F8 The security and the commercial release | V2-F | The audit, the remediation, the licence work, the SBOM and the installer. The installer comes last, because it packages everything else |
+| 10 | D-17, V2-F1 to V2-F8, V2-G1 to V2-G13 The security, the commercial release and the Windows identity | V2-F, V2-G | The audit, the remediation, the licence work, the SBOM, the installer and the installed build's Windows identity. The installer comes last, because it packages everything else |
 
 ### Group A. Existing development continuity
 
@@ -813,7 +813,7 @@ counted as group E or group F work. The groups then follow.
 
 | ID | Item | Priority | Depends on | Acceptance | Status | Size |
 | --- | --- | --- | --- | --- | --- | --- |
-| V2-E1 | The route-by-route audit | P1 | none | Every route is listed with the interface that uses it, the request and the response, the persistence, the error handling, the permission enforcement and the engine compatibility. The gaps are written down | NOT STARTED | large |
+| V2-E1 | The route-by-route audit | P1 | none | Every route is listed with the interface that uses it, the request and the response, the persistence, the error handling, the permission enforcement and the engine compatibility. The gaps are written down | COMPLETE | large |
 | V2-E2 | The workspace and the session integrity | P1 | V2-E1 | A workspace is a real folder, a new workspace makes the folder and registers it, a session keeps its own id, title, history, selection and permissions, and a message continues the right conversation | IN PROGRESS | medium |
 | V2-E3 | OpenCode V2 | P1 | V2-E1 | The engine is on V2 only, the session carries across turns, the answer streams, the stop reaches the run, and a failure is reported with the reason the server gave | IN PROGRESS | medium |
 | V2-E4 | RIG | P1 | V2-E1 | The engine carries the conversation, the tools go through the same permission and audit path, and a failure in RIG does not break the startup or OpenCode | IN PROGRESS | medium |
@@ -834,6 +834,28 @@ counted as group E or group F work. The groups then follow.
 | V2-F7 | The clean environment test | P1 | V2-F6 | The installer is run in a clean Windows environment and the installed application is checked on its own, away from the development build | NOT STARTED | medium |
 | V2-F8 | The release documentation | P1 | V2-F6 | The documentation describes the product as it is, the signing state is stated honestly, and the release gate is signed off | NOT STARTED | medium |
 
+### Group G. Windows application identity and production process
+
+Added from the directive's Windows application identity, Task Manager branding
+and production process audit. This group is a release gate: it is checked on
+the installed release build, not on the development executable.
+
+| ID | Item | Priority | Depends on | Acceptance | Status | Size |
+| --- | --- | --- | --- | --- | --- | --- |
+| V2-G1 | The executable name and icon | P1 | V2-F6 | The main executable is named `xeloxy-desktop.exe` and carries the official XELOXY icon | NOT STARTED | small |
+| V2-G2 | The Windows version information | P1 | V2-F6 | The executable reports ProductName XELOXY, FileDescription XELOXY Desktop, Company/Publisher Symcora, Sole Developer Sajjad Rabby, and the product and file versions | NOT STARTED | small |
+| V2-G3 | The AppUserModelID | P1 | V2-F6 | One consistent AppUserModelID is set for the application and its shortcuts | NOT STARTED | small |
+| V2-G4 | The Start Menu shortcut icon | P1 | V2-F6 | The Start Menu and the other approved shortcuts use the correct XELOXY icon | NOT STARTED | small |
+| V2-G5 | The process tree in Task Manager | P1 | V2-F6 | The installed release build's process tree is inspected in Task Manager and recorded | NOT STARTED | medium |
+| V2-G6 | XELOXY as the identifiable main application | P1 | V2-G5 | XELOXY appears as the main application with its logo where Windows supports application grouping | NOT STARTED | medium |
+| V2-G7 | The WebView2 helper processes | P1 | V2-G5 | WebView2 Manager, GPU, renderer and other helper processes are left visible as legitimate processes, not disguised or eliminated | NOT STARTED | small |
+| V2-G8 | No Bun in the architecture | P1 | none | The application stays Rust-first; Bun is not introduced to imitate OpenWork | COMPLETE | small |
+| V2-G9 | OpenCode V2 as a managed child process | P1 | V2-E3 | OpenCode V2 runs as a properly managed child process with accurate lifecycle and shutdown handling | IN PROGRESS | medium |
+| V2-G10 | The runtime data stays on E: | P1 | V2-F3 | WebView2 user data and application-owned runtime data stay in the approved E: locations in development | IN PROGRESS | small |
+| V2-G11 | No remote debugging in production | P1 | V2-F6 | CDP and remote debugging are disabled in release builds and port 9222 is not exposed to ordinary production users | NOT STARTED | medium |
+| V2-G12 | Development and production are separated | P1 | V2-F6 | The development and production configurations are clearly separated | IN PROGRESS | medium |
+| V2-G13 | The installed build is verified | P1 | V2-F7, V2-G5 | The actual installed release build is verified, with Task Manager screenshots and process-tree evidence saved | NOT STARTED | medium |
+
 ### The release blockers
 
 | Blocker | Blocks | Note |
@@ -844,6 +866,8 @@ counted as group E or group F work. The groups then follow.
 | The Kiri installation | V2-E6 | XELOXY never installs it by itself |
 | The background reminder service | V2-E6 | Needs explicit approval |
 | The skills that cannot be migrated | V2-B4 | Each one needs a written reason |
+| Remote debugging in a production build | V2-G11 | Port 9222 must not be exposed to ordinary users |
+| The installed build process-tree evidence | V2-G13 | Task Manager screenshots are needed for the release gate |
 
 ---
 

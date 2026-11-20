@@ -1,0 +1,210 @@
+# XELOXY backend gap map
+
+This is the route-by-route audit required by V2-E1. It lists every route the
+UI server exposes, the interface that uses it and the six things the directive
+asks about: the request, the response, the persistence, the error handling,
+the permission enforcement and the engine compatibility. The gaps are then
+collected in a register with the item in the master to-do that closes each
+one.
+
+The audit was taken from `crates/xeloxy-ui/src/lib.rs` (the route table), the
+`api()` and `call()` sites under `crates/xeloxy-ui/src/assets/modules`, and a
+walk of the running app. A route with no caller in `modules` is marked as such;
+a callback route can be called by an external application and is marked as an
+inbound callback rather than a gap.
+
+Statuses: WIRED means the interface calls the route and shows the result.
+INTERNAL means the route is used by the app or an external callback, not by a
+control. UNUSED means no caller was found. STUB means a control exists but
+does not reach a route.
+
+## 1. Status, engines and telemetry
+
+| Route | UI | Request | Response | Persist | Errors | Perms | Engine | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| GET /api/status | loader, app | none | status payload | no | 200 | none | both | WIRED |
+| GET /api/hal | none | none | hardware profile | cached | 200 | none | n/a | UNUSED |
+| GET /api/events | app events | SSE | event stream | no | stream | none | both | WIRED |
+| GET /api/engines | loader | none | engine list | no | 200 | none | both | WIRED |
+| POST /api/engines/update-mode | none | mode | saved mode | config | 400 | none | both | UNUSED |
+| GET /api/breakers | none | none | breaker list | no | 200 | none | both | UNUSED |
+| POST /api/breakers/reset | none | id | reset | no | 200 | none | both | UNUSED |
+| GET /api/usage | none | none | usage summary | ledger | 200 | none | both | UNUSED |
+| POST /api/usage/budgets | none | budget | saved | ledger | 200 | none | both | UNUSED |
+| POST /api/usage/budgets/delete | none | id | removed | ledger | 200 | none | both | UNUSED |
+| POST /api/usage/reset | none | none | reset | ledger | 200 | none | both | UNUSED |
+
+## 2. Providers, models and routing
+
+| Route | UI | Request | Response | Persist | Errors | Perms | Engine | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| GET /api/providers | loader | none | providers, models | no | 200 | none | both | WIRED |
+| POST /api/providers/connect | actions | id, key | provider | vault | 400 | vault | both | WIRED |
+| POST /api/providers/disconnect | actions | id | ok | vault | 400 | vault | both | WIRED |
+| POST /api/providers/discover | none | id | discovered | registry | 200 | none | both | UNUSED |
+| GET /api/models | loader | none | models, routing, effort | config | 200 | none | both | WIRED |
+| POST /api/models/select | actions | model, effort | saved choice | config | 400 | none | both | WIRED |
+| POST /api/engine/select | actions | engine | saved choice | config | 400 | none | both | WIRED |
+| GET /api/local/models | loader | id | local models | no | 404 | none | both | WIRED |
+
+## 3. Sessions, workspaces and chat
+
+| Route | UI | Request | Response | Persist | Errors | Perms | Engine | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| GET /api/sessions | loader | none | sessions, workspaces | store | 200 | none | both | WIRED |
+| POST /api/sessions | probes | title, workspace | session | store | 400 | none | both | WIRED |
+| GET /api/sessions/{id} | actions | id | session, messages | store | 404 | none | both | WIRED |
+| PATCH /api/sessions/{id} | actions | id, title, pinned, draft, workspace | session | store | 400 | none | both | WIRED |
+| DELETE /api/sessions/{id} | actions | id | ok | store | 200 | none | both | WIRED |
+| POST /api/sessions/{id}/messages | none | id, role, content | ok | store | 404 | none | both | UNUSED |
+| POST /api/workspaces | actions | path | ok | settings | 400 | folder | both | WIRED |
+| GET /api/workspace/tree | none | path | tree | no | 404 | folder | both | UNUSED |
+| GET /api/workspace/file | none | path | file | no | 404 | folder | both | UNUSED |
+| POST /api/workspace/pick-folder | actions | none | path | no | 400 | native | both | WIRED |
+| POST /api/workspace/reveal | actions | folder | ok | no | 400 | folder | both | WIRED |
+| POST /api/chat | actions | message, selection | reply | store | 400/502 | approval | both | WIRED |
+| POST /api/chat/cancel | actions | conversation | cancelled | no | 200 | none | both | WIRED |
+
+## 4. Board
+
+| Route | UI | Request | Response | Persist | Errors | Perms | Engine | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| GET /api/board | loader | none | columns, cards | store | 200 | none | both | WIRED |
+| POST /api/board/cards | actions | title, column | card | store | 400 | none | both | WIRED |
+| POST /api/board/cards/update | actions | id, fields | card | store | 400 | none | both | WIRED |
+| POST /api/board/cards/remove | actions | id | ok | store | 200 | none | both | WIRED |
+| GET /api/board/cards/{id} | actions | id | detail | store | 404 | none | both | WIRED |
+| GET /api/board/cards/{id}/history | none | id | history | store | 404 | none | both | UNUSED |
+| POST /api/board/comments | actions | card, body | comment | store | 400 | none | both | WIRED |
+| POST /api/board/comments/remove | none | id | ok | store | 200 | none | both | UNUSED |
+| POST /api/board/dependencies | actions | card, depends_on | card | store | 400 | none | both | WIRED |
+| POST /api/board/columns | actions | title | column | store | 400 | none | both | WIRED |
+| POST /api/board/columns/rename | actions | id, title | column | store | 400 | none | both | WIRED |
+| POST /api/board/columns/remove | actions | id | ok | store | 200 | none | both | WIRED |
+
+## 5. Automations and Kiri
+
+| Route | UI | Request | Response | Persist | Errors | Perms | Engine | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| GET /api/automations | loader | none | automations, runs | store | 200 | none | both | WIRED |
+| POST /api/automations | actions | name, prompt, schedule | automation | store | 400 | none | both | WIRED |
+| POST /api/automations/update | actions | id, fields | automation | store | 400 | none | both | WIRED |
+| POST /api/automations/remove | actions | id | ok | store | 200 | none | both | WIRED |
+| POST /api/automations/run | actions | id | run | store | 502 | approval | both | WIRED |
+| GET /api/integrations/kiri | loader | none | state, evidence | no | 200 | none | n/a | WIRED |
+
+## 6. Skills and migration
+
+| Route | UI | Request | Response | Persist | Errors | Perms | Engine | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| GET /api/skills | loader | none | skills | discovery | 200 | none | both | WIRED |
+| GET /api/migration/sources | none | none | sources | no | 200 | none | n/a | UNUSED |
+| POST /api/migration/plan | none | source | plan | no | 400 | folder | n/a | UNUSED |
+| POST /api/migration/apply | none | plan | result | store | 400 | folder | n/a | UNUSED |
+
+## 7. Voice, vision and hardware
+
+| Route | UI | Request | Response | Persist | Errors | Perms | Engine | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| GET /api/voices | loader | none | voices, brain | config | 200 | none | both | WIRED |
+| POST /api/voice/brain | actions | model | saved | config | 400 | none | both | WIRED |
+| POST /api/voice/speak | actions | text | audio, visemes | no | 400 | none | both | WIRED |
+| POST /api/voice/transcribe | actions | pcm, rate | text | no | 400 | mic | both | WIRED |
+| GET /api/vision/models | none | none | models | no | 200 | none | both | UNUSED |
+| GET /api/vision/destination | none | none | destination | no | 200 | none | both | UNUSED |
+| POST /api/vision/analyze | none | images | analysis | no | 400 | camera | both | UNUSED |
+| POST /api/vision/devices | none | none | devices | no | 200 | camera | both | UNUSED |
+| POST /api/vision/frame | none | frame | result | no | 400 | camera | both | UNUSED |
+| GET /api/vision/capture | none | none | status | no | 200 | camera | both | UNUSED |
+| POST /api/vision/capture | none | action | status | no | 400 | camera | both | UNUSED |
+| GET /api/hardware | none | none | gate status | no | 200 | none | n/a | UNUSED |
+| POST /api/hardware/camera | none | allowed | gate | no | 400 | camera | n/a | UNUSED |
+| POST /api/hardware/microphone | actions | allowed | gate | no | 400 | mic | n/a | WIRED |
+
+## 8. MCP and connectors
+
+| Route | UI | Request | Response | Persist | Errors | Perms | Engine | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| GET /api/connectors | none | none | connectors | no | 200 | none | n/a | UNUSED |
+| GET /api/mcp/servers | loader | none | servers | registry | 200 | none | both | WIRED |
+| POST /api/mcp/servers | actions | config | server | registry | 400 | vault | both | WIRED |
+| POST /api/mcp/servers/update | actions | config | server | registry | 400 | vault | both | WIRED |
+| POST /api/mcp/servers/remove | actions | id | ok | registry | 200 | none | both | WIRED |
+| POST /api/mcp/servers/test | actions | id | status | no | 400 | none | both | WIRED |
+| POST /api/mcp/servers/allow-address | none | id, address | ok | registry | 400 | none | both | UNUSED |
+| POST /api/mcp/servers/credentials | none | id, key | ok | vault | 400 | vault | both | UNUSED |
+| POST /api/mcp/servers/credentials/remove | none | id | ok | vault | 200 | vault | both | UNUSED |
+| POST /api/mcp/servers/{id}/oauth/start | none | id | flow | memory | 400 | none | both | INTERNAL |
+| POST /api/mcp/servers/{id}/oauth/signin | actions | id, code | ok | vault | 400 | vault | both | WIRED |
+| GET /api/mcp/oauth/callback | external | code | redirect | vault | 400 | none | both | INTERNAL |
+| GET /api/mcp/permissions | loader | none | permissions | no | 200 | none | both | WIRED |
+| Slack scopes/configure/authorize/callback/disconnect/channels/message | none | varies | varies | registry | varies | vault | n/a | UNUSED |
+
+## 9. Settings, profile, approvals, memory
+
+| Route | UI | Request | Response | Persist | Errors | Perms | Engine | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| GET /api/settings | loader | none | settings | settings | 200 | none | both | WIRED |
+| POST /api/settings | actions | fields | settings | settings | 400 | none | both | WIRED |
+| POST /api/settings/workspaces | none | folder | ok | settings | 400 | folder | both | UNUSED |
+| POST /api/settings/workspaces/rename | actions | id, name | ok | settings | 400 | none | both | WIRED |
+| POST /api/settings/workspaces/remove | actions | id | ok | settings | 400 | none | both | WIRED |
+| GET /api/profile | gate, loader | none | profile | profile | 200 | none | n/a | WIRED |
+| POST /api/profile | gate | name, password | profile | profile | 400 | none | n/a | WIRED |
+| POST /api/profile/signin | gate | password | ok | profile | 401 | none | n/a | WIRED |
+| POST /api/profile/password | none | password | ok | profile | 400 | none | n/a | UNUSED |
+| GET /api/approvals | loader | none | pending | store | 200 | none | both | WIRED |
+| POST /api/approvals/{id} | none | allowed | answer | store | 404 | approval | both | UNUSED |
+| POST /api/approvals/{id}/dismiss | none | id | ok | store | 200 | approval | both | UNUSED |
+| GET /api/approvals/grants | loader | none | grants | store | 200 | none | both | WIRED |
+| POST /api/approvals/revoke | actions | capability | ok | store | 400 | none | both | WIRED |
+| GET /api/memory | none | query | results | memory | 200 | none | both | UNUSED |
+| GET /api/memory/status | none | none | status | memory | 200 | none | both | UNUSED |
+| POST /api/memory/forget | none | id | ok | memory | 200 | none | both | UNUSED |
+| POST /api/memory/prune | none | none | ok | memory | 200 | none | both | UNUSED |
+| POST /api/memory/backup | none | none | ok | memory | 200 | none | both | UNUSED |
+| POST /api/memory/restore | none | none | ok | memory | 200 | none | both | UNUSED |
+| POST /api/memory/export | none | none | data | memory | 200 | none | both | UNUSED |
+| POST /api/memory/reindex | none | none | ok | memory | 200 | none | both | UNUSED |
+
+## 10. The gap register
+
+| ID | Gap | What the interface does now | Backend | Severity | Master item | Status |
+| --- | --- | --- | --- | --- | --- | --- |
+| GAP-01 | "Show model reasoning" preference | Draws `toggle("reason")`; `tg` toasts "This setting is not saved yet" | No setting field | High | V2-A5 | OPEN |
+| GAP-02 | The other unsaved toggles | `compact`, `hidebar`, `menubar`, `dev`, `lock`, `kiri`, `kiriShell`, `kiriMcp`, `skkiri`, `skauto`, `skshow`, `sktrust`, `chk`, `dl` all toast | No setting fields | Medium | V2-A4 | OPEN |
+| GAP-03 | Approval cards | The dashboard shows a count; no control answers a pending request | Routes exist, no caller | High | V2-A4 | OPEN |
+| GAP-04 | Camera controls | The camera modal and capture routes have no caller; the composer attach button is a tooltip | Routes exist, no caller | High | V2-A6 | OPEN |
+| GAP-05 | Windows notifications and reminders | "Test reminder" and the due/type fields are disabled with a reason | No route | Medium | D-12 | OPEN |
+| GAP-06 | Skill folder import | "Import from a folder…" toasts "not available yet" | Migration routes exist, no caller | Medium | V2-B/C | OPEN |
+| GAP-07 | Skill edit | "Edit" is a tooltip | No route | Low | V2-B6 | OPEN |
+| GAP-08 | Search sessions | The sidebar search is a tooltip | No route | Low | V2-A4 | OPEN |
+| GAP-09 | Log out | The account menu item is a tooltip | No route | Low | V2-A4 | OPEN |
+| GAP-10 | Profile actions | Edit name, set password, lock, switch, export, delete are tooltips | Only remove-password route exists | Medium | V2-A4 | OPEN |
+| GAP-11 | Update controls | Check now, roll back, download are tooltips or disabled | Engine update-mode route exists, no caller | Medium | V2-A4 | OPEN |
+| GAP-12 | Cache repair and reset | Both are tooltips | No route | Low | V2-A4 | OPEN |
+| GAP-13 | Model shortcuts | "+ Add model shortcut" is a tooltip | No route | Low | V2-A4 | OPEN |
+| GAP-14 | Authorized folders add | "+ Add folder" is a tooltip | Workspace routes exist, no caller | Medium | V2-F3 | OPEN |
+| GAP-15 | Memory, usage, breakers, HAL | No interface reads these routes | Routes exist, no caller | Low | V2-A4 | OPEN |
+| GAP-16 | Board history and comment remove | No interface calls these routes | Routes exist, no caller | Low | V2-A4 | OPEN |
+| GAP-17 | Slack connector routes | No interface calls them | Routes exist, no caller | Low | V2-A4 | OPEN |
+| GAP-18 | Migration screen | No interface opens the migration routes | Routes exist, no caller | High | V2-C | OPEN |
+
+## 11. What is already honest
+
+The following are not gaps: the Kiri state comes from a real route; the board
+checklist and comments persist and are read back; automations run through the
+real engine; the model, engine and effort are kept per chat; the composer
+clears after a send; the voice brain is saved; the local model list is read
+from the runtime; the MCP details and permissions editor are wired. Controls
+that are disabled with a reason (the reminder fields, the update download,
+the Kiri toggle when absent) are honest and are not counted as gaps.
+
+## 12. Method and limits
+
+This is a static audit of the route table and the call sites, checked against
+the running app. It does not prove that a wired route behaves correctly under
+every failure; that is what the tests and the live probes are for. A route
+marked UNUSED may be intended for a future screen or an external client; the
+register says so rather than deleting it. The register is the input to V2-A4
+and V2-E6, which either wire each item or write down the real limitation.
