@@ -31,7 +31,7 @@ function chatRow(chat) {
   const active = chat.id === state.cur && state.view === "chat";
   const pinned = state.pins.includes(chat.id);
   const pinLabel = pinned ? "Unpin session" : "Pin session";
-  return `<div class="row ch"><button class="it" data-a="chat" data-v="${chat.id}" style="padding:6px 8px"><span class="ch-t ${active ? "" : "mu"}">${escapeHtml(chat.t)}</span></button><button class="hv" data-a="chpin" data-v="${chat.id}" aria-label="${pinLabel}" title="${pinLabel}">${ic(pinned ? "unpin" : "pin")}</button><button class="hv" data-a="chdel" data-v="${chat.id}" aria-label="Delete session" title="Delete session">${ic("trash")}</button></div>`;
+  return `<div class="row ch"><button class="it" data-a="chat" data-v="${chat.id}" style="padding:6px 8px"><span class="ch-t ${active ? "" : "mu"}" title="${escapeHtml(chat.t)}">${escapeHtml(chat.t)}</span></button><button class="hv" data-a="chpin" data-v="${chat.id}" aria-label="${pinLabel}" title="${pinLabel}">${ic(pinned ? "unpin" : "pin")}</button><button class="hv" data-a="chdel" data-v="${chat.id}" aria-label="Delete session" title="Delete session">${ic("trash")}</button></div>`;
 }
 
 /* The sidebar. */
@@ -48,7 +48,7 @@ export function side() {
           ? chats.map((chat) => chatRow(chat)).join("")
           : '<div class="ch mu sm" style="padding:6px">No chats yet</div>'
         : "";
-      return `<div class="row wr"><button class="it" data-a="ws" data-v="${workspace.key}" aria-expanded="${workspace.open}"><span class="dot" style="background:${workspace.c}"></span><span class="lb">${escapeHtml(workspace.n)}</span><span class="sp"></span><span style="transform:rotate(${workspace.open ? 90 : 0}deg)">${ic("ch")}</span></button><button class="hv" data-a="wn" data-v="${workspace.key}" aria-label="New session in ${escapeHtml(workspace.n)}">${ic("pl")}</button><button class="hv" data-a="wm" data-v="${workspace.key}" aria-label="Workspace menu">${ic("dt")}</button></div>${rows}`;
+      return `<div class="row wr"><button class="it" data-a="ws" data-v="${workspace.key}" aria-expanded="${workspace.open}"><span class="dot" style="background:${workspace.c}"></span><span class="lb" title="${escapeHtml(workspace.n)}">${escapeHtml(workspace.n)}</span><span class="sp"></span><span style="transform:rotate(${workspace.open ? 90 : 0}deg)">${ic("ch")}</span></button><button class="hv" data-a="wn" data-v="${workspace.key}" aria-label="New session in ${escapeHtml(workspace.n)}">${ic("pl")}</button><button class="hv" data-a="wm" data-v="${workspace.key}" aria-label="Workspace menu">${ic("dt")}</button></div>${rows}`;
     })
     .join("");
 

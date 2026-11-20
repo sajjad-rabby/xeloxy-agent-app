@@ -394,3 +394,16 @@ launch, while moving between menus, and while moving between chat sessions.
 | D78 | The avatar module is given the canvas to watch, not the panel around it | The module stops its loop when the element it watches is not on screen. The panel is drawn again on every change, so after the first redraw the module was watching a panel that was no longer in the page and the face stayed frozen. The canvas is the one element that survives a redraw | UI | Built. `modules/avatar.js`. A live probe took three frames of the panel 900 ms apart, straight after a start and after a walk through every screen, and the three were all different |
 | D79 | A lost GPU context is recovered on a fresh canvas. The reason goes on the panel while the face is being built again | The old code put the 2D fallback in place and left it there. A machine that changes graphics hardware, or a browser that reclaims a context, left the panel showing a notice for the rest of the session | UI | Built. `modules/avatar.js`. The old context is released, a fresh canvas is put in its place, and the face is built again |
 | D80 | The panel is only built once the canvas has a size, and the face is not built again on a redraw that did not change it | A WebGL context created inside a hidden or zero-height panel is dropped by the browser. The guard was already there and stays | UI | Built. `modules/avatar.js`. The guard is kept, and the canvas is kept across draws |
+
+## Part K. Decisions taken for the sidebar names (2026-11-20)
+
+The person reported that the workspace names in the sidebar draw a double line
+when the left panel is shrunk, while the session titles under them behave
+correctly.
+
+| ID | Decision | Why | Owner | Status and evidence |
+| --- | --- | --- | --- | --- |
+| D81 | A workspace name stays on one line and is cut with an ellipsis, the way a session title is | The workspace row was the one label in the sidebar that was allowed to wrap. A name that did not fit took a second line and the row grew from one line of height to two, so the list below it moved as well | UI | Built. `modules/views/shell.js`, `crates/xeloxy-ui/src/assets/styles.css`. A live probe read the sidebar at 180, 200, 220, 248, 320 and 480 px: every workspace name stayed on one line and every row kept its 36 px height |
+| D82 | The navigation labels get the same treatment | "New session" took two lines at the narrowest width, which is the same fault in the same panel | UI | Built. `crates/xeloxy-ui/src/assets/styles.css`. The live probe found every navigation label on one line at every width |
+| D83 | The full name is still readable on hover, on the workspace name and on the session title | A cut name is a name the person cannot read. The title on the label carries the whole name | UI | Built. `modules/views/shell.js`. The title is on the workspace name and on the session title |
+| D84 | The app differs from the reference in this one place, and the reference is not changed | The reference prototype draws "Research paper" on two lines because its sidebar cannot be resized. The reference file stays exactly as it was received, and the difference is recorded here | UI | Built. The visual comparison still passes with the same numbers, because the sidebar was already allowed a budget for the P1 overrides. The reference file is unchanged |

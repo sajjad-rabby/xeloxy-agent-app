@@ -47,7 +47,12 @@ pre{margin:6px 0;padding:10px 12px;background:var(--cd);border:1px solid var(--l
 .kb{font:12px Consolas,monospace;background:var(--hv);padding:3px 8px;border-radius:6px}.set{display:grid;grid-template-columns:240px 1fr;height:100vh}.sc{overflow:auto;padding:28px}
 @media(max-width:1100px){.av:not(.min){position:fixed;right:18px;bottom:110px;width:72px;height:72px;border-radius:50%;border:1px solid var(--ac);z-index:15}.av:not(.min) .bar{display:none}.app{grid-template-columns:248px 1fr}}
 @media(max-width:800px){.app{grid-template-columns:56px 1fr}.lb,.grp,.ch{display:none}.set{grid-template-columns:56px 1fr}.g2{grid-template-columns:1fr}}
-.chip{max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.wr .hv{opacity:0}.wr:hover .hv,.wr:focus-within .hv{opacity:1}@media(hover:none){.wr .hv{opacity:1}}
+.chip{max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.wr .hv{opacity:0;flex:none}.wr:hover .hv,.wr:focus-within .hv{opacity:1}@media(hover:none){.wr .hv{opacity:1}}
+/* A workspace name stays on one line, the way a session title does. When the
+   sidebar is narrow the name is cut with an ellipsis instead of taking a
+   second line. The navigation labels get the same treatment. */
+.wr .it{flex:1;min-width:0}.wr .lb{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sd-top .it{min-width:0}.sd-top .it .lb{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 
 /* ------------------------------------------------------------
    The model mark.
