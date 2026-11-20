@@ -390,7 +390,7 @@ export function stopWatchingLocalModels() {
 /* Fetch everything the interface shows. A failure in one call does not take
    the others down: the part that failed keeps its empty state. */
 export async function loadAll() {
-  const [status, settings, sessions, models, providers, skills, skillState, board, automations, kiri, approvals, grants, engines, mcp, mcpPerms, voices, profile] =
+  const [status, settings, sessions, models, providers, skills, skillState, board, automations, kiri, approvals, grants, engines, mcp, mcpPerms, voices, profile, migration] =
     await Promise.all([
       api("/api/status").catch(() => null),
       api("/api/settings").catch(() => null),
@@ -409,6 +409,7 @@ export async function loadAll() {
       api("/api/mcp/permissions").catch(() => null),
       api("/api/voices").catch(() => null),
       api("/api/profile").catch(() => null),
+      api("/api/migration/sources").catch(() => null),
     ]);
 
   /* ---- the profile ---- */
@@ -561,6 +562,9 @@ export async function loadAll() {
     state.voiceBrain = voices.preferred_voice_brain || "";
     state.voiceSelection = voices.selection || null;
   }
+
+  /* ---- migration ---- */
+  if (migration) state.migSources = migration;
 
   /* ---- the settings ---- */
   const preferences = settings?.settings || {};

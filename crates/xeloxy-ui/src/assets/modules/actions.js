@@ -1201,6 +1201,44 @@ export const actions = {
     render();
   },
 
+  /* ---- migration ---- */
+  async migrefresh() {
+    const sources = await call("/api/migration/sources", {}, "The sources could not be read.");
+    if (sources) state.migSources = sources;
+    render();
+  },
+  async migscan(value) {
+    state.migSource = value;
+    state.migReport = null;
+    const answer = await call(
+      "/api/migration/plan",
+      { method: "POST", body: { source: value } },
+      "The source could not be scanned.",
+    );
+    if (!answer) return;
+    state.migPlan = answer.plan;
+    state.migFingerprint = answer.fingerprint || "";
+    render();
+  },
+  async migapply() {
+    if (!state.migSource) return;
+    /* An irreversible import needs an explicit confirmation. */
+    if (!window.confirm("Import these items into XELOXY?")) return;
+    const report = await call(
+      "/api/migration/apply",
+      {
+        method: "POST",
+        body: { source: state.migSource, fingerprint: state.migFingerprint },
+      },
+      "The import could not be completed.",
+    );
+    if (!report) return;
+    state.migReport = report.report || report;
+    state.migPlan = null;
+    await refreshSkills();
+    render();
+  },
+
   /* ---- integrations ---- */
   async kdet() {
     const changed = await refreshKiri();

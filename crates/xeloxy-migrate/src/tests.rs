@@ -220,6 +220,19 @@ fn source_names_parse() {
 }
 
 #[test]
+fn the_json_names_parse_back() {
+    // The API writes the serde names; the UI sends them back unchanged.
+    for source in MigrationSource::all() {
+        assert_eq!(
+            MigrationSource::parse(source.serde_name()),
+            Some(source),
+            "{} parses back",
+            source.serde_name()
+        );
+    }
+}
+
+#[test]
 fn detector_finds_existing_sources() {
     let home = temp_root("home");
     let workspace = temp_root("workspace");

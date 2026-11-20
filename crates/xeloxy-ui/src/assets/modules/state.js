@@ -60,6 +60,13 @@ export const state = {
   listening: 0,
   recorder: null,
 
+  /* migration */
+  migSources: null,
+  migSource: "",
+  migPlan: null,
+  migFingerprint: "",
+  migReport: null,
+
   /* integrations */
   kiriSt: "missing",
   kiriInfo: null,

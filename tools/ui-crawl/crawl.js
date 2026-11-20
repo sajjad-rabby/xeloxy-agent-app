@@ -66,6 +66,7 @@ const SKIP_ACTIONS = {
   ms: "adds an MCP server to the profile, not clicked",
   wcreate: "creates a workspace, not clicked",
   dok: "deletes a conversation, not clicked",
+  migapply: "imports skills into the profile, not clicked",
 };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

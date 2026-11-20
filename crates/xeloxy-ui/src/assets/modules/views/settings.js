@@ -21,6 +21,7 @@ const GROUPS = [
       ["ollama", "Ollama", "Local models on this machine."],
       ["voice", "Voice & avatar", "Speech, avatar and camera."],
       ["skills", "Skills", "Folders, loading and trust for skills."],
+      ["migration", "Migration", "Import skills from other agent applications."],
       ["integrations", "Integrations", "Kiri containers and other tools on this machine."],
       ["appearance", "Appearance", "Theme, language and window."],
       ["keys", "Keyboard shortcuts", "Keys that switch to your saved models."],
@@ -145,6 +146,53 @@ function integrations() {
 ${on ? `<div class="cd pad" style="margin-top:14px"><b>How XELOXY uses Kiri</b>${row("Run agent shell commands in a container", "Fresh container with only the folders you authorized", toggle("kiriShell"))}${row("Run local MCP servers in a container", "Chosen per server when you add it", toggle("kiriMcp"))}${row("Run skill scripts in a container", "Scripts bundled with a skill", toggle("skkiri"))}${row("Network inside containers", "Off unless you allow it", '<select class="in" style="width:170px"><option>Off</option><option>Allowed hosts only</option><option>On</option></select>')}${row("Authorized folders", "Read-only unless the workspace allows writing", '<select class="in" style="width:170px"><option>Read-only</option><option>Read and write</option></select>')}${row("Default image", "Used when a task does not name one", '<input class="in" style="width:170px" value="ubuntu:24.04">')}<div class="mu sm" style="margin-top:8px">Every action still goes through the approval gate first. A container isolates an action; it does not permit it. If Kiri stops, tasks that need it fail visibly instead of running on this computer.</div></div><div class="cd pad" style="margin-top:14px"><b>Containers started by XELOXY</b>${status === "running" ? '<div class="mu sm" style="margin-top:8px">Kiri is running. Containers XELOXY starts will be listed here.</div>' : '<div class="mu sm" style="margin-top:8px">Kiri is not running. Start it to run containers.</div>'}</div>` : ""}`;
 }
 
+/* The migration screen: detect sources, preview a plan, then import. */
+function migration() {
+  const sources = state.migSources;
+  const detected = new Set((sources?.detected || []).map((s) => (typeof s === "string" ? s : s.source || s.id)));
+  const all = sources?.all || [];
+  const support = sources?.support || [];
+  const supportOf = (name) => support.find((s) => (s.source || s.id) === name);
+
+  const sourceRows = all.length
+    ? all
+        .map((source) => {
+          const name = typeof source === "string" ? source : source.source || source.id;
+          const label = typeof source === "string" ? source : source.label || name;
+          const found = detected.has(name);
+          const info = supportOf(name);
+          return `<div class="sr"><div style="flex:1"><b>${escapeHtml(label)}</b><div class="mu sm">${found ? "Detected on this machine" : "Not detected"}${info?.skills ? ` · skills: ${escapeHtml(String(info.skills))}` : ""}</div></div><button class="ol" data-a="migscan" data-v="${escapeHtml(name)}">Scan</button></div>`;
+        })
+        .join("")
+    : '<div class="mu sm">Loading sources…</div>';
+
+  let preview = "";
+  if (state.migPlan) {
+    const items = state.migPlan.items || [];
+    const rows = items.length
+      ? items
+          .map(
+            (item) =>
+              `<div class="sr"><div style="flex:1"><b>${escapeHtml(item.label || item.kind)}</b><div class="mu sm">${escapeHtml(item.kind)} · ${escapeHtml(item.source_path || "")}</div></div></div>`,
+          )
+          .join("")
+      : '<div class="mu sm">Nothing to import from this source.</div>';
+    const warnings = (state.migPlan.warnings || [])
+      .map((w) => `<div class="mu sm" style="color:var(--wn)">● ${escapeHtml(w)}</div>`)
+      .join("");
+    preview = `<div class="cd pad" style="margin-top:14px"><div class="row"><b>Preview</b><span class="sp"></span><span class="mu sm">${items.length} item(s)</span></div><div style="margin-top:8px">${rows}${warnings}</div>${items.length ? `<div class="row" style="margin-top:12px"><span class="sp"></span><button class="pb" data-a="migapply">Import ${items.length} item(s)</button></div>` : ""}</div>`;
+  }
+
+  let report = "";
+  if (state.migReport) {
+    const r = state.migReport;
+    report = `<div class="cd pad" style="margin-top:14px"><b>Import result</b><div class="mu sm" style="margin-top:6px">${r.imported || 0} imported · ${r.skipped || 0} skipped · ${r.keys_imported || 0} keys stored</div>${(r.warnings || []).map((w) => `<div class="mu sm">● ${escapeHtml(w)}</div>`).join("")}</div>`;
+  }
+
+  return heading("Migration", "Bring skills and settings in from another agent application.") +
+    `<div class="cd pad"><div class="row"><b>Sources</b><span class="sp"></span><button class="ol" data-a="migrefresh">Refresh</button></div><div style="margin-top:8px">${sourceRows}</div></div>${preview}${report}`;
+}
+
 export function settings() {
   const nav = `<nav class="sd"><button class="it" data-a="nav" data-v="new">${ic("bk")}<span class="lb">Back to app</span></button>${GROUPS.map(
     (group) =>
@@ -171,6 +219,10 @@ export function settings() {
             )
             .join("")}</div>`,
       ).join("");
+  }
+
+  if (state.sub === "migration") {
+    content = migration();
   }
 
   if (state.sub === "prefs") {

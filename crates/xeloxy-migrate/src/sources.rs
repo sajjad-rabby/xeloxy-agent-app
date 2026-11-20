@@ -67,10 +67,28 @@ impl MigrationSource {
     }
 
     /// Parse a source name from the CLI.
+    /// The name serde writes for this source in the JSON API.
+    pub fn serde_name(&self) -> &'static str {
+        match self {
+            MigrationSource::OpenCode => "open-code",
+            MigrationSource::ClaudeCode => "claude-code",
+            MigrationSource::OpenClaw => "open-claw",
+            MigrationSource::Hermes => "hermes",
+            MigrationSource::Cursor => "cursor",
+            MigrationSource::Windsurf => "windsurf",
+            MigrationSource::Cline => "cline",
+            MigrationSource::Dot => "dot",
+            MigrationSource::OpenWork => "open-work",
+            MigrationSource::Laya => "laya",
+        }
+    }
+
     pub fn parse(value: &str) -> Option<Self> {
         let needle = value.trim().to_ascii_lowercase().replace('_', "-");
         Self::all().into_iter().find(|source| {
-            source.as_str() == needle || source.label().to_ascii_lowercase() == needle
+            source.as_str() == needle
+                || source.serde_name() == needle
+                || source.label().to_ascii_lowercase() == needle
         })
     }
 }
