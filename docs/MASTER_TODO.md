@@ -777,7 +777,7 @@ counted as group E or group F work. The groups then follow.
 | ID | Item | Priority | Depends on | Acceptance | Status | Size |
 | --- | --- | --- | --- | --- | --- | --- |
 | V2-B1 | The installed OpenWork skills are inventoried | P1 | none | Every installed skill is listed with its name, source, version, compatibility, dependencies, permissions, installation method and state. The inventory is written to `docs/SKILLS.md` | COMPLETE | medium |
-| V2-B2 | The way skills are installed in XELOXY is decided and built | P1 | V2-B1 | The architecture is chosen from what the code already does, and the choice is written down with the reason | NOT STARTED | medium |
+| V2-B2 | The way skills are installed in XELOXY is decided and built | P1 | V2-B1 | The architecture is chosen from what the code already does, and the choice is written down with the reason | COMPLETE | medium |
 | V2-B3 | The compatible OpenWork skills are installed into XELOXY | P1 | V2-B2 | The compatible skills are present after a clean install, with their instructions, their references and their metadata intact | NOT STARTED | large |
 | V2-B4 | The skills that cannot be migrated are accounted for | P1 | V2-B1 | Every skill that is not installed is listed with the reason and what would be needed to support it | NOT STARTED | small |
 | V2-B5 | Both engines can find and use the installed skills | P1 | V2-B3 | OpenCode V2 and RIG each discover the skills through their own mechanism, the instructions reach the runtime, the supporting files are readable, the permissions are enforced, an error is reported honestly, and the skills are still there after a restart | NOT STARTED | large |

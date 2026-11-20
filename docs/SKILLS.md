@@ -402,6 +402,50 @@ installation decision can be made per skill.
 | what-if-oracle | Structured what-if scenario analysis | references | — | C/none/copy |
 | zarr-python | Chunked N-D scientific arrays with Zarr-Python 3 | references | Zarr-Python 3; S3/GCS | A/tool/copy |
 
+## The installation architecture (V2-B2)
+
+The decision is one profile-owned skill directory, `XELOXY_HOME/skills`, as
+the single source of truth. Everything else is a view of it.
+
+The reasons are in the code already. `CapabilityHub::list_skills` reads
+`XeloxyPaths::skills_dir()`, which is `XELOXY_HOME/skills`, and accepts any
+subdirectory with a `SKILL.md`. That is the only place the interface reads.
+The OpenCode sidecar is given its own home under the profile and looks for
+skills at `~/.agents/skills` relative to that home, which is a different
+folder. Rig has no skill loading at all. Three independent folders would drift
+apart, so one folder is chosen and the engines are adapted to it.
+
+The architecture has four parts:
+
+1. **The source of truth.** `XELOXY_HOME/skills/<name>/SKILL.md` plus its
+   supporting folders. The interface reads this directly. A user can add a
+   folder here and it appears on the next load.
+2. **The bundled set.** A curated, licence-cleared subset of the inventory
+   above is embedded in the release and written into `XELOXY_HOME/skills` on
+   first run and on upgrade, without overwriting a skill the user changed.
+   This is what makes skills available immediately after install. Which ones
+   are in the set is decided in V2-B3 from the class codes and the licence
+   audit, not from convenience.
+3. **The engine adapters.** On startup XELOXY syncs the source directory into
+   the sidecar's `~/.agents/skills` under its profile home, so OpenCode sees
+   the same skills the interface lists. Rig has no native loader, so XELOXY
+   injects the selected skill's instructions into the prompt it sends; the
+   skill is still one file in one place.
+4. **Migration.** V2-C imports external skills into the same source directory
+   through source adapters, with provenance recorded beside each imported
+   skill. Migration never writes into an engine's private folder.
+
+What this rules out: bundling a runtime, copying credentials, and installing
+a skill by executing its scripts. A skill that needs an external tool is
+installed as instructions and references only; the tool is a separate
+dependency that the licence and security gates decide on. No skill is
+executed during installation or scanning.
+
+The consequences for the remaining items: V2-B3 copies the cleared subset
+into the embedded bundle and writes the sync; V2-B4 writes a reason for every
+skill left out; V2-B5 and V2-B6 build the runtime and the list/grid views over
+the one source directory; V2-C writes adapters that all land in it.
+
 ## What this means for the next items
 
 - **V2-B2** must choose one installation architecture for three very
