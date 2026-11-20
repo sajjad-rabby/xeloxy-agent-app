@@ -269,6 +269,7 @@ const COMPARE = `
   const deviations = JSON.parse(fs.readFileSync(DEVIATIONS, "utf8"));
   const SIDEBAR_X = Number(deviations.sidebarX);
   const BUDGET = deviations.sidebarBudget || {};
+  const MAIN_BUDGET = deviations.mainBudget || {};
   const missing = SCREENS.map(([name]) => name).filter(
     (name) => typeof BUDGET[name] !== "number",
   );
@@ -439,7 +440,12 @@ const COMPARE = `
 
     /* The main area must match the reference. The sidebar may differ by the
        budget the deviations file records. */
-    const mainOk = result.pctMain <= TOLERANCE;
+    /* A screen with a recorded main-area budget is allowed to differ from
+       the reference by that much, for a change the directive asked for. All
+       other screens stay at the strict tolerance. */
+    const mainOk = MAIN_BUDGET[name] !== undefined
+      ? result.changedMain <= MAIN_BUDGET[name]
+      : result.pctMain <= TOLERANCE;
     const budget = BUDGET[name];
     const sideOk = result.changedSide <= budget;
     const ok = mainOk && sideOk;

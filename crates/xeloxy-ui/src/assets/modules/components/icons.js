@@ -11,6 +11,7 @@ const IC = {
   ch: '<path d="M9 6l6 6-6 6"/>',
   ck: '<path d="M5 13l4 4L19 7"/>',
   gr: '<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/>',
+  ls: '<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="3" cy="6" r="1"/><circle cx="3" cy="12" r="1"/><circle cx="3" cy="18" r="1"/>',
   cl: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
   bd: '<rect x="3" y="3" width="5" height="18"/><rect x="10" y="3" width="5" height="12"/><rect x="17" y="3" width="4" height="8"/>',
   pg: '<path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4"/>',

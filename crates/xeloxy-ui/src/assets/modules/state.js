@@ -65,7 +65,7 @@ export const state = {
   kiriInfo: null,
   skF: "All",
   skq: "",
-  skSel: 0,
+  skView: "grid",
   skills: [],
 
   /* board */

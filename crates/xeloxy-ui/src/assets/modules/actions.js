@@ -1153,11 +1153,8 @@ export const actions = {
     const skill = state.skills.find((item) => String(item.id) === String(value));
     if (skill) skill.on = skill.on ? 0 : 1;
   },
-  sksel(value) {
-    state.skSel = value;
-  },
-  skback() {
-    state.skSel = 0;
+  skview(value) {
+    state.skView = value === "list" ? "list" : "grid";
   },
   skf(value) {
     state.skF = value;
@@ -1169,7 +1166,6 @@ export const actions = {
   skdel(value) {
     if (!window.confirm("Remove this skill?")) return;
     state.skills = state.skills.filter((item) => String(item.id) !== String(value));
-    state.skSel = 0;
   },
   skimp() {
     toast("Importing a skill folder is not available yet.");
