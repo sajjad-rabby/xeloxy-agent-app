@@ -808,13 +808,13 @@ items below carry that detail; none of it changes the architecture.
 
 | ID | Item | Priority | Depends on | Acceptance | Status | Size |
 | --- | --- | --- | --- | --- | --- | --- |
-| V2-D1 | The design audit | P1 | none | The audit covers the tokens, the typography, the spacing, the surfaces, the states, the motion and the accessibility, and the findings are written down | NOT STARTED | medium |
-| V2-D2 | The glass design language | P1 | V2-D1 | The surfaces are subtly translucent with controlled blur, layered depth, refined borders, soft shadows, one radius scale, balanced contrast, and professional hover, focus, active and selected states. The text stays readable | NOT STARTED | large |
-| V2-D3 | The typography and the component sizing | P1 | V2-D1 | One type scale and one sizing scale are in use across the navigation, the headings, the labels, the buttons, the inputs, the menus, the popovers, the modals, the table rows, the sidebar and the icons | NOT STARTED | large |
-| V2-D4 | The layout is responsive | P1 | V2-D1 | The application is checked at 1920x1080, 1440x900, 1366x768, 1280x720 and in a narrow window. The sidebars adapt, the panels do not overlap, the modals stay inside the viewport, the popovers stay on screen, the tables stay readable, the text does not overflow and the composer stays in place | NOT STARTED | large |
-| V2-D5 | The accessibility and the interaction quality | P1 | V2-D1 | The keyboard reaches every control, the focus is visible, the contrast passes, the hit targets are large enough, the menus dismiss, the modals take and give back the focus, and the errors and the loading states are shown | NOT STARTED | large |
-| V2-D6 | The before and after screenshots | P1 | V2-D2, V2-D3, V2-D4 | The same screens are captured before and after at the same size, and the two sets are compared | NOT STARTED | medium |
-| V2-D7 | The regression verification | P1 | V2-D6 | The smoke test, the crawler and the visual comparison still pass, and the approved layout has not been broken | NOT STARTED | medium |
+| V2-D1 | The design audit | P1 | none | The audit covers the tokens, the typography, the spacing, the surfaces, the states, the motion and the accessibility, and the findings are written down | COMPLETE | medium |
+| V2-D2 | The glass design language | P1 | V2-D1 | The surfaces are subtly translucent with controlled blur, layered depth, refined borders, soft shadows, one radius scale, balanced contrast, and professional hover, focus, active and selected states. The text stays readable | COMPLETE | large |
+| V2-D3 | The typography and the component sizing | P1 | V2-D1 | One type scale and one sizing scale are in use across the navigation, the headings, the labels, the buttons, the inputs, the menus, the popovers, the modals, the table rows, the sidebar and the icons | COMPLETE | large |
+| V2-D4 | The layout is responsive | P1 | V2-D1 | The application is checked at 1920x1080, 1440x900, 1366x768, 1280x720 and in a narrow window. The sidebars adapt, the panels do not overlap, the modals stay inside the viewport, the popovers stay on screen, the tables stay readable, the text does not overflow and the composer stays in place | IN PROGRESS | large |
+| V2-D5 | The accessibility and the interaction quality | P1 | V2-D1 | The keyboard reaches every control, the focus is visible, the contrast passes, the hit targets are large enough, the menus dismiss, the modals take and give back the focus, and the errors and the loading states are shown | IN PROGRESS | large |
+| V2-D6 | The before and after screenshots | P1 | V2-D2, V2-D3, V2-D4 | The same screens are captured before and after at the same size, and the two sets are compared | COMPLETE | medium |
+| V2-D7 | The regression verification | P1 | V2-D6 | The smoke test, the crawler and the visual comparison still pass, and the approved layout has not been broken | COMPLETE | medium |
 
 ### Group E. The backend and the engines
 
