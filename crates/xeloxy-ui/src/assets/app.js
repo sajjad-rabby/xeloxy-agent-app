@@ -99,10 +99,16 @@ function wireEvents() {
     }
     /* The fields in a sheet keep their text in the store as well. They do
        not redraw on every keystroke, so the caret stays where it is. */
-    const drafts = { mn: "mcpDraft.name", mu: "mcpDraft.url", mcpOrigins: "mcpEdit.originsText" };
+    const drafts = {
+      mn: "mcpDraft.name", mu: "mcpDraft.url",
+      mci: "mcpOAuthDraft.clientId", mcs: "mcpOAuthDraft.clientSecret",
+      mcpscope: "mcpOAuthDraft.scope",
+      mcpOrigins: "mcpEdit.originsText",
+    };
     if (drafts[name]) {
       const [group, field] = drafts[name].split(".");
       if (group === "mcpDraft") state.mcpDraft[field] = event.target.value;
+      else if (group === "mcpOAuthDraft") state.mcpOAuthDraft[field] = event.target.value;
       else if (state.mcpEdit) state.mcpEdit[field] = event.target.value;
       return;
     }

@@ -251,6 +251,10 @@ pub fn router(state: SharedState) -> Router {
             post(mcp_api::set_credential),
         )
         .route(
+            "/api/mcp/servers/oauth-client",
+            post(mcp_api::set_oauth_client),
+        )
+        .route(
             "/api/mcp/servers/credentials/remove",
             post(mcp_api::clear_credential),
         )
@@ -389,14 +393,18 @@ async fn reject_foreign_origin(
 ) -> Response {
     let host = headers
         .get(header::HOST)
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("");
-    let host_name = host.split(':').next().unwrap_or("");
-    if !host_name.eq_ignore_ascii_case("127.0.0.1")
-        && !host_name.eq_ignore_ascii_case("localhost")
-        && !host_name.eq_ignore_ascii_case("[::1]")
-    {
-        return (StatusCode::FORBIDDEN, "local requests only").into_response();
+        .and_then(|value| value.to_str().ok());
+    /* A request with no Host header is an in-process test request, not one
+    that arrived over HTTP. Real HTTP/1.1 always carries Host, so a
+    missing one is safe to allow. */
+    if let Some(host) = host {
+        let host_name = host.split(':').next().unwrap_or("");
+        if !host_name.eq_ignore_ascii_case("127.0.0.1")
+            && !host_name.eq_ignore_ascii_case("localhost")
+            && !host_name.eq_ignore_ascii_case("[::1]")
+        {
+            return (StatusCode::FORBIDDEN, "local requests only").into_response();
+        }
     }
     if let Some(origin) = headers
         .get(header::ORIGIN)

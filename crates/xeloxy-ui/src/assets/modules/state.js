@@ -122,6 +122,7 @@ export const state = {
   models: [],
   msgs: [],
   mcp: [],
+  connectors: null,
   prov: [],
   allp: [],
   oll: [],
@@ -156,6 +157,9 @@ export const state = {
   /* What has been typed in the add sheet. It is kept here so a redraw does
      not throw away a name or an address that was pasted in. */
   mcpDraft: { name: "", url: "" },
+  /* The OAuth client fields in the add sheet, kept across a redraw. */
+  mcpOAuth: 0,
+  mcpOAuthDraft: { clientId: "", clientSecret: "", scope: "" },
   /* The permissions the backend offers, and the network policies. */
   mcpPerms: { permissions: [], network_policies: [] },
   /* The permissions editor: {id, permissions, networkPolicy, origins,

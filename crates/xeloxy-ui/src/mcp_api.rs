@@ -633,6 +633,72 @@ pub struct ServerCredentialRequest {
     pub access_token: String,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct OAuthClientRequest {
+    pub id: String,
+    #[serde(default)]
+    pub client_id: String,
+    #[serde(default)]
+    pub client_secret: String,
+}
+
+/// Store a server's own OAuth client credentials in the vault.
+///
+/// XELOXY registers itself dynamically with servers that support it. A
+/// server that issues its own client id and secret can have them stored
+/// here; the values never reach the registry file or the interface.
+pub async fn set_oauth_client(
+    State(state): State<SharedState>,
+    Json(request): Json<OAuthClientRequest>,
+) -> Response {
+    let registry = state.mcp.registry();
+    if registry.get(&request.id).is_none() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": format!("No MCP server named `{}`.", request.id) })),
+        )
+            .into_response();
+    }
+    let client_id = request.client_id.trim();
+    let secret = request.client_secret.trim();
+    if client_id.is_empty() && secret.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Give a client id or a client secret." })),
+        )
+            .into_response();
+    }
+    if !client_id.is_empty() {
+        let name = format!("mcp-oauth-client-id:{}", request.id);
+        if let Err(err) = state.vault.store(
+            &name,
+            client_id,
+            xeloxy_security::CredentialKind::OAuthToken,
+        ) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": format!("The client id could not be stored: {err}") })),
+            )
+                .into_response();
+        }
+    }
+    if !secret.is_empty() {
+        let name = format!("mcp-oauth-client-secret:{}", request.id);
+        if let Err(err) =
+            state
+                .vault
+                .store(&name, secret, xeloxy_security::CredentialKind::OAuthToken)
+        {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": format!("The client secret could not be stored: {err}") })),
+            )
+                .into_response();
+        }
+    }
+    (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+}
+
 /// Give one server an access token.
 ///
 /// The token is written to the OS vault under the server's own name. The
@@ -871,12 +937,21 @@ fn redirect_uri(headers: &HeaderMap) -> Option<String> {
 ///
 /// The person opens the returned address in their own browser. The app keeps
 /// the proof key in memory until the code comes back.
+#[derive(Debug, Deserialize)]
+pub struct StartOAuthRequest {
+    /// Optional scopes to ask for. The server's own metadata is used when
+    /// this is empty.
+    #[serde(default)]
+    pub scope: Option<String>,
+}
+
 pub async fn start_oauth(
     State(state): State<SharedState>,
     Path(id): Path<String>,
     headers: HeaderMap,
+    Json(request): Json<StartOAuthRequest>,
 ) -> Response {
-    match begin_oauth(&state, &id, &headers).await {
+    match begin_oauth(&state, &id, &headers, request.scope.as_deref()).await {
         Ok(url) => (
             StatusCode::OK,
             Json(json!({
@@ -920,6 +995,7 @@ async fn begin_oauth(
     state: &SharedState,
     id: &str,
     headers: &HeaderMap,
+    scope: Option<&str>,
 ) -> Result<String, SignInError> {
     let registry = state.mcp.registry();
     let Some(config) = registry.get(id).cloned() else {
@@ -944,7 +1020,7 @@ async fn begin_oauth(
     };
 
     let client = OAuthClient::new();
-    let pending = match client.start(&url, "XELOXY", &redirect, None).await {
+    let pending = match client.start(&url, "XELOXY", &redirect, scope).await {
         Ok(pending) => pending,
         Err(err) => {
             return Err(SignInError::new(
@@ -976,7 +1052,7 @@ pub async fn signin(
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> Response {
-    let url = match begin_oauth(&state, &id, &headers).await {
+    let url = match begin_oauth(&state, &id, &headers, None).await {
         Ok(url) => url,
         Err(err) => return err.into_response(),
     };
@@ -1279,7 +1355,13 @@ mod oauth_tests {
             "127.0.0.1:9999".parse().expect("the host"),
         );
 
-        let response = start_oauth(State(state.clone()), Path("cloud".to_string()), headers).await;
+        let response = start_oauth(
+            State(state.clone()),
+            Path("cloud".to_string()),
+            headers,
+            Json(StartOAuthRequest { scope: None }),
+        )
+        .await;
         assert_eq!(response.status(), StatusCode::OK);
 
         let body = response_body(response).await;
@@ -1365,7 +1447,13 @@ mod oauth_tests {
             "example.test".parse().expect("the host"),
         );
 
-        let response = start_oauth(State(state.clone()), Path("cloud".to_string()), headers).await;
+        let response = start_oauth(
+            State(state.clone()),
+            Path("cloud".to_string()),
+            headers,
+            Json(StartOAuthRequest { scope: None }),
+        )
+        .await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
 

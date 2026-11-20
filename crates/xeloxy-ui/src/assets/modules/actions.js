@@ -1612,6 +1612,10 @@ export const actions = {
   mt(value) {
     state.mcpType = value;
   },
+  mo() {
+    state.mcpOAuth = state.mcpOAuth ? 0 : 1;
+    render();
+  },
   /* Read the servers again. */
   async mcprf() {
     const done = await refreshMcp();
@@ -1669,10 +1673,29 @@ export const actions = {
       "The server could not be added.",
     );
     if (created) {
+      /* If the person supplied OAuth client credentials, store them in the
+         vault under the server's id. They never go into the registry file. */
+      const oauth = state.mcpOAuthDraft || {};
+      if (remote && (oauth.clientId?.trim() || oauth.clientSecret?.trim())) {
+        await call(
+          "/api/mcp/servers/oauth-client",
+          {
+            method: "POST",
+            body: {
+              id: created.id || created.name || name,
+              client_id: oauth.clientId || "",
+              client_secret: oauth.clientSecret || "",
+            },
+          },
+          "The OAuth credentials could not be stored.",
+        );
+      }
       /* The backend is the source of truth for the servers, so the list is
          read again rather than guessed at. */
       await refreshMcp();
       state.modal = null;
+      state.mcpOAuth = 0;
+      state.mcpOAuthDraft = { clientId: "", clientSecret: "", scope: "" };
       render();
     }
   },

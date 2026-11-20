@@ -406,6 +406,7 @@ export async function loadAll() {
       api("/api/approvals/grants").catch(() => null),
       api("/api/engines").catch(() => null),
       api("/api/mcp/servers").catch(() => null),
+      api("/api/connectors").catch(() => null),
       api("/api/mcp/permissions").catch(() => null),
       api("/api/voices").catch(() => null),
       api("/api/profile").catch(() => null),
