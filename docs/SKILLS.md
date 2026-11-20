@@ -446,6 +446,46 @@ into the embedded bundle and writes the sync; V2-B4 writes a reason for every
 skill left out; V2-B5 and V2-B6 build the runtime and the list/grid views over
 the one source directory; V2-C writes adapters that all land in it.
 
+## What is bundled (V2-B3)
+
+Two skills are embedded in the release and written into
+`XELOXY_HOME/skills` on first run: `karpathy-guidelines` and
+`fixing-metadata`. Both are MIT with attribution in the file, both are pure
+instructions with no supporting folders, and neither needs a tool, runtime,
+account or network service. `bundled_skills::install` writes a skill only when
+its `SKILL.md` is missing, so a skill the person has changed is never
+overwritten. A live run confirmed both appear in `GET /api/skills` after a
+fresh start.
+
+This is deliberately a small first set. The rest of the inventory is not
+bundled yet because the licence audit (V2-F4) has not cleared it and because
+most of it needs an external dependency. The mechanism is in place, so adding
+a cleared skill later is a matter of adding one entry to the embedded list.
+
+## Why the rest are not bundled (V2-B4)
+
+Every skill in the tables above is accounted for by one of these reasons. The
+class code and dependency column on each row say which one applies.
+
+| Reason | Skills | What would be needed |
+| --- | --- | --- |
+| Already bundled | 2 | Nothing; they ship now |
+| Licence not cleared | 13 | A rights decision for GPL-2.0, GPLv3, GPL-3.0-or-later, CC BY-NC-SA 4.0, "Unknown" and "Complete terms in LICENSE.txt" entries |
+| No licence declared | 133 | The author's licence confirmed, or the skill left out |
+| Other permissive licence | 49 | The BSD/Apache notice carried into the third-party notices (V2-F5) |
+| MIT but needs a runtime, API or account | 139 | The external tool or service available, or the skill left as instructions only |
+| Duplicate name | 1 | `humanizer` is in both AGENTS and OPENCODE; one copy is enough |
+
+The counts are from the real frontmatter: 141 MIT, 49 other permissive, 13
+restrictive and 133 with no licence field, of which two MIT skills are the
+bundled ones. The 139 figure is the MIT remainder that carries a dependency
+in the inventory; those are not refused, they are simply not useful without
+their tool. None of them is silently dropped: all 336 remain listed above
+with their name, source, description, supporting folders and dependency.
+
+No skill is executed during installation or scanning, and no credential or
+API key is copied into the bundle.
+
 ## What this means for the next items
 
 - **V2-B2** must choose one installation architecture for three very
