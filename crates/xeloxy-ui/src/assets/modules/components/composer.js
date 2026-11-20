@@ -69,6 +69,12 @@ export function composer() {
           .join("")}<hr style="border:0;border-top:1px solid var(--ln)"><button class="pr" data-a="wsAdd">+ Add workspace…</button></div>`
       : "";
 
-  return `<div class="cmp">${modelPop}${workspacePop}
+  /* The camera preview lives in the composer, so it is on every screen that
+     can send a message. The stream is reattached after each draw. */
+  const camera = state.camOn
+    ? `<div class="cd pad" style="margin-bottom:8px"><div class="row"><b>Camera</b><span class="sp"></span><button class="ol" data-a="attach">Attach frame</button><button class="ol" data-a="cam">Turn off</button></div><video id="cam-preview" autoplay playsinline muted style="width:100%;max-height:200px;background:#000;border-radius:8px;margin-top:8px"></video>${state.pendingFrame ? '<div class="mu sm" style="margin-top:6px">A frame is attached to your next message.</div>' : ""}</div>`
+    : "";
+
+  return `<div class="cmp">${modelPop}${workspacePop}${camera}
 <div class="cb"><textarea id="dr" placeholder="Describe your task…">${escapeHtml(state.draft || "")}</textarea><div class="row"><button data-a="attach" data-v="Attach a camera frame" aria-label="Attach">${ic("pl")}</button><button class="chip" data-a="mdl">${escapeHtml(chipLabel())} ▾</button>${isNew ? `<button class="chip" data-a="wchip"><span class="dot" style="background:${workspace?.c || "var(--ln)"}"></span>${escapeHtml(workspace?.n || "No workspace")} ▾</button>` : ""}<span class="sp"></span><button data-a="${state.listening ? "micstop" : "mic"}" aria-label="${state.listening ? "Stop recording" : "Voice input"}" title="${state.listening ? "Stop recording" : "Voice input"}" style="${state.listening ? "color:var(--ac)" : ""}">${ic(state.listening ? "sq" : "mic")}</button><button class="pb" data-a="${state.run ? "stop" : "send"}" aria-label="${state.run ? "Stop" : "Send"}">${ic(state.run ? "sq" : "up")}</button></div></div></div>`;
 }

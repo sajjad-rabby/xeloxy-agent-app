@@ -282,47 +282,60 @@ async function startCamera() {
     toast("The camera is not available.", true);
     return;
   }
-  try {
-    const devices = (await navigator.mediaDevices.enumerateDevices())
-      .filter((device) => device.kind === "videoinput")
-      .map((device) => ({ id: device.deviceId, label: device.label || "" }));
-    await api("/api/vision/devices", { method: "POST", body: { devices } }).catch(() => {});
-    const local = !!state.t.camlocal;
-    const session = await call(
-      "/api/vision/capture",
-      {
-        method: "POST",
-        body: {
-          action: "start",
-          source: "camera",
-          mode: "live",
-          device_id: devices[0]?.id || "",
-          destination: local ? "localonly" : "visionmodel",
-          model_id: local ? undefined : state.model || undefined,
-          retention: "ephemeral",
-          local,
-        },
-      },
-      "The capture session could not start.",
-    );
-    if (!session?.session) throw new Error("no session");
-    state.captureSession = session.session.id || "";
-    /* The session starts awaiting permission. The person agreed in the
-       camera dialog, so record the grant before any frame is taken. */
-    const granted = await call(
-      "/api/vision/capture",
-      { method: "POST", body: { action: "grant", session_id: state.captureSession } },
-      "The camera consent could not be recorded.",
-    );
-    if (!granted) throw new Error("no grant");
-    state.camDevices = devices;
-    state.cameraStream = stream;
-    state.camOn = 1;
-  } catch {
+  const devices = (await navigator.mediaDevices.enumerateDevices())
+    .filter((device) => device.kind === "videoinput")
+    .map((device) => ({ id: device.deviceId, label: device.label || "" }));
+  if (!devices.length) {
     for (const track of stream.getTracks()) track.stop();
     await api("/api/hardware/camera", { method: "POST", body: { allowed: false } }).catch(() => {});
-    toast("The camera could not be started.", true);
+    toast("No camera was found on this machine.", true);
+    return;
   }
+  await api("/api/vision/devices", { method: "POST", body: { devices } }).catch(() => {});
+  /* A session that sends frames to a model needs one selected. Without one,
+     the frames stay on this machine until a message carries them. */
+  const local = !!state.t.camlocal || !state.model;
+  const destination = local ? "localonly" : "visionmodel";
+  const session = await call(
+    "/api/vision/capture",
+    {
+      method: "POST",
+      body: {
+        action: "start",
+        source: "camera",
+        mode: "live",
+        device_id: devices[0].id,
+        destination,
+        model_id: local ? undefined : state.model,
+        retention: "ephemeral",
+        local,
+      },
+    },
+    "The capture session could not start.",
+  );
+  if (!session?.session) {
+    for (const track of stream.getTracks()) track.stop();
+    await api("/api/hardware/camera", { method: "POST", body: { allowed: false } }).catch(() => {});
+    return;
+  }
+  state.captureSession = session.session.id || "";
+  /* The session starts awaiting permission. The person agreed in the
+     camera dialog, so record the grant before any frame is taken. */
+  const granted = await call(
+    "/api/vision/capture",
+    { method: "POST", body: { action: "grant", session_id: state.captureSession } },
+    "The camera consent could not be recorded.",
+  );
+  if (!granted) {
+    await api("/api/vision/capture", { method: "POST", body: { action: "stop", session_id: state.captureSession } }).catch(() => {});
+    for (const track of stream.getTracks()) track.stop();
+    await api("/api/hardware/camera", { method: "POST", body: { allowed: false } }).catch(() => {});
+    state.captureSession = "";
+    return;
+  }
+  state.camDevices = devices;
+  state.cameraStream = stream;
+  state.camOn = 1;
   render();
 }
 
@@ -1192,6 +1205,29 @@ export const actions = {
   },
   kopen() {
     toast("Opens the Kiri app");
+  },
+
+  /* ---- approvals ---- */
+  async appr(value, element) {
+    const answer = element?.dataset?.answer || "once";
+    const saved = await call(
+      `/api/approvals/${encodeURIComponent(value)}`,
+      { method: "POST", body: { answer } },
+      "The approval could not be answered.",
+    );
+    if (!saved) return;
+    state.approvals = state.approvals.filter((item) => String(item.id) !== String(value));
+    render();
+  },
+  async apprd(value) {
+    const saved = await call(
+      `/api/approvals/${encodeURIComponent(value)}/dismiss`,
+      { method: "POST" },
+      "The request could not be dismissed.",
+    );
+    if (!saved) return;
+    state.approvals = state.approvals.filter((item) => String(item.id) !== String(value));
+    render();
   },
 
   /* ---- settings ---- */

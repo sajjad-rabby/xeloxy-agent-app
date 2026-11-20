@@ -44,12 +44,6 @@ export function chatView() {
   const live = state.streamText
     ? `<div style="line-height:1.6">${escapeHtml(state.streamText)}</div>`
     : "";
-  /* The camera preview lives only while the camera is on. The stream is set
-     on the element after each draw, so the video keeps playing across a
-     redraw. */
-  const camera = state.camOn
-    ? `<div class="cd pad" style="margin-bottom:10px"><div class="row"><b>Camera</b><span class="sp"></span><button class="ol" data-a="attach">Attach frame</button><button class="ol" data-a="cam">Turn off</button></div><video id="cam-preview" autoplay playsinline muted style="width:100%;max-height:240px;background:#000;border-radius:8px;margin-top:8px"></video>${state.pendingFrame ? '<div class="mu sm" style="margin-top:6px">A frame is attached to your next message.</div>' : ""}</div>`
-    : "";
   return `<div class="hd"><b>${escapeHtml(title)}</b><span class="mu">· ${escapeHtml(workspace)}</span><span class="sp"></span><span class="chip"><span class="dot" style="background:var(--ok)"></span>${engine} · Model ready</span></div>
 <div class="body"><div class="wrap" style="display:flex;flex-direction:column;gap:14px">${state.msgs.map(block).join("")}${live}</div></div>${composer()}`;
 }

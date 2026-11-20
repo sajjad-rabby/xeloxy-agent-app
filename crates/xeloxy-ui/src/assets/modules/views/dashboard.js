@@ -24,6 +24,15 @@ export function dash() {
   const opencode = engines.opencode || { label: "Not checked", ok: false };
   const rig = engines.rig || { label: "Not checked", ok: false };
 
+  const approvals = (state.approvals || []).length
+    ? state.approvals
+        .map(
+          (item) =>
+            `<div class="sr"><div style="flex:1"><b>${escapeHtml(item.summary || item.capability || "Permission request")}</b><div class="mu sm">${escapeHtml(item.detail || "")}${item.project ? ` · ${escapeHtml(item.project)}` : ""}${item.state === "abandoned" ? " · left over from a run that ended" : ""}</div></div>${item.state === "abandoned" ? `<button class="ol" data-a="apprd" data-v="${escapeHtml(item.id)}">Dismiss</button>` : `<button class="ol" data-a="appr" data-v="${escapeHtml(item.id)}" data-answer="once">Allow once</button><button class="ol" data-a="appr" data-v="${escapeHtml(item.id)}" data-answer="always">Always</button><button class="ol er" data-a="appr" data-v="${escapeHtml(item.id)}" data-answer="reject">Reject</button>`}</div>`,
+        )
+        .join("")
+    : '<div class="mu sm">Nothing is waiting for you.</div>';
+
   const tasks = state.todos.length
     ? state.todos
         .map(
@@ -40,7 +49,8 @@ export function dash() {
     state.recent && state.recent.length
       ? " " + state.recent.map((item) => escapeHtml(item)).join(" ")
       : ""
-  }</div></div></div>
+     }</div></div></div>
+${(state.approvals || []).length ? `<div class="cd pad" style="margin-top:16px"><div class="row"><b>Requests waiting for you</b><span class="sp"></span><span class="mu sm">Nothing is approved automatically</span></div><div style="margin-top:8px">${approvals}</div></div>` : ""}
 <div class="cd pad" style="margin-top:16px"><div class="row"><b>To-do and reminders</b><span class="sp"></span><button class="ol" data-a="tdtest" disabled title="Windows notifications are not available yet." aria-disabled="true">Test reminder in 5 s</button></div>
 <div class="row" style="margin:12px 0;flex-wrap:wrap"><input class="in" id="tdt" placeholder="Add a task" style="flex:2;min-width:180px"><input class="in" id="tdd" type="datetime-local" style="flex:1;min-width:190px" disabled title="Reminders need Windows notifications, which are not available yet." aria-disabled="true"><select class="in" id="tdy" style="width:150px" disabled title="Reminders need Windows notifications, which are not available yet." aria-disabled="true"><option value="note">Notification</option><option value="alarm">Alarm</option></select><button class="pb" data-a="tdadd">Add</button></div>
 ${tasks}
