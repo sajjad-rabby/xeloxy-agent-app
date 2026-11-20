@@ -54,21 +54,48 @@ pub fn sync_between(from: &Path, to: &Path) -> Result<usize> {
             path: target_dir.clone(),
             source: source_err,
         })?;
-        let target_file = target_dir.join("SKILL.md");
-        let text = std::fs::read_to_string(&skill_file).map_err(|source_err| XeloxyError::Io {
-            path: skill_file.clone(),
-            source: source_err,
-        })?;
-        let current = std::fs::read_to_string(&target_file).unwrap_or_default();
-        if current != text {
-            std::fs::write(&target_file, &text).map_err(|source_err| XeloxyError::Io {
-                path: target_file.clone(),
-                source: source_err,
-            })?;
-        }
+        /* Copy the whole skill, not just SKILL.md: references, templates and
+        scripts have to be readable by the engine too. */
+        copy_tree(&source, &target_dir)?;
         synced += 1;
     }
     Ok(synced)
+}
+
+/// Copy a directory tree, replacing files that changed. Bounded to the small
+/// skill folders the profile holds; no symlinks are followed.
+fn copy_tree(from: &Path, to: &Path) -> Result<()> {
+    for entry in std::fs::read_dir(from).map_err(|source| XeloxyError::Io {
+        path: from.to_path_buf(),
+        source,
+    })? {
+        let entry = entry.map_err(|source| XeloxyError::Io {
+            path: from.to_path_buf(),
+            source,
+        })?;
+        let source = entry.path();
+        let target = to.join(entry.file_name());
+        if source.is_dir() {
+            std::fs::create_dir_all(&target).map_err(|source_err| XeloxyError::Io {
+                path: target.clone(),
+                source: source_err,
+            })?;
+            copy_tree(&source, &target)?;
+        } else if source.is_file() {
+            let text = std::fs::read(&source).map_err(|source_err| XeloxyError::Io {
+                path: source.clone(),
+                source: source_err,
+            })?;
+            let current = std::fs::read(&target).unwrap_or_default();
+            if current != text {
+                std::fs::write(&target, &text).map_err(|source_err| XeloxyError::Io {
+                    path: target.clone(),
+                    source: source_err,
+                })?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The instructions of the installed skills, for a Rig system preamble.
@@ -143,12 +170,20 @@ mod tests {
             "---\nname: demo\n---\nDo the thing.",
         )
         .expect("the skill file");
+        let refs = skill.join("references");
+        std::fs::create_dir_all(&refs).expect("the references folder");
+        std::fs::write(refs.join("guide.md"), "a reference").expect("the reference");
 
         let count = sync_between(from.path(), to.path()).expect("the sync");
         assert_eq!(count, 1);
         let copied = std::fs::read_to_string(to.path().join("demo").join("SKILL.md"))
             .expect("the copied skill");
         assert!(copied.contains("Do the thing."));
+        assert_eq!(
+            std::fs::read_to_string(to.path().join("demo").join("references").join("guide.md"))
+                .expect("the copied reference"),
+            "a reference"
+        );
     }
 
     #[test]
