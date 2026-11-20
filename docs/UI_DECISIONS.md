@@ -495,3 +495,22 @@ are the ones that were open while that was built.
 | D125 | The interface reads the real list and writes through routes | The old controls were stubs: a created automation was a number made up in the browser and "Run now" changed a label after two seconds | UI | Built. `crates/xeloxy-ui/src/assets/modules/actions.js` and `modules/loader.js`. The smoke test creates one through the form and sees it in the list |
 | D126 | The workspace is matched by its folder path, not its screen number | The backend keeps a path; the interface keeps a number. Matching them keeps the detail screen honest | UI | Built. `crates/xeloxy-ui/src/assets/modules/loader.js`. `applyAutos` maps the path to the workspace key |
 | D127 | "Open chat" opens the conversation the run made | A run that answered has a real conversation. A tooltip was not a control | UI | Built. `crates/xeloxy-ui/src/assets/modules/views/automations.js`. The button carries the run's conversation id |
+
+## Part Q. Decisions taken for the Kiri detection (2026-11-21)
+
+The Integrations page reported a state the frontend made up. "Re-check"
+cycled three states in a fixed loop, and the running state showed a sample
+container. The decisions below are the ones that were open while that was
+built.
+
+| ID | Decision | Why | Owner | Status and evidence |
+| --- | --- | --- | --- | --- |
+| D128 | The state comes from a backend route, not a frontend cycle | A state the interface cycles on its own is a picture of a check. Only the machine can say whether Kiri is there | Backend | Built. `crates/xeloxy-ui/src/kiri_api.rs`. `GET /api/integrations/kiri` returns the state and the evidence |
+| D129 | The check looks for the executable, the Docker context and a health check | One signal is not enough: an executable can be left behind after an uninstall, and a context can exist while the runtime is down | Backend | Built. `crates/xeloxy-ui/src/kiri_api.rs`. Tests cover a context on its own and an endpoint that does not answer |
+| D130 | The health check speaks the Docker Engine API on the named pipe | Kiri serves `npipe:////./pipe/kiri`. A genuine check asks `/_ping` rather than testing whether a file exists | Backend | Built. `crates/xeloxy-ui/src/kiri_api.rs`. The live check answered on this machine |
+| D131 | The health check is testable through a TCP endpoint | A fake Docker Engine API server can answer the same request, so the check is exercised without Kiri installed | Backend | Built. `crates/xeloxy-ui/src/kiri_api.rs`. A test starts a fake server, then refuses the port and checks the state changes |
+| D132 | The three states are missing, stopped and running | The page already used these names. Keeping them means the view changes only where it reads the real state | Backend | Built. `crates/xeloxy-ui/src/kiri_api.rs`. `KiriState::as_str` returns the three names |
+| D133 | The page shows the reason the backend gave | The person should see why a state was reported, not just a coloured dot | UI | Built. `crates/xeloxy-ui/src/assets/modules/views/settings.js`. The Status row reads `state.kiriInfo.detail` |
+| D134 | The sample container is removed | A container that does not exist is sample data. The page says containers XELOXY starts will be listed there instead | UI | Built. `crates/xeloxy-ui/src/assets/modules/views/settings.js` |
+| D135 | The toggle stays disabled with a reason when Kiri is absent | The acceptance asks for it, and the real state now drives it | UI | Built. `crates/xeloxy-ui/src/assets/modules/views/settings.js`. The toggle is disabled when the state is missing |
+| D136 | XELOXY never installs Kiri | It is an optional tool the person installs themselves. The route only reads | Backend | Built. `crates/xeloxy-ui/src/kiri_api.rs`. The route is a GET with no write path |

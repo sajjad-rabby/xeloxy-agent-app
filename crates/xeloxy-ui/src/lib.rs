@@ -14,6 +14,7 @@ pub mod engine_config;
 pub mod engine_router;
 pub mod engines_api;
 pub mod hardware_api;
+pub mod kiri_api;
 pub mod mcp_api;
 pub mod picker;
 pub mod profile_api;
@@ -229,6 +230,7 @@ pub fn router(state: SharedState) -> Router {
         .route("/api/vision/capture", post(vision_api::capture))
         .route("/api/hardware", get(hardware_api::status))
         .route("/api/hardware/camera", post(hardware_api::camera))
+        .route("/api/integrations/kiri", get(kiri_api::status))
         .route("/api/hardware/microphone", post(hardware_api::microphone))
         .route("/api/connectors", get(connectors_api::list))
         .route("/api/mcp/servers", get(mcp_api::list))

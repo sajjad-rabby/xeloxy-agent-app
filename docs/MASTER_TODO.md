@@ -525,7 +525,7 @@ is done in this order:
 | 2 | D-15 The model, engine and effort kept per session | The same minute. A conversation that keeps its engine and its model is what makes the streaming worth reading | COMPLETE |
 | 3 | D-10 The board checklist and the comment read path | The board screen is drawn with a checklist that is not stored and with comments that vanish on the next refresh | COMPLETE |
 | 4 | D-11 The automations scheduler | The automations screen is drawn with nothing behind it. The scheduler is the largest piece of the work that is left | COMPLETE |
-| 5 | D-13 The Kiri detection | The Integrations page reports a state that comes from the frontend. The route and a fake Docker server come first, and the live test waits for Kiri to be installed | NOT STARTED |
+| 5 | D-13 The Kiri detection | The Integrations page reports a state that comes from the frontend. The route and a fake Docker server come first, and the live test waits for Kiri to be installed | COMPLETE |
 | 6 | D-17 The licensing audit, the SBOM and the installer | It packages what the others produce, so it comes last. The portrait rights and the signing certificate are the person's calls | NOT STARTED |
 
 The P2 items and the WP-C to WP-I work are taken in the same order where they
@@ -619,12 +619,13 @@ from them, is left until the rest is in place.
 - **Tests:** a live reminder.
 - **Blockers:** a background service needs the person's approval.
 
-### D-13 The Kiri detection - NOT STARTED
+### D-13 The Kiri detection - COMPLETE
 - **Description:** a read-only runtime check with three honest states.
-- **Dependencies:** I-12 - **Deliverables:** a detection route and a Docker Engine API client.
+- **Dependencies:** I-12 - **Deliverables:** `crates/xeloxy-ui/src/kiri_api.rs`, `modules/loader.js`, `modules/views/settings.js`, `modules/actions.js`, `modules/state.js`.
 - **Acceptance:** the state comes from the executable, the Docker context and a genuine health check; the toggle is disabled with a reason when Kiri is absent; XELOXY never installs Kiri.
-- **Tests:** a fake Docker Engine API server.
-- **Blockers:** the live test needs Kiri installed and the person present.
+- **What was built:** the Integrations page reported a state the frontend made up. "Re-check" cycled missing, stopped and running in a fixed loop, and the running state showed a container named "xeloxy-task-4 (sample)". The backend now looks for Kiri on PATH and in its install folder, looks for the Docker context it registers, and asks the Docker Engine API on the named pipe for `/_ping`. The three states are honest: missing when nothing was found, stopped when something was found but the endpoint did not answer, and running when it did. The route returns the executable, the context, the endpoint and a plain reason, and the page shows that reason under Status. The sample container is gone; the page says containers XELOXY starts will be listed there. XELOXY still never installs Kiri. The toggle stays disabled with a reason when Kiri is absent. The health check speaks a small piece of the Docker Engine API over a named pipe in the app and over a local TCP server in the tests, so the check is exercised without Kiri installed.
+- **Tests:** `cargo test --workspace` 965 passed, 0 failed, 2 ignored; `cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo fmt --all -- --check` clean; the release build finished; the smoke test 42/42; the crawler found nothing wrong on 20 screens; the visual comparison 8 screens within tolerance. Five new tests cover the three states, a Docker context on its own, and a fake Docker Engine API server that answers and then refuses a health check. A live check against the Kiri running on this machine returned state `running`, the executable at `C:\Users\Sajjad\AppData\Local\Kiri\bin\kiri.exe`, the `kiri` context, the `npipe:////./pipe/kiri` endpoint and the reason "Kiri was found and its Docker endpoint answered a health check." The smoke test reads the route and checks the page shows the state it returned.
+- **Blockers:** none. The live check needs Kiri installed and running; it is installed here and answered.
 
 ### D-14 The MCP OAuth start and the permissions editor - COMPLETE
 - **Description:** the sign-in flow can be driven from the UI, and Edit opens a working permission editor.

@@ -61,7 +61,7 @@ import { api } from "./api.js";
 import { $ } from "./dom.js";
 import { setAvatarState, setAvatarMouth } from "./avatar.js";
 import { render, toast } from "./render.js";
-import { ENGINE_NAMES, loadAll, refreshAutos, refreshBoard, refreshLocalModels, refreshMcp, stopWatchingLocalModels, watchLocalModels } from "./loader.js";
+import { ENGINE_NAMES, loadAll, refreshAutos, refreshBoard, refreshKiri, refreshLocalModels, refreshMcp, stopWatchingLocalModels, watchLocalModels } from "./loader.js";
 import { LABELS } from "./views/board.js";
 
 /* Ask the backend for something, and report a failure honestly. */
@@ -1060,9 +1060,10 @@ export const actions = {
   },
 
   /* ---- integrations ---- */
-  kdet() {
-    state.kiriSt = { missing: "stopped", stopped: "running", running: "missing" }[state.kiriSt] || "missing";
-    if (state.kiriSt === "missing") state.t.kiri = 0;
+  async kdet() {
+    const changed = await refreshKiri();
+    if (changed && state.kiriSt === "missing") state.t.kiri = 0;
+    render();
   },
   kget() {
     toast("Opens the Kiri download page in your browser; XELOXY never installs it");

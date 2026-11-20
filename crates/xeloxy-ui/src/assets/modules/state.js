@@ -52,8 +52,9 @@ export const state = {
   listening: 0,
   recorder: null,
 
-  /* skills */
+  /* integrations */
   kiriSt: "missing",
+  kiriInfo: null,
   skF: "All",
   skq: "",
   skSel: 0,

@@ -222,6 +222,23 @@ export async function refreshAutos() {
   return true;
 }
 
+/* Put the Kiri check into the store. The backend is the only one that looks
+   for the executable and asks the Docker endpoint, so the interface only
+   translates what it reports. */
+export function applyKiri(info) {
+  if (!info?.state) return;
+  state.kiriSt = info.state;
+  state.kiriInfo = info;
+}
+
+/* Look for Kiri again, after the person pressed Re-check. */
+export async function refreshKiri() {
+  const info = await api("/api/integrations/kiri").catch(() => null);
+  if (!info) return false;
+  applyKiri(info);
+  return true;
+}
+
 /* Put the MCP servers into the store. */
 export function applyMcp(mcp) {
   if (!mcp?.servers) return;
@@ -346,7 +363,7 @@ export function stopWatchingLocalModels() {
 /* Fetch everything the interface shows. A failure in one call does not take
    the others down: the part that failed keeps its empty state. */
 export async function loadAll() {
-  const [status, settings, sessions, models, providers, skills, board, automations, approvals, grants, engines, mcp, mcpPerms, voices, profile] =
+  const [status, settings, sessions, models, providers, skills, board, automations, kiri, approvals, grants, engines, mcp, mcpPerms, voices, profile] =
     await Promise.all([
       api("/api/status").catch(() => null),
       api("/api/settings").catch(() => null),
@@ -356,6 +373,7 @@ export async function loadAll() {
       api("/api/skills").catch(() => null),
       api("/api/board").catch(() => null),
       api("/api/automations").catch(() => null),
+      api("/api/integrations/kiri").catch(() => null),
       api("/api/approvals").catch(() => null),
       api("/api/approvals/grants").catch(() => null),
       api("/api/engines").catch(() => null),
@@ -446,6 +464,9 @@ export async function loadAll() {
 
   /* ---- the automations ---- */
   applyAutos(automations);
+
+  /* ---- the Kiri check ---- */
+  applyKiri(kiri);
 
   /* ---- the skills ---- */
   if (skills?.skills) {

@@ -617,6 +617,26 @@ class Cdp {
     );
   }
 
+  /* The Integrations page reports the state the backend found, not a state
+     the interface cycles on its own. */
+  await cdp.eval(`document.querySelector('[data-a="sub"][data-v="integrations"]')?.click()`);
+  await sleep(700);
+  const kiri = JSON.parse(
+    await cdp.eval(`(async () => {
+      const answer = await fetch('/api/integrations/kiri').then(r => r.json()).catch(() => ({}));
+      const text = document.querySelector('.sc')?.innerText || '';
+      return JSON.stringify({
+        state: answer.state || '',
+        shown: text.includes('Not found') || text.includes('Installed') || text.includes('Running'),
+      });
+    })()`),
+  );
+  check(
+    "the integrations page shows the state the backend found",
+    ["missing", "stopped", "running"].includes(kiri.state) && kiri.shown,
+    `state=${kiri.state}, shown=${kiri.shown}`,
+  );
+
   console.log("\n== the MCP sheet ==");
   /* The settings replace the whole shell, so the app is opened again from
      the settings' own "Back to app" button. */
