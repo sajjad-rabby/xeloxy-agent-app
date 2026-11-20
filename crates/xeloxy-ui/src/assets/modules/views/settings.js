@@ -3,6 +3,7 @@
 import { state } from "../state.js";
 import { ic } from "../components/icons.js";
 import { escapeHtml } from "../dom.js";
+import { modelListHtml } from "../model-list.js";
 
 const GROUPS = [
   [
@@ -83,11 +84,32 @@ const VOICES = [
   ["Windows SAPI TTS (local)", "sapi · en-US", 1],
 ];
 
+/* The picker for the model that answers out loud. It is the composer's
+   model picker, with the models that cannot speak left out and the time to
+   the first word shown, because that is what the choice is about. */
+export function voiceBrainPopover() {
+  const query = state.q.toLowerCase();
+  const list = state.models.filter(
+    (model) => model.voice && `${model.n}${model.p}`.toLowerCase().includes(query),
+  );
+  const note = (model) => `${model.p}${model.ttft ? ` · ${model.ttft} ms TTFT` : ""}`;
+  return `<div class="pop pop-model" data-pop="vbrain" style="width:380px"><input class="in" data-a="mq" placeholder="Search models…" value="${escapeHtml(state.q)}" autofocus><div class="pop-list"><div class="grp">The model that speaks</div><button class="pr" data-a="vbs" data-v=""><span style="flex:1"><b>Let the app choose</b><div class="mu sm">The fastest model that can answer out loud</div></span>${state.voiceBrain ? "" : ic("ck")}</button>${modelListHtml(list, "vbs", note, state.voiceBrain)}</div></div>`;
+}
+
 function voiceSettings() {
   const select = (options) => `<select class="in" style="width:260px">${options.map((option) => `<option>${option}</option>`).join("")}</select>`;
 
+  /* The model that answers out loud. The backend is the authority on which
+     one is in use, so the line names that one and not a remembered one. */
+  const brain = state.voiceSelection?.brain;
+  const brainName = brain?.display_name || brain?.id || "";
+  const brainNote = brain
+    ? `${brainName}${brain.ttft_ms ? ` · ${brain.ttft_ms} ms TTFT` : ""}`
+    : "No model can answer out loud yet";
+  const brainControl = `<button class="ol" data-a="vb" aria-haspopup="listbox" aria-expanded="${state.pop?.t === "vbrain"}">${state.voiceBrain ? "Change" : "Choose"}</button>`;
+
   return `<h1 style="margin:0">Voice & avatar</h1><div class="mu" style="margin-bottom:18px">Speech, the avatar and the camera.</div>
-<b>Voice</b><div class="cd pad" style="margin:10px 0 22px">${row("Speech output", "Spoken on this machine", select(["Windows SAPI TTS (local)", "Kokoro TTS (local)", "Piper TTS (local)"]))}${row("Speech input", "Speech to text", select(["Whisper STT (local, Python)", "whisper.cpp STT (local)"]))}${row("Brain for voice", "A fast model for spoken replies", '<span class="mu">Nemotron 3.5 Bolt 4B (NIM) · 90 ms TTFT</span>')}<div class="row" style="margin-top:12px"><input class="in" value="Hello, I am your assistant."><button class="pb" data-a="speak">Try the voice</button></div><p class="mu sm">Nemotron 3.5 Bolt 4B (NIM) + Windows SAPI TTS (local) + Whisper STT (local, Python) for speech input. The voice is spoken on this machine and the face follows the sound.</p></div>
+<b>Voice</b><div class="cd pad" style="margin:10px 0 22px">${row("Speech output", "Spoken on this machine", select(["Windows SAPI TTS (local)", "Kokoro TTS (local)", "Piper TTS (local)"]))}${row("Speech input", "Speech to text", select(["Whisper STT (local, Python)", "whisper.cpp STT (local)"]))}${row("Brain for voice", "A fast model for spoken replies", `<span class="row"><span class="mu">${escapeHtml(brainNote)}</span>${brainControl}</span>`)}<div class="row" style="margin-top:12px"><input class="in" value="Hello, I am your assistant."><button class="pb" data-a="speak">Try the voice</button></div><p class="mu sm">${escapeHtml(brainName || "No voice brain")} + Windows SAPI TTS (local) + Whisper STT (local, Python) for speech input. The voice is spoken on this machine and the face follows the sound.</p></div>
 <b>Cloud voice providers</b><p class="mu sm">A cloud voice needs a key for its provider. The key goes to the operating system's credential store, never to a file the app owns.</p><div class="cd" style="margin-bottom:22px">${CLOUD.map(
     (cloud, index) =>
       `<div class="sr" style="padding:12px 16px;${index ? "" : "border-top:0"}"><div><b>${cloud[0]}</b><div class="mu sm">${cloud[1]}</div></div>${

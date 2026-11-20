@@ -13,7 +13,7 @@ import { autos, autoModal } from "./views/automations.js";
 import { boardView, cardModal } from "./views/board.js";
 import { skills, skillModal } from "./views/skills.js";
 import { tools, mcpModal } from "./views/tools.js";
-import { settings } from "./views/settings.js";
+import { settings, voiceBrainPopover } from "./views/settings.js";
 import { provModal, modelsModal, wsModal, delModal, camModal, micModal, promptModal, mcpPermModal } from "./views/modals.js";
 import { accountMenu, sessionMenu, workspaceMenu } from "./components/menus.js";
 import { ensureAvatar } from "./avatar.js";
@@ -55,6 +55,7 @@ function popovers() {
   if (state.pop.t === "acct") return accountMenu();
   if (state.pop.t === "chat") return sessionMenu();
   if (state.pop.t === "wm") return workspaceMenu();
+  if (state.pop.t === "vbrain") return voiceBrainPopover();
   return "";
 }
 
@@ -107,6 +108,29 @@ function placeModelPopover() {
     top = Math.max(margin, window.innerHeight - height - margin);
   }
   let left = box.left;
+  if (left + width > window.innerWidth - margin) left = window.innerWidth - width - margin;
+  if (left < margin) left = margin;
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
+}
+
+/* The voice brain picker is anchored to the button it was opened from, in
+   the settings page. It opens below the button, because the button is in
+   the upper half of the page and there is more room under it. */
+function placeVoiceBrainPopover() {
+  const pop = document.querySelector("[data-pop=vbrain]");
+  const button = document.querySelector("[data-a=vb]");
+  if (!pop || !button) return;
+  const box = button.getBoundingClientRect();
+  const width = pop.offsetWidth || 380;
+  const height = pop.offsetHeight || 420;
+  const gap = 8;
+  const margin = 8;
+  let top = box.bottom + gap;
+  if (top + height > window.innerHeight - margin) {
+    top = Math.max(margin, box.top - height - gap);
+  }
+  let left = box.right - width;
   if (left + width > window.innerWidth - margin) left = window.innerWidth - width - margin;
   if (left < margin) left = margin;
   pop.style.left = `${Math.round(left)}px`;
@@ -169,6 +193,7 @@ export function render() {
   document.documentElement.style.setProperty("--sdw", `${state.sidebarWidth}px`);
 
   placeModelPopover();
+  placeVoiceBrainPopover();
 
   ensureAvatar();
 }

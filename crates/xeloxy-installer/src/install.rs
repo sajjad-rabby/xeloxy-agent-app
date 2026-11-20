@@ -266,6 +266,7 @@ pub fn default_config() -> String {
         "preferred_provider": null,
         "preferred_model": null,
         "preferred_voice": null,
+        "preferred_voice_brain": null,
         "local_vram_budget_mb": 4400,
         "avatar_vram_budget_mb": 950,
         "worker_threads": 4,

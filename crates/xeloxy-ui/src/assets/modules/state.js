@@ -101,6 +101,10 @@ export const state = {
      answer, and the budget its models are measured against. */
   ollState: { running: false, reason: "", budget: 0, loaded: false },
   vprov: [],
+  /* The model that answers out loud, and the voice stack that follows it.
+     An empty brain means the app picks the model itself. */
+  voiceBrain: "",
+  voiceSelection: null,
   grants: [],
   folders: [],
   approvals: [],

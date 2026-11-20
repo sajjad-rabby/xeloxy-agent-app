@@ -148,6 +148,12 @@ pub struct AppConfig {
     pub preferred_effort: Option<String>,
     /// Preferred TTS voice id for manual voice mode.
     pub preferred_voice: Option<String>,
+    /// Preferred model id for the voice brain, in manual voice mode.
+    ///
+    /// The voice brain is the model that answers out loud. It is picked
+    /// automatically when this is empty.
+    #[serde(default)]
+    pub preferred_voice_brain: Option<String>,
     /// Maximum VRAM the local model runtime may use, in megabytes.
     pub local_vram_budget_mb: u32,
     /// Maximum VRAM the avatar and HUD may use, in megabytes.
@@ -183,6 +189,7 @@ impl Default for AppConfig {
             preferred_model: None,
             preferred_effort: None,
             preferred_voice: None,
+            preferred_voice_brain: None,
             local_vram_budget_mb: 4400,
             avatar_vram_budget_mb: 950,
             worker_threads: 4,
@@ -260,5 +267,27 @@ mod tests {
         }"#;
         let config: AppConfig = serde_json::from_str(raw).expect("the config loads");
         assert_eq!(config.engine_choice, EngineChoice::Auto);
+    }
+
+    #[test]
+    fn a_config_without_a_voice_brain_still_loads() {
+        let raw = r#"{
+            "ui_port": 4173,
+            "engine_port": 4096,
+            "routing_mode": "auto_route",
+            "voice_mode": "auto_best",
+            "preferred_provider": null,
+            "preferred_model": null,
+            "preferred_voice": null,
+            "local_vram_budget_mb": 4400,
+            "avatar_vram_budget_mb": 950,
+            "worker_threads": 4,
+            "engine_enabled": true,
+            "mcp_enabled": true,
+            "memory_enabled": true,
+            "python_enabled": true
+        }"#;
+        let config: AppConfig = serde_json::from_str(raw).expect("the config loads");
+        assert_eq!(config.preferred_voice_brain, None);
     }
 }

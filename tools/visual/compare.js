@@ -339,6 +339,22 @@ const COMPARE = `
     await cdp.send("Page.navigate", { url: appUrl.toString() });
     await sleep(9000);
 
+    /* The sidebar width is a setting the person can change by dragging the
+       separator, and a stray drag on the machine would move it and fail the
+       comparison for a reason that has nothing to do with the code. The
+       width is put back to the reference's before the capture, so the
+       comparison measures the code and not the desk. */
+    await cdp.eval(`(async () => {
+      await fetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sidebar_width: ${SIDEBAR_X} }),
+      });
+      return true;
+    })()`);
+    await cdp.send("Page.navigate", { url: appUrl.toString() });
+    await sleep(9000);
+
     /* The profile gate is a lock screen, so the capture signs in the same
        way a person does. */
     const gateUp = await cdp.eval(`!!document.querySelector('#gate-form')`);

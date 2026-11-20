@@ -107,6 +107,14 @@ const MODULE_FILES: &[(&str, &str)] = &[
     ("state.js", include_str!("assets/modules/state.js")),
     ("dom.js", include_str!("assets/modules/dom.js")),
     ("api.js", include_str!("assets/modules/api.js")),
+    (
+        "model-marks.js",
+        include_str!("assets/modules/model-marks.js"),
+    ),
+    (
+        "model-list.js",
+        include_str!("assets/modules/model-list.js"),
+    ),
     ("fixtures.js", include_str!("assets/modules/fixtures.js")),
     ("avatar.js", include_str!("assets/modules/avatar.js")),
     ("actions.js", include_str!("assets/modules/actions.js")),
@@ -200,6 +208,7 @@ pub fn router(state: SharedState) -> Router {
         .route("/api/providers/discover", post(discover_local))
         .route("/api/local/models", get(local_models))
         .route("/api/voices", get(voices))
+        .route("/api/voice/brain", post(set_voice_brain))
         .route("/api/voice/speak", post(voice_api::speak))
         .route("/api/voice/transcribe", post(voice_api::transcribe))
         .route("/api/workspace/tree", get(workspace_api::tree))
@@ -619,6 +628,10 @@ async fn models(State(state): State<SharedState>) -> Json<Value> {
                 "context_window": model.context_window,
                 "local": model.local,
                 "effort_levels": model.effort_levels,
+                /* Whether the model can answer out loud, and how fast it
+                   starts. The voice picker needs both. */
+                "voice_capable": model.voice_capable,
+                "ttft_ms": model.ttft_ms,
                 /* Where the levels were read and whether a live call has
                    proved them. A catalogue level is not a promise. */
                 "effort_source": model
@@ -1725,11 +1738,95 @@ async fn revoke_grant(
 async fn voices(State(state): State<SharedState>) -> Json<Value> {
     let router = state.router.read().await;
     let discovered = state.voice.discover_all(router.registry()).await;
-    let selection = xeloxy_voice::select_voice_stack(router.registry(), &discovered);
+    let config = state.config.read().await.clone();
+    let chosen = match config.voice_mode {
+        xeloxy_core::VoiceMode::Manual => config.preferred_voice_brain.as_deref(),
+        _ => None,
+    };
+    let selection =
+        xeloxy_voice::select_voice_stack_with_brain(router.registry(), &discovered, chosen);
     Json(json!({
         "voices": discovered,
         "selection": selection,
+        "voice_mode": config.voice_mode,
+        "preferred_voice_brain": config.preferred_voice_brain,
     }))
+}
+
+#[derive(Debug, Deserialize)]
+struct VoiceBrainRequest {
+    /// The model that answers out loud. Empty means the app picks it.
+    #[serde(default)]
+    model: Option<String>,
+}
+
+/// `POST /api/voice/brain`
+///
+/// The model that answers out loud is chosen here and kept in the app's own
+/// configuration, so it comes back on the next start.
+async fn set_voice_brain(
+    State(state): State<SharedState>,
+    Json(request): Json<VoiceBrainRequest>,
+) -> Response {
+    let choice = request
+        .model
+        .as_deref()
+        .map(str::trim)
+        .filter(|model| !model.is_empty())
+        .map(str::to_string);
+
+    /* A model that cannot answer out loud is refused here, so the choice
+    cannot be saved and then fail on the next spoken reply. */
+    if let Some(id) = choice.as_deref() {
+        let router = state.router.read().await;
+        let usable = router.registry().models().iter().any(|model| {
+            model.id == id
+                && model.voice_capable
+                && router.registry().is_connected(&model.provider_id)
+        });
+        if !usable {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "ok": false,
+                    "error": "that model cannot answer out loud, or its provider is not connected",
+                })),
+            )
+                .into_response();
+        }
+    }
+
+    let saved = {
+        let mut config = state.config.write().await;
+        config.voice_mode = if choice.is_some() {
+            xeloxy_core::VoiceMode::Manual
+        } else {
+            xeloxy_core::VoiceMode::AutoBest
+        };
+        config.preferred_voice_brain = choice.clone();
+        config.clone()
+    };
+    if let Err(err) = saved.save(&state.paths) {
+        tracing::warn!(target: "xeloxy::ui", "saving the voice brain failed: {err}");
+    }
+
+    let router = state.router.read().await;
+    let discovered = state.voice.discover_all(router.registry()).await;
+    let selection = xeloxy_voice::select_voice_stack_with_brain(
+        router.registry(),
+        &discovered,
+        saved.preferred_voice_brain.as_deref(),
+    );
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "voice_mode": saved.voice_mode,
+            "preferred_voice_brain": saved.preferred_voice_brain,
+            "selection": selection,
+        })),
+    )
+        .into_response()
 }
 
 #[derive(Debug, Deserialize)]

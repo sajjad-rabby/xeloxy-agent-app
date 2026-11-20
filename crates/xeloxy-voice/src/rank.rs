@@ -37,7 +37,29 @@ pub fn rank_voices(voices: &[VoiceProfile]) -> Vec<VoiceProfile> {
 ///   a local engine is used only when no cloud voice is available.
 /// * stt: the best ranked available STT voice.
 pub fn select_voice_stack(registry: &ProviderRegistry, voices: &[VoiceProfile]) -> VoiceSelection {
-    let brain = select_voice_brain(registry);
+    select_voice_stack_with_brain(registry, voices, None)
+}
+
+/// Select the voice stack, with the brain the person chose.
+///
+/// The chosen brain is used when it is a connected, voice capable model.
+/// When it is not, the automatic choice is used instead and the reason says
+/// so, so the interface never names a model that cannot answer.
+pub fn select_voice_stack_with_brain(
+    registry: &ProviderRegistry,
+    voices: &[VoiceProfile],
+    preferred_brain: Option<&str>,
+) -> VoiceSelection {
+    let chosen = preferred_brain.and_then(|id| {
+        registry
+            .models()
+            .iter()
+            .find(|model| {
+                model.id == id && model.voice_capable && registry.is_connected(&model.provider_id)
+            })
+            .cloned()
+    });
+    let brain = chosen.clone().or_else(|| select_voice_brain(registry));
     let ranked = rank_voices(voices);
 
     let tts_candidates: Vec<&VoiceProfile> = ranked
@@ -58,6 +80,14 @@ pub fn select_voice_stack(registry: &ProviderRegistry, voices: &[VoiceProfile]) 
     let stt = stt_candidates.first().map(|voice| (*voice).clone());
 
     let mut rationale = String::new();
+    if let Some(id) = preferred_brain {
+        if chosen.is_none() {
+            rationale.push_str(&format!(
+                "the chosen brain `{id}` is not connected, so the automatic one is used"
+            ));
+            rationale.push_str(" + ");
+        }
+    }
     match (&brain, &tts) {
         (Some(brain), Some(tts)) => {
             rationale.push_str(&format!(
@@ -165,5 +195,31 @@ mod tests {
         assert!(selection.stt.is_none());
         assert!(selection.brain.is_some());
         assert!(selection.rationale.contains("no TTS voice available"));
+    }
+
+    #[test]
+    fn the_chosen_brain_is_used_when_it_can_answer() {
+        let registry = synthetic_registry();
+        let selection = select_voice_stack_with_brain(&registry, &[], Some("slowbrain/thinker"));
+        let brain = selection.brain.expect("the chosen brain is used");
+        assert_eq!(brain.id, "slowbrain/thinker");
+        assert!(
+            selection.rationale.contains("thinker brain"),
+            "the chosen brain is named: {}",
+            selection.rationale
+        );
+    }
+
+    #[test]
+    fn a_chosen_brain_that_cannot_answer_falls_back_and_says_so() {
+        let registry = synthetic_registry();
+        let selection = select_voice_stack_with_brain(&registry, &[], Some("ghost/nothing"));
+        let brain = selection.brain.expect("the automatic brain is used");
+        assert_eq!(brain.id, "fastbrain/flash-3.1");
+        assert!(
+            selection.rationale.contains("ghost/nothing"),
+            "the reason is kept: {}",
+            selection.rationale
+        );
     }
 }

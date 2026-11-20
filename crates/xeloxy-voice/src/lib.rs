@@ -21,7 +21,7 @@ pub use brain::{select_voice_brain, spoken_cadence_prompt, strip_markdown_for_sp
 pub use codec::{base64_decode, base64_encode, hex_decode, wav_bytes, wav_read, WavData};
 pub use discovery::VoiceDiscovery;
 pub use fft::{viseme_for_energy, FftAnalyzer};
-pub use rank::{is_stt_engine, rank_voices, select_voice_stack};
+pub use rank::{is_stt_engine, rank_voices, select_voice_stack, select_voice_stack_with_brain};
 pub use session::{
     AudioDevice, AudioDeviceInfo, AudioDeviceKind, AudioFrame, AudioRingBuffer, CancelToken,
     DeviceError, Utterance, VadEvent, VoiceActivityDetector, VoiceError, VoiceEvent, VoiceProvider,

@@ -333,6 +333,11 @@ export async function loadAll() {
       e: (model.effort_levels || []).map(titleCase),
       model: model.model,
       local: !!model.local,
+      /* The provider that serves the model, so the list can be grouped
+         under it, and whether the model can answer out loud. */
+      pid: model.provider_id || "",
+      voice: !!model.voice_capable,
+      ttft: model.ttft_ms ?? null,
     }));
   }
 
@@ -429,6 +434,12 @@ export async function loadAll() {
   /* ---- the voices ---- */
   if (voices?.voices) {
     state.vprov = voices.voices.filter((voice) => voice.available).map((voice) => voice.id);
+  }
+  if (voices) {
+    /* The model that answers out loud, and the voice stack that follows
+       it. The backend is the authority on both. */
+    state.voiceBrain = voices.preferred_voice_brain || "";
+    state.voiceSelection = voices.selection || null;
   }
 
   /* ---- the settings ---- */

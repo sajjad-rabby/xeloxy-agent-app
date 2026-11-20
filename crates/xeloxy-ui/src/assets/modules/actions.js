@@ -1,3 +1,55 @@
+/* Speak a piece of text and move the mouth on the audio clock. The voice
+   engine answers with the audio and the viseme frames that go with it. */
+async function speakText(text) {
+  const spoken = await call("/api/voice/speak", { method: "POST", body: { text } }, "The voice could not speak.");
+  if (!spoken) return;
+  state.speaking = 1;
+  setAvatarState("speaking");
+  render();
+
+  const frames = spoken.frames || [];
+  const audio = await playSpeech(spoken);
+  /* The mouth follows the sound when there is sound, and the wall clock
+     when the webview cannot play it. */
+  const started = audio ? audio.started : performance.now() / 1000;
+  const clock = () => (audio ? audio.context.currentTime : performance.now() / 1000) - started;
+
+  let finished = false;
+  const drive = () => {
+    if (!state.speaking || finished) return;
+    const elapsed = clock() * 1000;
+    let frame = null;
+    for (let index = frames.length - 1; index >= 0; index -= 1) {
+      if (frames[index].time_ms <= elapsed) {
+        frame = frames[index];
+        break;
+      }
+    }
+    if (frame) setAvatarMouth(frame.openness, frame.viseme);
+    requestAnimationFrame(drive);
+  };
+  requestAnimationFrame(drive);
+
+  const stop = () => {
+    if (finished) return;
+    finished = true;
+    state.speaking = 0;
+    setAvatarMouth(0, "rest");
+    setAvatarState("idle");
+    if (audio) {
+      try {
+        audio.source.stop();
+      } catch {
+        /* The sound has already ended. */
+      }
+      audio.context.close().catch(() => {});
+    }
+    render();
+  };
+  if (audio) audio.source.onended = stop;
+  else setTimeout(stop, spoken.audio?.duration_ms || 2500);
+}
+
 /* The actions.
    Every control in the interface maps to one entry here. The reference's
    action map is the starting point; the entries that have a backend behind
@@ -387,6 +439,25 @@ export const actions = {
     state.modal = "models";
   },
 
+  /* ---- the brain for voice ---- */
+  vb() {
+    state.pop = state.pop && state.pop.t === "vbrain" ? null : { t: "vbrain" };
+    state.q = "";
+  },
+  async vbs(value) {
+    /* An empty value puts the choice back in the app's hands. */
+    const answer = await call(
+      "/api/voice/brain",
+      { method: "POST", body: { model: value || null } },
+      "The voice brain could not be changed.",
+    );
+    if (!answer) return;
+    state.voiceBrain = answer.preferred_voice_brain || "";
+    state.voiceSelection = answer.selection || null;
+    state.pop = null;
+    toast(state.voiceBrain ? "The voice brain was changed." : "The app will choose the voice brain.");
+  },
+
   /* ---- chats ---- */
   async chat(value) {
     state.cur = value;
@@ -517,9 +588,22 @@ export const actions = {
     state.run = 1;
     render();
 
+    /* When the replies are spoken out loud, the model that answers is the
+       voice brain: the one the person chose, or the app's own fastest
+       model that can speak. */
+    const spoken = !!state.t.speakout;
+    const brain = spoken ? state.voiceBrain || state.voiceSelection?.brain?.id || "" : "";
+
     const reply = await call(
       "/api/chat",
-      { method: "POST", body: { message: text, conversation: state.cur } },
+      {
+        method: "POST",
+        body: {
+          message: text,
+          conversation: state.cur,
+          ...(brain ? { model: brain } : {}),
+        },
+      },
       "The answer could not be fetched.",
     );
     state.run = 0;
@@ -527,8 +611,10 @@ export const actions = {
       /* The backend wraps the answer: {ok, reply: {reply: "…"}}. */
       const body = reply.reply && typeof reply.reply === "object" ? reply.reply : reply;
       const answer = body.reply || body.text || body.message || "";
-      if (answer) state.msgs.push({ k: "ai", t: String(answer) });
-      else state.msgs.push({ k: "ai", t: "The engine returned no answer.", error: 1 });
+      if (answer) {
+        state.msgs.push({ k: "ai", t: String(answer) });
+        if (spoken) speakText(String(answer));
+      } else state.msgs.push({ k: "ai", t: "The engine returned no answer.", error: 1 });
     } else {
       /* The failure belongs in the transcript, not only in a toast that is
          gone by the time it is read. */
@@ -987,53 +1073,7 @@ export const actions = {
 
   async speak() {
     const text = ($("#dr")?.value || "").trim() || "Hello, I am your assistant.";
-    const spoken = await call("/api/voice/speak", { method: "POST", body: { text } }, "The voice could not speak.");
-    if (!spoken) return;
-    state.speaking = 1;
-    setAvatarState("speaking");
-    render();
-
-    const frames = spoken.frames || [];
-    const audio = await playSpeech(spoken);
-    /* The mouth follows the sound when there is sound, and the wall clock
-       when the webview cannot play it. */
-    const started = audio ? audio.started : performance.now() / 1000;
-    const clock = () => (audio ? audio.context.currentTime : performance.now() / 1000) - started;
-
-    let finished = false;
-    const drive = () => {
-      if (!state.speaking || finished) return;
-      const elapsed = clock() * 1000;
-      let frame = null;
-      for (let index = frames.length - 1; index >= 0; index -= 1) {
-        if (frames[index].time_ms <= elapsed) {
-          frame = frames[index];
-          break;
-        }
-      }
-      if (frame) setAvatarMouth(frame.openness, frame.viseme);
-      requestAnimationFrame(drive);
-    };
-    requestAnimationFrame(drive);
-
-    const stop = () => {
-      if (finished) return;
-      finished = true;
-      state.speaking = 0;
-      setAvatarMouth(0, "rest");
-      setAvatarState("idle");
-      if (audio) {
-        try {
-          audio.source.stop();
-        } catch {
-          /* The sound has already ended. */
-        }
-        audio.context.close().catch(() => {});
-      }
-      render();
-    };
-    if (audio) audio.source.onended = stop;
-    else setTimeout(stop, spoken.audio?.duration_ms || 2500);
+    await speakText(text);
   },
 
   /* ---- avatar ---- */

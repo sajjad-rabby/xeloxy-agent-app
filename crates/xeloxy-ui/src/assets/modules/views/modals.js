@@ -4,6 +4,7 @@
 import { state, currentModel } from "../state.js";
 import { ic } from "../components/icons.js";
 import { escapeHtml } from "../dom.js";
+import { modelListHtml, modelRow } from "../model-list.js";
 
 /* Connect a provider. */
 export function provModal() {
@@ -23,12 +24,12 @@ export function provModal() {
 /* The models window. */
 export function modelsModal() {
   const model = currentModel();
-  const pinned = state.models.filter((item) => state.mpin.includes(item.id));
-  const rest = state.models.filter((item) => !state.mpin.includes(item.id));
-  const row = (item) =>
-    `<div class="row"><button class="pr" data-a="pm" data-v="${item.id}"><span class="logo" style="width:22px;height:22px;font-size:11px;background:var(--hv);color:var(--tx)">${escapeHtml(item.n[0] || "?")}</span><span style="flex:1;min-width:0"><div>${escapeHtml(item.n)}</div><div class="mu sm">${escapeHtml(item.p)}</div></span>${item.id === state.model ? ic("ck") : ""}</button><button class="sm" data-a="mp" data-v="${item.id}">${state.mpin.includes(item.id) ? "Unpin" : "Pin"}</button></div>`;
+  const query = state.q.toLowerCase();
+  const found = state.models.filter((item) => `${item.n}${item.p}`.toLowerCase().includes(query));
+  const pinned = found.filter((item) => state.mpin.includes(item.id));
+  const rest = found.filter((item) => !state.mpin.includes(item.id));
 
-  return `<div class="md"><div class="row"><b style="font-size:16px">Models</b><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div><input class="in" style="margin:12px 0" data-a="mq" placeholder="Search models…" value="${escapeHtml(state.q)}"><div style="max-height:220px;overflow:auto">${pinned.length ? '<div class="grp" style="padding-left:0">Pinned</div>' : ""}${pinned.map(row).join("")}<div class="grp" style="padding-left:0">All models</div>${rest.map(row).join("")}</div><details open style="margin-top:12px"><summary><b>Advanced options</b></summary>${model?.e.length ? `<div class="sr"><b>Effort</b><span class="mu">${state.eff[state.model] || "Default"}</span></div><div class="row" style="flex-wrap:wrap">${model.e
+  return `<div class="md"><div class="row"><b style="font-size:16px">Models</b><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div><input class="in" style="margin:12px 0" data-a="mq" placeholder="Search models…" value="${escapeHtml(state.q)}"><div style="max-height:220px;overflow:auto">${pinned.length ? '<div class="grp" style="padding-left:0">Pinned</div>' : ""}${pinned.map(modelRow).join("")}${modelListHtml(rest)}</div><details open style="margin-top:12px"><summary><b>Advanced options</b></summary>${model?.e.length ? `<div class="sr"><b>Effort</b><span class="mu">${state.eff[state.model] || "Default"}</span></div><div class="row" style="flex-wrap:wrap">${model.e
     .map(
       (effort) =>
         `<button class="chip" data-a="se2" data-v="${effort}" style="${(state.eff[state.model] || "Default") === effort ? "background:var(--hv)" : ""}">${effort}</button>`,

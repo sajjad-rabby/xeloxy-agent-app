@@ -1678,3 +1678,96 @@ fn a_model_fits_when_it_is_inside_the_budget() {
     /* A machine with no measured budget is not a machine that can say no. */
     assert!(crate::fits_local_budget(u64::MAX, 0));
 }
+
+/// A model that can answer out loud.
+fn voice_model(id: &str, provider: &str) -> xeloxy_core::ModelDefinition {
+    xeloxy_core::ModelDefinition {
+        id: id.to_string(),
+        provider_id: provider.to_string(),
+        model: id.to_string(),
+        display_name: id.to_string(),
+        context_window: 32_000,
+        cost_tier: xeloxy_core::CostTier::Low,
+        ttft_ms: 120,
+        capabilities: vec![xeloxy_core::TaskClass::VoiceConversation],
+        effort_levels: Vec::new(),
+        voice_capable: true,
+        tts_capable: false,
+        stt_capable: false,
+        local: false,
+    }
+}
+
+#[tokio::test]
+async fn the_voice_brain_is_chosen_and_kept() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let vault = test_vault(dir.path());
+    let paths = test_paths(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), vault.clone())
+            .await
+            .expect("the state starts"),
+    );
+
+    {
+        let mut router = state.router.write().await;
+        let registry = router.registry_mut();
+        registry.register_provider(effort_provider("voice-a"));
+        registry.register_model(voice_model("voice-a/fast", "voice-a"));
+        registry.register_model(effort_model("voice-a/quiet", "voice-a", &[]));
+        registry.set_connected("voice-a", true);
+    }
+
+    /* A model that cannot answer out loud is refused, so the choice cannot
+    be saved and then fail on the next spoken reply. */
+    let refused = crate::set_voice_brain(
+        axum::extract::State(Arc::clone(&state)),
+        axum::Json(crate::VoiceBrainRequest {
+            model: Some("voice-a/quiet".to_string()),
+        }),
+    )
+    .await;
+    assert_eq!(refused.status(), 400);
+
+    /* A model that can answer is chosen, and the answer names it. */
+    let chosen = crate::set_voice_brain(
+        axum::extract::State(Arc::clone(&state)),
+        axum::Json(crate::VoiceBrainRequest {
+            model: Some("voice-a/fast".to_string()),
+        }),
+    )
+    .await;
+    assert_eq!(chosen.status(), 200);
+    let body = axum::body::to_bytes(chosen.into_body(), usize::MAX)
+        .await
+        .expect("the body is read");
+    let body: serde_json::Value = serde_json::from_slice(&body).expect("the body is json");
+    assert_eq!(body["preferred_voice_brain"], "voice-a/fast");
+    assert_eq!(body["voice_mode"], "manual");
+    assert_eq!(body["selection"]["brain"]["id"], "voice-a/fast");
+
+    /* The choice is in the saved configuration, so it comes back on the next
+    start. */
+    let on_disk = xeloxy_core::AppConfig::load(&paths).expect("the config loads");
+    assert_eq!(
+        on_disk.preferred_voice_brain.as_deref(),
+        Some("voice-a/fast"),
+        "the choice survives a restart"
+    );
+
+    /* The voices route reports the chosen brain. */
+    let voices = crate::voices(axum::extract::State(Arc::clone(&state))).await;
+    assert_eq!(voices["preferred_voice_brain"], "voice-a/fast");
+    assert_eq!(voices["selection"]["brain"]["id"], "voice-a/fast");
+
+    /* Clearing it puts the app back in charge. */
+    let cleared = crate::set_voice_brain(
+        axum::extract::State(Arc::clone(&state)),
+        axum::Json(crate::VoiceBrainRequest { model: None }),
+    )
+    .await;
+    assert_eq!(cleared.status(), 200);
+    let config = state.config.read().await.clone();
+    assert_eq!(config.preferred_voice_brain, None);
+    assert_eq!(config.voice_mode, xeloxy_core::VoiceMode::AutoBest);
+}
