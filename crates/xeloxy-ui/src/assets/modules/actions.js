@@ -61,7 +61,7 @@ import { api } from "./api.js";
 import { $ } from "./dom.js";
 import { setAvatarState, setAvatarMouth } from "./avatar.js";
 import { render, toast } from "./render.js";
-import { ENGINE_NAMES, loadAll, refreshAutos, refreshBoard, refreshKiri, refreshLocalModels, refreshMcp, stopWatchingLocalModels, watchLocalModels } from "./loader.js";
+import { ENGINE_NAMES, loadAll, refreshAutos, refreshBoard, refreshKiri, refreshLocalModels, refreshMcp, refreshSkills, stopWatchingLocalModels, watchLocalModels } from "./loader.js";
 import { LABELS } from "./views/board.js";
 
 /* Ask the backend for something, and report a failure honestly. */
@@ -1149,9 +1149,15 @@ export const actions = {
   },
 
   /* ---- skills ---- */
-  skon(value) {
+  async skon(value) {
     const skill = state.skills.find((item) => String(item.id) === String(value));
-    if (skill) skill.on = skill.on ? 0 : 1;
+    if (!skill) return;
+    skill.on = skill.on ? 0 : 1;
+    await call(
+      "/api/skills/state",
+      { method: "POST", body: { name: skill.n, enabled: !!skill.on } },
+      "The skill state could not be saved.",
+    );
   },
   skview(value) {
     state.skView = value === "list" ? "list" : "grid";
@@ -1170,24 +1176,29 @@ export const actions = {
   skimp() {
     toast("Importing a skill folder is not available yet.");
   },
-  sksave() {
+  async sksave() {
     const name = ($("#sn")?.value || "").trim();
     if (!name) {
       toast("Give the skill a name");
       return;
     }
-    state.skills.push({
-      id: String(Date.now()),
-      n: name,
-      d: $("#sd")?.value || "No description",
-      src: "Mine",
-      on: 1,
-      scope: $("#ss")?.value || "All workspaces",
-      tools: [],
-      used: 0,
-      body: $("#si")?.value || `# ${name}`,
-    });
+    const description = $("#sd")?.value || "No description";
+    const instructions = $("#si")?.value || `# ${name}`;
+    const scope = $("#ss")?.value || "All workspaces";
+    const created = await call(
+      "/api/skills/create",
+      { method: "POST", body: { name, description, instructions, scope } },
+      "The skill could not be created.",
+    );
+    if (!created) return;
+    await call(
+      "/api/skills/state",
+      { method: "POST", body: { name: created.name, enabled: true, scope } },
+      "The skill state could not be saved.",
+    );
     state.modal = null;
+    await refreshSkills();
+    render();
   },
 
   /* ---- integrations ---- */

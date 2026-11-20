@@ -239,6 +239,33 @@ export async function refreshKiri() {
   return true;
 }
 
+/* Read the skills and their saved state again, after one was added or
+   changed. */
+export async function refreshSkills() {
+  const [skills, saved] = await Promise.all([
+    api("/api/skills").catch(() => null),
+    api("/api/skills/state").catch(() => null),
+  ]);
+  if (!skills?.skills) return false;
+  const stateOf = saved?.skills || {};
+  state.skills = skills.skills.map((skill) => {
+    const name = skill.name || skill.id;
+    const entry = stateOf[name] || {};
+    return {
+      id: skill.id || skill.name,
+      n: name,
+      d: skill.description || "",
+      src: skill.source || "Built in",
+      on: entry.enabled !== undefined ? (entry.enabled ? 1 : 0) : skill.enabled === false ? 0 : 1,
+      scope: entry.scope || skill.scope || "All workspaces",
+      tools: skill.tools || [],
+      used: entry.used || skill.used || 0,
+      body: skill.body || skill.instructions || "",
+    };
+  });
+  return true;
+}
+
 /* Put the MCP servers into the store. */
 export function applyMcp(mcp) {
   if (!mcp?.servers) return;
@@ -363,7 +390,7 @@ export function stopWatchingLocalModels() {
 /* Fetch everything the interface shows. A failure in one call does not take
    the others down: the part that failed keeps its empty state. */
 export async function loadAll() {
-  const [status, settings, sessions, models, providers, skills, board, automations, kiri, approvals, grants, engines, mcp, mcpPerms, voices, profile] =
+  const [status, settings, sessions, models, providers, skills, skillState, board, automations, kiri, approvals, grants, engines, mcp, mcpPerms, voices, profile] =
     await Promise.all([
       api("/api/status").catch(() => null),
       api("/api/settings").catch(() => null),
@@ -371,6 +398,7 @@ export async function loadAll() {
       api("/api/models").catch(() => null),
       api("/api/providers").catch(() => null),
       api("/api/skills").catch(() => null),
+      api("/api/skills/state").catch(() => null),
       api("/api/board").catch(() => null),
       api("/api/automations").catch(() => null),
       api("/api/integrations/kiri").catch(() => null),
@@ -470,17 +498,23 @@ export async function loadAll() {
 
   /* ---- the skills ---- */
   if (skills?.skills) {
-    state.skills = skills.skills.map((skill) => ({
-      id: skill.id || skill.name,
-      n: skill.name || skill.id,
-      d: skill.description || "",
-      src: skill.source || "Built in",
-      on: skill.enabled === false ? 0 : 1,
-      scope: skill.scope || "All workspaces",
-      tools: skill.tools || [],
-      used: skill.used || 0,
-      body: skill.body || skill.instructions || "",
-    }));
+    const saved = skillState?.skills || {};
+    state.skills = skills.skills.map((skill) => {
+      const name = skill.name || skill.id;
+      const stateOfSkill = saved[name] || {};
+      return {
+        id: skill.id || skill.name,
+        n: name,
+        d: skill.description || "",
+        src: skill.source || "Built in",
+        /* The saved choice wins over the default in the SKILL.md. */
+        on: stateOfSkill.enabled !== undefined ? (stateOfSkill.enabled ? 1 : 0) : skill.enabled === false ? 0 : 1,
+        scope: stateOfSkill.scope || skill.scope || "All workspaces",
+        tools: skill.tools || [],
+        used: stateOfSkill.used || skill.used || 0,
+        body: skill.body || skill.instructions || "",
+      };
+    });
   }
 
   /* ---- the approvals ---- */

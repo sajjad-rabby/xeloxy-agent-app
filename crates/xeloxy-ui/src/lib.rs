@@ -24,6 +24,7 @@ pub mod scheduler;
 pub mod sessions;
 pub mod settings_api;
 pub mod skill_runtime;
+pub mod skill_state;
 pub mod state;
 pub mod vision_api;
 pub mod voice_api;
@@ -353,6 +354,9 @@ pub fn router(state: SharedState) -> Router {
         .route("/api/memory/export", post(memory_export))
         .route("/api/memory/reindex", post(memory_reindex))
         .route("/api/skills", get(skills))
+        .route("/api/skills/create", post(skill_create))
+        .route("/api/skills/state", get(skill_state_show))
+        .route("/api/skills/state", post(skill_state_save))
         .route("/api/migration/sources", get(migration_sources))
         .route("/api/migration/plan", post(migration_plan))
         .route("/api/migration/apply", post(migration_apply))
@@ -2055,6 +2059,144 @@ async fn skills(State(state): State<SharedState>) -> Json<Value> {
         Ok(list) => Json(json!({ "skills": list })),
         Err(err) => Json(json!({ "skills": [], "error": err.to_string() })),
     }
+}
+
+#[derive(Debug, Deserialize)]
+struct SkillCreateRequest {
+    name: String,
+    #[serde(default)]
+    description: String,
+    #[serde(default)]
+    instructions: String,
+    #[serde(default)]
+    scope: String,
+}
+
+/// Write a new skill into the profile as a real SKILL.md. The name becomes
+/// the folder name, kept to safe characters so it cannot leave the skills
+/// directory. An existing skill is never overwritten.
+async fn skill_create(
+    State(state): State<SharedState>,
+    Json(request): Json<SkillCreateRequest>,
+) -> Response {
+    let name = request.name.trim();
+    if name.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "A skill needs a name." })),
+        )
+            .into_response();
+    }
+    let folder_name: String = name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let dir = state.paths.skills_dir().join(&folder_name);
+    let file = dir.join("SKILL.md");
+    if file.exists() {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "ok": false, "error": "A skill with that name already exists." })),
+        )
+            .into_response();
+    }
+    let body = if request.instructions.trim().is_empty() {
+        format!("# {name}")
+    } else {
+        request.instructions
+    };
+    let text = format!(
+        "---\nname: {name}\ndescription: {}\nscope: {}\n---\n\n{body}\n",
+        request.description.trim(),
+        request.scope.trim()
+    );
+    if let Err(err) = std::fs::create_dir_all(&dir) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err.to_string() })),
+        )
+            .into_response();
+    }
+    if let Err(err) = std::fs::write(&file, &text) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err.to_string() })),
+        )
+            .into_response();
+    }
+    (
+        StatusCode::CREATED,
+        Json(json!({ "ok": true, "name": name })),
+    )
+        .into_response()
+}
+
+/// The mutable state of the skills, as the interface sees it.
+async fn skill_state_show(State(state): State<SharedState>) -> Json<Value> {
+    let saved = crate::skill_state::SkillState::load(&crate::skill_state::state_path(&state.paths))
+        .unwrap_or_default();
+    Json(serde_json::to_value(saved).unwrap_or_else(|_| json!({ "skills": {} })))
+}
+
+#[derive(Debug, Deserialize)]
+struct SkillStateRequest {
+    name: String,
+    #[serde(default)]
+    enabled: Option<bool>,
+    #[serde(default)]
+    scope: Option<String>,
+    #[serde(default)]
+    used: Option<u64>,
+}
+
+/// Change one skill's state. Only the fields present are changed.
+async fn skill_state_save(
+    State(state): State<SharedState>,
+    Json(request): Json<SkillStateRequest>,
+) -> Response {
+    let name = request.name.trim();
+    if name.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "A skill needs a name." })),
+        )
+            .into_response();
+    }
+    let path = crate::skill_state::state_path(&state.paths);
+    let mut saved = match crate::skill_state::SkillState::load(&path) {
+        Ok(state) => state,
+        Err(err) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": err.to_string() })),
+            )
+                .into_response()
+        }
+    };
+    let entry = saved.entry(name);
+    if let Some(enabled) = request.enabled {
+        entry.enabled = enabled;
+    }
+    if let Some(scope) = request.scope {
+        entry.scope = scope;
+    }
+    if let Some(used) = request.used {
+        entry.used = used;
+    }
+    if let Err(err) = saved.save(&path) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err.to_string() })),
+        )
+            .into_response();
+    }
+    (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
 }
 
 async fn migration_sources(State(state): State<SharedState>) -> Json<Value> {
