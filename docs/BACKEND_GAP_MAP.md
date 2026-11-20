@@ -173,7 +173,7 @@ does not reach a route.
 | --- | --- | --- | --- | --- | --- | --- |
 | GAP-01 | "Show model reasoning" preference | Draws `toggle("reason")`; `tg` toasts "This setting is not saved yet" | No setting field | High | V2-A5 | CLOSED |
 | GAP-02 | The other unsaved toggles | `compact`, `hidebar`, `menubar`, `dev`, `lock`, `kiri`, `kiriShell`, `kiriMcp`, `skkiri`, `skauto`, `skshow`, `sktrust`, `chk`, `dl` all toast | No setting fields | Medium | V2-A4 | OPEN |
-| GAP-03 | Approval cards | The dashboard shows a count; no control answers a pending request | Routes exist, no caller | High | V2-A4 | OPEN |
+| GAP-03 | Approval cards | The dashboard shows a count; no control answers a pending request | Routes exist, no caller | High | V2-A4 | CLOSED |
 | GAP-04 | Camera controls | The camera modal and capture routes have no caller; the composer attach button is a tooltip | Routes exist, no caller | High | V2-A6 | CLOSED |
 | GAP-05 | Windows notifications and reminders | "Test reminder" and the due/type fields are disabled with a reason | No route | Medium | D-12 | OPEN |
 | GAP-06 | Skill folder import | "Import from a folder…" toasts "not available yet" | Migration routes exist, no caller | Medium | V2-B/C | OPEN |

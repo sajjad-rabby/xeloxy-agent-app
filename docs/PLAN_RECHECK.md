@@ -176,7 +176,7 @@ sits behind this table is `docs/CONTINUATION_AUDIT.md`.
 |---|---|---|---|---|---|
 | Every visible control is classified | PARTLY DONE | The audit classifies the controls it found; the full sweep is not finished | `df8539b` | 6 | Finish the sweep |
 | Dashboard counts come from real data | DONE | The dashboard reads the live session, board and provider lists | `df8539b` | 6.1 | None |
-| Real pending approvals on the dashboard | PARTLY DONE | `/api/approvals` exists; the dashboard does not show the count | `df8539b` | 6.1 | Add the count |
+| Real pending approvals on the dashboard | DONE | The dashboard lists pending requests with Allow once, Always and Reject through the real answer route, and Dismiss for an abandoned request; the card appears only when something is waiting | `097fcf8` | 6.1 | None |
 | Recent activity, to-dos and reminders | PARTLY DONE | The to-dos persist; the activity feed and the reminders do not exist | `df8539b` | 6.1 | Add the activity route and the reminder path |
 | Windows notifications, alarm, dismiss and snooze | NOT DONE | No route and no implementation | n/a | 6.1 | Implement |
 | A persistent automation scheduler | DONE | Automations live in their own embedded store with daily, weekly, interval and one-time schedules, run history, retry and missed-run handling; the scheduler wakes every thirty seconds | `4e97edc` | 6.2 | None |
