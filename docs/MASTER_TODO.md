@@ -794,8 +794,8 @@ counted as group E or group F work. The groups then follow.
 | V2-C4 | The Claude ecosystem adapter | P2 | V2-C1 | The Claude Code and the Claude application skill folders are detected, scanned and normalised where the format is supported | NOT STARTED | medium |
 | V2-C5 | The generic folder and package import | P1 | V2-C1 | A folder the person chooses and a skill package archive are both scanned and imported | NOT STARTED | medium |
 | V2-C6 | The imported skills are scanned before they are installed | P1 | V2-C1 | The scan looks for suspicious commands, credential harvesting, unexpected network access, destructive filesystem operations, hidden executables, path traversal, symlink abuse, external downloads and suspicious permission requests. Nothing is executed during the scan, and the findings are shown | COMPLETE | large |
-| V2-C7 | The preview, the duplicates and the conflicts | P1 | V2-C1 | The person sees what would be imported before anything is written, the duplicates are marked, and an existing skill is never overwritten without an explicit confirmation | IN PROGRESS | medium |
-| V2-C8 | The migration runs through the backend and the interface | P1 | V2-C2, V2-C5, V2-C6, V2-C7 | The progress is shown, the successful, the skipped and the failed migrations are reported, the imported skills open in the skills section, and the source and the changes are recorded | IN PROGRESS | large |
+| V2-C7 | The preview, the duplicates and the conflicts | P1 | V2-C1 | The person sees what would be imported before anything is written, the duplicates are marked, and an existing skill is never overwritten without an explicit confirmation | COMPLETE | medium |
+| V2-C8 | The migration runs through the backend and the interface | P1 | V2-C2, V2-C5, V2-C6, V2-C7 | The progress is shown, the successful, the skipped and the failed migrations are reported, the imported skills open in the skills section, and the source and the changes are recorded | COMPLETE | large |
 
 ### Group D. The premium refinement
 
@@ -811,8 +811,8 @@ items below carry that detail; none of it changes the architecture.
 | V2-D1 | The design audit | P1 | none | The audit covers the tokens, the typography, the spacing, the surfaces, the states, the motion and the accessibility, and the findings are written down | COMPLETE | medium |
 | V2-D2 | The glass design language | P1 | V2-D1 | The surfaces are subtly translucent with controlled blur, layered depth, refined borders, soft shadows, one radius scale, balanced contrast, and professional hover, focus, active and selected states. The text stays readable | COMPLETE | large |
 | V2-D3 | The typography and the component sizing | P1 | V2-D1 | One type scale and one sizing scale are in use across the navigation, the headings, the labels, the buttons, the inputs, the menus, the popovers, the modals, the table rows, the sidebar and the icons | COMPLETE | large |
-| V2-D4 | The layout is responsive | P1 | V2-D1 | The application is checked at 1920x1080, 1440x900, 1366x768, 1280x720 and in a narrow window. The sidebars adapt, the panels do not overlap, the modals stay inside the viewport, the popovers stay on screen, the tables stay readable, the text does not overflow and the composer stays in place | IN PROGRESS | large |
-| V2-D5 | The accessibility and the interaction quality | P1 | V2-D1 | The keyboard reaches every control, the focus is visible, the contrast passes, the hit targets are large enough, the menus dismiss, the modals take and give back the focus, and the errors and the loading states are shown | IN PROGRESS | large |
+| V2-D4 | The layout is responsive | P1 | V2-D1 | The application is checked at 1920x1080, 1440x900, 1366x768, 1280x720 and in a narrow window. The sidebars adapt, the panels do not overlap, the modals stay inside the viewport, the popovers stay on screen, the tables stay readable, the text does not overflow and the composer stays in place | COMPLETE | large |
+| V2-D5 | The accessibility and the interaction quality | P1 | V2-D1 | The keyboard reaches every control, the focus is visible, the contrast passes, the hit targets are large enough, the menus dismiss, the modals take and give back the focus, and the errors and the loading states are shown | COMPLETE | large |
 | V2-D6 | The before and after screenshots | P1 | V2-D2, V2-D3, V2-D4 | The same screens are captured before and after at the same size, and the two sets are compared | COMPLETE | medium |
 | V2-D7 | The regression verification | P1 | V2-D6 | The smoke test, the crawler and the visual comparison still pass, and the approved layout has not been broken | COMPLETE | medium |
 
@@ -824,7 +824,7 @@ items below carry that detail; none of it changes the architecture.
 | V2-E2 | The workspace and the session integrity | P1 | V2-E1 | A workspace is a real folder, a new workspace makes the folder and registers it, a session keeps its own id, title, history, selection and permissions, and a message continues the right conversation | IN PROGRESS | medium |
 | V2-E3 | OpenCode V2 | P1 | V2-E1 | The engine is on V2 only, the session carries across turns, the answer streams, the stop reaches the run, and a failure is reported with the reason the server gave | IN PROGRESS | medium |
 | V2-E4 | RIG | P1 | V2-E1 | The engine carries the conversation, the tools go through the same permission and audit path, and a failure in RIG does not break the startup or OpenCode | IN PROGRESS | medium |
-| V2-E5 | The MCP servers and the tools | P1 | V2-E1 | The servers can be added, configured, tested, inspected, edited and removed, the status is real, the permissions are per tool, and the audit is written | IN PROGRESS | large |
+| V2-E5 | The MCP servers and the tools | P1 | V2-E1 | The servers can be added, configured, tested, inspected, edited and removed, the status is real, the permissions are per tool, and the audit is written | COMPLETE | large |
 | V2-E6 | The missing backend capabilities are built | P1 | V2-E1, V2-A4 | Every gap the audit found is either built and wired, or documented as a real limitation | NOT STARTED | large |
 | V2-E7 | The latency and the reliability | P1 | V2-E1 | The time to the first piece and the total time are measured on both engines and written down, the progress is shown while the answer is made, and the stop works on both | IN PROGRESS | medium |
 
@@ -833,13 +833,13 @@ items below carry that detail; none of it changes the architecture.
 | ID | Item | Priority | Depends on | Acceptance | Status | Size |
 | --- | --- | --- | --- | --- | --- | --- |
 | V2-F1 | The security audit | P1 | none | The whole project is audited, not only the interface, and `SECURITY_AUDIT.md` records every finding with its severity, the component, the root cause, the remediation, the verification and the remaining risk | COMPLETE | large |
-| V2-F2 | The findings are remediated | P1 | V2-F1 | Every critical and high finding is fixed with a regression test, and the medium and low findings that are accepted are written down honestly | IN PROGRESS | large |
+| V2-F2 | The findings are remediated | P1 | V2-F1 | Every critical and high finding is fixed with a regression test, and the medium and low findings that are accepted are written down honestly | COMPLETE | large |
 | V2-F3 | The permission model and the grant scope | P1 | V2-F1 | A grant covers the folder it was given without asking again, access outside it still needs authorisation, a revoked grant takes effect at once, the access is audited, and a grant never becomes unrestricted access. The distributed product does not hardcode the development machine's E: drive | IN PROGRESS | large |
 | V2-F4 | The licence audit | P1 | V2-B1 | Every bundled asset, dependency and skill is checked for redistribution rights, and the avatar portrait question is answered | NOT STARTED | medium |
 | V2-F5 | The SBOM and the third-party notices | P1 | V2-F4 | The SBOM is generated from the release build and the notices list every third-party item with its licence | COMPLETE | medium |
 | V2-F6 | The installer | P1 | V2-F3, V2-F5 | The installer puts the right version on the machine, carries the runtime and the approved skills, keeps the user data through an upgrade, uninstalls cleanly, carries no development credentials or development files, and does not depend on the development machine's layout | COMPLETE | large |
 | V2-F7 | The clean environment test | P1 | V2-F6 | The installer is run in a clean Windows environment and the installed application is checked on its own, away from the development build | IN PROGRESS | medium |
-| V2-F8 | The release documentation | P1 | V2-F6 | The documentation describes the product as it is, the signing state is stated honestly, and the release gate is signed off | NOT STARTED | medium |
+| V2-F8 | The release documentation | P1 | V2-F6 | The documentation describes the product as it is, the signing state is stated honestly, and the release gate is signed off | COMPLETE | medium |
 
 ### Group G. Windows application identity and production process
 
@@ -857,11 +857,11 @@ the installed release build, not on the development executable.
 | V2-G6 | XELOXY as the identifiable main application | P1 | V2-G5 | XELOXY appears as the main application with its logo where Windows supports application grouping | COMPLETE | medium |
 | V2-G7 | The WebView2 helper processes | P1 | V2-G5 | WebView2 Manager, GPU, renderer and other helper processes are left visible as legitimate processes, not disguised or eliminated | COMPLETE | small |
 | V2-G8 | No Bun in the architecture | P1 | none | The application stays Rust-first; Bun is not introduced to imitate OpenWork | COMPLETE | small |
-| V2-G9 | OpenCode V2 as a managed child process | P1 | V2-E3 | OpenCode V2 runs as a properly managed child process with accurate lifecycle and shutdown handling | IN PROGRESS | medium |
-| V2-G10 | The runtime data stays on E: | P1 | V2-F3 | WebView2 user data and application-owned runtime data stay in the approved E: locations in development | IN PROGRESS | small |
+| V2-G9 | OpenCode V2 as a managed child process | P1 | V2-E3 | OpenCode V2 runs as a properly managed child process with accurate lifecycle and shutdown handling | COMPLETE | medium |
+| V2-G10 | The runtime data stays on E: | P1 | V2-F3 | WebView2 user data and application-owned runtime data stay in the approved E: locations in development | COMPLETE | small |
 | V2-G11 | No remote debugging in production | P1 | V2-F6 | CDP and remote debugging are disabled in release builds and port 9222 is not exposed to ordinary production users | COMPLETE | medium |
 | V2-G12 | Development and production are separated | P1 | V2-F6 | The development and production configurations are clearly separated | COMPLETE | medium |
-| V2-G13 | The installed build is verified | P1 | V2-F7, V2-G5 | The actual installed release build is verified, with Task Manager screenshots and process-tree evidence saved | IN PROGRESS | medium |
+| V2-G13 | The installed build is verified | P1 | V2-F7, V2-G5 | The actual installed release build is verified, with Task Manager screenshots and process-tree evidence saved | COMPLETE | medium |
 
 ### The release blockers
 
