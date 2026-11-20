@@ -768,7 +768,7 @@ counted as group E or group F work. The groups then follow.
 | V2-A1 | The current state was inspected and the completed work preserved | P1 | none | The branch, the HEAD, the working tree, the untracked files and the last completed operation are recorded, and nothing that was already done was repeated | COMPLETE | small |
 | V2-A2 | The composer keeps the words a person has already sent | P1 | none | The field is empty once the message has been sent, and the words do not come back on the next draw | COMPLETE | small |
 | V2-A3 | The unfinished work from the earlier directive is carried forward | P1 | none | Every open item in section 16 has a home in this plan and its state is accurate | IN PROGRESS | small |
-| V2-A4 | The gap between the interface and the backend is swept | P1 | V2-E1 | Every control in the interface is wired to a real route, or is truthfully disabled with a reason, or is hidden. The sweep is written down | NOT STARTED | large |
+| V2-A4 | The gap between the interface and the backend is swept | P1 | V2-E1 | Every control in the interface is wired to a real route, or is truthfully disabled with a reason, or is hidden. The sweep is written down | IN PROGRESS | large |
 | V2-A5 | "Show model reasoning" is a real setting | P1 | V2-E1 | The preference is saved by the backend, it survives a restart, and it changes what the transcript shows when a model exposes a reasoning trace | COMPLETE | medium |
 | V2-A6 | The camera and the microphone are proved live | P1 | V2-E1 | A frame is captured with the consent up, a recording is transcribed into the composer, and both are released when they are turned off | BLOCKED | medium |
 
