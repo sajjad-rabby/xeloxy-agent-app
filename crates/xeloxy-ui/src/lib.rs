@@ -36,7 +36,8 @@ mod tests;
 use std::net::SocketAddr;
 
 use axum::extract::{Path, Query, State};
-use axum::http::{header, StatusCode};
+use axum::http::{header, HeaderMap, Request, StatusCode};
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
@@ -370,7 +371,45 @@ pub fn router(state: SharedState) -> Router {
         .route("/api/breakers/reset", post(breaker_reset))
         .route("/api/events", get(events))
         .fallback_service(ServeDir::new("assets"))
+        .layer(axum::middleware::from_fn(reject_foreign_origin))
         .with_state(state)
+}
+
+/// Refuse a request that claims a foreign origin or host.
+///
+/// The API listens on loopback and is meant for the app's own webview. A
+/// page the person opened elsewhere must not be able to drive it, even
+/// though the socket is local. The webview sends either no Origin (a plain
+/// navigation) or the loopback origin of the page it loaded, so both are
+/// allowed. A Host that is not loopback is refused as well.
+async fn reject_foreign_origin(
+    headers: HeaderMap,
+    request: Request<axum::body::Body>,
+    next: Next,
+) -> Response {
+    let host = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("");
+    let host_name = host.split(':').next().unwrap_or("");
+    if !host_name.eq_ignore_ascii_case("127.0.0.1")
+        && !host_name.eq_ignore_ascii_case("localhost")
+        && !host_name.eq_ignore_ascii_case("[::1]")
+    {
+        return (StatusCode::FORBIDDEN, "local requests only").into_response();
+    }
+    if let Some(origin) = headers
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+    {
+        let allowed = ["http://127.0.0.1", "http://localhost", "http://[::1]"]
+            .iter()
+            .any(|prefix| origin.starts_with(prefix));
+        if !allowed {
+            return (StatusCode::FORBIDDEN, "local requests only").into_response();
+        }
+    }
+    next.run(request).await
 }
 
 /// Start the UI server on the configured port.
