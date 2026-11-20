@@ -23,6 +23,7 @@ pub mod readiness;
 pub mod scheduler;
 pub mod sessions;
 pub mod settings_api;
+pub mod skill_runtime;
 pub mod state;
 pub mod vision_api;
 pub mod voice_api;

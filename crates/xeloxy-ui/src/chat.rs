@@ -887,6 +887,18 @@ async fn run_on_opencode(
     })
 }
 
+/// The system preamble for a Rig run: the base instruction plus the installed
+/// skills. Rig has no native skill loader, so this is how it sees them.
+fn rig_preamble(paths: &xeloxy_core::XeloxyPaths) -> String {
+    let base = "You are XELOXY, a precise and friendly personal assistant.";
+    let skills = crate::skill_runtime::preamble(paths);
+    if skills.is_empty() {
+        base.to_string()
+    } else {
+        format!("{base}\n\n{skills}")
+    }
+}
+
 /// The messages an engine session has not been given.
 ///
 /// The transcript is append-only, so what a session has seen is a prefix of
@@ -1023,7 +1035,7 @@ async fn run_on_rig(
         provider_id: definition.id.clone(),
         model_id: model_definition.id.clone(),
         transport: definition.api_style.as_str().to_string(),
-        preamble: Some("You are XELOXY, a precise and friendly personal assistant.".to_string()),
+        preamble: Some(rig_preamble(&state.paths)),
         task_id: None,
         session_id: None,
         max_turns: xeloxy_rig::DEFAULT_MAX_TURNS,

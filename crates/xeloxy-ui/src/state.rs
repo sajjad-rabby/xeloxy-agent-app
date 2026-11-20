@@ -128,6 +128,11 @@ impl AppState {
         if let Err(err) = crate::bundled_skills::install(&paths) {
             tracing::warn!(target: "xeloxy::ui", "the bundled skills could not be installed: {err}");
         }
+        /* The sidecar reads skills from its own home, so the profile's skills
+        are synced there before the engine starts. */
+        if let Err(err) = crate::skill_runtime::sync_to_engine(&paths) {
+            tracing::warn!(target: "xeloxy::ui", "the skills could not be synced to the engine: {err}");
+        }
         let config = AppConfig::load(&paths)?;
         let bus = EventBus::default();
 
