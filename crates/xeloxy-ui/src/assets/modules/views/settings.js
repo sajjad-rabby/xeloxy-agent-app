@@ -238,7 +238,7 @@ export function settings() {
   if (state.sub === "perms") {
     content =
       heading("Permissions", "Authorized folders and file access") +
-      `<div class="row"><b>Authorized folders</b><span class="sp"></span><button class="pb" data-a="T" data-v="Opens the native folder picker">+ Add folder</button></div>` +
+      `<div class="row"><b>Authorized folders</b><span class="sp"></span><button class="pb" data-a="wsAdd">+ Add folder</button></div>` +
       state.folders
         .map(
           (folder, index) =>

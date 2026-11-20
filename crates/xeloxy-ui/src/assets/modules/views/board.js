@@ -67,6 +67,6 @@ export function cardModal() {
         `<div class="row"><button data-a="ckt" data-v="${index}">${item.done ? "☑" : "☐"}</button><span style="${item.done ? "text-decoration:line-through;color:var(--mu)" : ""}">${escapeHtml(item.t)}</span></div>`,
     )
     .join("")}<div class="row"><input class="in" id="cki" placeholder="Add an item"><button class="ol" data-a="cka">Add</button></div><div class="mu sm" style="margin-top:12px">Comments</div>${card.cm
-    .map((comment) => `<div class="cd pad sm" style="margin:6px 0">${escapeHtml(comment)}</div>`)
+    .map((comment) => `<div class="cd pad sm row" style="margin:6px 0"><span style="flex:1">${escapeHtml(comment.body ?? comment)}</span>${comment.id ? `<button class="ol" data-a="cmr" data-v="${escapeHtml(comment.id)}" aria-label="Remove comment">×</button>` : ""}</div>`)
     .join("")}<div class="row"><input class="in" id="cmi" placeholder="Write a comment"><button class="ol" data-a="cma">Add</button></div><div class="row" style="margin-top:16px"><button class="ol" data-a="crun">Run with agent</button><button class="ol er" data-a="cdel">Delete card</button><span class="sp"></span><button class="pb" data-a="mx">Done</button></div></div>`;
 }

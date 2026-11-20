@@ -907,7 +907,10 @@ export const actions = {
       t: item.text || "",
       done: !!item.done,
     }));
-    card.cm = (detail.comments || []).map((comment) => comment.body || "");
+    card.cm = (detail.comments || []).map((comment) => ({
+      id: comment.id || "",
+      body: comment.body || "",
+    }));
     card.cmc = card.cm.length;
     render();
   },
@@ -993,7 +996,20 @@ export const actions = {
     /* The comment the backend saved is the one that is shown, so the list
        and the card face agree with what is on the board. */
     if (!added) return;
-    card.cm.push(added.comment?.body || comment);
+    card.cm.push({ id: added.comment?.id || "", body: added.comment?.body || comment });
+    card.cmc = card.cm.length;
+    render();
+  },
+  async cmr(value) {
+    const card = state.board.flatMap((item) => item.cards).find((item) => item.id === state.cardSel);
+    if (!card || !value) return;
+    const saved = await call(
+      "/api/board/comments/remove",
+      { method: "POST", body: { id: value } },
+      "The comment could not be removed.",
+    );
+    if (!saved) return;
+    card.cm = card.cm.filter((item) => String(item.id) !== String(value));
     card.cmc = card.cm.length;
     render();
   },
