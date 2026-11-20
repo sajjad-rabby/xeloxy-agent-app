@@ -194,7 +194,7 @@ sits behind this table is `docs/CONTINUATION_AUDIT.md`.
 | MCP audit logging and persistent configuration | PARTLY DONE | The configuration persists; the audit is not proven | `df8539b` | 6.4 | Prove the audit |
 | The file explorer and editor | PARTLY DONE | `/api/workspace/tree` and `/api/workspace/file` exist; there is no editor | `df8539b` | 6.5 | Build the editor |
 | Diff, preview, Git, terminal, task timeline, approvals inbox | NOT DONE | No route or screen | n/a | 6.5 | Build them |
-| Every applicable setting persists | PARTLY DONE | The settings that have a field in `SaveSettingsRequest` persist; the rest toast | `df8539b` | 6.6 | Add the missing fields |
+| Every applicable setting persists | PARTLY DONE | The settings that have a field in `SaveSettingsRequest` persist; the rest toast. "Show model reasoning" now persists as `show_reasoning` and changes the transcript when a trace is exposed | `50446dd` | 6.6 | Add the remaining fields |
 | The profile lock, auto-lock, switch, export, delete and recovery key | PARTLY DONE | The lock and the password work; auto-lock, switch, export, delete and the recovery key do not | `df8539b` | 6.6 | Build them |
 | Argon2id hashing and a backend-enforced lock | DONE | The vault and the sign-in route | `df8539b` | 6.6 | None |
 
