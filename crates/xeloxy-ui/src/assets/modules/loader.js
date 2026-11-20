@@ -390,7 +390,7 @@ export function stopWatchingLocalModels() {
 /* Fetch everything the interface shows. A failure in one call does not take
    the others down: the part that failed keeps its empty state. */
 export async function loadAll() {
-  const [status, settings, sessions, models, providers, skills, skillState, board, automations, kiri, approvals, grants, engines, mcp, mcpPerms, voices, profile, migration] =
+  const [status, settings, sessions, models, providers, skills, skillState, board, automations, kiri, approvals, grants, engines, mcp, connectors, mcpPerms, voices, profile, migration] =
     await Promise.all([
       api("/api/status").catch(() => null),
       api("/api/settings").catch(() => null),
@@ -542,6 +542,8 @@ export async function loadAll() {
 
   /* ---- the MCP servers ---- */
   applyMcp(mcp);
+  /* ---- the connectors, native and MCP, labelled by kind ---- */
+  if (connectors?.connectors) state.connectors = connectors;
 
   /* The permissions and the network policies the backend understands. The
      editor is built from these, so it can never offer something the

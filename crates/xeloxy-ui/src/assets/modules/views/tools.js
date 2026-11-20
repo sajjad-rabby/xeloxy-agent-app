@@ -49,8 +49,23 @@ export function tools() {
 
   const needsSignIn = state.mcp.filter((server) => server.s === "auth").length;
 
+  /* The connectors the backend sees, labelled by kind. Native OAuth and
+     MCP servers are shown separately so one is not mistaken for the other. */
+  const connectors = state.connectors?.connectors || [];
+  const connectorRows = connectors.length
+    ? connectors
+        .map((c) => {
+          const kind = c.kind === "native_oauth" ? "Native OAuth" : "MCP server";
+          const health = c.health || "unknown";
+          const cls = health === "healthy" ? "ok" : health === "unhealthy" ? "er" : "wn";
+          return `<div class="sr"><div style="flex:1"><b>${escapeHtml(c.name || c.id)}</b><div class="mu sm">${kind} · <span class="${cls}">● ${escapeHtml(health)}</span>${c.detail ? ` · ${escapeHtml(c.detail)}` : ""}</div></div></div>`;
+        })
+        .join("")
+    : '<div class="mu sm">No connectors are connected yet.</div>';
+
   return `<div class="hd"><b>Tools & MCP</b><span class="sp"></span><button class="pb" data-a="mcpa">Add MCP server</button></div><div class="body"><div class="wrap" style="max-width:980px"><div class="row" style="margin-bottom:14px"><span class="chip">All</span><span class="chip wn">● Needs sign-in ${needsSignIn}</span><span class="sp"></span><input class="in" data-a="mcpfilter" style="width:220px" placeholder="Filter by name" value="${escapeHtml(state.mcpFilter || "")}"><button data-a="mcprf" aria-label="Refresh">${ic("cl")}</button></div><div class="mu sm" style="margin-bottom:6px">On this computer</div>${table()}
-<details class="cd pad" style="margin-top:18px"><summary><b>MCP settings</b> <span class="mu">Add and manage servers by hand</span></summary><div class="row" style="margin-top:12px"><button class="ol" data-a="mcpa">+ Add MCP server</button></div><p class="mu sm">Servers are stored in your XELOXY profile. New servers start with no shell, no file writes and no network grants.</p></details></div></div>`;
+ <details class="cd pad" style="margin-top:18px"><summary><b>Connected integrations</b> <span class="mu">Native OAuth and MCP servers the app sees</span></summary><div style="margin-top:8px">${connectorRows}</div></details>
+ <details class="cd pad" style="margin-top:18px"><summary><b>MCP settings</b> <span class="mu">Add and manage servers by hand</span></summary><div class="row" style="margin-top:12px"><button class="ol" data-a="mcpa">+ Add MCP server</button></div><p class="mu sm">Servers are stored in your XELOXY profile. New servers start with no shell, no file writes and no network grants.</p></details></div></div>`;
 }
 
 export function mcpModal() {
