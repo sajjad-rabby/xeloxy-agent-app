@@ -179,8 +179,8 @@ sits behind this table is `docs/CONTINUATION_AUDIT.md`.
 | Real pending approvals on the dashboard | PARTLY DONE | `/api/approvals` exists; the dashboard does not show the count | `df8539b` | 6.1 | Add the count |
 | Recent activity, to-dos and reminders | PARTLY DONE | The to-dos persist; the activity feed and the reminders do not exist | `df8539b` | 6.1 | Add the activity route and the reminder path |
 | Windows notifications, alarm, dismiss and snooze | NOT DONE | No route and no implementation | n/a | 6.1 | Implement |
-| A persistent automation scheduler | NOT DONE | No scheduler in the Rust backend | n/a | 6.2 | Build it |
-| Scheduled runs use the same permission gate | NOT DONE | Follows from the missing scheduler | n/a | 6.2 | Build it with the gate |
+| A persistent automation scheduler | DONE | Automations live in their own embedded store with daily, weekly, interval and one-time schedules, run history, retry and missed-run handling; the scheduler wakes every thirty seconds | `4e97edc` | 6.2 | None |
+| Scheduled runs use the same permission gate | DONE | A run goes through `chat::handle`, so it takes the same engine, model and approval gate as a typed message and nothing is approved automatically | `4e97edc` | 6.2 | None |
 | No background service or startup entry without approval | DONE | None was created | n/a | 6.2 | Keep it that way |
 | Board lists, cards, drag and drop, labels, due dates, dependencies | DONE | The routes exist and the crawler and smoke test exercise them | `df8539b` | 6.3 | None |
 | Board checklists persist | DONE | The card carries a checklist, the update route takes it and the board returns it | `a7537af` | 6.3 | None |
@@ -329,7 +329,7 @@ sits behind this table is `docs/CONTINUATION_AUDIT.md`.
 |---|---|---|---|---|---|
 | No Usage, Environment, Library, Help, Cloud or Analytics sections | DONE | The Settings navigation in `modules/views/settings.js` has none of them | `df8539b` | 17 | None |
 | No OpenCode V1 option | DONE | The engine list has Auto, OpenCode and Rig | `df8539b` | 17 | None |
-| No dead navigation or decorative screens | PARTLY DONE | The Automations screen is drawn with no scheduler behind it | `df8539b` | 17 | Build the scheduler or mark the screen honestly |
+| No dead navigation or decorative screens | DONE | The Automations screen now creates, switches, runs and deletes real automations through routes; the smoke test creates one through the form and sees it in the list | `4e97edc` | 17 | None |
 
 ## 16. The order of work
 
