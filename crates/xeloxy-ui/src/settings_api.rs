@@ -122,6 +122,13 @@ pub struct AppSettings {
     /// whether the transcript shows it.
     #[serde(default)]
     pub show_reasoning: bool,
+    /// The other interface toggles, by their key in `state.t`.
+    ///
+    /// A map keeps a new toggle from needing a new field in this struct, the
+    /// save request and every test. The keys are the ones the interface
+    /// already uses; the values are on or off.
+    #[serde(default)]
+    pub toggles: std::collections::BTreeMap<String, bool>,
 }
 
 /// The narrowest the left sidebar may be dragged.
@@ -164,6 +171,7 @@ impl Default for AppSettings {
             todos: Vec::new(),
             sidebar_width: default_sidebar_width(),
             show_reasoning: false,
+            toggles: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -267,6 +275,9 @@ pub struct SaveSettingsRequest {
     /// Whether to expand a reasoning trace a model exposed.
     #[serde(default)]
     pub show_reasoning: Option<bool>,
+    /// One or more interface toggles by key.
+    #[serde(default)]
+    pub toggles: Option<std::collections::BTreeMap<String, bool>>,
 }
 
 fn apply(settings: &mut AppSettings, request: SaveSettingsRequest) -> Result<(), String> {
@@ -335,6 +346,11 @@ fn apply(settings: &mut AppSettings, request: SaveSettingsRequest) -> Result<(),
     }
     if let Some(show) = request.show_reasoning {
         settings.show_reasoning = show;
+    }
+    if let Some(toggles) = request.toggles {
+        for (key, value) in toggles {
+            settings.toggles.insert(key, value);
+        }
     }
     Ok(())
 }
@@ -559,6 +575,7 @@ mod tests {
                 todos: None,
                 sidebar_width: None,
                 show_reasoning: None,
+                toggles: None,
             },
         )
         .expect("the stage and the project are ordinary settings");
@@ -595,6 +612,7 @@ mod tests {
                 todos: None,
                 sidebar_width: None,
                 show_reasoning: None,
+                toggles: None,
             },
         )
         .expect("an empty name is allowed");
@@ -625,6 +643,7 @@ mod tests {
                 todos: None,
                 sidebar_width: None,
                 show_reasoning: None,
+                toggles: None,
             },
         )
         .expect("the setting is allowed");
@@ -664,6 +683,7 @@ mod tests {
                 todos: None,
                 sidebar_width: None,
                 show_reasoning: None,
+                toggles: None,
             },
         )
         .expect("the rail state is ordinary settings");
@@ -704,6 +724,7 @@ mod tests {
                 }]),
                 sidebar_width: None,
                 show_reasoning: None,
+                toggles: None,
             },
         )
         .expect("the to-do list is ordinary settings");
@@ -747,6 +768,7 @@ mod tests {
                 todos: None,
                 sidebar_width: None,
                 show_reasoning: Some(true),
+                toggles: None,
             },
         )
         .expect("the preference is ordinary settings");
@@ -778,6 +800,7 @@ mod tests {
                 todos: None,
                 sidebar_width: Some(360),
                 show_reasoning: None,
+                toggles: None,
             },
         )
         .expect("the sidebar width is ordinary settings");
@@ -808,6 +831,7 @@ mod tests {
                 todos: None,
                 sidebar_width: Some(9_000),
                 show_reasoning: None,
+                toggles: None,
             },
         )
         .expect("a wide drag is clamped, not refused");
@@ -830,6 +854,7 @@ mod tests {
                 todos: None,
                 sidebar_width: Some(10),
                 show_reasoning: None,
+                toggles: None,
             },
         )
         .expect("a narrow drag is clamped, not refused");

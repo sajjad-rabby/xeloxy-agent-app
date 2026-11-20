@@ -1279,13 +1279,12 @@ export const actions = {
   tg(value) {
     state.t[value] = state.t[value] ? 0 : 1;
     const name = SETTING_NAMES[value];
-    if (!name) {
-      /* The backend has no setting for this one yet, so it holds for this
-         run only. The interface says so rather than pretending. */
-      toast("This setting is not saved yet.");
-      return;
-    }
-    call("/api/settings", { method: "POST", body: { [name]: !!state.t[value] } }, "The setting could not be saved.");
+    /* The named settings have their own field; everything else is kept in
+       the profile's toggle map, so every switch is saved. */
+    const body = name
+      ? { [name]: !!state.t[value] }
+      : { toggles: { [value]: !!state.t[value] } };
+    call("/api/settings", { method: "POST", body }, "The setting could not be saved.");
   },
   th(value) {
     state.theme = value;

@@ -93,7 +93,7 @@ export const state = {
   /* settings toggles */
   t: {
     reason: 1,
-    compact: 1,
+    compact: 0,
     hidebar: 0,
     menubar: 0,
     chk: 0,

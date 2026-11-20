@@ -67,6 +67,7 @@ const SKIP_ACTIONS = {
   wcreate: "creates a workspace, not clicked",
   dok: "deletes a conversation, not clicked",
   migapply: "imports skills into the profile, not clicked",
+  tg: "changes a saved preference, not clicked",
 };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

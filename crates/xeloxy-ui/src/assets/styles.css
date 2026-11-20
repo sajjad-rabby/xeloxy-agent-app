@@ -87,3 +87,10 @@ pre{margin:6px 0;padding:10px 12px;background:var(--cd);border:1px solid var(--l
   line-height: 1.5;
 }
 .av .avatar-fallback[hidden] { display: none; }
+
+/* The compact and hide-bar preferences. Both are off by default, so the
+   approved layout is unchanged until the person turns them on. */
+html.compact .sr { padding-top: 8px; padding-bottom: 8px; }
+html.compact .body .wrap { gap: 8px; }
+html.compact .cd.pad { padding: 10px 12px; }
+html.hidebar .hd { display: none; }

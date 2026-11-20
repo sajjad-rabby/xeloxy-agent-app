@@ -176,8 +176,8 @@ does not reach a route.
 | GAP-03 | Approval cards | The dashboard shows a count; no control answers a pending request | Routes exist, no caller | High | V2-A4 | CLOSED |
 | GAP-04 | Camera controls | The camera modal and capture routes have no caller; the composer attach button is a tooltip | Routes exist, no caller | High | V2-A6 | CLOSED |
 | GAP-05 | Windows notifications and reminders | "Test reminder" and the due/type fields are disabled with a reason | No route | Medium | D-12 | OPEN |
-| GAP-06 | Skill folder import | "Import from a folder…" toasts "not available yet" | Migration routes exist, no caller | Medium | V2-B/C | OPEN |
-| GAP-07 | Skill edit | "Edit" is a tooltip | No route | Low | V2-B6 | OPEN |
+| GAP-06 | Skill folder import | "Import from a folder…" toasts "not available yet" | Migration routes exist, no caller | Medium | V2-B/C | CLOSED |
+| GAP-07 | Skill edit | "Edit" is a tooltip | No route | Low | V2-B6 | CLOSED |
 | GAP-08 | Search sessions | The sidebar search is a tooltip | No route | Low | V2-A4 | CLOSED |
 | GAP-09 | Log out | The account menu item is a tooltip | No route | Low | V2-A4 | CLOSED |
 | GAP-10 | Profile actions | Edit name, set password, lock, switch, export, delete are tooltips | Only remove-password route exists | Medium | V2-A4 | PARTIAL |
@@ -188,7 +188,7 @@ does not reach a route.
 | GAP-15 | Memory, usage, breakers, HAL | No interface reads these routes | Routes exist, no caller | Low | V2-A4 | OPEN |
 | GAP-16 | Board history and comment remove | No interface calls these routes | Routes exist, no caller | Low | V2-A4 | OPEN |
 | GAP-17 | Slack connector routes | No interface calls them | Routes exist, no caller | Low | V2-A4 | OPEN |
-| GAP-18 | Migration screen | No interface opens the migration routes | Routes exist, no caller | High | V2-C | OPEN |
+| GAP-18 | Migration screen | No interface opens the migration routes | Routes exist, no caller | High | V2-C | CLOSED |
 
 ## 11. What is already honest
 

@@ -573,6 +573,10 @@ export async function loadAll() {
   if (preferences.speak_replies !== undefined) state.t.speakout = preferences.speak_replies ? 1 : 0;
   if (preferences.keep_frames_on_device !== undefined) state.t.camlocal = preferences.keep_frames_on_device ? 1 : 0;
   if (preferences.show_reasoning !== undefined) state.t.reason = preferences.show_reasoning ? 1 : 0;
+  /* The remaining switches are stored by their key in the profile. */
+  for (const [key, value] of Object.entries(preferences.toggles || {})) {
+    if (key in state.t) state.t[key] = value ? 1 : 0;
+  }
   if (preferences.stage_collapsed !== undefined) state.avOpen = !preferences.stage_collapsed;
   if (preferences.sidebar_width) state.sidebarWidth = preferences.sidebar_width;
   if (Array.isArray(preferences.pinned_models)) state.mpin = [...preferences.pinned_models];

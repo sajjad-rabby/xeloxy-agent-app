@@ -189,6 +189,10 @@ export function render() {
   }
 
   document.documentElement.dataset.theme = state.theme === "light" ? "light" : "dark";
+  /* Two switches change the shell itself, so they are set on the document
+     for the stylesheet to pick up. */
+  document.documentElement.classList.toggle("compact", !!state.t.compact);
+  document.documentElement.classList.toggle("hidebar", !!state.t.hidebar);
 
   if (focusedId) {
     const next = document.getElementById(focusedId);
