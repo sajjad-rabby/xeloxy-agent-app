@@ -799,6 +799,13 @@ counted as group E or group F work. The groups then follow.
 
 ### Group D. The premium refinement
 
+The directive's section 4.1 to 4.13 is the detailed specification for this
+group: design direction, preserving the architecture, typography, controls,
+glass surfaces, the sidebar, responsive layout, micro-interactions, the audit
+across every screen, the use of the installed design skills, visual
+verification, performance and accessibility, and the final acceptance. The
+items below carry that detail; none of it changes the architecture.
+
 | ID | Item | Priority | Depends on | Acceptance | Status | Size |
 | --- | --- | --- | --- | --- | --- | --- |
 | V2-D1 | The design audit | P1 | none | The audit covers the tokens, the typography, the spacing, the surfaces, the states, the motion and the accessibility, and the findings are written down | NOT STARTED | medium |

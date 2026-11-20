@@ -529,3 +529,19 @@ it. The decisions below are the ones that were open while that was built.
 | D141 | The trace is carried with the live reply and the stored message | The person should see it whether the answer just arrived or the chat was opened again | Backend | Built. `crates/xeloxy-ui/src/chat.rs` and `sessions.rs`. `ChatReply.reasoning` and `SessionMessage.reasoning` |
 | D142 | The transcript shows the trace only while the preference is on | The setting has to change what is on screen, and a person who did not ask for it must not see it | UI | Built. `crates/xeloxy-ui/src/assets/modules/views/chat.js`. A collapsed Thought block, opened with the existing toggle |
 | D143 | The trace is never spoken as the answer | Voice speaks the answer text only. Reasoning is a separate part and is not sent to speech | UI | Built. `crates/xeloxy-ui/src/assets/modules/actions.js`. `speakText` is given the answer, not the trace |
+
+## Part S. Decisions taken for the camera controls (2026-11-21)
+
+The camera button, the consent dialog and the composer attach control were
+stubs. The decisions below are the ones that were open while that was built.
+
+| ID | Decision | Why | Owner | Status and evidence |
+| --- | --- | --- | --- | --- |
+| D144 | The camera button opens the real hardware gate | A local toggle is not consent. The gate is what lets the webview open the camera | UI | Built. `crates/xeloxy-ui/src/assets/modules/actions.js`. `startCamera` posts `/api/hardware/camera` |
+| D145 | The devices the browser sees are registered with the backend | The capture route refuses a camera it does not know, so the browser's device list has to be handed over first | UI | Built. `crates/xeloxy-ui/src/assets/modules/actions.js`. `enumerateDevices` posts `/api/vision/devices` |
+| D146 | A capture session is started and granted before any frame | A session begins awaiting permission; a frame taken before the grant would be refused | UI | Built. `crates/xeloxy-ui/src/assets/modules/actions.js`. `start` then `grant` on `/api/vision/capture` |
+| D147 | The destination follows the "keep frames on device" preference | A person who chose local-only must not have a frame sent to a cloud provider | UI | Built. `crates/xeloxy-ui/src/assets/modules/actions.js`. `localonly` or `visionmodel`, with a model id only for the latter |
+| D148 | A frame is taken from the live video and counted against the session | The backend counts real frames; a made-up image would be a fake success | UI | Built. `crates/xeloxy-ui/src/assets/modules/actions.js`. `captureFrame` draws the video to a canvas and posts `/api/vision/frame` |
+| D149 | The frame travels with the next message and is then cleared | It belongs to one question, not to every later message | UI | Built. `crates/xeloxy-ui/src/assets/modules/actions.js`. `send` adds `image` and clears `pendingFrame` |
+| D150 | Turning the camera off stops the session and closes the gate | Leaving a session active would keep a camera the person turned off | UI | Built. `crates/xeloxy-ui/src/assets/modules/actions.js`. `stopCamera` stops the stream, the session and the gate |
+| D151 | The preview keeps its stream across a redraw | A new video element with no stream would go black on every change | UI | Built. `crates/xeloxy-ui/src/assets/modules/render.js`. The stream is reattached after each draw |

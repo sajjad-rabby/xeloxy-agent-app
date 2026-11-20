@@ -205,4 +205,11 @@ export function render() {
   placeVoiceBrainPopover();
 
   ensureAvatar();
+
+  /* The camera preview keeps its stream across a redraw, the same way the
+     avatar keeps its canvas. A new element with no stream would be black. */
+  const preview = document.querySelector("#cam-preview");
+  if (preview && state.cameraStream && preview.srcObject !== state.cameraStream) {
+    preview.srcObject = state.cameraStream;
+  }
 }

@@ -42,6 +42,12 @@ export const state = {
   nws: null,
   wstep: 0,
   camOn: 0,
+  /* The live camera: the webview stream, the backend capture session and a
+     frame held for the next message. None of these are stored in the profile. */
+  cameraStream: null,
+  captureSession: "",
+  pendingFrame: "",
+  camDevices: [],
   q: "",
   draft: "",
   /* The width of the left sidebar, in pixels. The separator drags it and

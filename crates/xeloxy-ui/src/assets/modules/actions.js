@@ -260,6 +260,121 @@ async function transcribe(chunks) {
   render();
 }
 
+/* Open the camera gate, register the devices the browser can see and start
+   a capture session. The gate and the session are both real backend calls;
+   the webview stream stays in memory and is never written to the profile. */
+async function startCamera() {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    toast("This build cannot open the camera.", true);
+    return;
+  }
+  const gate = await call(
+    "/api/hardware/camera",
+    { method: "POST", body: { allowed: true } },
+    "The camera could not be opened.",
+  );
+  if (!gate) return;
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: true });
+  } catch {
+    await api("/api/hardware/camera", { method: "POST", body: { allowed: false } }).catch(() => {});
+    toast("The camera is not available.", true);
+    return;
+  }
+  try {
+    const devices = (await navigator.mediaDevices.enumerateDevices())
+      .filter((device) => device.kind === "videoinput")
+      .map((device) => ({ id: device.deviceId, label: device.label || "" }));
+    await api("/api/vision/devices", { method: "POST", body: { devices } }).catch(() => {});
+    const local = !!state.t.camlocal;
+    const session = await call(
+      "/api/vision/capture",
+      {
+        method: "POST",
+        body: {
+          action: "start",
+          source: "camera",
+          mode: "live",
+          device_id: devices[0]?.id || "",
+          destination: local ? "localonly" : "visionmodel",
+          model_id: local ? undefined : state.model || undefined,
+          retention: "ephemeral",
+          local,
+        },
+      },
+      "The capture session could not start.",
+    );
+    if (!session?.session) throw new Error("no session");
+    state.captureSession = session.session.id || "";
+    /* The session starts awaiting permission. The person agreed in the
+       camera dialog, so record the grant before any frame is taken. */
+    const granted = await call(
+      "/api/vision/capture",
+      { method: "POST", body: { action: "grant", session_id: state.captureSession } },
+      "The camera consent could not be recorded.",
+    );
+    if (!granted) throw new Error("no grant");
+    state.camDevices = devices;
+    state.cameraStream = stream;
+    state.camOn = 1;
+  } catch {
+    for (const track of stream.getTracks()) track.stop();
+    await api("/api/hardware/camera", { method: "POST", body: { allowed: false } }).catch(() => {});
+    toast("The camera could not be started.", true);
+  }
+  render();
+}
+
+/* Stop the webview stream and close the backend session and gate. */
+async function stopCamera() {
+  const stream = state.cameraStream;
+  if (stream) for (const track of stream.getTracks()) track.stop();
+  state.cameraStream = null;
+  if (state.captureSession) {
+    await call(
+      "/api/vision/capture",
+      { method: "POST", body: { action: "stop", session_id: state.captureSession } },
+      "The capture session could not be stopped.",
+    );
+  }
+  await call("/api/hardware/camera", { method: "POST", body: { allowed: false } }, "").catch(() => {});
+  state.captureSession = "";
+  state.camOn = 0;
+  state.pendingFrame = "";
+  render();
+}
+
+/* Take one frame from the live camera, count it against the session and hold
+   it for the next message. The bytes are a base64 JPEG, the shape the chat
+   path already accepts. */
+async function captureFrame() {
+  const stream = state.cameraStream;
+  const video = document.querySelector("#cam-preview");
+  if (!stream || !video || !state.captureSession) {
+    toast("The camera is not on.", true);
+    return;
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = video.videoWidth || 640;
+  canvas.height = video.videoHeight || 480;
+  canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+  const data = canvas.toDataURL("image/jpeg", 0.8).split(",")[1] || "";
+  if (!data) {
+    toast("The frame could not be read.", true);
+    return;
+  }
+  const counted = await call(
+    "/api/vision/frame",
+    { method: "POST", body: { session_id: state.captureSession, image: data } },
+    "The frame could not be counted.",
+  );
+  if (!counted) return;
+  state.pendingFrame = data;
+  toast("Frame attached to your next message.");
+  render();
+}
+
 /* Put a chat's own selection back on screen.
    The record holds the model id, the effort level and the engine choice the
    chat ran with. A record without a model means the app was routing on its
@@ -666,12 +781,15 @@ export const actions = {
           run_id: runId,
           ...selection,
           ...(brain ? { model: brain } : {}),
+          ...(state.pendingFrame ? { image: state.pendingFrame } : {}),
         },
       },
       "The answer could not be fetched.",
     );
     state.run = 0;
     state.runId = "";
+    /* The frame belongs to the message just sent, not the next one. */
+    state.pendingFrame = "";
     /* The pieces that arrived live are the same answer as the one that
        comes back at the end. The finished answer is the truth, so it is
        what is kept, and the live text is let go. */
@@ -1186,14 +1304,24 @@ export const actions = {
   },
   cam() {
     if (state.camOn) {
-      state.camOn = 0;
+      stopCamera();
       return;
     }
     state.modal = "cam";
   },
-  camok() {
-    state.camOn = 1;
+  async camok() {
     state.modal = null;
+    render();
+    await startCamera();
+  },
+  /* The composer's attach button takes a frame from the live camera. */
+  attach() {
+    if (!state.camOn) {
+      state.modal = "cam";
+      render();
+      return;
+    }
+    captureFrame();
   },
 
   /* ---- the microphone ----
