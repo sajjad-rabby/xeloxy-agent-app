@@ -593,3 +593,19 @@ open while that was built.
 | D171 | Add skill writes a real SKILL.md | A number in memory is not a skill; the engine would never see it | Backend | Built. `crates/xeloxy-ui/src/lib.rs`. `skill_create` writes into the profile skills folder |
 | D172 | The skill folder name is sanitised | A name with path characters must not be able to write outside the skills directory | Backend | Built. `crates/xeloxy-ui/src/lib.rs`. Only letters, digits, dash and underscore are kept |
 | D173 | An existing skill is never overwritten | Creating a skill must not destroy one the person already has | Backend | Built. `crates/xeloxy-ui/src/lib.rs`. `skill_create` returns a conflict |
+
+## Part W. Decisions taken for the migration screen (2026-11-21)
+
+The migration backend existed with ten source adapters but no interface
+could reach it. The decisions below are the ones that were open while that
+was built.
+
+| ID | Decision | Why | Owner | Status and evidence |
+| --- | --- | --- | --- | --- |
+| D174 | Migration lives in the settings navigation | It is a durable product capability, not a one-off tool, and the settings hub already groups the global features | UI | Built. `crates/xeloxy-ui/src/assets/modules/views/settings.js`. A Migration entry in the Global group |
+| D175 | The screen lists all sources and marks the detected ones | The person should see what is available and what was found on this machine | UI | Built. `crates/xeloxy-ui/src/assets/modules/views/settings.js`. `migration()` reads `/api/migration/sources` |
+| D176 | Scan shows a preview before anything is written | An import is irreversible; the person must see the items and warnings first | UI | Built. `crates/xeloxy-ui/src/assets/modules/actions.js`. `migscan` calls the plan route |
+| D177 | Import needs an explicit confirmation | The directive requires approval before an irreversible migration | UI | Built. `crates/xeloxy-ui/src/assets/modules/actions.js`. `migapply` confirms first |
+| D178 | The reviewed plan's fingerprint travels with the import | If the source changed between preview and import, the backend refuses rather than importing something unseen | Backend | Built. `crates/xeloxy-ui/src/lib.rs`. `migration_apply` compares the fingerprint |
+| D179 | The JSON source names parse back | The API writes kebab-case names (`open-code`) but the parser only knew `opencode`, so the UI's scan failed | Backend | Built. `crates/xeloxy-migrate/src/sources.rs`. `serde_name` and a test over all ten sources |
+| D180 | The visual gate records budgets for the settings change | The directive requires a reachable migration feature, so the settings navigation and hub intentionally differ from the reference | Tooling | Built. `tools/visual/deviations.json`. Raised settings budgets |

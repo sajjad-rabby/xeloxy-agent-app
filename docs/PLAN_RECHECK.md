@@ -197,6 +197,7 @@ sits behind this table is `docs/CONTINUATION_AUDIT.md`.
 | Every applicable setting persists | PARTLY DONE | The settings that have a field in `SaveSettingsRequest` persist; the rest toast. "Show model reasoning" now persists as `show_reasoning` and changes the transcript when a trace is exposed | `50446dd` | 6.6 | Add the remaining fields |
 | The profile lock, auto-lock, switch, export, delete and recovery key | PARTLY DONE | The lock and the password work; auto-lock, switch, export, delete and the recovery key do not | `df8539b` | 6.6 | Build them |
 | Argon2id hashing and a backend-enforced lock | DONE | The vault and the sign-in route | `df8539b` | 6.6 | None |
+| The migration feature is reachable from the interface | DONE | A Migration entry in settings lists the ten sources, previews a plan and imports after confirmation with the reviewed fingerprint; the JSON source names now parse back | `0c74f88` | 6 | None |
 
 ## 6. Skills
 
