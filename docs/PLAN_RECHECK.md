@@ -90,7 +90,7 @@ sits behind this table is `docs/CONTINUATION_AUDIT.md`.
 | Status comes from the supervisor | DONE | `applyMcp()` in `modules/loader.js` maps the live server states | `df8539b` | 3.4 | None |
 | The add sheet matches the reference | DONE | `mcpModal()` in `modules/views/tools.js` | `df8539b` | 3.4 | None |
 | The Kiri checkbox appears only for local servers when Kiri is on | DONE | `mcpModal()` gates it on `!remote && state.t.kiri` | `df8539b` | 3.4 | None |
-| The Kiri checkbox is not shown as active when Kiri is unavailable | PARTLY DONE | The toggle is disabled with a reason, but the Kiri state is not detected for real | `df8539b` | 3.4 | Add the runtime detection route |
+| The Kiri checkbox is not shown as active when Kiri is unavailable | DONE | The toggle is disabled from the state the backend detected, with the reason on screen | `48a7d87` | 3.4 | None |
 | Remote and local configuration, reconnection, failure and removal are tested | PARTLY DONE | The crawler walks the sheet; no fixture server test exists | `df8539b` | 3.4 | Write the fixture server test |
 
 ### 2.5 Tools beyond MCP
@@ -220,15 +220,15 @@ sits behind this table is `docs/CONTINUATION_AUDIT.md`.
 | Requirement | Status | Evidence | Commit | Owner | Next action |
 |---|---|---|---|---|---|
 | The Integrations page matches the reference | DONE | `integrations()` in `modules/views/settings.js` | `df8539b` | 8 | None |
-| Read-only detection with three honest states | NOT DONE | The state comes from the frontend | n/a | 8.2 | Add the detection route |
-| The toggle is disabled with a reason when Kiri is absent | DONE | The toggle carries the reason | `df8539b` | 8.2 | None |
+| Read-only detection with three honest states | DONE | `GET /api/integrations/kiri` looks for the executable, the Docker context and a health check, and returns missing, stopped or running with the evidence | `48a7d87` | 8.2 | None |
+| The toggle is disabled with a reason when Kiri is absent | DONE | The toggle is disabled from the real state and the Status row shows the reason the backend gave | `48a7d87` | 8.2 | None |
 | The Download button opens the official page only | PARTLY DONE | The button is a toast | `df8539b` | 8.2 | Open the page in the browser |
 | XELOXY never installs Kiri | DONE | No install path exists | n/a | 8.1 | None |
-| A direct Docker Engine API client | NOT DONE | No client | n/a | 8.3 | Build it |
+| A direct Docker Engine API client | DONE | `Endpoint::ping` asks `/_ping` over the named pipe in the app and over TCP in the tests | `48a7d87` | 8.3 | None |
 | Container execution with mounts, limits and cleanup | NOT DONE | No implementation | n/a | 8.4 | Build it |
 | The approval gate runs before the container | NOT DONE | No container path | n/a | 8.4 | Build it with the gate |
 | Only XELOXY-managed containers are listed or stopped | NOT DONE | No implementation | n/a | 8.4 | Use the `xeloxy.managed=true` label |
-| A fake Docker server test | NOT DONE | No test | n/a | 8.5 | Write it |
+| A fake Docker server test | DONE | A local TCP server answers `/_ping`; a test checks running with it and stopped without it | `48a7d87` | 8.5 | None |
 | `docs/KIRI_INTEGRATION.md` | NOT DONE | The file does not exist | n/a | 8.1 | Write it |
 
 ## 8. Security, privacy and data governance
@@ -318,7 +318,7 @@ sits behind this table is `docs/CONTINUATION_AUDIT.md`.
 | The Slack live credentials | BLOCKED | No credentials are held | n/a | 16 | The person supplies them |
 | The webcam test with the person present | BLOCKED | The consent path is built; the live test is not run | `df8539b` | 16 | The person is present |
 | The Arc A380 performance validation | BLOCKED | No measurement is recorded | n/a | 16 | The person is present |
-| Installing Kiri for the live test | BLOCKED | Kiri is not installed | n/a | 16 | The person installs it |
+| Installing Kiri for the live test | DONE | Kiri is installed on this machine and the live check returned `running` with the real executable, context and endpoint | `48a7d87` | 16 | None |
 | Approval for a background reminder service | BLOCKED | None was created | n/a | 16 | Approval |
 | Approval for a Windows startup entry | BLOCKED | None was created | n/a | 16 | Approval |
 | The C: cleanup after the E: install and reinstall | BLOCKED | The installer does not exist yet | n/a | 16 | Approval after the installer passes |
