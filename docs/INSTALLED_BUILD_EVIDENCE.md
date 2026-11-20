@@ -49,6 +49,17 @@ answered a live chat "INSTALLED OK" in 704 ms. Uninstall removed the
 program files and kept the profile; reinstall restored the files and kept
 the configuration.
 
+## Redesigned release verification (V2-D-P7)
+
+After the premium glass redesign, the release was rebuilt and the full
+install → uninstall → reinstall cycle was repeated against the redesigned
+package. All stages passed and the profile was preserved. The installed
+application was launched in production mode (no development UI flag, no CDP
+argument), served the UI on its own loopback port, reported `model_ready`, and
+answered a live chat "GLASS OK" in 872 ms through OpenCode V2. Port 9222 was
+not listening. The process tree again showed `xeloxy-desktop.exe` owning the
+managed `opencode2.exe` child.
+
 ## Remaining user-dependent evidence
 
 A Task Manager screenshot with the person present is still on the
