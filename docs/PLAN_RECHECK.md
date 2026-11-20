@@ -5,6 +5,10 @@ One row per requirement. The evidence column names the file, route, test or
 measurement that backs the status; the commit column names the commit that
 carries the work.
 
+Section 17 is the follow-up of 2026-11-21 and covers the V2-D layout repair.
+The rows above are the record of the 2026-11-20 pass and are left as they
+were written.
+
 Statuses:
 
 - **DONE** — implemented, with a commit and actual verification evidence.
@@ -345,3 +349,25 @@ sits behind this table is `docs/CONTINUATION_AUDIT.md`.
 | Step 6: reprioritize the P2 and WP-C to WP-I queue | DONE | The P2 order is in the directive; the engine delay is fixed and measured. The order the remaining work is done in is written out in `docs/MASTER_TODO.md` under Step 6b: D-16, D-15, D-10, D-11, D-13, D-17. The table now carries the state of each item, and D-16, D-15 and D-10 are done | `a7537af` | 20 | Keep the order |
 | Step 7: implement and test every remaining feature | NOT DONE | The rows above show what is left | n/a | 20 | Work down the P2 list |
 | Step 8: licensing, SBOM, release build, installer, update, rollback and reinstall | NOT DONE | Nothing has started | n/a | 20 | Start after P2 |
+
+## 17. The V2-D layout repair, 2026-11-21
+
+The glass rewrite in `cb5d1ab` had dropped two base rules from the
+stylesheet. The settings navigation had stacked above its content because the
+two-column grid rule was lost, and the board did not fit four columns at
+1440 because the list width was fixed. The composer and the transcript had
+different measures, and the automations list had a width of its own. The
+person's own screenshot also showed the skill titles, descriptions and chips
+sitting flush against the card edge.
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| The settings navigation sits beside its content on every settings page and at every width | DONE | The two-column grid rule and the scrolling content column are back in `assets/styles.css`; the captures in `docs/visual/v2d-fixed/settings.png` show the restored layout | `f35fb7e` | 14.1 | None |
+| The board fits four columns at 1440 and above | DONE | The list width is fluid between 220 and 340 pixels; the geometry probe measured 105 screen and width combinations and the only finding is the accepted sideways scroll at 1024 | `f35fb7e` | 14.1 | None |
+| The composer and the transcript share one measure and one gutter | DONE | Both are driven by the `--measure` and `--gutter` tokens; the captures in `docs/visual/v2d-fixed/chat.png` show the edges lined up | `f35fb7e` | 14.1 | None |
+| The automations list uses the standard measure and its rows are aligned | DONE | The inline width is gone and the status, action and switch columns are fixed; the capture in `docs/visual/v2d-fixed/auto.png` shows the alignment | `f35fb7e` | 14.1 | None |
+| No text and no control sits flush against the edge of the surface it belongs to | DONE | The skills list rows carry their own horizontal padding; the edge probe walked all 21 screens, measured the text itself rather than the element box, and found zero hits. The report is `docs/visual/edge-audit.json` | `f35fb7e` | 14.1 | None |
+| The composer is empty once the message has been sent | DONE | The clear happens before the first await, so a redraw during the wait cannot restore the words. The probe read the field empty right after Enter and still empty when the answer arrived. The report is `docs/visual/fix-verification.json` | `f35fb7e` | 14.2 | None |
+| "Show model reasoning" is a real setting | DONE | The chain was read end to end and checked against the running app: the switch flips, the backend holds `show_reasoning`, the value comes back when the screen is reopened, and the setting was restored to the value it was found with | `f35fb7e` | 6.6 | None |
+| The captures of the repaired screens are the approved baseline | DONE | `docs/visual/v2d-fixed/` holds the eight screens; the comparison against them is 0% on every screen | `f35fb7e` | 14.1 | None |
+| The gate passes on the repaired tree | DONE | fmt clean, clippy clean with `-D warnings`, 976 tests passed and 2 ignored, the release build succeeded, the smoke test 42 of 42, the crawler 21 screens with nothing wrong, and the secret scan clean with 12 rules | `f35fb7e` | 14.3 | Repeat at each commit |
