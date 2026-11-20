@@ -1,7 +1,15 @@
 {
   "screens": [
     {
-      "label": "dashboard",
+      "label": "new",
+      "controls": 10,
+      "onScreen": 10,
+      "dead": 0,
+      "unnamed": 0,
+      "disabledWithoutReason": 0
+    },
+    {
+      "label": "dash",
       "controls": 6,
       "onScreen": 6,
       "dead": 0,
@@ -9,15 +17,47 @@
       "disabledWithoutReason": 0
     },
     {
-      "label": "chat",
-      "controls": 26,
-      "onScreen": 21,
+      "label": "auto",
+      "controls": 2,
+      "onScreen": 2,
       "dead": 0,
       "unnamed": 0,
       "disabledWithoutReason": 0
     },
     {
-      "label": "projects",
+      "label": "board",
+      "controls": 14,
+      "onScreen": 14,
+      "dead": 0,
+      "unnamed": 0,
+      "disabledWithoutReason": 0
+    },
+    {
+      "label": "skills",
+      "controls": 1,
+      "onScreen": 1,
+      "dead": 0,
+      "unnamed": 0,
+      "disabledWithoutReason": 0
+    },
+    {
+      "label": "tools",
+      "controls": 8,
+      "onScreen": 8,
+      "dead": 0,
+      "unnamed": 0,
+      "disabledWithoutReason": 0
+    },
+    {
+      "label": "chat",
+      "controls": 5,
+      "onScreen": 5,
+      "dead": 0,
+      "unnamed": 0,
+      "disabledWithoutReason": 0
+    },
+    {
+      "label": "settings/home",
       "controls": 3,
       "onScreen": 3,
       "dead": 0,
@@ -25,87 +65,63 @@
       "disabledWithoutReason": 0
     },
     {
-      "label": "board",
-      "controls": 9,
-      "onScreen": 9,
+      "label": "settings/prefs",
+      "controls": 5,
+      "onScreen": 5,
       "dead": 0,
       "unnamed": 0,
       "disabledWithoutReason": 0
     },
     {
-      "label": "automations",
-      "controls": 0,
-      "onScreen": 0,
+      "label": "settings/perms",
+      "controls": 3,
+      "onScreen": 3,
       "dead": 0,
       "unnamed": 0,
       "disabledWithoutReason": 0
     },
     {
-      "label": "library",
-      "controls": 0,
-      "onScreen": 0,
-      "dead": 0,
-      "unnamed": 0,
-      "disabledWithoutReason": 0
-    },
-    {
-      "label": "mcp",
-      "controls": 35,
-      "onScreen": 15,
+      "label": "settings/adv",
+      "controls": 4,
+      "onScreen": 4,
       "dead": 0,
       "unnamed": 0,
       "disabledWithoutReason": 0
     },
     {
       "label": "settings/providers",
-      "controls": 18,
-      "onScreen": 18,
+      "controls": 3,
+      "onScreen": 3,
       "dead": 0,
       "unnamed": 0,
       "disabledWithoutReason": 0
     },
     {
-      "label": "settings/permissions",
-      "controls": 10,
-      "onScreen": 10,
+      "label": "settings/ollama",
+      "controls": 13,
+      "onScreen": 13,
       "dead": 0,
       "unnamed": 0,
       "disabledWithoutReason": 0
     },
     {
-      "label": "settings/library",
-      "controls": 9,
-      "onScreen": 9,
+      "label": "settings/voice",
+      "controls": 14,
+      "onScreen": 14,
       "dead": 0,
       "unnamed": 0,
       "disabledWithoutReason": 0
     },
     {
-      "label": "settings/advanced",
-      "controls": 9,
-      "onScreen": 9,
+      "label": "settings/skills",
+      "controls": 5,
+      "onScreen": 5,
       "dead": 0,
       "unnamed": 0,
       "disabledWithoutReason": 0
     },
     {
-      "label": "settings/engines",
-      "controls": 12,
-      "onScreen": 12,
-      "dead": 0,
-      "unnamed": 0,
-      "disabledWithoutReason": 0
-    },
-    {
-      "label": "settings/local-models",
-      "controls": 10,
-      "onScreen": 10,
-      "dead": 0,
-      "unnamed": 0,
-      "disabledWithoutReason": 0
-    },
-    {
-      "label": "settings/appearance",
+      "label": "settings/migration",
       "controls": 11,
       "onScreen": 11,
       "dead": 0,
@@ -113,9 +129,41 @@
       "disabledWithoutReason": 0
     },
     {
-      "label": "settings/voice",
-      "controls": 22,
-      "onScreen": 22,
+      "label": "settings/integrations",
+      "controls": 3,
+      "onScreen": 3,
+      "dead": 0,
+      "unnamed": 0,
+      "disabledWithoutReason": 0
+    },
+    {
+      "label": "settings/appearance",
+      "controls": 1,
+      "onScreen": 1,
+      "dead": 0,
+      "unnamed": 0,
+      "disabledWithoutReason": 0
+    },
+    {
+      "label": "settings/keys",
+      "controls": 1,
+      "onScreen": 1,
+      "dead": 0,
+      "unnamed": 0,
+      "disabledWithoutReason": 0
+    },
+    {
+      "label": "settings/updates",
+      "controls": 7,
+      "onScreen": 7,
+      "dead": 0,
+      "unnamed": 0,
+      "disabledWithoutReason": 0
+    },
+    {
+      "label": "settings/account",
+      "controls": 7,
+      "onScreen": 7,
       "dead": 0,
       "unnamed": 0,
       "disabledWithoutReason": 0

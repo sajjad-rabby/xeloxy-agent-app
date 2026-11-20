@@ -5,6 +5,7 @@ plan, which is preserved at `docs/history/MASTER_TODO-pre-rebuild-2026-11-19.md`
 
 Plan date: 2026-11-19 · Branch `wip/phase0-2026-11-07` · Baseline `afcd872`
 Updated 2026-11-21 with the master continuity directive V2, which is section 17, including the Windows application identity and production process audit in group G.
+Updated 2026-11-21 again with the V2-D layout repair: the settings, board, chat, automations and skills geometry, the composer defect, the edge audit and the new approved baseline.
 
 ## How to read this plan
 
@@ -772,6 +773,25 @@ counted as group E or group F work. The groups then follow.
 | V2-A5 | "Show model reasoning" is a real setting | P1 | V2-E1 | The preference is saved by the backend, it survives a restart, and it changes what the transcript shows when a model exposes a reasoning trace | COMPLETE | medium |
 | V2-A6 | The camera and the microphone are proved live | P1 | V2-E1 | A frame is captured with the consent up, a recording is transcribed into the composer, and both are released when they are turned off | BLOCKED | medium |
 
+### Group A notes
+
+**V2-A2, the composer.** The item was marked complete on the strength of the
+smoke test, but the defect was still there. The send handler cleared the
+field after it had awaited the session call, so a redraw during that wait
+replaced the textarea and left the captured field pointing at a node that was
+no longer in the page. The clear now happens before the first await, and the
+field and the store are cleared together. The fix was checked against the
+running app: the field reads empty right after Enter and still reads empty
+when the answer arrives. The evidence is in `docs/visual/fix-verification.json`.
+
+**V2-A5, the reasoning preference.** The chain was read end to end and then
+checked against the running app rather than assumed. The switch is on the
+preferences page, it flips, the backend holds `show_reasoning`, the value
+comes back when the screen is left and opened again, and the setting was put
+back to the value it was found with. The backend keeps the trace with the
+message and returns it with the answer, and the transcript shows it behind
+the "Thought" control.
+
 ### Group B. The skills ecosystem
 
 | ID | Item | Priority | Depends on | Acceptance | Status | Size |
@@ -815,6 +835,39 @@ items below carry that detail; none of it changes the architecture.
 | V2-D5 | The accessibility and the interaction quality | P1 | V2-D1 | The keyboard reaches every control, the focus is visible, the contrast passes, the hit targets are large enough, the menus dismiss, the modals take and give back the focus, and the errors and the loading states are shown | COMPLETE | large |
 | V2-D6 | The before and after screenshots | P1 | V2-D2, V2-D3, V2-D4 | The same screens are captured before and after at the same size, and the two sets are compared | COMPLETE | medium |
 | V2-D7 | The regression verification | P1 | V2-D6 | The smoke test, the crawler and the visual comparison still pass, and the approved layout has not been broken | COMPLETE | medium |
+| V2-D8 | The settings geometry | P1 | V2-D1 | The navigation sits beside its content on every settings page and at every width, and the content column scrolls on its own | COMPLETE | small |
+| V2-D9 | The board geometry | P1 | V2-D1 | Four columns fit at 1440 and above, and the board scrolls sideways only in a narrow window | COMPLETE | small |
+| V2-D10 | The chat and the composer proportions | P1 | V2-D1 | The composer and the transcript share one measure and one gutter, so their edges line up at every width | COMPLETE | small |
+| V2-D11 | The automations composition | P1 | V2-D1 | The list uses the standard measure, and the status, the action and the switch line up across the rows | COMPLETE | small |
+| V2-D12 | The text keeps its distance from the edge | P1 | V2-D1 | No text and no control sits flush against the edge of the surface it belongs to, on any screen | COMPLETE | medium |
+| V2-D13 | The approved baseline after the repair | P1 | V2-D8..V2-D12 | The captures of the repaired screens are the approved baseline, and the comparison against them is 0% on every screen | COMPLETE | small |
+
+### Group D notes
+
+The glass rewrite had dropped two base rules from the stylesheet, and the
+repairs in V2-D8 to V2-D11 put them back and closed the gaps they left open.
+The settings navigation had stacked above its content because the two-column
+grid rule was lost. The board did not fit four columns at 1440 because the
+list width was fixed. The composer and the transcript had different measures.
+The automations list had a width of its own and its rows were not aligned.
+
+V2-D12 came from the person's own screenshot, which showed the skill titles,
+descriptions and chips sitting flush against the card edge. The skills list
+rows now carry their own horizontal padding. A probe then walked all 21
+screens and measured the distance between every piece of text and the edge of
+the surface it belongs to, measuring the text itself rather than the element
+box, so a padded cell is not reported as a defect. The result is zero hits on
+all 21 screens. The report is in `docs/visual/edge-audit.json`.
+
+The geometry probe measured 105 screen and width combinations across 1920,
+1440, 1366, 1280 and 1024 pixels. One finding remains and is accepted: at
+1024 pixels the board scrolls 192 pixels across its four columns, which is the
+intended behaviour for a narrow window. The report is in
+`docs/visual/geometry-audit.json`.
+
+The captures of the repaired screens are in `docs/visual/v2d-fixed/` and are
+the approved baseline for the comparison gate. The comparison against them is
+0% on all eight screens. The full account is in `docs/DESIGN_QA_REPORT.md`.
 
 ### Group E. The backend and the engines
 

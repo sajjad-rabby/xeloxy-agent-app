@@ -39,7 +39,7 @@ export function skills() {
       ? `<div class="cd">${list
           .map(
             (skill) =>
-              `<div class="sr"><div style="flex:1"><b>${escapeHtml(skill.n)}</b>${skillMeta(skill)}</div><div class="row" style="gap:6px">${skillActions(skill)}</div></div>`,
+              `<div class="sr sk-row"><div style="flex:1"><b>${escapeHtml(skill.n)}</b>${skillMeta(skill)}</div><div class="row" style="gap:6px">${skillActions(skill)}</div></div>`,
           )
           .join("")}</div>`
       : `<div class="g2">${list

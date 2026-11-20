@@ -724,11 +724,18 @@ export const actions = {
   async send() {
     const field = $("#dr");
     const text = (field || { value: "" }).value.trim();
+    if (state.view === "new" && !text) {
+      toast("Type a task first");
+      return;
+    }
+    /* The words leave the composer before the request goes out. The field
+       and the store are cleared together, and before the first await, so a
+       redraw that happens while the session is being created cannot put
+       them back: a redraw reads the live field back into the store, and a
+       field that was cleared before the wait still reads empty. */
+    if (field) field.value = "";
+    state.draft = "";
     if (state.view === "new") {
-      if (!text) {
-        toast("Type a task first");
-        return;
-      }
       const workspace = state.ws.find((item) => item.key === state.nws) || state.ws[0];
       const created = await call(
         "/api/sessions",
@@ -747,11 +754,6 @@ export const actions = {
       state.view = "chat";
     }
     state.msgs.push({ k: "me", t: text || "Continue" });
-    /* The field is cleared as well as the store. A draw reads the field
-       back into the store, so clearing only the store would put the words
-       back on screen after the answer arrived. */
-    if (field) field.value = "";
-    state.draft = "";
     state.run = 1;
     /* The run carries an id, so the pieces of the answer that arrive on the
        event stream belong to this message and to no other. */

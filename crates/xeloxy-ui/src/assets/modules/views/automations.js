@@ -42,12 +42,14 @@ export function autos() {
     ? state.autos
         .map(
           (automation) =>
-            `<div class="cd pad row" style="margin-bottom:10px"><button style="flex:1;text-align:left;padding:4px" data-a="asel" data-v="${automation.id}"><b>${escapeHtml(automation.n)}</b><div class="mu sm">${schedule(automation)} · ${escapeHtml(workspaceName(automation.ws))}</div></button><span class="${statusClass(automation.runs[0]?.s || "")} sm">${automation.runs[0] ? `● ${escapeHtml(automation.runs[0].s)}` : "Never run"}</span><button class="ol" data-a="arun" data-v="${automation.id}">Run now</button><button class="tg ${automation.on ? "on" : ""}" data-a="aon" data-v="${automation.id}" role="switch" aria-checked="${!!automation.on}" aria-label="Run this automation"><i></i></button></div>`,
+            `<div class="cd pad row" style="margin-bottom:10px"><button style="flex:1;min-width:0;text-align:left" data-a="asel" data-v="${automation.id}"><b>${escapeHtml(automation.n)}</b><div class="mu sm">${schedule(automation)} · ${escapeHtml(workspaceName(automation.ws))}</div></button><span class="${statusClass(automation.runs[0]?.s || "")} sm" style="flex:none;min-width:96px;text-align:right">${automation.runs[0] ? `● ${escapeHtml(automation.runs[0].s)}` : "Never run"}</span><button class="ol" data-a="arun" data-v="${automation.id}">Run now</button><button class="tg ${automation.on ? "on" : ""}" data-a="aon" data-v="${automation.id}" role="switch" aria-checked="${!!automation.on}" aria-label="Run this automation"><i></i></button></div>`,
         )
         .join("")
-    : '<div class="cd pad" style="text-align:center"><b>No automations yet</b><p class="mu">Run a task on a schedule, on this computer.</p><button class="pb" data-a="aadd">New automation</button></div>';
+    : '<div class="cd pad" style="text-align:center"><b>No automations yet</b><p class="mu sm" style="margin:6px 0 14px">Run a task on a schedule, on this computer.</p><button class="pb" data-a="aadd">New automation</button></div>';
 
-  return `<div class="hd"><b>Automations</b><span class="sp"></span><button class="pb" data-a="aadd">New automation</button></div><div class="body"><div class="wrap" style="max-width:980px">${list}</div></div>`;
+  /* The list and the detail view share one measure, so moving between them
+     does not move the content sideways. */
+  return `<div class="hd"><b>Automations</b><span class="sp"></span><button class="pb" data-a="aadd">New automation</button></div><div class="body"><div class="wrap">${list}</div></div>`;
 }
 
 /* The create modal. */

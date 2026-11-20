@@ -26,6 +26,10 @@
   --n-900:#141a26; --n-950:#0b0f18;
   /* Spacing scale */
   --s-1:4px; --s-2:8px; --s-3:12px; --s-4:16px; --s-5:20px; --s-6:24px; --s-8:32px; --s-10:40px;
+  /* Layout measure: the width of a reading column, and the gutter that keeps
+     a column clear of the window edge. The transcript and the composer share
+     both, so their left and right edges line up on every screen. */
+  --measure:760px; --gutter:var(--s-6);
   /* Radius scale */
   --r-xs:6px; --r-sm:8px; --r-md:12px; --r-lg:16px; --r-xl:20px; --r-pill:999px;
   /* Type scale */
@@ -164,7 +168,7 @@ h1{font-size:var(--fs-2xl)} h2{font-size:var(--fs-xl)} h3{font-size:var(--fs-lg)
 .tnum{font-variant-numeric:tabular-nums}
 
 /* ------------------------------------------------------------------
-   6. Application shell
+   6. Application shell and the settings screen
    ------------------------------------------------------------------ */
 .app{display:grid;grid-template-columns:var(--sdw) minmax(0,1fr) auto;height:100vh;height:100dvh}
 .main{display:flex;flex-direction:column;min-width:0;height:100vh;height:100dvh;position:relative}
@@ -174,8 +178,15 @@ h1{font-size:var(--fs-2xl)} h2{font-size:var(--fs-xl)} h3{font-size:var(--fs-lg)
   background:var(--glass-bg-soft);backdrop-filter:blur(var(--glass-blur));-webkit-backdrop-filter:blur(var(--glass-blur));
   position:relative;z-index:5;
 }
-.body{flex:1;min-height:0;overflow:auto;padding:var(--s-6)}
-.wrap{max-width:820px;margin:0 auto;width:100%}
+.body{flex:1;min-height:0;overflow:auto;padding:var(--gutter)}
+.wrap{max-width:var(--measure);margin:0 auto;width:100%}
+
+/* The settings screen is its own full-screen layout: a navigation column
+   beside a scrolling content column. The navigation scrolls on its own, so a
+   long list of pages never pushes the content off the screen. */
+.set{display:grid;grid-template-columns:240px minmax(0,1fr);height:100vh;height:100dvh}
+.sc{overflow:auto;min-height:0;padding:var(--s-8)}
+.set>.sd{overflow-y:auto;overflow-x:hidden}
 
 /* ------------------------------------------------------------------
    7. Sidebar
@@ -275,7 +286,12 @@ button:disabled,.in:disabled{opacity:.45;cursor:not-allowed;filter:none;transfor
   box-shadow:var(--sh-1),var(--glass-highlight);
 }
 .pad{padding:var(--s-4)}
-.cmp{position:relative;max-width:820px;margin:0 auto;width:100%;padding:0 var(--s-5) var(--s-4)}
+/* The composer sits on the same measure as the transcript above it. When it
+   is a column of its own, the outer box carries the gutter so the inner box
+   lands on the same column as the text; when it already sits inside a
+   column, it takes that column's full width. */
+.cmp{position:relative;max-width:calc(var(--measure) + 2*var(--gutter));margin:0 auto;width:100%;padding:0 0 var(--s-4)}
+.main>.cmp{padding:0 var(--gutter) var(--s-4)}
 .cb{
   border:1px solid var(--glass-border-strong);border-radius:var(--r-lg);background:var(--glass-bg-strong);
   padding:var(--s-3);box-shadow:var(--sh-2),var(--glass-highlight);
@@ -343,6 +359,10 @@ select.in{appearance:none;background-image:linear-gradient(45deg,transparent 50%
 .ok{color:var(--ok)}.wn{color:var(--wn)}.er{color:var(--er)}.info{color:var(--info)}
 .g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s-3)}
 .sr{display:flex;align-items:center;justify-content:space-between;gap:var(--s-4);padding:var(--s-3) 0;border-top:1px solid var(--ln)}
+/* A row that sits directly inside a card needs its own horizontal room.
+   The base .sr padding is vertical only, so without this its text and
+   controls touch the card's edges. */
+.sk-row{padding-left:var(--s-4);padding-right:var(--s-4)}
 .sh{background:linear-gradient(90deg,var(--mu) 30%,var(--tx) 50%,var(--mu) 70%);background-size:200% 100%;
   -webkit-background-clip:text;background-clip:text;color:transparent;animation:sh 1.4s linear infinite}
 @keyframes sh{to{background-position:-200% 0}}
@@ -356,7 +376,11 @@ pre{margin:var(--s-2) 0;padding:var(--s-3);background:var(--glass-bg-soft);borde
    12. Board
    ------------------------------------------------------------------ */
 .bd{flex:1;display:flex;gap:var(--s-4);overflow-x:auto;padding:var(--s-5);align-items:flex-start}
-.bl{width:280px;flex:none;background:var(--glass-bg);border:1px solid var(--glass-border);border-radius:var(--r-md);
+/* A column takes an equal share of the board and stops growing past a
+   comfortable width, so four columns fit on a normal desktop without a
+   horizontal scrollbar. Below that the columns keep a readable minimum and
+   the board scrolls, which is the right answer for a narrow window. */
+.bl{flex:1 1 0;min-width:220px;max-width:340px;background:var(--glass-bg);border:1px solid var(--glass-border);border-radius:var(--r-md);
   padding:var(--s-3);display:flex;flex-direction:column;gap:var(--s-2);max-height:100%;overflow:auto;
   box-shadow:var(--sh-1),var(--glass-highlight)}
 .bc{background:var(--glass-bg-soft);border:1px solid var(--glass-border);border-radius:var(--r-sm);
@@ -431,7 +455,7 @@ html.hidebar .hd{display:none}
 /* ------------------------------------------------------------------
    15. Responsive composition
    ------------------------------------------------------------------ */
-@media(min-width:1800px){.wrap,.cmp{max-width:960px}}
+@media(min-width:1800px){:root{--measure:960px}}
 @media(max-width:1100px){
   .av:not(.min){position:fixed;right:var(--s-5);bottom:110px;width:72px;height:72px;border-radius:50%;
     border:1px solid var(--ac);z-index:15;box-shadow:var(--sh-accent)}
@@ -440,13 +464,15 @@ html.hidebar .hd{display:none}
 }
 @media(max-width:900px){.g2{grid-template-columns:1fr}}
 @media(max-width:800px){
+  :root{--gutter:var(--s-4)}
   .app{grid-template-columns:56px minmax(0,1fr)}
-  .lb,.grp,.ch{display:none}
-  .set{grid-template-columns:56px minmax(0,1fr)}
+  /* Only the app sidebar folds to icons. The settings navigation has no
+     icons of its own, so its labels stay and the column keeps its width. */
+  .app>.sd .lb,.app>.sd .grp,.app>.sd .ch{display:none}
+  .set{grid-template-columns:200px minmax(0,1fr)}
   .sd{padding:var(--s-2) var(--s-1)}
   .it{justify-content:center;padding:var(--s-2)}
   .hd{padding:0 var(--s-3)}
-  .body{padding:var(--s-4)}
 }
 @media(max-height:640px){.body{padding:var(--s-3)}.hd{height:44px}.sr{padding:var(--s-2) 0}}
 
