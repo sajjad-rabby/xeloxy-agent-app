@@ -789,11 +789,11 @@ counted as group E or group F work. The groups then follow.
 | ID | Item | Priority | Depends on | Acceptance | Status | Size |
 | --- | --- | --- | --- | --- | --- | --- |
 | V2-C1 | The migration architecture and its place in the interface | P1 | none | The location is chosen from the existing navigation, the architecture is written down, and the feature is reachable from the interface | COMPLETE | medium |
-| V2-C2 | The OpenWork adapter | P1 | V2-C1 | The OpenWork skill folders are detected, scanned and normalised into XELOXY's own format | NOT STARTED | medium |
+| V2-C2 | The OpenWork adapter | P1 | V2-C1 | The OpenWork skill folders are detected, scanned and normalised into XELOXY's own format | COMPLETE | medium |
 | V2-C3 | The Hermes adapter | P2 | V2-C1 | The Hermes skill folders are detected, scanned and normalised | NOT STARTED | medium |
 | V2-C4 | The Claude ecosystem adapter | P2 | V2-C1 | The Claude Code and the Claude application skill folders are detected, scanned and normalised where the format is supported | NOT STARTED | medium |
 | V2-C5 | The generic folder and package import | P1 | V2-C1 | A folder the person chooses and a skill package archive are both scanned and imported | NOT STARTED | medium |
-| V2-C6 | The imported skills are scanned before they are installed | P1 | V2-C1 | The scan looks for suspicious commands, credential harvesting, unexpected network access, destructive filesystem operations, hidden executables, path traversal, symlink abuse, external downloads and suspicious permission requests. Nothing is executed during the scan, and the findings are shown | NOT STARTED | large |
+| V2-C6 | The imported skills are scanned before they are installed | P1 | V2-C1 | The scan looks for suspicious commands, credential harvesting, unexpected network access, destructive filesystem operations, hidden executables, path traversal, symlink abuse, external downloads and suspicious permission requests. Nothing is executed during the scan, and the findings are shown | COMPLETE | large |
 | V2-C7 | The preview, the duplicates and the conflicts | P1 | V2-C1 | The person sees what would be imported before anything is written, the duplicates are marked, and an existing skill is never overwritten without an explicit confirmation | IN PROGRESS | medium |
 | V2-C8 | The migration runs through the backend and the interface | P1 | V2-C2, V2-C5, V2-C6, V2-C7 | The progress is shown, the successful, the skipped and the failed migrations are reported, the imported skills open in the skills section, and the source and the changes are recorded | IN PROGRESS | large |
 
