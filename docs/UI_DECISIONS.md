@@ -564,3 +564,17 @@ were open while that was built.
 | D159 | Both views carry the same operations | Switching the view must not hide enable, remove or metadata | UI | Built. `crates/xeloxy-ui/src/assets/modules/views/skills.js`. Shared `skillActions` and `skillMeta` helpers |
 | D160 | The grid is the default | It is the reference's existing shape, so the change is the smallest that satisfies the directive | UI | Built. `crates/xeloxy-ui/src/assets/modules/state.js`. `skView` starts as `grid` |
 | D161 | The visual gate records a budget for this screen | The directive overrides the reference here, so the app intentionally differs and the strict comparison would always fail | Tooling | Built. `tools/visual/deviations.json` and `tools/visual/compare.js`. A `mainBudget` for skills only |
+
+## Part U. Decisions taken for the skill runtime (2026-11-21)
+
+The two engines had no way to see the skills the interface listed. The
+decisions below are the ones that were open while that was built.
+
+| ID | Decision | Why | Owner | Status and evidence |
+| --- | --- | --- | --- | --- |
+| D162 | One profile directory is synced into the sidecar's skill folder | OpenCode reads `~/.agents/skills` under its own home; a second hand-maintained copy would drift | Backend | Built. `crates/xeloxy-ui/src/skill_runtime.rs`. `sync_to_engine` runs at startup |
+| D163 | The whole skill folder is copied, not just SKILL.md | References, templates and scripts have to be readable by the engine too | Backend | Built. `crates/xeloxy-ui/src/skill_runtime.rs`. `copy_tree` with a test for a references folder |
+| D164 | A changed skill is replaced on the next sync | An edit in the profile must reach the engine without a manual copy | Backend | Built. `crates/xeloxy-ui/src/skill_runtime.rs`. The test `a_changed_skill_is_replaced_on_the_next_sync` |
+| D165 | Rig gets the skills through its system preamble | Rig has no native skill loader; the preamble is the one place it already reads instructions | Backend | Built. `crates/xeloxy-ui/src/chat.rs`. `rig_preamble` appends the skill bodies |
+| D166 | Only the body after the frontmatter reaches the model | Metadata is for the interface, not the prompt, and repeating it would waste context | Backend | Built. `crates/xeloxy-ui/src/skill_runtime.rs`. `skill_body` strips the frontmatter |
+| D167 | The injected instructions are bounded | A large skill set must not crowd out the actual question | Backend | Built. `crates/xeloxy-ui/src/skill_runtime.rs`. An 8000 character cap |

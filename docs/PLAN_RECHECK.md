@@ -210,7 +210,7 @@ sits behind this table is `docs/CONTINUATION_AUDIT.md`.
 | The sample skills are not shipped | DONE | The fixtures are development-only | `df8539b` | 7.2 | None |
 | Enabled state, scope, source, metadata and usage persist | PARTLY DONE | The screen reads them; the write path does not exist | `df8539b` | 7.2 | Add the write path |
 | OpenCode V2 and Rig both honor the enabled state and the scope | NOT DONE | No test | n/a | 7.3 | Write the tests |
-| `docs/SKILLS.md` explains how each engine consumes a skill | PARTLY DONE | The file inventories all 336 installed skills with dependencies and class codes; how each engine consumes a skill is decided in V2-B2 and V2-B3 | `d0d048d` | 7.3 | Add the engine consumption detail |
+| `docs/SKILLS.md` explains how each engine consumes a skill | DONE | The file inventories all 336 skills and records the architecture; `skill_runtime` syncs the profile skills into the OpenCode sidecar's folder and appends their instructions to the Rig preamble | `cb156a8` | 7.3 | None |
 | Skill content is untrusted, and a skill cannot grant itself access | PARTLY DONE | The approval engine exists; the skill path is not proven through it | `df8539b` | 7.4 | Prove it with a test |
 | Import rejects traversal and size bombs | NOT DONE | No import path | n/a | 7.4 | Add it with the import |
 | The tests cover validation, scope, enabling, script approval and traversal | NOT DONE | No skill tests | n/a | 7.4 | Write them |
