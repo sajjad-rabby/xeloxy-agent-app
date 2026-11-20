@@ -178,9 +178,9 @@ does not reach a route.
 | GAP-05 | Windows notifications and reminders | "Test reminder" and the due/type fields are disabled with a reason | No route | Medium | D-12 | OPEN |
 | GAP-06 | Skill folder import | "Import from a folder…" toasts "not available yet" | Migration routes exist, no caller | Medium | V2-B/C | OPEN |
 | GAP-07 | Skill edit | "Edit" is a tooltip | No route | Low | V2-B6 | OPEN |
-| GAP-08 | Search sessions | The sidebar search is a tooltip | No route | Low | V2-A4 | OPEN |
-| GAP-09 | Log out | The account menu item is a tooltip | No route | Low | V2-A4 | OPEN |
-| GAP-10 | Profile actions | Edit name, set password, lock, switch, export, delete are tooltips | Only remove-password route exists | Medium | V2-A4 | OPEN |
+| GAP-08 | Search sessions | The sidebar search is a tooltip | No route | Low | V2-A4 | CLOSED |
+| GAP-09 | Log out | The account menu item is a tooltip | No route | Low | V2-A4 | CLOSED |
+| GAP-10 | Profile actions | Edit name, set password, lock, switch, export, delete are tooltips | Only remove-password route exists | Medium | V2-A4 | PARTIAL |
 | GAP-11 | Update controls | Check now, roll back, download are tooltips or disabled | Engine update-mode route exists, no caller | Medium | V2-A4 | OPEN |
 | GAP-12 | Cache repair and reset | Both are tooltips | No route | Low | V2-A4 | OPEN |
 | GAP-13 | Model shortcuts | "+ Add model shortcut" is a tooltip | No route | Low | V2-A4 | OPEN |
