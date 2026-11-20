@@ -82,10 +82,127 @@ impl Conversation {
 /// One message in a conversation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ConversationMessage {
+    /// Where the message sits in the transcript.
+    ///
+    /// The sequence is what makes the order a fact rather than a guess: two
+    /// messages written in the same millisecond still have an order, and an
+    /// older transcript read back from the store is numbered on the way out.
+    #[serde(default)]
+    pub seq: u64,
     /// `user`, `assistant` or `system`.
     pub role: String,
+    /// The message as flat text, for the interface and for older readers.
     pub content: String,
+    /// The message as the parts it was made of.
+    ///
+    /// An empty list is an older message that was stored before parts
+    /// existed; [`ConversationMessage::parts`] treats its `content` as one
+    /// text part, so a reader never has to special-case it.
+    #[serde(default)]
+    pub parts: Vec<MessagePart>,
     pub at_ms: u64,
+}
+
+impl ConversationMessage {
+    /// The message as parts, with a legacy message read as one text part.
+    pub fn parts(&self) -> Vec<MessagePart> {
+        if self.parts.is_empty() {
+            vec![MessagePart::Text {
+                text: self.content.clone(),
+            }]
+        } else {
+            self.parts.clone()
+        }
+    }
+
+    /// The text a model reads for this message.
+    ///
+    /// Tool calls and results are execution detail, not conversation: they
+    /// are kept in the record but they are not replayed as prose.
+    pub fn model_text(&self) -> String {
+        let mut text = String::new();
+        for part in self.parts() {
+            match part {
+                MessagePart::Text { text: body } | MessagePart::Notice { text: body } => {
+                    if !text.is_empty() {
+                        text.push('\n');
+                    }
+                    text.push_str(&body);
+                }
+                MessagePart::Attachment { name, .. } => {
+                    if !text.is_empty() {
+                        text.push('\n');
+                    }
+                    text.push_str(&format!("[attached: {name}]"));
+                }
+                MessagePart::ToolCall { .. } | MessagePart::ToolResult { .. } => {}
+            }
+        }
+        text
+    }
+}
+
+/// One part of a message.
+///
+/// A transcript holds more than prose: a tool call, its result and an
+/// attachment are all things that happened in the conversation. They are
+/// kept as parts so the record survives an engine switch without being
+/// flattened into text the model would misread as something a person said.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MessagePart {
+    /// Words.
+    Text { text: String },
+    /// A tool the engine asked to run.
+    ToolCall {
+        id: String,
+        name: String,
+        #[serde(default)]
+        arguments: serde_json::Value,
+    },
+    /// What the tool answered.
+    ToolResult {
+        id: String,
+        output: String,
+        #[serde(default)]
+        is_error: bool,
+    },
+    /// A file or a frame that travelled with the message.
+    Attachment {
+        name: String,
+        #[serde(default)]
+        mime: String,
+        #[serde(default)]
+        path: Option<String>,
+    },
+    /// Something XELOXY said about the conversation itself.
+    Notice { text: String },
+}
+
+/// The engine session that serves a conversation.
+///
+/// XELOXY owns the conversation; an engine session is how one engine keeps
+/// its own context for it. The binding is stored beside the conversation so
+/// a follow-up lands in the same engine session, and a session that is gone
+/// can be recreated and re-seeded instead of silently starting over.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EngineSession {
+    /// The XELOXY conversation.
+    pub conversation_id: String,
+    /// The engine that owns the session, e.g. `opencode` or `rig`.
+    pub engine: String,
+    /// The engine's own session id.
+    pub session_id: String,
+    /// How many of the conversation's messages this session has been given.
+    ///
+    /// The transcript is append-only, so the messages an engine session has
+    /// seen are always a prefix of it. The count says where that prefix
+    /// ends: the messages after it are the ones the session has not seen,
+    /// which is what happens when another engine served a turn in between.
+    #[serde(default)]
+    pub synced_messages: u64,
+    pub created_at_ms: u64,
+    pub last_used_ms: u64,
 }
 
 /// The binding between an engine run and XELOXY's own records.

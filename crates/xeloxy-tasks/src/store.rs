@@ -15,7 +15,9 @@ use std::sync::Arc;
 use redb::{Database, ReadableTable, TableDefinition};
 use xeloxy_core::{Result, XeloxyError};
 
-use crate::conversation::{Conversation, ConversationMessage, RunBinding};
+use crate::conversation::{
+    Conversation, ConversationMessage, EngineSession, MessagePart, RunBinding,
+};
 use crate::state::{Checkpoint, Task, TaskEvent, TaskState};
 
 const TASKS: TableDefinition<&str, &[u8]> = TableDefinition::new("tasks");
@@ -26,6 +28,7 @@ const CONVERSATIONS: TableDefinition<&str, &[u8]> = TableDefinition::new("conver
 const MESSAGES: TableDefinition<&str, &[u8]> = TableDefinition::new("messages");
 const RUNS: TableDefinition<&str, &[u8]> = TableDefinition::new("runs");
 const WORKSPACES: TableDefinition<&str, &str> = TableDefinition::new("workspaces");
+const ENGINE_SESSIONS: TableDefinition<&str, &[u8]> = TableDefinition::new("engine_sessions");
 
 /// Key for a checkpoint row: `<task_id>#<seq>`.
 fn checkpoint_key(task_id: &str, seq: u64) -> String {
@@ -40,6 +43,11 @@ fn event_key(task_id: &str, seq: u64, at_ms: i64) -> String {
 /// Key for a message row: `<conversation_id>#<seq>`.
 fn message_key(conversation_id: &str, seq: u64) -> String {
     format!("{conversation_id}#{seq:020}")
+}
+
+/// Key for an engine session row: `<conversation_id>|<engine>`.
+fn engine_session_key(conversation_id: &str, engine: &str) -> String {
+    format!("{conversation_id}|{}", engine.trim().to_ascii_lowercase())
 }
 
 /// A durable, transactional task store.
@@ -84,6 +92,7 @@ impl TaskStore {
             write.open_table(MESSAGES).map_err(db_error)?;
             write.open_table(RUNS).map_err(db_error)?;
             write.open_table(WORKSPACES).map_err(db_error)?;
+            write.open_table(ENGINE_SESSIONS).map_err(db_error)?;
         }
         write.commit().map_err(db_error)?;
         Ok(Self {
@@ -490,6 +499,20 @@ impl TaskStore {
             for key in keys {
                 messages.remove(key.as_str()).map_err(db_error)?;
             }
+            // The engine sessions belong to the conversation, so they go
+            // with it: a later conversation must not inherit them.
+            let mut engine_sessions = write.open_table(ENGINE_SESSIONS).map_err(db_error)?;
+            let engine_prefix = format!("{id}|");
+            let engine_keys: Vec<String> = engine_sessions
+                .iter()
+                .map_err(db_error)?
+                .filter_map(|entry| entry.ok())
+                .map(|(key, _)| key.value().to_string())
+                .filter(|key| key.starts_with(&engine_prefix))
+                .collect();
+            for key in engine_keys {
+                engine_sessions.remove(key.as_str()).map_err(db_error)?;
+            }
             existed
         };
         write.commit().map_err(db_error)?;
@@ -506,6 +529,28 @@ impl TaskStore {
         conversation_id: &str,
         role: &str,
         content: &str,
+    ) -> Result<ConversationMessage> {
+        self.append_message_parts(
+            conversation_id,
+            role,
+            content,
+            vec![MessagePart::Text {
+                text: content.to_string(),
+            }],
+        )
+    }
+
+    /// Append a message made of parts.
+    ///
+    /// `content` is the flat text the interface shows; `parts` is what
+    /// happened, kept so a tool call or an attachment survives an engine
+    /// switch. A message with no parts is stored as one text part.
+    pub fn append_message_parts(
+        &self,
+        conversation_id: &str,
+        role: &str,
+        content: &str,
+        parts: Vec<MessagePart>,
     ) -> Result<ConversationMessage> {
         let write = self.db.begin_write().map_err(db_error)?;
         let message = {
@@ -529,9 +574,18 @@ impl TaskStore {
                 .filter(|(key, _)| key.value().starts_with(&prefix))
                 .count() as u64;
 
+            let parts = if parts.is_empty() {
+                vec![MessagePart::Text {
+                    text: content.to_string(),
+                }]
+            } else {
+                parts
+            };
             let message = ConversationMessage {
+                seq,
                 role: role.to_string(),
                 content: content.to_string(),
+                parts,
                 at_ms: xeloxy_core::now_ms(),
             };
             let bytes = serde_json::to_vec(&message).map_err(serde_error)?;
@@ -551,6 +605,10 @@ impl TaskStore {
     }
 
     /// The transcript of a conversation, oldest first.
+    ///
+    /// The order is the stored sequence, not the clock: two messages can be
+    /// written in the same millisecond, and a transcript that reordered them
+    /// would show an answer before the question.
     pub fn messages(&self, conversation_id: &str) -> Result<Vec<ConversationMessage>> {
         let read = self.db.begin_read().map_err(db_error)?;
         let table = read.open_table(MESSAGES).map_err(db_error)?;
@@ -559,18 +617,79 @@ impl TaskStore {
         for entry in table.iter().map_err(db_error)? {
             let (key, value) = entry.map_err(db_error)?;
             if key.value().starts_with(&prefix) {
-                let message: ConversationMessage =
+                let mut message: ConversationMessage =
                     serde_json::from_slice(value.value()).map_err(serde_error)?;
+                // An older row has no sequence of its own; its key does.
+                if let Some(seq) = key
+                    .value()
+                    .rsplit_once('#')
+                    .and_then(|(_, seq)| seq.parse::<u64>().ok())
+                {
+                    message.seq = seq;
+                }
                 found.push(message);
             }
         }
-        found.sort_by_key(|message| message.at_ms);
+        found.sort_by_key(|message| message.seq);
         Ok(found)
     }
 
     /// How many messages a conversation holds.
     pub fn message_count(&self, conversation_id: &str) -> Result<usize> {
         Ok(self.messages(conversation_id)?.len())
+    }
+
+    // -- engine sessions --------------------------------------------------
+
+    /// The engine session that serves a conversation, when one was recorded.
+    pub fn engine_session(
+        &self,
+        conversation_id: &str,
+        engine: &str,
+    ) -> Result<Option<EngineSession>> {
+        let read = self.db.begin_read().map_err(db_error)?;
+        let table = read.open_table(ENGINE_SESSIONS).map_err(db_error)?;
+        let key = engine_session_key(conversation_id, engine);
+        match table.get(key.as_str()).map_err(db_error)? {
+            Some(guard) => {
+                let session = serde_json::from_slice(guard.value()).map_err(serde_error)?;
+                Ok(Some(session))
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// Record the engine session that serves a conversation.
+    ///
+    /// A conversation has at most one session per engine: a follow-up lands
+    /// in the session the previous turn used, which is what keeps the
+    /// engine's own context alive.
+    pub fn put_engine_session(&self, session: &EngineSession) -> Result<()> {
+        let bytes = serde_json::to_vec(session).map_err(serde_error)?;
+        let key = engine_session_key(&session.conversation_id, &session.engine);
+        let write = self.db.begin_write().map_err(db_error)?;
+        {
+            let mut table = write.open_table(ENGINE_SESSIONS).map_err(db_error)?;
+            table
+                .insert(key.as_str(), bytes.as_slice())
+                .map_err(db_error)?;
+        }
+        write.commit().map_err(db_error)?;
+        Ok(())
+    }
+
+    /// Forget the engine session of a conversation, e.g. after the engine
+    /// says it no longer exists.
+    pub fn clear_engine_session(&self, conversation_id: &str, engine: &str) -> Result<bool> {
+        let key = engine_session_key(conversation_id, engine);
+        let write = self.db.begin_write().map_err(db_error)?;
+        let removed = {
+            let mut table = write.open_table(ENGINE_SESSIONS).map_err(db_error)?;
+            let removed = table.remove(key.as_str()).map_err(db_error)?.is_some();
+            removed
+        };
+        write.commit().map_err(db_error)?;
+        Ok(removed)
     }
 
     // -- run bindings -----------------------------------------------------
@@ -879,6 +998,158 @@ mod tests {
         assert_eq!(messages[0].content, "hello");
         assert_eq!(messages[1].role, "assistant");
         assert_eq!(store.message_count(&conversation.id).unwrap(), 2);
+    }
+
+    #[test]
+    fn a_transcript_is_numbered_and_keeps_its_parts() {
+        let (_dir, store) = store();
+        let conversation = Conversation::new("Talk", "C:\\work", None, None, Default::default());
+        store.put_conversation(&conversation).unwrap();
+
+        store
+            .append_message(&conversation.id, "user", "read a.txt")
+            .unwrap();
+        store
+            .append_message_parts(
+                &conversation.id,
+                "assistant",
+                "the file says hello",
+                vec![
+                    MessagePart::ToolCall {
+                        id: "call-1".to_string(),
+                        name: "read_file".to_string(),
+                        arguments: serde_json::json!({"path": "a.txt"}),
+                    },
+                    MessagePart::ToolResult {
+                        id: "call-1".to_string(),
+                        output: "hello".to_string(),
+                        is_error: false,
+                    },
+                    MessagePart::Text {
+                        text: "the file says hello".to_string(),
+                    },
+                ],
+            )
+            .unwrap();
+
+        let messages = store.messages(&conversation.id).unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].seq, 0);
+        assert_eq!(messages[1].seq, 1);
+        // A message written without parts is still readable as text.
+        assert_eq!(messages[0].parts().len(), 1);
+        assert_eq!(messages[1].parts.len(), 3);
+        // The model reads the words, not the tool plumbing.
+        assert_eq!(messages[1].model_text(), "the file says hello");
+    }
+
+    #[test]
+    fn an_engine_session_is_kept_per_conversation_and_engine() {
+        let (_dir, store) = store();
+        let conversation = Conversation::new("Talk", "C:\\work", None, None, Default::default());
+        store.put_conversation(&conversation).unwrap();
+
+        let opencode = EngineSession {
+            conversation_id: conversation.id.clone(),
+            engine: "opencode".to_string(),
+            session_id: "ses_xeloxy_1".to_string(),
+            synced_messages: 4,
+            created_at_ms: 10,
+            last_used_ms: 20,
+        };
+        store.put_engine_session(&opencode).unwrap();
+
+        let loaded = store
+            .engine_session(&conversation.id, "opencode")
+            .unwrap()
+            .expect("the session");
+        assert_eq!(loaded.session_id, "ses_xeloxy_1");
+        assert_eq!(loaded.synced_messages, 4);
+        // The engine name is matched without regard to case.
+        assert!(store
+            .engine_session(&conversation.id, "OpenCode")
+            .unwrap()
+            .is_some());
+        // The other engine has its own session, and none is recorded yet.
+        assert!(store
+            .engine_session(&conversation.id, "rig")
+            .unwrap()
+            .is_none());
+
+        assert!(store
+            .clear_engine_session(&conversation.id, "opencode")
+            .unwrap());
+        assert!(!store
+            .clear_engine_session(&conversation.id, "opencode")
+            .unwrap());
+    }
+
+    #[test]
+    fn removing_a_conversation_removes_its_engine_sessions() {
+        let (_dir, store) = store();
+        let conversation = Conversation::new("Talk", "C:\\work", None, None, Default::default());
+        store.put_conversation(&conversation).unwrap();
+        store
+            .put_engine_session(&EngineSession {
+                conversation_id: conversation.id.clone(),
+                engine: "opencode".to_string(),
+                session_id: "ses_xeloxy_1".to_string(),
+                synced_messages: 0,
+                created_at_ms: 10,
+                last_used_ms: 20,
+            })
+            .unwrap();
+
+        store.remove_conversation(&conversation.id).unwrap();
+        assert!(store
+            .engine_session(&conversation.id, "opencode")
+            .unwrap()
+            .is_none());
+    }
+
+    /// Two messages written in the same millisecond keep their order.
+    ///
+    /// The order is the stored sequence, not the clock: a transcript that
+    /// reordered them would show an answer before the question.
+    #[test]
+    fn messages_written_in_the_same_millisecond_keep_their_order() {
+        let (_dir, store) = store();
+        let conversation = Conversation::new("Talk", "C:\\work", None, None, Default::default());
+        store.put_conversation(&conversation).unwrap();
+
+        // The rows are written the way an older build wrote them: the same
+        // stamp on both, and the order carried by the key.
+        let write = store.db.begin_write().unwrap();
+        {
+            let mut messages = write.open_table(MESSAGES).unwrap();
+            for (seq, content) in [(0u64, "first"), (1u64, "second")] {
+                let row = serde_json::json!({
+                    "role": "user",
+                    "content": content,
+                    "at_ms": 1_700_000_000_000u64,
+                });
+                let bytes = serde_json::to_vec(&row).unwrap();
+                messages
+                    .insert(
+                        message_key(&conversation.id, seq).as_str(),
+                        bytes.as_slice(),
+                    )
+                    .unwrap();
+            }
+        }
+        write.commit().unwrap();
+
+        let messages = store.messages(&conversation.id).unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].content, "first");
+        assert_eq!(messages[1].content, "second");
+        // The number comes from the key, so a row written before the number
+        // existed still reads back in its place.
+        assert_eq!(messages[0].seq, 0);
+        assert_eq!(messages[1].seq, 1);
+        // A row with no parts is still readable as text.
+        assert_eq!(messages[0].parts().len(), 1);
+        assert_eq!(messages[0].model_text(), "first");
     }
 
     #[test]

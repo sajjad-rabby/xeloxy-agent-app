@@ -26,7 +26,8 @@ pub mod tools;
 
 pub use choice::{resolve, ResolvedEngine};
 pub use engine::{
-    effort_params, RigEngine, RigEngineConfig, RigOutcome, RigTelemetry, DEFAULT_MAX_TURNS,
+    effort_params, RigEngine, RigEngineConfig, RigOutcome, RigTelemetry, Turn, TurnRole,
+    DEFAULT_MAX_TURNS,
 };
 pub use error::RigError;
 pub use permission::{RigPermissionHook, ToolCapabilities};

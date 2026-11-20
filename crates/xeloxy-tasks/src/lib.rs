@@ -15,7 +15,7 @@ pub mod state;
 pub mod store;
 
 pub use board::{BoardCard, BoardColumn, BoardEvent, BoardStore, Priority};
-pub use conversation::{Conversation, ConversationMessage, RunBinding};
+pub use conversation::{Conversation, ConversationMessage, EngineSession, MessagePart, RunBinding};
 pub use orchestrator::{retry_delay, Directive, Orchestrator, OrchestratorConfig};
 pub use state::{ChangedFile, Checkpoint, PlanStep, StepStatus, Task, TaskEvent, TaskState};
 pub use store::TaskStore;

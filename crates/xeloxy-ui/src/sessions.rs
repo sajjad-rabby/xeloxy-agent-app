@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use xeloxy_core::{EngineChoice, Result, XeloxyError};
 use xeloxy_tasks::store::TaskStore;
-use xeloxy_tasks::Conversation;
+use xeloxy_tasks::{Conversation, ConversationMessage, EngineSession, MessagePart};
 
 /// The most a draft can hold.
 ///
@@ -179,6 +179,57 @@ impl SessionStore {
     /// Add a message to a session.
     pub fn append_message(&self, id: &str, role: &str, content: &str) -> Result<()> {
         self.store.append_message(id, role, content).map(|_| ())
+    }
+
+    /// Add a message made of parts to a session.
+    pub fn append_parts(
+        &self,
+        id: &str,
+        role: &str,
+        content: &str,
+        parts: Vec<MessagePart>,
+    ) -> Result<()> {
+        self.store
+            .append_message_parts(id, role, content, parts)
+            .map(|_| ())
+    }
+
+    /// The transcript a model is given before the next message.
+    ///
+    /// Only the last `limit` messages are returned: an engine that is sent
+    /// the whole transcript on every turn pays for it on every turn. The
+    /// canonical record keeps everything; this is the window.
+    pub fn recent_messages(&self, id: &str, limit: usize) -> Vec<ConversationMessage> {
+        let Ok(mut messages) = self.store.messages(id) else {
+            return Vec::new();
+        };
+        if limit > 0 && messages.len() > limit {
+            messages.drain(..messages.len() - limit);
+        }
+        messages
+    }
+
+    /// How many messages the conversation holds.
+    ///
+    /// The count is the whole transcript, not the window: it is what says
+    /// where a conversation has got to.
+    pub fn message_count(&self, id: &str) -> usize {
+        self.store.message_count(id).unwrap_or(0)
+    }
+
+    /// The engine session that serves a conversation.
+    pub fn engine_session(&self, id: &str, engine: &str) -> Option<EngineSession> {
+        self.store.engine_session(id, engine).ok().flatten()
+    }
+
+    /// Record the engine session that serves a conversation.
+    pub fn put_engine_session(&self, session: &EngineSession) -> Result<()> {
+        self.store.put_engine_session(session)
+    }
+
+    /// Forget an engine session the engine no longer has.
+    pub fn clear_engine_session(&self, id: &str, engine: &str) -> Result<bool> {
+        self.store.clear_engine_session(id, engine)
     }
 
     /// Remove a session.
@@ -440,6 +491,59 @@ mod tests {
         assert_eq!(session.workspace, "C:\\work\\parser");
         assert_eq!(session.message_count, 0);
         assert_eq!(store.list().len(), 1);
+    }
+
+    /// The window a model is given: the latest messages, in order.
+    #[test]
+    fn the_history_window_keeps_the_latest_messages() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        let session = store
+            .create("Talk", "C:\\work", None, None, EngineChoice::Auto)
+            .unwrap();
+        for turn in 0..6 {
+            store
+                .append_message(&session.id, "user", &format!("message {turn}"))
+                .unwrap();
+        }
+
+        let window = store.recent_messages(&session.id, 4);
+        assert_eq!(window.len(), 4);
+        assert_eq!(window[0].content, "message 2");
+        assert_eq!(window[3].content, "message 5");
+        // The canonical record keeps everything the window left out.
+        assert_eq!(store.store.messages(&session.id).unwrap().len(), 6);
+
+        // A conversation shorter than the window comes back whole, and a
+        // window of zero means no limit rather than no history.
+        assert_eq!(store.recent_messages(&session.id, 50).len(), 6);
+        assert_eq!(store.recent_messages(&session.id, 0).len(), 6);
+    }
+
+    #[test]
+    fn an_engine_session_is_stored_beside_its_conversation() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        let session = store
+            .create("Talk", "C:\\work", None, None, EngineChoice::OpenCode)
+            .unwrap();
+
+        assert!(store.engine_session(&session.id, "opencode").is_none());
+        store
+            .put_engine_session(&EngineSession {
+                conversation_id: session.id.clone(),
+                engine: "opencode".to_string(),
+                session_id: "ses_xeloxy_1".to_string(),
+                synced_messages: 2,
+                created_at_ms: 10,
+                last_used_ms: 20,
+            })
+            .unwrap();
+
+        let binding = store
+            .engine_session(&session.id, "opencode")
+            .expect("the binding");
+        assert_eq!(binding.session_id, "ses_xeloxy_1");
     }
 
     #[test]

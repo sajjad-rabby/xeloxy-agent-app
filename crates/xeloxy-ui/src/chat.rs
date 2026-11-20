@@ -19,13 +19,25 @@ use std::time::Instant;
 use serde::{Deserialize, Serialize};
 use xeloxy_core::{AppEvent, AvatarState, EngineChoice, ImagePart, RoutingMode};
 use xeloxy_engine::Readiness;
-use xeloxy_rig::{build_model, RigEngine, RigEngineConfig, RigPermissionHook, ToolCapabilities};
+use xeloxy_rig::{
+    build_model, RigEngine, RigEngineConfig, RigPermissionHook, ToolCapabilities, Turn,
+};
 use xeloxy_security::{ApprovalGate, PermissionSet};
-use xeloxy_tasks::RunBinding;
+use xeloxy_tasks::{ConversationMessage, EngineSession, RunBinding};
 
 use crate::engine_router::{self, EngineSelection};
 use crate::readiness::EnginePath;
 use crate::state::SharedState;
+
+/// The engine name the OpenCode session binding is stored under.
+const ENGINE_OPENCODE: &str = "opencode";
+
+/// How many earlier messages a model is given.
+///
+/// The canonical record keeps every message. This is the window the model
+/// reads: a conversation that runs for hours would otherwise re-send its
+/// whole history on every turn, and the cost would grow with it.
+const HISTORY_MESSAGES: usize = 20;
 
 /// A message the user sent.
 #[derive(Debug, Clone, Deserialize)]
@@ -77,6 +89,12 @@ pub struct ChatReply {
     pub transport: String,
     /// How long the answer took.
     pub duration_ms: u64,
+    /// How long the first word of the answer took to arrive.
+    ///
+    /// The clock starts when the message is sent, so this is the wait the
+    /// person actually felt.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_response_ms: Option<u64>,
     /// The engine's own session id, kept as adapter metadata.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub engine_session: Option<String>,
@@ -306,8 +324,25 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
         state: AvatarState::Thinking,
     });
 
+    // The conversation before this message, which is what makes a follow-up
+    // a follow-up. It is read after the conversation is known and before the
+    // message is sent, so it holds every turn but this one.
+    let history = {
+        let sessions = state.sessions.read().await;
+        sessions.recent_messages(&conversation_id, HISTORY_MESSAGES)
+    };
+
     let outcome = match selection.engine {
-        EnginePath::OpenCode => run_on_opencode(state, &prompt, chosen.as_deref()).await,
+        EnginePath::OpenCode => {
+            run_on_opencode(
+                state,
+                &prompt,
+                chosen.as_deref(),
+                &conversation_id,
+                &history,
+            )
+            .await
+        }
         EnginePath::Rig => {
             run_on_rig(
                 state,
@@ -316,6 +351,7 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
                 effort.as_deref(),
                 request.run_id.as_deref(),
                 frame.as_ref(),
+                &history,
             )
             .await
         }
@@ -373,6 +409,7 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
         model: outcome.model,
         transport: outcome.transport,
         duration_ms: started.elapsed().as_millis() as u64,
+        first_response_ms: outcome.first_response_ms,
         engine_session: outcome.engine_session,
         note,
     })
@@ -440,6 +477,11 @@ struct RunOutcome {
     provider: Option<String>,
     transport: String,
     engine_session: Option<String>,
+    /// How long it took for the first word of the answer to arrive.
+    ///
+    /// The clock starts when the message is sent, so this is the time the
+    /// person waited before the answer began.
+    first_response_ms: Option<u64>,
 }
 
 /// Whether the in-process engine can serve.
@@ -481,10 +523,17 @@ fn sidecar_model_ref(
 }
 
 /// Run the message on the OpenCode sidecar.
+///
+/// The engine keeps a conversation's context inside a session, so the
+/// conversation is bound to one session and every later message goes to the
+/// same session. A new session per message is what made a follow-up arrive
+/// without the exchange before it.
 async fn run_on_opencode(
     state: &SharedState,
     prompt: &str,
     chosen_model: Option<&str>,
+    conversation_id: &str,
+    history: &[ConversationMessage],
 ) -> Result<RunOutcome, ChatError> {
     let mut dispatcher = xeloxy_engine::dispatcher_for(&state.engine)
         .map_err(|err| ChatError::Engine(err.to_string()))?;
@@ -498,20 +547,104 @@ async fn run_on_opencode(
     };
 
     let workdir = state.paths.root().to_string_lossy().to_string();
-    let session = dispatcher
+
+    // The session this conversation already uses, when one was recorded.
+    let recorded = {
+        let sessions = state.sessions.read().await;
+        sessions.engine_session(conversation_id, ENGINE_OPENCODE)
+    };
+
+    // A recorded session can be gone: the sidecar holds sessions in memory,
+    // so a restart empties them. The id is kept and the session is made
+    // again under it, because the id is what the conversation is bound to.
+    let mut session_id = match &recorded {
+        Some(binding) => binding.session_id.clone(),
+        None => format!("ses_xeloxy_{}", uuid::Uuid::new_v4().simple()),
+    };
+    // An engine that cannot be asked is an engine that is not serving. The
+    // binding is kept: the session may well still be there, and the next
+    // turn asks about the same id again.
+    let existing = dispatcher
         .client()
-        .create_session(None, model_ref.as_ref(), Some(&workdir))
+        .session(&session_id)
         .await
         .map_err(|err| ChatError::Engine(err.to_string()))?;
+
+    let mut created = false;
+    if existing.is_none() {
+        let session = match dispatcher
+            .client()
+            .create_session_with_id(&session_id, None, model_ref.as_ref(), Some(&workdir))
+            .await
+        {
+            Ok(session) => session,
+            // The id was taken between the check and the create. The session
+            // that holds it is the one this conversation wants.
+            Err(_) => dispatcher
+                .client()
+                .session(&session_id)
+                .await
+                .map_err(|err| ChatError::Engine(err.to_string()))?
+                .ok_or_else(|| {
+                    ChatError::Engine(
+                        "the engine would not create the conversation's session".to_string(),
+                    )
+                })?,
+        };
+        session_id = session.id;
+        created = true;
+    }
 
     // The session has to be switched to XELOXY's agent explicitly: the agent
     // named when the session was created is recorded, but its own prompt is
     // only applied once the switch has been made.
-    dispatcher
-        .client()
-        .set_session_agent(&session.id, xeloxy_engine::AGENT_NAME)
-        .await
-        .map_err(|err| ChatError::Engine(err.to_string()))?;
+    if created {
+        dispatcher
+            .client()
+            .set_session_agent(&session_id, xeloxy_engine::AGENT_NAME)
+            .await
+            .map_err(|err| ChatError::Engine(err.to_string()))?;
+    } else if let Some(model_ref) = model_ref.as_ref() {
+        // A reused session keeps the model it was created with, so the
+        // choice made in the conversation has to be carried onto it.
+        let current = existing.as_ref().and_then(|session| session.model.as_ref());
+        let same = current
+            .map(|current| {
+                current.id == model_ref.id && current.provider_id == model_ref.provider_id
+            })
+            .unwrap_or(false);
+        if !same {
+            dispatcher
+                .client()
+                .set_session_model(&session_id, model_ref)
+                .await
+                .map_err(|err| ChatError::Engine(err.to_string()))?;
+        }
+    }
+
+    // The messages this session has not seen are put back into it.
+    //
+    // A session that was made again has seen nothing at all, so the whole
+    // window goes back in. A session that was left alone has seen a prefix
+    // of the transcript, and the messages after that prefix are the ones it
+    // missed: exactly the turn another engine served while it was idle.
+    //
+    // They go in as restored context, marked as restored, so the model can
+    // follow the conversation without pretending it said those words.
+    let synced = recorded
+        .as_ref()
+        .map(|binding| binding.synced_messages)
+        .unwrap_or(0);
+    let unseen = messages_to_restore(history, synced, created);
+    if !unseen.is_empty() {
+        if let Some(restored) = restored_context(&unseen) {
+            dispatcher
+                .client()
+                .synthetic(&session_id, &restored)
+                .await
+                .map_err(|err| ChatError::Engine(err.to_string()))?;
+        }
+    }
 
     // The event stream is opened before the message is sent. The answer
     // arrives on the stream, and a stream opened afterwards has already
@@ -522,9 +655,12 @@ async fn run_on_opencode(
         .await
         .map_err(|err| ChatError::Engine(err.to_string()))?;
 
+    // The clock for the first word starts when the message is sent, so the
+    // time the engine took to accept it is part of the wait.
+    let sent_at = Instant::now();
     let outcome = dispatcher
         .send(
-            &session.id,
+            &session_id,
             prompt,
             model_ref
                 .as_ref()
@@ -532,21 +668,50 @@ async fn run_on_opencode(
         )
         .await
         .map_err(|err| ChatError::Engine(err.to_string()))?;
+    let accepted_after = sent_at.elapsed();
 
     // The answer arrives on the event stream, not in the reply to the
     // prompt, so it has to be waited for. A run on this machine has been
     // measured at up to three minutes, so the wait has to outlast that,
     // while still bounding an engine that never answers.
-    let reply = dispatcher
+    let timing = dispatcher
         .client()
-        .read_reply(stream, &session.id, std::time::Duration::from_secs(300))
+        .read_reply_with_timing(stream, &session_id, std::time::Duration::from_secs(300))
         .await
-        .map_err(|err| ChatError::Engine(err.to_string()))?
-        .ok_or_else(|| {
-            ChatError::Engine(
-                "the engine accepted the message but did not return an answer".to_string(),
-            )
-        })?;
+        .map_err(|err| ChatError::Engine(err.to_string()))?;
+    let reply = timing.text.ok_or_else(|| {
+        ChatError::Engine(
+            "the engine accepted the message but did not return an answer".to_string(),
+        )
+    })?;
+    let first_response_ms = timing
+        .first_text_after
+        .map(|after| (accepted_after + after).as_millis() as u64);
+
+    // The binding is recorded only once the session has served a message, so
+    // a session that was created and then failed is not remembered.
+    {
+        let sessions = state.sessions.read().await;
+        let now = xeloxy_core::now_ms();
+        let created_at_ms = recorded
+            .as_ref()
+            .map(|binding| binding.created_at_ms)
+            .filter(|_| !created)
+            .unwrap_or(now);
+        // The session has now seen the transcript as it was, plus the
+        // question and the answer this turn added to it.
+        let synced_messages = sessions.message_count(conversation_id) as u64 + 2;
+        if let Err(err) = sessions.put_engine_session(&EngineSession {
+            conversation_id: conversation_id.to_string(),
+            engine: ENGINE_OPENCODE.to_string(),
+            session_id: session_id.clone(),
+            synced_messages,
+            created_at_ms,
+            last_used_ms: now,
+        }) {
+            tracing::warn!(target: "xeloxy::ui", "the engine session could not be stored: {err}");
+        }
+    }
 
     Ok(RunOutcome {
         reply,
@@ -557,11 +722,103 @@ async fn run_on_opencode(
             .and_then(|model| model.split_once('/'))
             .map(|(provider, _)| provider.to_string()),
         transport: outcome.transport.as_str().to_string(),
-        engine_session: Some(session.id),
+        engine_session: Some(session_id),
+        first_response_ms,
     })
 }
 
+/// The messages an engine session has not been given.
+///
+/// The transcript is append-only, so what a session has seen is a prefix of
+/// it. The messages after that prefix are the ones it missed: a session
+/// that was made again has lost all of them, and a session that was left
+/// alone while another engine served a turn has missed exactly that turn.
+///
+/// The sequence number is what says where the prefix ends, so the window of
+/// recent messages can be compared against it without counting from the
+/// start of the window.
+fn unseen_messages(history: &[ConversationMessage], synced: u64) -> Vec<&ConversationMessage> {
+    history
+        .iter()
+        .filter(|message| message.seq >= synced)
+        .collect()
+}
+
+/// The messages that go back into an engine session.
+///
+/// A session that was made again has seen nothing at all, so the whole
+/// window goes back in. A session that was left alone has seen a prefix of
+/// the transcript, and the messages after that prefix are the ones it
+/// missed.
+fn messages_to_restore(
+    history: &[ConversationMessage],
+    synced: u64,
+    created: bool,
+) -> Vec<&ConversationMessage> {
+    if created {
+        history.iter().collect()
+    } else {
+        unseen_messages(history, synced)
+    }
+}
+
+/// The transcript in the shape the in-process engine takes.
+///
+/// Only the two voices are carried. A notice is XELOXY talking about the
+/// message, not the model talking to the person, and a tool record is not a
+/// sentence: neither belongs in the history the model reads as dialogue.
+fn rig_history(history: &[ConversationMessage]) -> Vec<Turn> {
+    history
+        .iter()
+        .filter_map(|message| {
+            let text = message.model_text();
+            if text.trim().is_empty() {
+                return None;
+            }
+            match message.role.as_str() {
+                "user" => Some(Turn::user(text)),
+                "assistant" => Some(Turn::assistant(text)),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// The earlier turns as one restored-context line, or nothing when the
+/// conversation has no earlier turn.
+///
+/// The line is context, not a message the model said: it is put into the
+/// session as `synthetic`, so the transcript stays honest about where the
+/// words came from.
+fn restored_context(history: &[&ConversationMessage]) -> Option<String> {
+    let mut lines = Vec::new();
+    for message in history {
+        let text = message.model_text();
+        let text = text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let speaker = match message.role.as_str() {
+            "user" => "The person",
+            "assistant" => "XELOXY",
+            _ => continue,
+        };
+        lines.push(format!("{speaker}: {text}"));
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "These turns of this conversation are restored context, not something the model said:\n\n{}",
+        lines.join("\n\n")
+    ))
+}
+
 /// Run the message on the in-process engine.
+///
+/// Rig keeps no store, so the conversation that came before the message is
+/// handed in on every turn. Without it a follow-up would reach the model
+/// with no idea what it was following.
 async fn run_on_rig(
     state: &SharedState,
     prompt: &str,
@@ -569,6 +826,7 @@ async fn run_on_rig(
     effort: Option<&str>,
     run_id: Option<&str>,
     frame: Option<&ImagePart>,
+    history: &[ConversationMessage],
 ) -> Result<RunOutcome, ChatError> {
     let (definition, model_definition, key) = {
         let router = state.router.read().await;
@@ -613,6 +871,10 @@ async fn run_on_rig(
     };
 
     let engine = RigEngine::new(model, hook, Vec::new(), config);
+    let turns = rig_history(history);
+    // The clock for the first word starts when the message is sent.
+    let sent_at = Instant::now();
+    let first_fragment = std::sync::Arc::new(std::sync::Mutex::new(None::<u64>));
     let outcome = match (run_id, frame) {
         // The picture rides along with the words, so the model reads both in
         // one turn.
@@ -621,8 +883,13 @@ async fn run_on_rig(
             // provisional: the finished text below is the answer.
             let bus = state.bus.clone();
             let run_id = run_id.to_string();
+            let first_fragment = std::sync::Arc::clone(&first_fragment);
             engine
-                .run_streaming_with_image(prompt, image, None, move |text| {
+                .run_streaming_with_image_and_history(prompt, image, &turns, None, move |text| {
+                    let mut first = first_fragment.lock().unwrap_or_else(|err| err.into_inner());
+                    if first.is_none() {
+                        *first = Some(sent_at.elapsed().as_millis() as u64);
+                    }
                     bus.publish(AppEvent::ChatDelta {
                         run_id: run_id.clone(),
                         text: text.to_string(),
@@ -636,8 +903,13 @@ async fn run_on_rig(
             // provisional: the finished text below is the answer.
             let bus = state.bus.clone();
             let run_id = run_id.to_string();
+            let first_fragment = std::sync::Arc::clone(&first_fragment);
             engine
-                .run_streaming(prompt, None, move |text| {
+                .run_streaming_with_history(prompt, &turns, None, move |text| {
+                    let mut first = first_fragment.lock().unwrap_or_else(|err| err.into_inner());
+                    if first.is_none() {
+                        *first = Some(sent_at.elapsed().as_millis() as u64);
+                    }
                     bus.publish(AppEvent::ChatDelta {
                         run_id: run_id.clone(),
                         text: text.to_string(),
@@ -647,11 +919,11 @@ async fn run_on_rig(
                 .map_err(|err| ChatError::Engine(err.to_string()))?
         }
         (None, Some(image)) => engine
-            .run_with_image(prompt, image)
+            .run_with_image_and_history(prompt, image, &turns)
             .await
             .map_err(|err| ChatError::Engine(err.to_string()))?,
         (None, None) => engine
-            .run(prompt)
+            .run_with_history(prompt, &turns)
             .await
             .map_err(|err| ChatError::Engine(err.to_string()))?,
     };
@@ -662,12 +934,15 @@ async fn run_on_rig(
         });
     }
 
+    let first_response_ms = *first_fragment.lock().unwrap_or_else(|err| err.into_inner());
+
     Ok(RunOutcome {
         reply: outcome.text,
         model: Some(outcome.telemetry.model.clone()),
         provider: Some(outcome.telemetry.provider.clone()),
         transport: outcome.telemetry.transport.clone(),
         engine_session: outcome.telemetry.rig_run_id.clone(),
+        first_response_ms,
     })
 }
 
@@ -680,6 +955,7 @@ pub fn readiness(state: &SharedState) -> Readiness {
 mod tests {
     use super::*;
     use xeloxy_router::ProviderRegistry;
+    use xeloxy_tasks::MessagePart;
 
     #[test]
     fn the_sidecar_is_given_the_provider_qualified_model() {
@@ -695,6 +971,127 @@ mod tests {
         let registry = ProviderRegistry::new();
         assert!(sidecar_model_ref(&registry, Some("nope/nothing")).is_none());
         assert!(sidecar_model_ref(&registry, None).is_none());
+    }
+
+    fn message(role: &str, content: &str) -> ConversationMessage {
+        message_at(0, role, content)
+    }
+
+    fn message_at(seq: u64, role: &str, content: &str) -> ConversationMessage {
+        ConversationMessage {
+            seq,
+            role: role.to_string(),
+            content: content.to_string(),
+            parts: vec![MessagePart::Text {
+                text: content.to_string(),
+            }],
+            at_ms: 0,
+        }
+    }
+
+    /// The history handed to the in-process engine is dialogue, in order.
+    #[test]
+    fn the_history_carries_the_two_voices_in_order() {
+        let history = vec![
+            message("user", "my favourite colour is teal"),
+            message("assistant", "noted"),
+            message("system", "the camera frame was not sent"),
+        ];
+        let turns = rig_history(&history);
+        assert_eq!(turns.len(), 2, "the notice is not dialogue");
+        assert_eq!(turns[0], Turn::user("my favourite colour is teal"));
+        assert_eq!(turns[1], Turn::assistant("noted"));
+    }
+
+    /// A recreated session is given the turns it lost, marked as restored.
+    #[test]
+    fn a_recreated_session_is_given_the_turns_it_lost() {
+        let history = [
+            message("user", "my favourite colour is teal"),
+            message("assistant", "noted"),
+        ];
+        let restored =
+            restored_context(&history.iter().collect::<Vec<_>>()).expect("the turns are restored");
+        assert!(restored.contains("The person: my favourite colour is teal"));
+        assert!(restored.contains("XELOXY: noted"));
+        assert!(
+            restored.contains("restored context"),
+            "the restored line must not pass itself off as the model's own words"
+        );
+    }
+
+    /// A first message has nothing to restore.
+    #[test]
+    fn a_first_message_has_nothing_to_restore() {
+        assert!(restored_context(&[]).is_none());
+        assert!(restored_context(&[&message("user", "   ")]).is_none());
+    }
+
+    /// A session that has seen the whole transcript is given nothing again.
+    #[test]
+    fn a_session_that_is_up_to_date_is_given_nothing() {
+        let history = vec![
+            message_at(0, "user", "one"),
+            message_at(1, "assistant", "two"),
+        ];
+        assert!(unseen_messages(&history, 2).is_empty());
+        assert!(unseen_messages(&history, 9).is_empty());
+    }
+
+    /// A session that was left alone while another engine served a turn is
+    /// given exactly that turn.
+    #[test]
+    fn a_session_is_given_the_turn_another_engine_served() {
+        let history = vec![
+            message_at(0, "user", "one"),
+            message_at(1, "assistant", "two"),
+            message_at(2, "user", "three"),
+            message_at(3, "assistant", "four"),
+        ];
+        let unseen = unseen_messages(&history, 2);
+        assert_eq!(unseen.len(), 2);
+        assert_eq!(unseen[0].content, "three");
+        assert_eq!(unseen[1].content, "four");
+    }
+
+    /// A session that was made again has lost the whole transcript.
+    #[test]
+    fn a_new_session_is_given_the_whole_transcript() {
+        let history = vec![
+            message_at(0, "user", "one"),
+            message_at(1, "assistant", "two"),
+        ];
+        assert_eq!(unseen_messages(&history, 0).len(), 2);
+    }
+
+    /// The window does not hide a turn the session has not seen: the
+    /// sequence number says where the session stopped, not the window.
+    #[test]
+    fn the_window_does_not_hide_an_unseen_turn() {
+        // The window holds the last two messages of a longer transcript.
+        let history = vec![
+            message_at(8, "user", "nine"),
+            message_at(9, "assistant", "ten"),
+        ];
+        let unseen = unseen_messages(&history, 8);
+        assert_eq!(unseen.len(), 2);
+        assert_eq!(unseen[0].content, "nine");
+    }
+
+    /// A session that was made again has seen nothing, so the whole window
+    /// goes back into it even when the count says it was up to date.
+    #[test]
+    fn a_recreated_session_is_given_the_window_whatever_the_count_says() {
+        let history = vec![
+            message_at(0, "user", "one"),
+            message_at(1, "assistant", "two"),
+        ];
+        // The count says the session had seen both messages. It was made
+        // again, so it has seen neither.
+        assert!(unseen_messages(&history, 2).is_empty());
+        let restored = messages_to_restore(&history, 2, true);
+        assert_eq!(restored.len(), 2);
+        assert_eq!(restored[0].content, "one");
     }
 
     /// A registry with one connected model that can see, and one that cannot.

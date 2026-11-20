@@ -11,7 +11,9 @@ use futures_util::StreamExt;
 use rig::agent::{Agent, AgentBuilder, AgentRun, MultiTurnStreamItem};
 use rig::completion::Usage;
 use rig::driver::DynModel;
-use rig::message::{DocumentSourceKind, Image, ImageMediaType, MimeType, Text, UserContent};
+use rig::message::{
+    DocumentSourceKind, Image, ImageMediaType, Message, MimeType, Text, UserContent,
+};
 use rig::operation::Completion;
 use rig::tool::DynamicTool;
 use serde::{Deserialize, Serialize};
@@ -69,6 +71,60 @@ impl Default for RigEngineConfig {
 
 /// How many model calls a run may make unless the caller says otherwise.
 pub const DEFAULT_MAX_TURNS: usize = 8;
+
+/// Who said one earlier turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnRole {
+    User,
+    Assistant,
+}
+
+/// One earlier turn of the conversation.
+///
+/// The adapter does not read XELOXY's store, so the caller hands it the
+/// history in the shape it needs. Keeping the type here rather than reusing
+/// the store's record keeps the crate boundary: the engine adapter depends
+/// on the engine, not on the task store.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Turn {
+    pub role: TurnRole,
+    /// What was said, as the model should read it.
+    pub text: String,
+}
+
+impl Turn {
+    /// Something the person said.
+    pub fn user(text: impl Into<String>) -> Self {
+        Self {
+            role: TurnRole::User,
+            text: text.into(),
+        }
+    }
+
+    /// Something the assistant answered.
+    pub fn assistant(text: impl Into<String>) -> Self {
+        Self {
+            role: TurnRole::Assistant,
+            text: text.into(),
+        }
+    }
+}
+
+/// The history as Rig's own message type.
+///
+/// An empty turn is dropped rather than sent: a model that is given an
+/// empty assistant message reads it as an answer that said nothing.
+fn history_messages(history: &[Turn]) -> Vec<Message> {
+    history
+        .iter()
+        .filter(|turn| !turn.text.trim().is_empty())
+        .map(|turn| match turn.role {
+            TurnRole::User => Message::user(turn.text.clone()),
+            TurnRole::Assistant => Message::assistant(turn.text.clone()),
+        })
+        .collect()
+}
 
 /// The parts of one user message.
 ///
@@ -214,7 +270,20 @@ impl RigEngine {
 
     /// Run a prompt to completion.
     pub async fn run(&self, prompt: &str) -> Result<RigOutcome, RigError> {
-        self.drive(prompt, None).await
+        self.drive(prompt, &[], None).await
+    }
+
+    /// Run a prompt with the conversation that came before it.
+    ///
+    /// Rig keeps no store, so the history is handed in on every turn. This
+    /// is what makes a follow-up a follow-up: without it the model sees the
+    /// new prompt alone.
+    pub async fn run_with_history(
+        &self,
+        prompt: &str,
+        history: &[Turn],
+    ) -> Result<RigOutcome, RigError> {
+        self.drive(prompt, history, None).await
     }
 
     /// Run a prompt to completion, with an image the model can look at.
@@ -226,7 +295,18 @@ impl RigEngine {
         prompt: &str,
         image: &ImagePart,
     ) -> Result<RigOutcome, RigError> {
-        self.drive_parts(message_parts(prompt, Some(image)), None)
+        self.drive_parts(message_parts(prompt, Some(image)), &[], None)
+            .await
+    }
+
+    /// Run a prompt with an image and the conversation before it.
+    pub async fn run_with_image_and_history(
+        &self,
+        prompt: &str,
+        image: &ImagePart,
+        history: &[Turn],
+    ) -> Result<RigOutcome, RigError> {
+        self.drive_parts(message_parts(prompt, Some(image)), history, None)
             .await
     }
 
@@ -239,7 +319,7 @@ impl RigEngine {
         prompt: &str,
         cancel: CancellationToken,
     ) -> Result<RigOutcome, RigError> {
-        self.drive(prompt, Some(cancel)).await
+        self.drive(prompt, &[], Some(cancel)).await
     }
 
     /// Run a prompt to completion, reporting each text fragment as it arrives.
@@ -256,7 +336,22 @@ impl RigEngine {
     where
         F: FnMut(&str) + Send,
     {
-        self.stream_parts(message_parts(prompt, None), cancel, on_delta)
+        self.stream_parts(message_parts(prompt, None), &[], cancel, on_delta)
+            .await
+    }
+
+    /// Run a prompt with the conversation before it, reporting each fragment.
+    pub async fn run_streaming_with_history<F>(
+        &self,
+        prompt: &str,
+        history: &[Turn],
+        cancel: Option<CancellationToken>,
+        on_delta: F,
+    ) -> Result<RigOutcome, RigError>
+    where
+        F: FnMut(&str) + Send,
+    {
+        self.stream_parts(message_parts(prompt, None), history, cancel, on_delta)
             .await
     }
 
@@ -274,8 +369,29 @@ impl RigEngine {
     where
         F: FnMut(&str) + Send,
     {
-        self.stream_parts(message_parts(prompt, Some(image)), cancel, on_delta)
+        self.stream_parts(message_parts(prompt, Some(image)), &[], cancel, on_delta)
             .await
+    }
+
+    /// Run a prompt with an image and the conversation before it, streaming.
+    pub async fn run_streaming_with_image_and_history<F>(
+        &self,
+        prompt: &str,
+        image: &ImagePart,
+        history: &[Turn],
+        cancel: Option<CancellationToken>,
+        on_delta: F,
+    ) -> Result<RigOutcome, RigError>
+    where
+        F: FnMut(&str) + Send,
+    {
+        self.stream_parts(
+            message_parts(prompt, Some(image)),
+            history,
+            cancel,
+            on_delta,
+        )
+        .await
     }
 
     /// Resume a run that was suspended earlier.
@@ -312,19 +428,25 @@ impl RigEngine {
     async fn drive(
         &self,
         prompt: &str,
+        history: &[Turn],
         cancel: Option<CancellationToken>,
     ) -> Result<RigOutcome, RigError> {
-        self.drive_parts(message_parts(prompt, None), cancel).await
+        self.drive_parts(message_parts(prompt, None), history, cancel)
+            .await
     }
 
     /// Run a message that is made of parts, with or without an image.
     async fn drive_parts(
         &self,
         parts: Vec<UserContent>,
+        history: &[Turn],
         cancel: Option<CancellationToken>,
     ) -> Result<RigOutcome, RigError> {
         let started = Instant::now();
         let mut builder = self.agent.prompt(parts).max_turns(self.config.max_turns);
+        if let Some(history) = self.run_history(history) {
+            builder = builder.history(history);
+        }
         if let Some(effort) = self.config.effort.as_deref().filter(|e| !e.is_empty()) {
             builder =
                 builder.merge_additional_params(effort_params(&self.config.transport, effort));
@@ -338,6 +460,7 @@ impl RigEngine {
     async fn stream_parts<F>(
         &self,
         parts: Vec<UserContent>,
+        history: &[Turn],
         cancel: Option<CancellationToken>,
         mut on_delta: F,
     ) -> Result<RigOutcome, RigError>
@@ -346,6 +469,9 @@ impl RigEngine {
     {
         let started = Instant::now();
         let mut builder = self.agent.prompt(parts).max_turns(self.config.max_turns);
+        if let Some(history) = self.run_history(history) {
+            builder = builder.history(history);
+        }
         if let Some(effort) = self.config.effort.as_deref().filter(|e| !e.is_empty()) {
             builder =
                 builder.merge_additional_params(effort_params(&self.config.transport, effort));
@@ -355,6 +481,13 @@ impl RigEngine {
             .collect(&mut stream, cancel, Some(&mut on_delta))
             .await?;
         Ok(self.finish(outcome, started))
+    }
+
+    /// The history in the shape the runner takes, or nothing when the
+    /// conversation has no earlier turn.
+    fn run_history(&self, history: &[Turn]) -> Option<Vec<Message>> {
+        let messages = history_messages(history);
+        (!messages.is_empty()).then_some(messages)
     }
 
     async fn collect(

@@ -14,7 +14,7 @@ use rig::tool::{DynamicTool, ToolOutput};
 
 use xeloxy_security::{ApprovalAnswer, AuditKind, AuditLog, Capability, PermissionSet, Redactor};
 
-use crate::engine::{effort_params, RigEngine, RigEngineConfig};
+use crate::engine::{effort_params, RigEngine, RigEngineConfig, Turn};
 use crate::permission::{RigPermissionHook, ToolCapabilities};
 
 #[test]
@@ -691,4 +691,228 @@ async fn an_image_alone_is_a_message() {
         .await
         .expect("the run succeeds");
     assert_eq!(outcome.text, "a room");
+}
+
+/// The plain text of one message, for asserting what the model was given.
+fn message_text(message: &rig::message::Message) -> String {
+    use rig::message::{AssistantContent, Message, UserContent};
+    match message {
+        Message::System { content } => content.clone(),
+        Message::User { content } => content
+            .iter()
+            .filter_map(|part| match part {
+                UserContent::Text(text) => Some(text.text.as_str()),
+                _ => None,
+            })
+            .collect(),
+        Message::Assistant(turn) => turn
+            .content
+            .iter()
+            .filter_map(|part| match part {
+                AssistantContent::Text(text) => Some(text.text.as_str()),
+                _ => None,
+            })
+            .collect(),
+    }
+}
+
+/// The earlier exchange reaches the model with the new prompt.
+///
+/// This is the contract that makes a follow-up a follow-up: the model is
+/// given what was said before, in order, in its own history slot rather than
+/// folded into the prompt.
+#[tokio::test]
+async fn the_history_reaches_the_model_with_the_prompt() {
+    let dir = tempfile::tempdir().unwrap();
+    let audit = audit_log(dir.path());
+
+    let model = MockCompletionModel::from_stream_turns([[
+        MockStreamEvent::text("teal"),
+        MockStreamEvent::final_response(Usage::default()),
+    ]]);
+    // The model records what it was asked. The clone keeps that record
+    // readable after the engine has taken the model.
+    let recorder = model.clone();
+
+    let engine = RigEngine::new(
+        model.erase(),
+        hook(
+            PermissionSet::default_agent(),
+            "read_file",
+            Capability::FsRead,
+            &audit,
+        ),
+        Vec::new(),
+        config(),
+    );
+
+    let history = [
+        Turn::user("Remember this: my favourite colour is teal."),
+        Turn::assistant("OK"),
+    ];
+    let outcome = engine
+        .run_with_history("What is my favourite colour?", &history)
+        .await
+        .expect("the run succeeds");
+    assert_eq!(outcome.text, "teal");
+
+    let requests = recorder.requests();
+    assert_eq!(requests.len(), 1, "one model call was expected");
+    let chat_history = &requests[0].chat_history;
+    // Rig's request history holds the earlier turns and then the prompt, so
+    // the last entry is this message.
+    assert_eq!(
+        chat_history.len(),
+        3,
+        "both earlier turns and the prompt were expected"
+    );
+    assert_eq!(
+        message_text(&chat_history[0]),
+        "Remember this: my favourite colour is teal."
+    );
+    assert_eq!(message_text(&chat_history[1]), "OK");
+    assert_eq!(
+        message_text(&chat_history[2]),
+        "What is my favourite colour?"
+    );
+    assert!(
+        matches!(*chat_history[0], rig::message::Message::User { .. }),
+        "the person's turn must read as a user message"
+    );
+    assert!(
+        matches!(*chat_history[1], rig::message::Message::Assistant(_)),
+        "the answer must read as an assistant message"
+    );
+}
+
+/// A conversation with no earlier turn is asked exactly as before: the
+/// request holds the prompt and nothing else.
+#[tokio::test]
+async fn a_first_message_carries_only_itself() {
+    let dir = tempfile::tempdir().unwrap();
+    let audit = audit_log(dir.path());
+
+    let model = MockCompletionModel::from_stream_turns([[
+        MockStreamEvent::text("hello"),
+        MockStreamEvent::final_response(Usage::default()),
+    ]]);
+    let recorder = model.clone();
+
+    let engine = RigEngine::new(
+        model.erase(),
+        hook(
+            PermissionSet::default_agent(),
+            "read_file",
+            Capability::FsRead,
+            &audit,
+        ),
+        Vec::new(),
+        config(),
+    );
+
+    engine
+        .run_with_history("hello", &[])
+        .await
+        .expect("the run succeeds");
+
+    let requests = recorder.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0].chat_history.len(),
+        1,
+        "a first message must carry the prompt and no history"
+    );
+    assert_eq!(message_text(&requests[0].chat_history[0]), "hello");
+}
+
+/// A blank turn is not history: it is dropped rather than sent as an answer
+/// that said nothing.
+#[tokio::test]
+async fn a_blank_turn_is_not_sent_as_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let audit = audit_log(dir.path());
+
+    let model = MockCompletionModel::from_stream_turns([[
+        MockStreamEvent::text("hello"),
+        MockStreamEvent::final_response(Usage::default()),
+    ]]);
+    let recorder = model.clone();
+
+    let engine = RigEngine::new(
+        model.erase(),
+        hook(
+            PermissionSet::default_agent(),
+            "read_file",
+            Capability::FsRead,
+            &audit,
+        ),
+        Vec::new(),
+        config(),
+    );
+
+    let history = [Turn::user(""), Turn::assistant("   ")];
+    engine
+        .run_with_history("hello", &history)
+        .await
+        .expect("the run succeeds");
+
+    let requests = recorder.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        requests[0].chat_history.len(),
+        1,
+        "blank turns must not reach the model"
+    );
+    assert_eq!(message_text(&requests[0].chat_history[0]), "hello");
+}
+
+/// The streaming path carries the history too.
+#[tokio::test]
+async fn the_history_reaches_the_model_while_streaming() {
+    let dir = tempfile::tempdir().unwrap();
+    let audit = audit_log(dir.path());
+
+    let model = MockCompletionModel::from_stream_turns([[
+        MockStreamEvent::text("teal"),
+        MockStreamEvent::final_response(Usage::default()),
+    ]]);
+    let recorder = model.clone();
+
+    let engine = RigEngine::new(
+        model.erase(),
+        hook(
+            PermissionSet::default_agent(),
+            "read_file",
+            Capability::FsRead,
+            &audit,
+        ),
+        Vec::new(),
+        config(),
+    );
+
+    let history = [
+        Turn::user("Remember this: my favourite colour is teal."),
+        Turn::assistant("OK"),
+    ];
+    let mut fragments = Vec::new();
+    let outcome = engine
+        .run_streaming_with_history("What is my favourite colour?", &history, None, |text| {
+            fragments.push(text.to_string())
+        })
+        .await
+        .expect("the run succeeds");
+    assert_eq!(outcome.text, "teal");
+    assert_eq!(fragments.concat(), "teal");
+
+    let requests = recorder.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].chat_history.len(), 3);
+    assert_eq!(
+        message_text(&requests[0].chat_history[0]),
+        "Remember this: my favourite colour is teal."
+    );
+    assert_eq!(
+        message_text(&requests[0].chat_history[2]),
+        "What is my favourite colour?"
+    );
 }

@@ -121,6 +121,31 @@ pub struct Session {
     pub location: Option<Location>,
 }
 
+/// One item of the context the server would send the model.
+///
+/// The list is the authority on what a follow-up turn can see: if an
+/// earlier exchange is not in it, the model will not remember it.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ContextItem {
+    pub id: String,
+    /// `user`, `assistant`, `synthetic`, `compaction`, `idle`, and so on.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// Present on the item kinds that carry plain text.
+    #[serde(default)]
+    pub text: Option<String>,
+}
+
+/// An answer, and when the first of it arrived.
+#[derive(Debug, Clone)]
+pub struct ReplyTiming {
+    /// The answer, when the engine gave one.
+    pub text: Option<String>,
+    /// How long the first text took to arrive, measured from the start of
+    /// the wait for it.
+    pub first_text_after: Option<std::time::Duration>,
+}
+
 /// A pending permission request.
 ///
 /// The shape is the one the sidecar's permission queue serves: the action
@@ -350,6 +375,102 @@ impl EngineClient {
             XeloxyError::Engine(format!("session response did not match contract: {e}"))
         })?;
         Ok(envelope.data)
+    }
+
+    /// `POST /api/session` â€” create a session under an id we chose.
+    ///
+    /// XELOXY mints the id so the mapping from its conversation to the
+    /// engine session survives a sidecar restart: the record names the
+    /// session it wants back, instead of hoping a fresh id is adopted.
+    pub async fn create_session_with_id(
+        &self,
+        session_id: &str,
+        agent: Option<&str>,
+        model: Option<&ModelRef>,
+        directory: Option<&str>,
+    ) -> Result<Session> {
+        let mut body = json!({ "id": session_id });
+        if let Some(agent) = agent {
+            body["agent"] = json!(agent);
+        }
+        if let Some(model) = model {
+            body["model"] = serde_json::to_value(model).unwrap_or(Value::Null);
+        }
+        if let Some(directory) = directory {
+            body["location"] = json!({ "directory": directory });
+        }
+
+        let value = self.post_json("/api/session", &body).await?;
+        let envelope: Envelope<Session> = serde_json::from_value(value).map_err(|e| {
+            XeloxyError::Engine(format!("session response did not match contract: {e}"))
+        })?;
+        Ok(envelope.data)
+    }
+
+    /// `GET /api/session/{id}` â€” one session, or `None` when it is gone.
+    ///
+    /// A recorded session id can outlive the session: the sidecar keeps
+    /// sessions in memory, so a restart empties them. A missing session is
+    /// not a failure here; it is the signal to create it again and put the
+    /// conversation back into it.
+    pub async fn session(&self, session_id: &str) -> Result<Option<Session>> {
+        let path = format!("/api/session/{session_id}");
+        let response = self
+            .request(reqwest::Method::GET, &path)
+            .send()
+            .await
+            .map_err(|e| XeloxyError::Engine(format!("GET {path} failed: {e}")))?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if !response.status().is_success() {
+            return Err(XeloxyError::Engine(format!(
+                "GET {path} returned HTTP {}",
+                response.status().as_u16()
+            )));
+        }
+        let value: Value = response
+            .json()
+            .await
+            .map_err(|e| XeloxyError::Engine(format!("GET {path} returned invalid JSON: {e}")))?;
+        let envelope: Envelope<Session> = serde_json::from_value(value).map_err(|e| {
+            XeloxyError::Engine(format!("session response did not match contract: {e}"))
+        })?;
+        Ok(Some(envelope.data))
+    }
+
+    /// `GET /api/session/{id}/context` â€” what the server would send the model.
+    pub async fn context(&self, session_id: &str) -> Result<Vec<ContextItem>> {
+        let path = format!("/api/session/{session_id}/context");
+        let value = self.get_json(&path).await?;
+        let envelope: Envelope<Vec<ContextItem>> = serde_json::from_value(value)
+            .map_err(|e| XeloxyError::Engine(format!("context did not match contract: {e}")))?;
+        Ok(envelope.data)
+    }
+
+    /// `POST /api/session/{id}/synthetic` â€” put a line into the session's
+    /// context that no model call produced.
+    ///
+    /// This is how a recreated session is given the conversation it lost:
+    /// the transcript is restored as context, marked as restored rather
+    /// than passed off as something the model said.
+    pub async fn synthetic(&self, session_id: &str, text: &str) -> Result<()> {
+        let path = format!("/api/session/{session_id}/synthetic");
+        self.post_json(&path, &json!({ "text": text })).await?;
+        Ok(())
+    }
+
+    /// `POST /api/session/{id}/model` â€” change the model a session runs on.
+    ///
+    /// A reused session keeps the model it was created with, so the choice
+    /// made in the conversation has to be carried onto it. Without this a
+    /// person could pick another model and keep getting answers from the
+    /// first one.
+    pub async fn set_session_model(&self, session_id: &str, model: &ModelRef) -> Result<()> {
+        let path = format!("/api/session/{session_id}/model");
+        let body = json!({ "model": serde_json::to_value(model).unwrap_or(Value::Null) });
+        self.post_json(&path, &body).await?;
+        Ok(())
     }
 
     /// `GET /api/session` â€” list sessions.
@@ -597,13 +718,32 @@ impl EngineClient {
     /// session did not produce one.
     pub async fn read_reply(
         &self,
-        mut stream: reqwest::Response,
+        stream: reqwest::Response,
         session_id: &str,
         timeout: std::time::Duration,
     ) -> Result<Option<String>> {
+        Ok(self
+            .read_reply_with_timing(stream, session_id, timeout)
+            .await?
+            .text)
+    }
+
+    /// The answer, and how long the first of it took to arrive.
+    ///
+    /// The wait is measured from the moment the reading starts, so the
+    /// caller adds the time the prompt itself took to get the time from the
+    /// question to the first word of the answer.
+    pub async fn read_reply_with_timing(
+        &self,
+        mut stream: reqwest::Response,
+        session_id: &str,
+        timeout: std::time::Duration,
+    ) -> Result<ReplyTiming> {
         let mut answer = String::new();
         let mut buffer = String::new();
-        let deadline = tokio::time::Instant::now() + timeout;
+        let started = tokio::time::Instant::now();
+        let deadline = started + timeout;
+        let mut first_text_after = None;
 
         while tokio::time::Instant::now() < deadline {
             let chunk =
@@ -634,11 +774,17 @@ impl EngineClient {
                 match event.get("type").and_then(Value::as_str).unwrap_or("") {
                     "session.text.delta" => {
                         if let Some(delta) = event.pointer("/data/delta").and_then(Value::as_str) {
+                            if first_text_after.is_none() {
+                                first_text_after = Some(started.elapsed());
+                            }
                             answer.push_str(delta);
                         }
                     }
                     "session.text.ended" => {
                         if let Some(text) = event.pointer("/data/text").and_then(Value::as_str) {
+                            if first_text_after.is_none() {
+                                first_text_after = Some(started.elapsed());
+                            }
                             answer = text.to_string();
                         }
                     }
@@ -647,10 +793,13 @@ impl EngineClient {
                     // wait ends here instead of running to the deadline.
                     // `session.idle` is kept for builds that still send it.
                     "session.execution.succeeded" | "session.idle" => {
-                        return Ok(if answer.trim().is_empty() {
-                            None
-                        } else {
-                            Some(answer)
+                        return Ok(ReplyTiming {
+                            text: if answer.trim().is_empty() {
+                                None
+                            } else {
+                                Some(answer)
+                            },
+                            first_text_after,
                         });
                     }
                     "session.execution.failed" | "session.error" => {
@@ -660,10 +809,13 @@ impl EngineClient {
                 }
             }
         }
-        Ok(if answer.trim().is_empty() {
-            None
-        } else {
-            Some(answer)
+        Ok(ReplyTiming {
+            text: if answer.trim().is_empty() {
+                None
+            } else {
+                Some(answer)
+            },
+            first_text_after,
         })
     }
 
