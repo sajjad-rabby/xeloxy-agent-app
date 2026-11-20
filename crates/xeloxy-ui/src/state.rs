@@ -123,6 +123,11 @@ impl AppState {
         hardware: HardwareGate,
     ) -> anyhow::Result<Self> {
         paths.ensure()?;
+        /* The licence-cleared skills are written on first run. A skill the
+        person already has is never overwritten. */
+        if let Err(err) = crate::bundled_skills::install(&paths) {
+            tracing::warn!(target: "xeloxy::ui", "the bundled skills could not be installed: {err}");
+        }
         let config = AppConfig::load(&paths)?;
         let bus = EventBus::default();
 

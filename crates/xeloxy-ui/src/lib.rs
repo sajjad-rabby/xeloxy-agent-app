@@ -7,6 +7,7 @@
 pub mod approval_bridge;
 pub mod automation_api;
 pub mod board_api;
+pub mod bundled_skills;
 pub mod chat;
 pub mod chat_cancel;
 pub mod connectors_api;
