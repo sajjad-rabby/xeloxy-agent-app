@@ -782,7 +782,7 @@ counted as group E or group F work. The groups then follow.
 | V2-B4 | The skills that cannot be migrated are accounted for | P1 | V2-B1 | Every skill that is not installed is listed with the reason and what would be needed to support it | COMPLETE | small |
 | V2-B5 | Both engines can find and use the installed skills | P1 | V2-B3 | OpenCode V2 and RIG each discover the skills through their own mechanism, the instructions reach the runtime, the supporting files are readable, the permissions are enforced, an error is reported honestly, and the skills are still there after a restart | COMPLETE | large |
 | V2-B6 | The skills screen has a list view and a grid view, and no detail view | P1 | V2-B3 | The toggle switches between the two views, both show the same real skills, the detail view and its navigation are gone, and every skill operation still works | COMPLETE | medium |
-| V2-B7 | The skill state persists | P2 | V2-B3 | The enabled state, the scope, the source, the metadata and the usage survive a restart, and the write path exists | IN PROGRESS | medium |
+| V2-B7 | The skill state persists | P2 | V2-B3 | The enabled state, the scope, the source, the metadata and the usage survive a restart, and the write path exists | COMPLETE | medium |
 
 ### Group C. The migration system
 

@@ -578,3 +578,18 @@ decisions below are the ones that were open while that was built.
 | D165 | Rig gets the skills through its system preamble | Rig has no native skill loader; the preamble is the one place it already reads instructions | Backend | Built. `crates/xeloxy-ui/src/chat.rs`. `rig_preamble` appends the skill bodies |
 | D166 | Only the body after the frontmatter reaches the model | Metadata is for the interface, not the prompt, and repeating it would waste context | Backend | Built. `crates/xeloxy-ui/src/skill_runtime.rs`. `skill_body` strips the frontmatter |
 | D167 | The injected instructions are bounded | A large skill set must not crowd out the actual question | Backend | Built. `crates/xeloxy-ui/src/skill_runtime.rs`. An 8000 character cap |
+
+## Part V. Decisions taken for skill state (2026-11-21)
+
+The enabled flag, scope and usage were held only in the browser, and Add
+skill made a number in memory. The decisions below are the ones that were
+open while that was built.
+
+| ID | Decision | Why | Owner | Status and evidence |
+| --- | --- | --- | --- | --- |
+| D168 | The mutable state lives in the profile, not the SKILL.md | The definition is shared and read-only; what the person changes belongs to them and must survive a restart | Backend | Built. `crates/xeloxy-ui/src/skill_state.rs`. `skills-state.json` |
+| D169 | The state file is written through a temporary file | A crash during a write must not leave a half state that cannot be read | Backend | Built. `crates/xeloxy-ui/src/skill_state.rs`. `save` writes `.tmp` then renames |
+| D170 | The saved value wins over the SKILL.md default | A person who turned a skill off must not see it back on after a reload | UI | Built. `crates/xeloxy-ui/src/assets/modules/loader.js`. The saved entry overrides the default |
+| D171 | Add skill writes a real SKILL.md | A number in memory is not a skill; the engine would never see it | Backend | Built. `crates/xeloxy-ui/src/lib.rs`. `skill_create` writes into the profile skills folder |
+| D172 | The skill folder name is sanitised | A name with path characters must not be able to write outside the skills directory | Backend | Built. `crates/xeloxy-ui/src/lib.rs`. Only letters, digits, dash and underscore are kept |
+| D173 | An existing skill is never overwritten | Creating a skill must not destroy one the person already has | Backend | Built. `crates/xeloxy-ui/src/lib.rs`. `skill_create` returns a conflict |
