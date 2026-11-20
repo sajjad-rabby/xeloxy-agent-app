@@ -181,6 +181,47 @@ export async function refreshBoard() {
   return true;
 }
 
+/* Put the automations into the store.
+   The backend keeps the workspace as a folder path; the interface keeps it
+   as the number of the workspace it shows, so the two are matched here. */
+export function applyAutos(answer) {
+  if (!answer?.automations) return;
+  state.autos = answer.automations.map((item) => {
+    const workspace = state.ws.find((entry) => entry.path === item.ws);
+    return {
+      id: item.id,
+      n: item.n,
+      p: item.p,
+      ws: workspace ? workspace.key : item.ws,
+      type: item.type,
+      time: item.time,
+      day: item.day,
+      every: item.every,
+      on: !!item.on,
+      nf: !!item.nf,
+      runs: (item.runs || []).map((run) => ({
+        id: run.id,
+        t: run.t,
+        s: run.s,
+        conversation: run.conversation,
+        reply: run.reply,
+        detail: run.detail,
+      })),
+    };
+  });
+}
+
+/* Read the automations again, after one was added, changed or removed. */
+export async function refreshAutos() {
+  /* In fixture mode the sample automations are the point, so the live list
+     does not replace them. */
+  if (state.fixtures) return false;
+  const answer = await api("/api/automations").catch(() => null);
+  if (!answer) return false;
+  applyAutos(answer);
+  return true;
+}
+
 /* Put the MCP servers into the store. */
 export function applyMcp(mcp) {
   if (!mcp?.servers) return;
@@ -305,7 +346,7 @@ export function stopWatchingLocalModels() {
 /* Fetch everything the interface shows. A failure in one call does not take
    the others down: the part that failed keeps its empty state. */
 export async function loadAll() {
-  const [status, settings, sessions, models, providers, skills, board, approvals, grants, engines, mcp, mcpPerms, voices, profile] =
+  const [status, settings, sessions, models, providers, skills, board, automations, approvals, grants, engines, mcp, mcpPerms, voices, profile] =
     await Promise.all([
       api("/api/status").catch(() => null),
       api("/api/settings").catch(() => null),
@@ -314,6 +355,7 @@ export async function loadAll() {
       api("/api/providers").catch(() => null),
       api("/api/skills").catch(() => null),
       api("/api/board").catch(() => null),
+      api("/api/automations").catch(() => null),
       api("/api/approvals").catch(() => null),
       api("/api/approvals/grants").catch(() => null),
       api("/api/engines").catch(() => null),
@@ -401,6 +443,9 @@ export async function loadAll() {
 
   /* ---- the board ---- */
   applyBoard(board);
+
+  /* ---- the automations ---- */
+  applyAutos(automations);
 
   /* ---- the skills ---- */
   if (skills?.skills) {

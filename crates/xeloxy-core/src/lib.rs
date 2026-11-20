@@ -4,6 +4,7 @@
 //! crate depends on it, so it stays cheap to compile and free of native
 //! dependencies.
 
+pub mod clock;
 pub mod config;
 pub mod error;
 pub mod events;
@@ -13,6 +14,7 @@ pub mod process;
 pub mod types;
 pub mod util;
 
+pub use clock::{Clock, FixedClock, SystemClock};
 pub use config::{AppConfig, EngineChoice, EngineUpdateMode, RoutingMode, VoiceMode};
 pub use error::{Result, XeloxyError};
 pub use events::{AppEvent, AvatarState, EventBus};

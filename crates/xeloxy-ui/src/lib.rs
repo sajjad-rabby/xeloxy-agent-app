@@ -5,6 +5,7 @@
 //! live telemetry over Server-Sent Events.
 
 pub mod approval_bridge;
+pub mod automation_api;
 pub mod board_api;
 pub mod chat;
 pub mod chat_cancel;
@@ -17,6 +18,7 @@ pub mod mcp_api;
 pub mod picker;
 pub mod profile_api;
 pub mod readiness;
+pub mod scheduler;
 pub mod sessions;
 pub mod settings_api;
 pub mod state;
@@ -281,6 +283,17 @@ pub fn router(state: SharedState) -> Router {
         .route("/api/approvals/{id}/dismiss", post(dismiss_approval))
         .route("/api/approvals/grants", get(list_grants))
         .route("/api/approvals/revoke", post(revoke_grant))
+        .route("/api/automations", get(automation_api::list_automations))
+        .route("/api/automations", post(automation_api::create_automation))
+        .route(
+            "/api/automations/update",
+            post(automation_api::update_automation),
+        )
+        .route(
+            "/api/automations/remove",
+            post(automation_api::remove_automation),
+        )
+        .route("/api/automations/run", post(automation_api::run_automation))
         .route("/api/board", get(board_api::board))
         .route("/api/board/cards", post(board_api::create_card))
         .route("/api/board/cards/update", post(board_api::update_card))

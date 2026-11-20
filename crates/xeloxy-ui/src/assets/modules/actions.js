@@ -61,7 +61,7 @@ import { api } from "./api.js";
 import { $ } from "./dom.js";
 import { setAvatarState, setAvatarMouth } from "./avatar.js";
 import { render, toast } from "./render.js";
-import { ENGINE_NAMES, loadAll, refreshBoard, refreshLocalModels, refreshMcp, stopWatchingLocalModels, watchLocalModels } from "./loader.js";
+import { ENGINE_NAMES, loadAll, refreshAutos, refreshBoard, refreshLocalModels, refreshMcp, stopWatchingLocalModels, watchLocalModels } from "./loader.js";
 import { LABELS } from "./views/board.js";
 
 /* Ask the backend for something, and report a failure honestly. */
@@ -928,53 +928,89 @@ export const actions = {
 
   /* ---- automations ---- */
   asel(value) {
-    state.autoSel = Number(value);
+    state.autoSel = String(value);
   },
   aback() {
-    state.autoSel = 0;
+    state.autoSel = null;
   },
-  aon(value) {
-    const automation = state.autos.find((item) => item.id === Number(value));
-    if (automation) automation.on = automation.on ? 0 : 1;
-  },
-  arun(value) {
-    const automation = state.autos.find((item) => item.id === Number(value));
+  async aon(value) {
+    const automation = state.autos.find((item) => String(item.id) === String(value));
     if (!automation) return;
-    const run = { t: "Just now", s: "Running" };
-    automation.runs.unshift(run);
-    setTimeout(() => {
-      run.s = "Succeeded";
-    }, 2000);
+    const enabled = !automation.on;
+    const saved = await call(
+      "/api/automations/update",
+      { method: "POST", body: { id: automation.id, enabled } },
+      "The automation could not be changed.",
+    );
+    if (!saved) return;
+    await refreshAutos();
+    render();
   },
-  adel(value) {
+  async arun(value) {
+    const automation = state.autos.find((item) => String(item.id) === String(value));
+    if (!automation) return;
+    /* Show the run as it starts, so a long answer still gives feedback. */
+    const pending = { t: "Just now", s: "Running" };
+    automation.runs.unshift(pending);
+    render();
+    const run = await call(
+      "/api/automations/run",
+      { method: "POST", body: { id: automation.id } },
+      "The automation could not be run.",
+    );
+    if (!run) {
+      automation.runs = automation.runs.filter((item) => item !== pending);
+      render();
+      return;
+    }
+    await refreshAutos();
+    render();
+  },
+  async adel(value) {
     if (!window.confirm("Delete this automation?")) return;
-    state.autos = state.autos.filter((item) => item.id !== Number(value));
-    state.autoSel = 0;
+    const saved = await call(
+      "/api/automations/remove",
+      { method: "POST", body: { id: String(value) } },
+      "The automation could not be deleted.",
+    );
+    if (!saved) return;
+    if (String(state.autoSel) === String(value)) state.autoSel = null;
+    await refreshAutos();
+    render();
   },
   aadd() {
-    toast("Scheduled runs are not available yet.");
+    state.modal = "auto";
   },
-  asave() {
+  async asave() {
     const name = ($("#an")?.value || "").trim();
     const prompt = ($("#ap")?.value || "").trim();
     if (!name || !prompt) {
       toast("Name and prompt are required");
       return;
     }
-    state.autos.push({
-      id: Date.now(),
-      n: name,
-      p: prompt,
-      ws: Number($("#aw")?.value),
-      type: $("#as")?.value,
-      time: $("#at")?.value || "09:00",
-      day: $("#ad")?.value,
-      every: Number($("#ae")?.value) || 60,
-      on: 1,
-      nf: $("#anf")?.checked,
-      runs: [],
-    });
+    const key = $("#aw")?.value;
+    const workspace = state.ws.find((entry) => String(entry.key) === String(key));
+    const saved = await call(
+      "/api/automations",
+      {
+        method: "POST",
+        body: {
+          name,
+          prompt,
+          workspace: workspace ? workspace.path : "",
+          kind: $("#as")?.value || "daily",
+          time: $("#at")?.value || "09:00",
+          day: $("#ad")?.value || "Mon",
+          every: Number($("#ae")?.value) || 60,
+          notify: !!$("#anf")?.checked,
+        },
+      },
+      "The automation could not be created.",
+    );
+    if (!saved) return;
     state.modal = null;
+    await refreshAutos();
+    render();
   },
 
   /* ---- skills ---- */

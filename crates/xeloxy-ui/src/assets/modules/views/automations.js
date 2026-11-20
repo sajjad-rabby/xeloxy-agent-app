@@ -21,7 +21,7 @@ const workspaceName = (id) => (state.ws.find((workspace) => workspace.key === id
 /* The list and the detail view. */
 export function autos() {
   if (state.autoSel) {
-    const automation = state.autos.find((item) => item.id === state.autoSel);
+    const automation = state.autos.find((item) => String(item.id) === String(state.autoSel));
     if (!automation) {
       state.autoSel = 0;
     } else {
@@ -29,7 +29,7 @@ export function autos() {
         ? automation.runs
             .map(
               (run) =>
-                `<div class="row sr" style="padding:12px 16px;border-top:0"><span style="flex:1">${escapeHtml(run.t)}</span><span class="${statusClass(run.s)}">● ${escapeHtml(run.s)}</span><button class="ol" data-a="T" data-v="Opens the chat for this run">Open chat</button></div>`,
+                `<div class="row sr" style="padding:12px 16px;border-top:0"><span style="flex:1">${escapeHtml(run.t)}</span><span class="${statusClass(run.s)}">● ${escapeHtml(run.s)}</span>${run.conversation ? `<button class="ol" data-a="chat" data-v="${escapeHtml(run.conversation)}">Open chat</button>` : ""}</div>`,
             )
             .join("")
         : '<div class="pad mu">No runs yet.</div>';
@@ -45,9 +45,9 @@ export function autos() {
             `<div class="cd pad row" style="margin-bottom:10px"><button style="flex:1;text-align:left;padding:4px" data-a="asel" data-v="${automation.id}"><b>${escapeHtml(automation.n)}</b><div class="mu sm">${schedule(automation)} · ${escapeHtml(workspaceName(automation.ws))}</div></button><span class="${statusClass(automation.runs[0]?.s || "")} sm">${automation.runs[0] ? `● ${escapeHtml(automation.runs[0].s)}` : "Never run"}</span><button class="ol" data-a="arun" data-v="${automation.id}">Run now</button><button class="tg ${automation.on ? "on" : ""}" data-a="aon" data-v="${automation.id}" role="switch" aria-checked="${!!automation.on}" aria-label="Run this automation"><i></i></button></div>`,
         )
         .join("")
-    : '<div class="cd pad" style="text-align:center"><b>No automations yet</b><p class="mu">Run a task on a schedule, on this computer.</p><button class="pb" data-a="aadd" disabled title="Scheduled runs are not available yet." aria-disabled="true">New automation</button></div>';
+    : '<div class="cd pad" style="text-align:center"><b>No automations yet</b><p class="mu">Run a task on a schedule, on this computer.</p><button class="pb" data-a="aadd">New automation</button></div>';
 
-  return `<div class="hd"><b>Automations</b><span class="sp"></span><button class="pb" data-a="aadd" disabled title="Scheduled runs are not available yet." aria-disabled="true">New automation</button></div><div class="body"><div class="wrap" style="max-width:980px">${list}</div></div>`;
+  return `<div class="hd"><b>Automations</b><span class="sp"></span><button class="pb" data-a="aadd">New automation</button></div><div class="body"><div class="wrap" style="max-width:980px">${list}</div></div>`;
 }
 
 /* The create modal. */

@@ -8,12 +8,17 @@
 //! their transcript, their task and their run binding here, so a
 //! conversation is never split across two histories.
 
+pub mod automation;
 pub mod board;
 pub mod conversation;
 pub mod orchestrator;
 pub mod state;
 pub mod store;
 
+pub use automation::{
+    Automation, AutomationRun, AutomationStore, RunStatus, Schedule, DEFAULT_MAX_ATTEMPTS,
+    RETRY_DELAY_MS,
+};
 pub use board::{BoardCard, BoardColumn, BoardEvent, BoardStore, Priority};
 pub use conversation::{Conversation, ConversationMessage, EngineSession, MessagePart, RunBinding};
 pub use orchestrator::{retry_delay, Directive, Orchestrator, OrchestratorConfig};

@@ -11,6 +11,7 @@ use xeloxy_memory::MemoryStore;
 use xeloxy_migrate::MigrationEngine;
 use xeloxy_router::Router;
 use xeloxy_security::{ApprovalHub, AuditLog, CredentialVault, Redactor};
+use xeloxy_tasks::automation::AutomationStore;
 use xeloxy_tasks::board::BoardStore;
 use xeloxy_tasks::store::TaskStore;
 use xeloxy_vision::CaptureRegistry;
@@ -33,6 +34,8 @@ pub struct AppState {
     pub migration: MigrationEngine,
     /// The Kanban board. Cards survive a restart.
     pub board: BoardStore,
+    /// The automations and the runs they made. They survive a restart.
+    pub automations: AutomationStore,
     /// The conversations and the workspaces they are bound to.
     pub sessions: RwLock<SessionStore>,
     /// The runs that are in flight, so a message can be stopped.
@@ -226,6 +229,7 @@ impl AppState {
         let memory = MemoryStore::new(&paths);
         let migration = MigrationEngine::discover(paths.clone());
         let board = BoardStore::open(paths.config_dir().join("board.redb"))?;
+        let automations = AutomationStore::open(paths.config_dir().join("automations.redb"))?;
         let store = TaskStore::open(paths.config_dir().join("tasks.redb"))?;
         // The session view reads the canonical store, so the UI and the
         // engines share one transcript.
@@ -289,6 +293,7 @@ impl AppState {
             memory,
             migration,
             board,
+            automations,
             sessions: RwLock::new(sessions),
             chat_cancels: crate::chat_cancel::ChatCancels::default(),
             capture: RwLock::new(CaptureRegistry::new()),
@@ -310,6 +315,11 @@ impl AppState {
     /// Seconds since the server started.
     pub fn uptime_seconds(&self) -> u64 {
         self.started_at.elapsed().as_secs()
+    }
+
+    /// Watch the automations and run the ones that come due.
+    pub fn spawn_scheduler(self: &Arc<Self>) {
+        crate::scheduler::spawn(Arc::clone(self));
     }
 
     /// Watch the sidecar's permission queue.

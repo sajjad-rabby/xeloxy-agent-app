@@ -196,6 +196,9 @@ async fn serve(paths: XeloxyPaths, port: Option<u16>, with_engine: bool) -> anyh
         // The sidecar's permission queue is carried into the shared gate, so
         // the user sees one kind of approval card whichever engine is running.
         shared.spawn_approval_poller();
+        // Automations run through the same engine, so they are watched only
+        // while the engine is on.
+        shared.spawn_scheduler();
         tokio::spawn(async move {
             match engine.start().await {
                 Ok(()) => {

@@ -283,6 +283,56 @@ class Cdp {
     );
   }
 
+  console.log("\n== the automations ==");
+  /* The automations screen writes to the backend, so it is checked by
+     creating one through the form and seeing it come back in the list. */
+  await cdp.eval(`document.querySelector('[data-a="nav"][data-v="auto"]')?.click()`);
+  await sleep(1200);
+  const autoName = `Smoke automation ${Date.now().toString(36)}`;
+  const autoOpen = JSON.parse(
+    await cdp.eval(`(() => {
+      const button = document.querySelector('[data-a="aadd"]');
+      if (!button || button.disabled) return JSON.stringify({ ok: false });
+      button.click();
+      return JSON.stringify({ ok: !!document.querySelector('#an') && !!document.querySelector('#ap') });
+    })()`),
+  );
+  check(
+    "the new automation button opens a real form",
+    autoOpen.ok,
+    autoOpen.ok ? "" : "the button is missing or disabled",
+  );
+  await cdp.eval(`(() => {
+    const name = document.querySelector('#an');
+    const prompt = document.querySelector('#ap');
+    if (!name || !prompt) return;
+    name.value = ${JSON.stringify(autoName)};
+    prompt.value = 'Say hello';
+    document.querySelector('[data-a="asave"]')?.click();
+  })()`);
+  await sleep(1500);
+  const autoList = JSON.parse(
+    await cdp.eval(`(() => {
+      const names = [...document.querySelectorAll('.cd.pad.row b')].map(e => e.textContent.trim());
+      return JSON.stringify({ found: names.some(n => n.includes(${JSON.stringify(autoName)})) });
+    })()`),
+  );
+  check(
+    "a created automation appears in the list",
+    autoList.found,
+    autoList.found ? "" : "the new automation was not shown",
+  );
+  /* Leave the profile as it was found. */
+  await cdp.eval(`(async () => {
+    const answer = await fetch('/api/automations').then(r => r.json()).catch(() => ({ automations: [] }));
+    const item = (answer.automations || []).find(a => a.n === ${JSON.stringify(autoName)});
+    if (item) await fetch('/api/automations/remove', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: item.id }),
+    }).catch(() => {});
+  })()`);
+  await sleep(600);
+
   console.log("\n== the board ==");
   /* The board is the part of the interface that writes to the backend, so
      it is checked by making a card and opening it. */

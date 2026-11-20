@@ -474,3 +474,24 @@ were open while that was built.
 | D113 | The sample board carries the same shape as the live one | The screen has to look the same with and without the live data, or the visual comparison measures the samples rather than the app | UI | Built. `crates/xeloxy-ui/src/assets/modules/fixtures.js` |
 | D114 | A comment that is written is the one the backend saved | The list and the face have to agree with what is on the board, and the backend is what holds it | UI | Built. `crates/xeloxy-ui/src/assets/modules/actions.js`. The saved comment is appended and the count follows it |
 | D115 | The card's own route is not read in the sample mode | The sample card ids do not exist in the real store, so the request would fail and the sample screen would break | UI | Built. `crates/xeloxy-ui/src/assets/modules/actions.js` |
+
+## Part P. Decisions taken for the automations scheduler (2026-11-21)
+
+The automations screen was drawn with nothing behind it. Every control was a
+stub that changed the screen without keeping anything. The decisions below
+are the ones that were open while that was built.
+
+| ID | Decision | Why | Owner | Status and evidence |
+| --- | --- | --- | --- | --- |
+| D116 | Automations live in their own embedded store | A schedule has to survive a restart, and a run is one atomic write rather than two | Backend | Built. `crates/xeloxy-tasks/src/automation.rs`. Tests show an automation survives a reopen and its runs come back newest first |
+| D117 | The clock comes from a `Clock`, with a fixed one for tests | A scheduler cannot be tested against the wall clock. A test has to move time to nine in the morning without waiting for it | Backend | Built. `crates/xeloxy-core/src/clock.rs`. Tests show the fixed clock stands still and is shared by its copies |
+| D118 | Daily and weekly times are worked out in the local zone | "Every day at 09:00" means nine where the person is, and stays nine when the clocks change | Backend | Built. `crates/xeloxy-tasks/src/automation.rs`. Tests cover the next day, the same minute, and a weekly day that has passed |
+| D119 | A run goes through the chat path, not a second engine path | The scheduled run has to obey the same engine, model and approval gate as a typed message. A second path would be a second way to approve things | Backend | Built. `crates/xeloxy-ui/src/scheduler.rs`. `run_now` calls `chat::handle`, so nothing is approved automatically |
+| D120 | The answer lands in a conversation in the automation's workspace | A run belongs where the person said it does, and the next run continues the same thread | Backend | Built. `crates/xeloxy-ui/src/scheduler.rs`. The conversation is made in the workspace and remembered on the automation |
+| D121 | A run the person asked for does not use up the next scheduled slot | "Run now" is a trial, not the scheduled run. Moving the schedule would silently skip one | Backend | Built. `crates/xeloxy-ui/src/scheduler.rs`. `run_now` records the run but leaves `next_run_at` alone |
+| D122 | A failed run is retried within a budget, then the automation switches off | A broken automation must not keep failing every day on its own. The person turns it back on when the cause is fixed | Backend | Built. `crates/xeloxy-tasks/src/automation.rs`. `after_failure` retries within the budget and disables at the end |
+| D123 | A run due before the app started is recorded as missed | Opening the app must not produce a burst of runs nobody asked for. The person is told one was missed | Backend | Built. `crates/xeloxy-tasks/src/automation.rs` and `crates/xeloxy-ui/src/scheduler.rs`. A test shows the missed run and the moved schedule |
+| D124 | The scheduler wakes on a timer while the engine is on | A schedule has to fire without the person opening the screen, but automations cannot run when there is no engine | Backend | Built. `crates/xeloxy-ui/src/scheduler.rs`, spawned from both binaries next to the approval poller |
+| D125 | The interface reads the real list and writes through routes | The old controls were stubs: a created automation was a number made up in the browser and "Run now" changed a label after two seconds | UI | Built. `crates/xeloxy-ui/src/assets/modules/actions.js` and `modules/loader.js`. The smoke test creates one through the form and sees it in the list |
+| D126 | The workspace is matched by its folder path, not its screen number | The backend keeps a path; the interface keeps a number. Matching them keeps the detail screen honest | UI | Built. `crates/xeloxy-ui/src/assets/modules/loader.js`. `applyAutos` maps the path to the workspace key |
+| D127 | "Open chat" opens the conversation the run made | A run that answered has a real conversation. A tooltip was not a control | UI | Built. `crates/xeloxy-ui/src/assets/modules/views/automations.js`. The button carries the run's conversation id |
