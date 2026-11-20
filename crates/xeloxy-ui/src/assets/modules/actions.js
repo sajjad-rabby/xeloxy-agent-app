@@ -1403,6 +1403,34 @@ export const actions = {
   acct() {
     state.pop = state.pop && state.pop.t === "acct" ? null : { t: "acct" };
   },
+  editname() {
+    state.pop = null;
+    state.prompt = {
+      title: "Edit display name",
+      description: "Shown in the profile footer.",
+      placeholder: "Your name",
+      action: "editname",
+      value: state.profileName || "",
+    };
+    render();
+  },
+  search() {
+    state.pop = null;
+    state.prompt = {
+      title: "Search sessions",
+      description: "Type part of a title to filter the sidebar. Leave it empty to show all.",
+      placeholder: "Session title",
+      action: "search",
+      value: state.sessionSearch || "",
+    };
+    render();
+  },
+  logout() {
+    state.pop = null;
+    state.locked = true;
+    state.gateError = "";
+    render();
+  },
 
   /* ---- the in-app prompt ---- */
   async pok() {
@@ -1410,6 +1438,27 @@ export const actions = {
     if (!ask) return;
     const name = ($("#pn")?.value ?? ask.value ?? "").trim();
     state.prompt = null;
+
+    if (ask.action === "search") {
+      state.sessionSearch = name.toLowerCase();
+      render();
+      return;
+    }
+
+    if (ask.action === "editname") {
+      if (!name) {
+        render();
+        return;
+      }
+      const saved = await call(
+        "/api/profile",
+        { method: "POST", body: { name } },
+        "The name could not be saved.",
+      );
+      if (saved) state.profileName = name;
+      render();
+      return;
+    }
 
     if (ask.action === "workspace") {
       const workspace = state.ws.find((item) => item.key === ask.id);

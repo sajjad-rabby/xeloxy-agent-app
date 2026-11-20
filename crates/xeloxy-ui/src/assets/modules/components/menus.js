@@ -5,7 +5,7 @@ import { state } from "../state.js";
 import { ic } from "./icons.js";
 
 export function accountMenu() {
-  return `<div class="pop fx" style="left:12px;bottom:64px;width:220px"><button class="pr" data-a="sub2"><span>${ic("gear")}</span>Settings</button><button class="pr" data-a="T" data-v="Locks the profile and returns to sign-in"><span>${ic("lo")}</span>Log out</button></div>`;
+  return `<div class="pop fx" style="left:12px;bottom:64px;width:220px"><button class="pr" data-a="sub2"><span>${ic("gear")}</span>Settings</button><button class="pr" data-a="logout"><span>${ic("lo")}</span>Log out</button></div>`;
 }
 
 export function sessionMenu() {

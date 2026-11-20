@@ -36,13 +36,17 @@ function chatRow(chat) {
 
 /* The sidebar. */
 export function side() {
+  const matches = (chat) =>
+    !state.sessionSearch || (chat.t || "").toLowerCase().includes(state.sessionSearch);
   const pinned = state.ws
     .flatMap((workspace) => workspace.chats || [])
-    .filter((chat) => state.pins.includes(chat.id));
+    .filter((chat) => state.pins.includes(chat.id) && matches(chat));
 
   const workspaces = state.ws
     .map((workspace) => {
-      const chats = (workspace.chats || []).filter((chat) => !state.pins.includes(chat.id));
+      const chats = (workspace.chats || []).filter(
+        (chat) => !state.pins.includes(chat.id) && matches(chat),
+      );
       const rows = workspace.open
         ? chats.length
           ? chats.map((chat) => chatRow(chat)).join("")
@@ -53,7 +57,7 @@ export function side() {
     .join("");
 
   return `<aside class="sd">
-<div class="sd-top"><div class="row" style="padding:4px 6px 10px"><span class="logo">X</span><b class="lb">XELOXY</b><span class="sp"></span><button data-a="T" data-v="Search sessions (Ctrl+Shift+F)" aria-label="Search">${ic("q")}</button><button data-a="T" data-v="Notifications" aria-label="Notifications">${ic("bell")}</button></div>
+<div class="sd-top"><div class="row" style="padding:4px 6px 10px"><span class="logo">X</span><b class="lb">XELOXY</b><span class="sp"></span><button data-a="search" aria-label="Search">${ic("q")}</button><button data-a="T" data-v="Notifications" aria-label="Notifications">${ic("bell")}</button></div>
 ${NAV.map((n) => `<button class="it ${state.view === n[0] ? "on" : ""}" data-a="nav" data-v="${n[0]}">${ic(n[2])}<span class="lb">${n[1]}</span>${n[0] === "new" ? '<span class="sp"></span><span class="mu sm lb">Ctrl+N</span>' : ""}</button>`).join("")}</div>
 <div class="sd-mid">${pinned.length ? `<div class="grp">Pinned</div>${pinned.map((chat) => chatRow(chat)).join("")}` : ""}
 <div class="grp">Workspaces<span class="sp"></span><button data-a="wsAdd" aria-label="Add workspace">${ic("pl")}</button></div>

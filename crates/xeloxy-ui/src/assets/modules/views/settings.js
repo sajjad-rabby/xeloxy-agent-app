@@ -288,7 +288,7 @@ export function settings() {
   if (state.sub === "account") {
     content =
       heading("Account", "Local profile. Everything stays on this device.") +
-      `<div class="cd pad row"><span class="logo" style="border-radius:50%;width:40px;height:40px">S</span><div><b>Sajjad</b><div class="mu sm">Local profile</div></div><span class="sp"></span><button class="ol" data-a="T" data-v="Edit display name">Edit name</button></div>` +
+      `<div class="cd pad row"><span class="logo" style="border-radius:50%;width:40px;height:40px">S</span><div><b>Sajjad</b><div class="mu sm">Local profile</div></div><span class="sp"></span><button class="ol" data-a="editname">Edit name</button></div>` +
       row("Password", "Locks access to the app. Provider keys stay in the Windows vault.", '<button class="ol" data-a="T" data-v="Set or change password">Set password</button>') +
       row("Auto-lock", "Lock after inactivity", '<select class="in" style="width:150px"><option>Never</option><option>5 minutes</option><option>30 minutes</option></select>') +
       row("Lock now", 0, '<button class="ol" data-a="T" data-v="Locks the profile">Lock</button>') +

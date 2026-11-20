@@ -48,6 +48,8 @@ export const state = {
   captureSession: "",
   pendingFrame: "",
   camDevices: [],
+  /* The sidebar session filter, set by the search prompt. */
+  sessionSearch: "",
   q: "",
   draft: "",
   /* The width of the left sidebar, in pixels. The separator drags it and
