@@ -241,6 +241,7 @@ sits behind this table is `docs/CONTINUATION_AUDIT.md`.
 | The NVIDIA-shaped fixture is preserved and recorded | DONE | `crates/xeloxy-security/src/redact.rs` is unchanged; the item is on the Needs-user list | `fbad023` | 9, 16 | The person's decision |
 | No hidden camera or microphone recording | PARTLY DONE | The consent path exists; the microphone path is not built | `df8539b` | 9 | Build it with the consent |
 | The Python boundary is respected | DONE | `crates/xeloxy-py` is an extension boundary; the core stays in Rust | `fbad023` | 9 | None |
+| A whole-backend security audit is written | DONE | `SECURITY_AUDIT.md` covers eight classes; the one medium finding, the missing Origin and Host check, is fixed and a foreign Origin gets 403 | `a39727a` | 9 | None |
 
 ## 9. Reference analysis and REA
 
