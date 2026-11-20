@@ -837,8 +837,8 @@ items below carry that detail; none of it changes the architecture.
 | V2-F3 | The permission model and the grant scope | P1 | V2-F1 | A grant covers the folder it was given without asking again, access outside it still needs authorisation, a revoked grant takes effect at once, the access is audited, and a grant never becomes unrestricted access. The distributed product does not hardcode the development machine's E: drive | IN PROGRESS | large |
 | V2-F4 | The licence audit | P1 | V2-B1 | Every bundled asset, dependency and skill is checked for redistribution rights, and the avatar portrait question is answered | NOT STARTED | medium |
 | V2-F5 | The SBOM and the third-party notices | P1 | V2-F4 | The SBOM is generated from the release build and the notices list every third-party item with its licence | COMPLETE | medium |
-| V2-F6 | The installer | P1 | V2-F3, V2-F5 | The installer puts the right version on the machine, carries the runtime and the approved skills, keeps the user data through an upgrade, uninstalls cleanly, carries no development credentials or development files, and does not depend on the development machine's layout | NOT STARTED | large |
-| V2-F7 | The clean environment test | P1 | V2-F6 | The installer is run in a clean Windows environment and the installed application is checked on its own, away from the development build | NOT STARTED | medium |
+| V2-F6 | The installer | P1 | V2-F3, V2-F5 | The installer puts the right version on the machine, carries the runtime and the approved skills, keeps the user data through an upgrade, uninstalls cleanly, carries no development credentials or development files, and does not depend on the development machine's layout | COMPLETE | large |
+| V2-F7 | The clean environment test | P1 | V2-F6 | The installer is run in a clean Windows environment and the installed application is checked on its own, away from the development build | IN PROGRESS | medium |
 | V2-F8 | The release documentation | P1 | V2-F6 | The documentation describes the product as it is, the signing state is stated honestly, and the release gate is signed off | NOT STARTED | medium |
 
 ### Group G. Windows application identity and production process
@@ -849,10 +849,10 @@ the installed release build, not on the development executable.
 
 | ID | Item | Priority | Depends on | Acceptance | Status | Size |
 | --- | --- | --- | --- | --- | --- | --- |
-| V2-G1 | The executable name and icon | P1 | V2-F6 | The main executable is named `xeloxy-desktop.exe` and carries the official XELOXY icon | NOT STARTED | small |
-| V2-G2 | The Windows version information | P1 | V2-F6 | The executable reports ProductName XELOXY, FileDescription XELOXY Desktop, Company/Publisher Symcora, Sole Developer Sajjad Rabby, and the product and file versions | NOT STARTED | small |
-| V2-G3 | The AppUserModelID | P1 | V2-F6 | One consistent AppUserModelID is set for the application and its shortcuts | NOT STARTED | small |
-| V2-G4 | The Start Menu shortcut icon | P1 | V2-F6 | The Start Menu and the other approved shortcuts use the correct XELOXY icon | NOT STARTED | small |
+| V2-G1 | The executable name and icon | P1 | V2-F6 | The main executable is named `xeloxy-desktop.exe` and carries the official XELOXY icon | COMPLETE | small |
+| V2-G2 | The Windows version information | P1 | V2-F6 | The executable reports ProductName XELOXY, FileDescription XELOXY Desktop, Company/Publisher Symcora, Sole Developer Sajjad Rabby, and the product and file versions | IN PROGRESS | small |
+| V2-G3 | The AppUserModelID | P1 | V2-F6 | One consistent AppUserModelID is set for the application and its shortcuts | COMPLETE | small |
+| V2-G4 | The Start Menu shortcut icon | P1 | V2-F6 | The Start Menu and the other approved shortcuts use the correct XELOXY icon | IN PROGRESS | small |
 | V2-G5 | The process tree in Task Manager | P1 | V2-F6 | The installed release build's process tree is inspected in Task Manager and recorded | NOT STARTED | medium |
 | V2-G6 | XELOXY as the identifiable main application | P1 | V2-G5 | XELOXY appears as the main application with its logo where Windows supports application grouping | NOT STARTED | medium |
 | V2-G7 | The WebView2 helper processes | P1 | V2-G5 | WebView2 Manager, GPU, renderer and other helper processes are left visible as legitimate processes, not disguised or eliminated | NOT STARTED | small |
