@@ -12,7 +12,7 @@ import { render, toast } from "./modules/render.js";
 import { setAvatarState } from "./modules/avatar.js";
 import { actions } from "./modules/actions.js";
 import { signIn, setupProfile, readProfile } from "./modules/gate.js";
-import { loadAll, refreshSessions } from "./modules/loader.js";
+import { loadAll, refreshMcp, refreshSessions } from "./modules/loader.js";
 
 /* The sidebar's width. The narrowest and the widest it may be dragged. */
 const SIDEBAR_MIN = 180;
@@ -77,12 +77,33 @@ function wireEvents() {
     }
   });
 
+  /* A click on the backdrop of a sheet closes it. A click inside the sheet
+     does not, and does not redraw it, so a field that has been typed or
+     pasted into keeps what is in it. */
+  document.addEventListener("click", (event) => {
+    const overlay = event.target.closest(".ov");
+    if (!overlay || event.target !== overlay) return;
+    state.modal = null;
+    state.prompt = null;
+    state.mcpEdit = null;
+    render();
+  });
+
   document.addEventListener("input", (event) => {
     const name = event.target.dataset.a;
     /* The prompt field keeps its text in the store, so a redraw does not
        throw away what has been typed. */
     if (name === "pn") {
       if (state.prompt) state.prompt.value = event.target.value;
+      return;
+    }
+    /* The fields in a sheet keep their text in the store as well. They do
+       not redraw on every keystroke, so the caret stays where it is. */
+    const drafts = { mn: "mcpDraft.name", mu: "mcpDraft.url", mcpOrigins: "mcpEdit.originsText" };
+    if (drafts[name]) {
+      const [group, field] = drafts[name].split(".");
+      if (group === "mcpDraft") state.mcpDraft[field] = event.target.value;
+      else if (state.mcpEdit) state.mcpEdit[field] = event.target.value;
       return;
     }
     const fields = { mq: "q", bq: "bq", skq: "skq", mcpfilter: "mcpFilter" };
@@ -227,6 +248,12 @@ function wireLiveEvents() {
     }
     if (type === "status" && payload.message) {
       state.status = payload.message;
+      /* A server that connects or fails says so in the status line, so the
+         list is read again to show the state it is in now. This is how the
+         interface learns that a sign-in finished. */
+      if (payload.message.includes("MCP server")) {
+        refreshMcp().then(() => render());
+      }
     }
   });
 }

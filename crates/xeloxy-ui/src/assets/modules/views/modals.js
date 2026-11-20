@@ -103,5 +103,5 @@ export function mcpPermModal() {
       (policy) =>
         `<button class="chip" data-a="mcpnet" data-v="${escapeHtml(policy.id)}" style="${edit.networkPolicy === policy.id ? "background:var(--hv)" : ""}">${escapeHtml(policy.label)}</button>`,
     )
-    .join("")}</div><input class="in" id="mcpOrigins" style="margin-top:10px" placeholder="Allowed origins, one per line" value="${escapeHtml((edit.origins || []).join("\n"))}"><p class="mu sm" style="margin:8px 0 0">Only used when the network is set to the listed origins.</p><div class="row" style="margin-top:16px"><span class="sp"></span><button class="ol" data-a="mx">Cancel</button><button class="pb" data-a="mcpsave">Save</button></div></div>`;
+    .join("")}</div><input class="in" id="mcpOrigins" data-a="mcpOrigins" style="margin-top:10px" placeholder="Allowed origins, one per line" value="${escapeHtml(edit.originsText ?? (edit.origins || []).join("\n"))}"><p class="mu sm" style="margin:8px 0 0">Only used when the network is set to the listed origins.</p><div class="row" style="margin-top:16px"><span class="sp"></span><button class="ol" data-a="mx">Cancel</button><button class="pb" data-a="mcpsave">Save</button></div></div>`;
 }

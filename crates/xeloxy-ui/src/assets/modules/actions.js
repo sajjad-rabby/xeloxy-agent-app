@@ -1084,18 +1084,13 @@ export const actions = {
     state.prompt = null;
     state.mcpEdit = null;
   },
-  ovx(value, element, event) {
-    if (event.target.classList.contains("ov")) {
-      state.modal = null;
-      state.prompt = null;
-      state.mcpEdit = null;
-    }
-  },
 
   /* ---- MCP ---- */
   mcpa() {
     state.modal = "mcp";
     state.mcpType = "remote";
+    /* A new sheet starts empty. */
+    state.mcpDraft = { name: "", url: "" };
   },
   mt(value) {
     state.mcpType = value;
@@ -1107,8 +1102,9 @@ export const actions = {
   },
   /* Test the server as it is written in the add sheet, before it is added. */
   async mcptest() {
-    const name = ($("#mn")?.value || "").trim() || "new-server";
-    const target = ($("#mu")?.value || "").trim();
+    const draft = state.mcpDraft || { name: "", url: "" };
+    const name = draft.name.trim() || "new-server";
+    const target = draft.url.trim();
     if (!target) {
       toast("Give the server an address or a command first.", true);
       return;
@@ -1136,8 +1132,9 @@ export const actions = {
     );
   },
   async ms() {
-    const name = $("#mn")?.value || "new-server";
-    const target = ($("#mu")?.value || "").trim();
+    const draft = state.mcpDraft || { name: "", url: "" };
+    const name = draft.name.trim() || "new-server";
+    const target = draft.url.trim();
     /* The backend takes the transport it knows and the address that goes
        with it. */
     const remote = state.mcpType === "remote";
@@ -1188,6 +1185,9 @@ export const actions = {
       permissions: [...(server.permissions || [])],
       networkPolicy: server.networkPolicy || "disabled",
       origins: [...(server.allowedOrigins || [])],
+      /* The text in the origins field is kept here, so a redraw does not
+         throw away what has been typed or pasted into it. */
+      originsText: (server.allowedOrigins || []).join("\n"),
     };
     state.modal = "mcpperm";
     render();
@@ -1209,7 +1209,7 @@ export const actions = {
   async mcpsave() {
     const edit = state.mcpEdit;
     if (!edit) return;
-    const origins = ($("#mcpOrigins")?.value || "")
+    const origins = (edit.originsText ?? (edit.origins || []).join("\n"))
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter(Boolean);
@@ -1247,9 +1247,26 @@ export const actions = {
     }
     if (!done) return;
     toast(done.message || "The sign-in page opened in your browser.");
-    /* The person signs in in their own browser, so the server is read again
-       after a moment to see whether the state changed. */
-    setTimeout(() => refreshMcp().then(() => render()), 4000);
+    /* The person signs in in their own browser, which takes as long as it
+       takes. The server is read again until its state changes, so the
+       interface shows the result without the person having to press
+       anything. */
+    const before = state.mcp.find((item) => item.id === value)?.s;
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+      await refreshMcp();
+      const now = state.mcp.find((item) => item.id === value)?.s;
+      if (!now || now === before) continue;
+      render();
+      toast(
+        now === "ok"
+          ? "The server is connected."
+          : "The sign-in did not finish. The server still needs it.",
+        now !== "ok",
+      );
+      return;
+    }
+    render();
   },
   /* Try the connection again. */
   async mcpretry(value) {

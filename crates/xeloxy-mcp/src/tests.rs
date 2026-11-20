@@ -1,6 +1,7 @@
 //! MCP hub tests.
 
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::json;
@@ -253,4 +254,141 @@ async fn executing_an_unknown_capability_fails_cleanly() {
         .expect_err("must fail");
     assert!(err.to_string().contains("nope"));
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A server that only answers when the right token is sent with the request.
+async fn start_guarded_mcp_server() -> (String, Arc<Mutex<Vec<bool>>>) {
+    use axum::extract::State;
+    use axum::http::HeaderMap;
+    use axum::routing::post;
+    use axum::Json;
+    use axum::Router;
+
+    #[derive(Clone)]
+    struct Guard {
+        seen: Arc<Mutex<Vec<bool>>>,
+    }
+
+    async fn mcp(
+        State(state): State<Guard>,
+        headers: HeaderMap,
+        body: String,
+    ) -> (axum::http::StatusCode, Json<serde_json::Value>) {
+        let authorised = headers
+            .get(axum::http::header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .map(|value| value == "Bearer the-token")
+            .unwrap_or(false);
+        state.seen.lock().expect("the lock").push(authorised);
+
+        if !authorised {
+            return (
+                axum::http::StatusCode::UNAUTHORIZED,
+                Json(json!({ "error": "sign in first" })),
+            );
+        }
+
+        let request: serde_json::Value = serde_json::from_str(&body).unwrap_or_else(|_| json!({}));
+        let id = request.get("id").cloned().unwrap_or(json!(1));
+        let method = request
+            .get("method")
+            .and_then(|value| value.as_str())
+            .unwrap_or("");
+        let result = match method {
+            "initialize" => json!({
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "serverInfo": { "name": "guarded", "version": "1" }
+            }),
+            "tools/list" => json!({ "tools": [] }),
+            _ => json!({}),
+        };
+        (
+            axum::http::StatusCode::OK,
+            Json(json!({ "jsonrpc": "2.0", "id": id, "result": result })),
+        )
+    }
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("the fake server binds");
+    let address = listener.local_addr().expect("the address");
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let app = Router::new()
+        .route("/mcp", post(mcp))
+        .with_state(Guard { seen: seen.clone() });
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (format!("http://{address}/mcp"), seen)
+}
+
+#[tokio::test]
+async fn a_server_is_replaced_after_a_sign_in_so_the_new_token_is_used() {
+    use crate::supervisor::McpServerState;
+
+    let (url, seen) = start_guarded_mcp_server().await;
+
+    let mut registry = McpRegistry::new();
+    let mut config = McpServerConfig::restricted(
+        "guarded",
+        "Guarded",
+        TransportKind::Http { url: url.clone() },
+    );
+    /* The fake server is on this computer, so the policy has to allow a
+    private address. */
+    config.network = crate::permissions::NetworkPolicy::AllowPrivate {
+        origins: vec!["127.0.0.1".to_string()],
+    };
+    config.reviewed = true;
+    registry.add(config.clone());
+
+    /* The token is not there yet, so the server asks for a sign-in. */
+    let token: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let resolver_token = token.clone();
+    let supervisor = McpSupervisor::with_credentials(
+        registry,
+        EventBus::new(8),
+        Arc::new(move |_config: &McpServerConfig| resolver_token.lock().expect("the lock").clone()),
+    );
+
+    let err = supervisor
+        .start_server(&config)
+        .await
+        .expect_err("the server wants a sign-in");
+    assert!(err.to_string().contains("401"), "{err}");
+    let status = supervisor
+        .server_status("guarded")
+        .expect("the status must be recorded");
+    assert_eq!(status.state, McpServerState::NeedsSignIn);
+
+    /* The person signs in, so the token is in the vault. */
+    *token.lock().expect("the lock") = Some("the-token".to_string());
+
+    /* A plain reconcile leaves a running server where it is, so the server
+    would keep asking for a sign-in. The server has to be replaced. */
+    supervisor.reconcile().await.expect("the reconcile runs");
+    let status = supervisor
+        .server_status("guarded")
+        .expect("the status must be recorded");
+    assert_eq!(
+        status.state,
+        McpServerState::NeedsSignIn,
+        "a reconcile must not leave the old transport in place"
+    );
+
+    supervisor
+        .restart_now("guarded")
+        .await
+        .expect("the server comes back with the new token");
+    let status = supervisor
+        .server_status("guarded")
+        .expect("the status must be recorded");
+    assert_eq!(status.state, McpServerState::Connected);
+
+    let seen = seen.lock().expect("the lock").clone();
+    assert!(
+        seen.contains(&true),
+        "the new transport must carry the token: {seen:?}"
+    );
 }

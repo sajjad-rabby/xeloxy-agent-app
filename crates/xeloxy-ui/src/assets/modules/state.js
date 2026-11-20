@@ -117,9 +117,14 @@ export const state = {
   mcpType: "remote",
   /* The text in the MCP name filter. */
   mcpFilter: "",
+  /* What has been typed in the add sheet. It is kept here so a redraw does
+     not throw away a name or an address that was pasted in. */
+  mcpDraft: { name: "", url: "" },
   /* The permissions the backend offers, and the network policies. */
   mcpPerms: { permissions: [], network_policies: [] },
-  /* The permissions editor: {id, permissions, networkPolicy, origins}. */
+  /* The permissions editor: {id, permissions, networkPolicy, origins,
+     originsText}. The text is kept apart from the list, so a redraw does
+     not throw away what has been typed into the origins field. */
   mcpEdit: null,
   del: null,
   /* the in-app prompt: {title, description, value, placeholder, action, id} */

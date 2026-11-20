@@ -543,7 +543,15 @@ impl McpSupervisor {
             ),
         });
         tokio::time::sleep(delay).await;
+        self.restart_now(server_id).await
+    }
 
+    /// Start one server again, right now, with the credentials it has now.
+    ///
+    /// A server that was started before a sign-in is running without a
+    /// token, so it has to be replaced rather than left alone. The token is
+    /// read from the vault when the new transport is built.
+    pub async fn restart_now(&self, server_id: &str) -> Result<()> {
         let config = self
             .registry()
             .get(server_id)

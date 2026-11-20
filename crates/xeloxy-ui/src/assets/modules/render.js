@@ -62,7 +62,7 @@ function popovers() {
 function modalHost() {
   /* The prompt is its own host: it is asked for on top of whatever screen
      is open, and it closes back to that screen. */
-  if (state.prompt) return `<div class="ov" data-a="ovx">${promptModal()}</div>`;
+  if (state.prompt) return `<div class="ov">${promptModal()}</div>`;
   if (!state.modal) return "";
   const modals = {
     mcp: mcpModal,
@@ -77,7 +77,10 @@ function modalHost() {
     mcpperm: mcpPermModal,
   };
   const body = (modals[state.modal] || delModal)();
-  return `<div class="ov" data-a="ovx">${body}</div>`;
+  /* The overlay carries no action of its own. A click on the backdrop is
+     caught by its own listener, so a click on a field inside the sheet is
+     left alone and what has been typed in it stays. */
+  return `<div class="ov">${body}</div>`;
 }
 
 /* The reminder that is firing. */

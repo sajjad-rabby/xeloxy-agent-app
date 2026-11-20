@@ -1110,16 +1110,33 @@ pub async fn oauth_callback(
         );
     }
 
-    /* The server is asked again, so the new token is used right away. */
-    if let Err(err) = state.mcp.reconcile().await {
-        tracing::warn!(target: "xeloxy::ui", "MCP reconcile failed: {err}");
+    /* The server is asked again, so the new token is used right away. The
+    server is already running, so it has to be replaced rather than left
+    alone: a plain reconcile leaves a running server where it is. */
+    match state.mcp.restart_now(&pending.server_id).await {
+        Ok(()) => oauth_page(
+            StatusCode::OK,
+            "You are signed in",
+            "The token is stored in the protected vault on this device, and the server is connected. You can close this tab and go back to XELOXY.",
+        ),
+        Err(err) => {
+            /* The sign-in itself worked: the token is in the vault. The
+               server is a separate matter, and the app shows its state in
+               the Tools list, where it can be tried again. */
+            tracing::warn!(
+                target: "xeloxy::ui",
+                "MCP server `{}` did not come back after the sign-in: {err}",
+                pending.server_id
+            );
+            oauth_page(
+                StatusCode::OK,
+                "You are signed in",
+                &format!(
+                    "The token is stored in the protected vault on this device, but the server did not come back: {err}. XELOXY shows its state in the Tools list, where you can try again."
+                ),
+            )
+        }
     }
-
-    oauth_page(
-        StatusCode::OK,
-        "You are signed in",
-        "The token is stored in the protected vault on this device. You can close this tab and go back to XELOXY.",
-    )
 }
 
 /// The small page the browser shows after a sign-in.
