@@ -16,6 +16,7 @@ import { tools, mcpModal } from "./views/tools.js";
 import { settings, voiceBrainPopover } from "./views/settings.js";
 import { provModal, modelsModal, wsModal, delModal, camModal, micModal, promptModal, mcpPermModal } from "./views/modals.js";
 import { accountMenu, sessionMenu, workspaceMenu } from "./components/menus.js";
+import { avatarPanel, avatarVisible } from "./components/avatar-panel.js";
 import { ensureAvatar } from "./avatar.js";
 import { signInScreen, setupScreen } from "./gate.js";
 
@@ -33,9 +34,17 @@ export function toast(message, isError = false) {
   }, 2200);
 }
 
+/* The avatar panel is in the page on every screen. It is hidden on the
+   screens that do not show it, so the canvas keeps its WebGL context while
+   the person moves between screens. A canvas that leaves the document loses
+   its context for good, and the face would be rebuilt every time. */
+function avatarSlot() {
+  return avatarPanel(avatarVisible());
+}
+
 /* The view that is on screen. */
 function view() {
-  if (state.view === "settings") return settings();
+  if (state.view === "settings") return `${settings()}${avatarSlot()}`;
   const views = {
     new: newView,
     chat: chatView,

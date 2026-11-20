@@ -655,11 +655,12 @@ the sections above did not carry.
 - **Blockers:** none - **Size:** small.
 - **Note:** raised by the person on 2026-11-20. It belongs with the model selection work, after D-15.
 
-### D-20 The avatar hangs or disappears - NOT STARTED
+### D-20 The avatar hangs or disappears - COMPLETE
 - **Description:** the person reports that the avatar sometimes hangs or disappears: after a launch, while moving between menus, and while moving between chat sessions. The avatar panel is drawn by the Three.js nanocube, and the shell redraws the whole app on every navigation, so the canvas is rebuilt more often than it needs to be.
-- **Dependencies:** none - **Deliverables:** `modules/avatar.js`, `modules/render.js`, `modules/views/shell.js`, `crates/xeloxy-ui/src/assets/avatar/nanocube.js`.
+- **Dependencies:** none - **Deliverables:** `modules/avatar.js`, `modules/render.js`, `modules/views/shell.js`, `modules/components/avatar-panel.js`, `crates/xeloxy-ui/src/assets/styles.css`.
 - **Acceptance:** the avatar stays on screen through a launch and through every navigation; it keeps moving when the app is idle; it does not rebuild its scene on a redraw that did not change it; a lost WebGL context is recovered instead of leaving an empty panel.
-- **Tests:** a live run that opens each screen and each chat in turn, with the avatar checked on every screen; a run that leaves the app idle and watches the frame counter.
+- **What was built:** two separate faults were behind the report. The panel was taken out of the page on every screen that does not show it, which is the dashboard, the automations, the board, the skills, the tools and the settings screen. A canvas that leaves the document loses its WebGL context, so the face was gone when the person came back and had to be built again, and that build is the pause they saw. The panel now stays in the page on every screen and is hidden on the screens that do not show it, which takes it out of the layout in the same way an absent panel does, so the main area still takes the whole width. The second fault was the frozen face. The avatar module watches the element it is given and stops its loop when that element is not on screen. It was given the panel, and the panel is drawn again on every change, so after the first redraw the module was watching a panel that was no longer in the page and the loop stayed stopped. It is now given the canvas, which is the one element that survives a redraw. A lost GPU context is also recovered now: the adapter notices the loss, puts the reason on the panel, and builds the face again on a fresh canvas a moment later instead of leaving the notice there for good.
+- **Tests:** `cargo test --workspace` 892 passed, 0 failed, 2 ignored; `cargo clippy --workspace --all-targets -- -D warnings` clean; the smoke test 38/38; the crawler found nothing wrong on 20 screens; the visual comparison 8 screens within tolerance, with the same numbers as before the change, so the layout did not move. A live probe over the DevTools protocol walked the app: the face was built and ready, the same canvas was still there after the dashboard, the automations, the board, the skills, the tools, the settings screen, a menu and a conversation, the panel was hidden on the screens that do not show it, the main area took the room the panel would have taken, the notice never came up, and three frames of the panel taken 900 ms apart were all different, both straight after a start and after the round trip.
 - **Blockers:** none - **Size:** medium.
 - **Note:** raised by the person on 2026-11-20. It belongs with the avatar work, after D-19 and before Step 6b.
 
@@ -671,6 +672,22 @@ the sections above did not carry.
 - **Tests:** `cargo test --workspace` 892 passed, 0 failed, 2 ignored; `cargo clippy --workspace --all-targets -- -D warnings` clean; the smoke test 38/38; the crawler found nothing wrong on 20 screens; the visual comparison 8 screens within tolerance. A live probe over the DevTools protocol read all three lists: each showed the 48 models the backend reports, the groups were Ollama 12, NVIDIA NIM 4 and NVIDIA Riva 32 with the local provider first, a Qwen model carried the Qwen mark, and a search for "qwen" found the seven Qwen models under the Ollama group.
 - **Blockers:** none - **Size:** medium.
 - **Note:** raised by the person on 2026-11-20. A live probe on 2026-11-20 found that the local models were in fact in all three lists, but at the bottom of one flat list of 48 models with no provider groups, which is why they read as missing. The fix is the grouping and the marks, not the catalogue. It belongs with the model catalog work, after D-19.
+
+### D-22 The workspace names draw a second line when the sidebar is narrow - NOT STARTED
+- **Description:** the person reports that the workspace names in the sidebar draw a double line when the left panel is shrunk. The chat session titles under them behave correctly, so the fault is in the workspace row and not in the sidebar as a whole.
+- **Dependencies:** D-6 - **Deliverables:** `modules/views/shell.js`, `crates/xeloxy-ui/src/assets/styles.css`.
+- **Acceptance:** a workspace name stays on one line at every sidebar width from the narrowest to the widest; a name that does not fit is cut off with an ellipsis rather than wrapped; the whole name is still readable on hover; the chat rows keep their own behaviour; the resize handle and the saved width are not affected.
+- **Tests:** a live run that shrinks the sidebar to each width in turn and reads the height of every workspace row, with the name checked for one line; a visual comparison of the sidebar at the narrow width.
+- **Blockers:** none - **Size:** small.
+- **Note:** raised by the person on 2026-11-20. It belongs with the sidebar work, after D-20.
+
+### D-23 The RIG engine must carry a conversation, not one answer - NOT STARTED
+- **Description:** the person reports that the RIG engine is text-only. It should behave like the OpenCode V2 engine, with a multi-turn chat that keeps the conversation, so that a follow-up question is answered in the context of what came before.
+- **Dependencies:** none - **Deliverables:** `crates/xeloxy-rig/src/`, `crates/xeloxy-ui/src/chat.rs`, `crates/xeloxy-ui/src/engine_router.rs`, `crates/xeloxy-ui/src/tests.rs`.
+- **Acceptance:** a conversation that runs on the RIG engine keeps its turns; a follow-up message is sent with the earlier turns of the same conversation; the transcript shows the whole conversation and not only the last answer; the engine can still be chosen per conversation; the OpenCode engine is unchanged.
+- **Tests:** a test in `xeloxy-rig` that runs two turns in one conversation and shows that the second turn carries the first; a live run that asks a follow-up question in a RIG conversation and reads the answer.
+- **Blockers:** none - **Size:** medium.
+- **Note:** raised by the person on 2026-11-20. It belongs with the engine work, after D-22.
 
 ---
 

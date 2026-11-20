@@ -12,7 +12,7 @@
 import { state } from "../state.js";
 import { ic } from "../components/icons.js";
 import { escapeHtml } from "../dom.js";
-import { avatarPanel } from "../components/avatar-panel.js";
+import { avatarPanel, avatarVisible } from "../components/avatar-panel.js";
 
 const NAV = [
   ["new", "New session", "pl"],
@@ -62,8 +62,10 @@ ${workspaces}</div>
 <div class="sd-rz" data-rz="1" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the sidebar" aria-valuemin="180" aria-valuemax="480" aria-valuenow="${state.sidebarWidth}"></div></aside>`;
 }
 
-/* The frame: sidebar, the view, and the avatar panel where the reference puts it. */
+/* The frame: sidebar, the view, and the avatar panel where the reference puts it.
+   The panel is always in the frame. It is hidden on the screens that do not
+   show it, so the canvas keeps its WebGL context while the person moves
+   between screens. */
 export function shell(inner) {
-  const withAvatar = (state.view === "chat" || state.view === "new") && state.t.showav;
-  return `<div class="app" id="shell">${side()}<main class="main">${inner}</main>${withAvatar ? avatarPanel() : ""}</div>`;
+  return `<div class="app" id="shell">${side()}<main class="main">${inner}</main>${avatarPanel(avatarVisible())}</div>`;
 }

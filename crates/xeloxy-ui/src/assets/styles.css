@@ -69,6 +69,7 @@ pre{margin:6px 0;padding:10px 12px;background:var(--cd);border:1px solid var(--l
    contents change.
    ------------------------------------------------------------ */
 .av canvas { display: block; width: 100%; height: 100%; }
+.av[hidden] { display: none; }
 .av .avatar-fallback {
   position: absolute;
   inset: 0;

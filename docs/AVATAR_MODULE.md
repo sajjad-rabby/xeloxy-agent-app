@@ -81,6 +81,21 @@ behaviour) is kept exactly as the reference defines it.
   dropped by the browser. The old code guarded this with
   `if (!stage.getBoundingClientRect().height) return;` — the new frontend must
   keep that guard and start the avatar when the panel first has a size.
+- The **panel stays in the page on every screen**. It is hidden on the screens
+  that do not show it, which takes it out of the layout in the same way an
+  absent panel does. A canvas that leaves the document loses its WebGL
+  context, so removing the panel would lose the face every time the person
+  moved to another screen.
+- The module is given the **canvas** as its container, not the panel around
+  it. The module watches that element for visibility and stops its loop when
+  it is not on screen. The panel is drawn again on every change, so watching
+  the panel would leave the module looking at a panel that is no longer in
+  the page, and the face would stay frozen after the first change. The canvas
+  is the one element that survives a redraw.
+- A lost GPU context is **recovered**: the adapter notices the loss, puts the
+  reason on the panel, releases the old context and builds the face again on
+  a fresh canvas. The 2D fallback stays as the last resort, for a machine
+  with no WebGL at all.
 - The reference's `.av.min` state (72×72 round tile) is the minimized avatar.
   It maps to the existing `stage_collapsed` setting, so the preference survives
   restarts.
