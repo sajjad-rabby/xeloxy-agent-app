@@ -116,6 +116,12 @@ pub struct AppSettings {
     /// the profile, so it comes back the way it was left.
     #[serde(default = "default_sidebar_width")]
     pub sidebar_width: u32,
+    /// Whether to expand a reasoning trace a model exposed before its answer.
+    ///
+    /// The trace is kept with the message either way; this only decides
+    /// whether the transcript shows it.
+    #[serde(default)]
+    pub show_reasoning: bool,
 }
 
 /// The narrowest the left sidebar may be dragged.
@@ -157,6 +163,7 @@ impl Default for AppSettings {
             keep_frames_on_device: false,
             todos: Vec::new(),
             sidebar_width: default_sidebar_width(),
+            show_reasoning: false,
         }
     }
 }
@@ -257,6 +264,9 @@ pub struct SaveSettingsRequest {
     /// The width of the left sidebar, in pixels.
     #[serde(default)]
     pub sidebar_width: Option<u32>,
+    /// Whether to expand a reasoning trace a model exposed.
+    #[serde(default)]
+    pub show_reasoning: Option<bool>,
 }
 
 fn apply(settings: &mut AppSettings, request: SaveSettingsRequest) -> Result<(), String> {
@@ -322,6 +332,9 @@ fn apply(settings: &mut AppSettings, request: SaveSettingsRequest) -> Result<(),
         /* The width is clamped rather than refused: a drag that goes past
         the end of the window is still a width the person can use. */
         settings.sidebar_width = width.clamp(MIN_SIDEBAR_WIDTH, MAX_SIDEBAR_WIDTH);
+    }
+    if let Some(show) = request.show_reasoning {
+        settings.show_reasoning = show;
     }
     Ok(())
 }
@@ -545,6 +558,7 @@ mod tests {
                 pinned_models: None,
                 todos: None,
                 sidebar_width: None,
+                show_reasoning: None,
             },
         )
         .expect("the stage and the project are ordinary settings");
@@ -580,6 +594,7 @@ mod tests {
                 pinned_models: None,
                 todos: None,
                 sidebar_width: None,
+                show_reasoning: None,
             },
         )
         .expect("an empty name is allowed");
@@ -609,6 +624,7 @@ mod tests {
                 pinned_models: None,
                 todos: None,
                 sidebar_width: None,
+                show_reasoning: None,
             },
         )
         .expect("the setting is allowed");
@@ -647,6 +663,7 @@ mod tests {
                 pinned_models: Some(vec!["nvidia-nim/nemotron".to_string()]),
                 todos: None,
                 sidebar_width: None,
+                show_reasoning: None,
             },
         )
         .expect("the rail state is ordinary settings");
@@ -686,6 +703,7 @@ mod tests {
                     kind: "note".to_string(),
                 }]),
                 sidebar_width: None,
+                show_reasoning: None,
             },
         )
         .expect("the to-do list is ordinary settings");
@@ -703,6 +721,37 @@ mod tests {
         let older = r#"{"theme":"dark","accent":"teal"}"#;
         let settings: AppSettings = serde_json::from_str(older).expect("the old file parses");
         assert!(settings.todos.is_empty());
+    }
+
+    /// The reasoning preference belongs to the profile, so a restart does
+    /// not turn it back off.
+    #[test]
+    fn showing_reasoning_is_remembered() {
+        let mut settings = AppSettings::default();
+        assert!(!settings.show_reasoning);
+
+        apply(
+            &mut settings,
+            SaveSettingsRequest {
+                theme: None,
+                accent: None,
+                voice_id: None,
+                avatar_enabled: None,
+                default_request_policy: None,
+                speak_replies: None,
+                stage_collapsed: None,
+                last_project: None,
+                keep_frames_on_device: None,
+                expanded_workspaces: None,
+                pinned_models: None,
+                todos: None,
+                sidebar_width: None,
+                show_reasoning: Some(true),
+            },
+        )
+        .expect("the preference is ordinary settings");
+
+        assert!(settings.show_reasoning);
     }
 
     /// The sidebar width belongs to the profile, so it comes back the way it
@@ -728,6 +777,7 @@ mod tests {
                 pinned_models: None,
                 todos: None,
                 sidebar_width: Some(360),
+                show_reasoning: None,
             },
         )
         .expect("the sidebar width is ordinary settings");
@@ -757,6 +807,7 @@ mod tests {
                 pinned_models: None,
                 todos: None,
                 sidebar_width: Some(9_000),
+                show_reasoning: None,
             },
         )
         .expect("a wide drag is clamped, not refused");
@@ -778,6 +829,7 @@ mod tests {
                 pinned_models: None,
                 todos: None,
                 sidebar_width: Some(10),
+                show_reasoning: None,
             },
         )
         .expect("a narrow drag is clamped, not refused");

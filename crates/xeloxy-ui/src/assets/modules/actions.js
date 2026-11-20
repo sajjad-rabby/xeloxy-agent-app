@@ -291,6 +291,7 @@ const SETTING_NAMES = {
   showav: "avatar_enabled",
   speakout: "speak_replies",
   camlocal: "keep_frames_on_device",
+  reason: "show_reasoning",
 };
 
 export const actions = {
@@ -512,6 +513,9 @@ export const actions = {
       state.msgs = messages.map((message) => ({
         k: message.role === "user" ? "me" : "ai",
         t: message.content || "",
+        /* A reasoning trace is kept with the message. The view decides
+           whether to show it, so the preference takes effect at once. */
+        reasoning: message.reasoning || "",
       }));
     }
     render();
@@ -677,7 +681,7 @@ export const actions = {
       const body = reply.reply && typeof reply.reply === "object" ? reply.reply : reply;
       const answer = body.reply || body.text || body.message || "";
       if (answer) {
-        state.msgs.push({ k: "ai", t: String(answer) });
+        state.msgs.push({ k: "ai", t: String(answer), reasoning: body.reasoning || "" });
         if (body.cancelled) {
           state.msgs.push({ k: "ai", t: "The run was stopped.", error: 1 });
         }

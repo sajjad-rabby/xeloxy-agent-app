@@ -150,6 +150,10 @@ pub struct ReplyTiming {
     /// What was said before the stop is kept, so the answer is the part that
     /// was made rather than a failure.
     pub cancelled: bool,
+    /// A reasoning trace the model exposed alongside the answer, when the
+    /// transport carried one. It is kept apart from the answer so it is never
+    /// mistaken for what the model said to the person.
+    pub reasoning: Option<String>,
 }
 
 /// A pending permission request.
@@ -795,6 +799,7 @@ impl EngineClient {
         let started = tokio::time::Instant::now();
         let deadline = started + timeout;
         let mut first_text_after = None;
+        let mut reasoning: Option<String> = None;
 
         while tokio::time::Instant::now() < deadline {
             // The wait for the next piece can be cut short, so a stop reaches
@@ -808,6 +813,7 @@ impl EngineClient {
                                 text: if answer.trim().is_empty() { None } else { Some(answer) },
                                 first_text_after,
                                 cancelled: true,
+                                reasoning,
                             });
                         }
                         result = tokio::time::timeout(std::time::Duration::from_secs(5), stream.chunk()) => result,
@@ -857,6 +863,11 @@ impl EngineClient {
                             }
                             answer = text.to_string();
                         }
+                        // A transport that carries the finished turn's parts
+                        // can give us the reasoning alongside the answer.
+                        if reasoning.is_none() {
+                            reasoning = event.pointer("/data/parts").and_then(extract_reasoning);
+                        }
                     }
                     // The V2 server ends a run with an execution event. The
                     // answer is already complete when it arrives, so the
@@ -871,6 +882,7 @@ impl EngineClient {
                             },
                             first_text_after,
                             cancelled: false,
+                            reasoning,
                         });
                     }
                     "session.execution.failed" | "session.error" => {
@@ -888,6 +900,7 @@ impl EngineClient {
             },
             first_text_after,
             cancelled: false,
+            reasoning,
         })
     }
 
@@ -994,6 +1007,38 @@ pub fn extract_reply(value: &Value) -> Option<String> {
     None
 }
 
+/// Pull a reasoning trace out of the parts of a turn.
+///
+/// A model that exposes its thinking sends it as a `reasoning` part before
+/// the text answer. The answer is kept separate; this finds only the trace,
+/// so the interface can show it when the person asked for it without ever
+/// speaking it as the answer.
+pub fn extract_reasoning(value: &Value) -> Option<String> {
+    let parts = value.as_array().or_else(|| {
+        value
+            .get("parts")
+            .and_then(Value::as_array)
+            .or_else(|| value.pointer("/message/parts").and_then(Value::as_array))
+            .or_else(|| value.pointer("/info/parts").and_then(Value::as_array))
+    })?;
+    let mut trace = String::new();
+    for part in parts {
+        let kind = part.get("type").and_then(Value::as_str).unwrap_or("text");
+        if kind != "reasoning" {
+            continue;
+        }
+        if let Some(text) = part.get("text").and_then(Value::as_str) {
+            if !text.is_empty() {
+                if !trace.is_empty() {
+                    trace.push('\n');
+                }
+                trace.push_str(text);
+            }
+        }
+    }
+    (!trace.is_empty()).then_some(trace)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1080,6 +1125,33 @@ mod tests {
             ]
         });
         assert!(extract_reply(&value).is_none());
+    }
+
+    #[test]
+    fn extract_reasoning_finds_the_trace_and_leaves_the_answer() {
+        let value = json!({
+            "parts": [
+                { "type": "step-start" },
+                { "type": "reasoning", "text": "First I check the question." },
+                { "type": "reasoning", "text": "Then I answer." },
+                { "type": "text", "text": "The answer." }
+            ]
+        });
+        assert_eq!(
+            extract_reasoning(&value).as_deref(),
+            Some("First I check the question.\nThen I answer.")
+        );
+    }
+
+    #[test]
+    fn extract_reasoning_is_none_when_there_is_no_trace() {
+        let value = json!({
+            "parts": [
+                { "type": "text", "text": "Just the answer." }
+            ]
+        });
+        assert!(extract_reasoning(&value).is_none());
+        assert!(extract_reasoning(&json!([])).is_none());
     }
 
     /// A tiny server that answers with an event stream.

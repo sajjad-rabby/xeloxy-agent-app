@@ -135,7 +135,9 @@ impl ConversationMessage {
                     }
                     text.push_str(&format!("[attached: {name}]"));
                 }
-                MessagePart::ToolCall { .. } | MessagePart::ToolResult { .. } => {}
+                MessagePart::ToolCall { .. }
+                | MessagePart::ToolResult { .. }
+                | MessagePart::Reasoning { .. } => {}
             }
         }
         text
@@ -177,6 +179,11 @@ pub enum MessagePart {
     },
     /// Something XELOXY said about the conversation itself.
     Notice { text: String },
+    /// A reasoning trace the model exposed before its answer.
+    ///
+    /// Kept as a part so it survives an engine switch, but never replayed to
+    /// a model: it is the model's own thinking, not something a person said.
+    Reasoning { text: String },
 }
 
 /// The engine session that serves a conversation.

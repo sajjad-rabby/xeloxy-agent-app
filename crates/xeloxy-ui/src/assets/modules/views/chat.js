@@ -11,10 +11,17 @@ function block(message, index) {
     return `<div style="align-self:flex-end;background:var(--hv);padding:10px 14px;border-radius:14px;max-width:80%">${escapeHtml(message.t)}</div>`;
   }
   if (message.k === "ai") {
+    /* A trace the model exposed is shown only when the person asked for it.
+       It stays a collapsed block they can open, and is never spoken as the
+       answer. */
+    const reasoning =
+      message.reasoning && state.t.reason
+        ? `<div style="margin-bottom:6px"><button class="mu" data-a="to" data-v="${index}">Thought <span style="display:inline-block;transform:rotate(${message.o ? -90 : 90}deg)">${ic("ch")}</span></button>${message.o ? `<div class="mu" style="padding:4px 0 0 8px;white-space:pre-wrap">${escapeHtml(message.reasoning)}</div>` : ""}</div>`
+        : "";
     if (message.error) {
-      return `<div class="er" style="line-height:1.6">${escapeHtml(message.t)}</div>`;
+      return `${reasoning}<div class="er" style="line-height:1.6">${escapeHtml(message.t)}</div>`;
     }
-    return `<div style="line-height:1.6">${escapeHtml(message.t)}</div>`;
+    return `${reasoning}<div style="line-height:1.6">${escapeHtml(message.t)}</div>`;
   }
   if (message.k === "think") {
     return `<div><button class="mu" data-a="to" data-v="${index}">${message.d ? "Thought" : '<span class="sh">Thinking…</span>'} <span style="display:inline-block;transform:rotate(${message.o ? -90 : 90}deg)">${ic("ch")}</span></button>${message.o || !message.d ? `<div class="mu" style="padding:4px 0 0 8px">${escapeHtml(message.t)}</div>` : ""}</div>`;

@@ -29,6 +29,10 @@ pub struct SessionMessage {
     pub role: String,
     pub content: String,
     pub at_ms: u64,
+    /// A reasoning trace the model exposed before this answer, when one was
+    /// kept with the message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<String>,
 }
 
 /// A conversation.
@@ -406,10 +410,17 @@ impl SessionStore {
                 .messages(&conversation.id)
                 .unwrap_or_default()
                 .into_iter()
-                .map(|message| SessionMessage {
-                    role: message.role,
-                    content: message.content,
-                    at_ms: message.at_ms,
+                .map(|message| {
+                    let reasoning = message.parts().into_iter().find_map(|part| match part {
+                        MessagePart::Reasoning { text } => Some(text),
+                        _ => None,
+                    });
+                    SessionMessage {
+                        role: message.role,
+                        content: message.content,
+                        at_ms: message.at_ms,
+                        reasoning,
+                    }
                 })
                 .collect()
         } else {

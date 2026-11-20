@@ -514,3 +514,18 @@ built.
 | D134 | The sample container is removed | A container that does not exist is sample data. The page says containers XELOXY starts will be listed there instead | UI | Built. `crates/xeloxy-ui/src/assets/modules/views/settings.js` |
 | D135 | The toggle stays disabled with a reason when Kiri is absent | The acceptance asks for it, and the real state now drives it | UI | Built. `crates/xeloxy-ui/src/assets/modules/views/settings.js`. The toggle is disabled when the state is missing |
 | D136 | XELOXY never installs Kiri | It is an optional tool the person installs themselves. The route only reads | Backend | Built. `crates/xeloxy-ui/src/kiri_api.rs`. The route is a GET with no write path |
+
+## Part R. Decisions taken for the reasoning preference (2026-11-21)
+
+"Show model reasoning" was drawn in Preferences but had no setting behind
+it. The decisions below are the ones that were open while that was built.
+
+| ID | Decision | Why | Owner | Status and evidence |
+| --- | --- | --- | --- | --- |
+| D137 | The preference is a real profile setting | A toggle that toasts "not saved yet" is not a setting. It has to be written and read like the others | Backend | Built. `crates/xeloxy-ui/src/settings_api.rs`. `show_reasoning` is saved through `POST /api/settings` and returned by `GET /api/settings` |
+| D138 | The trace is kept with the message as a part | It belongs to the answer it came before, and it has to survive an engine switch and a restart | Backend | Built. `crates/xeloxy-tasks/src/conversation.rs`. `MessagePart::Reasoning` |
+| D139 | A reasoning part is never replayed to a model | It is the model's own thinking, not something a person said. Replaying it would corrupt the conversation | Backend | Built. `crates/xeloxy-tasks/src/conversation.rs`. `model_text()` skips the reasoning part |
+| D140 | The engine client can pull a trace from a turn's parts | The answer extractor deliberately leaves reasoning out; a sibling finds it so the interface can show it on request | Backend | Built. `crates/xeloxy-engine/src/client.rs`. `extract_reasoning` with two tests |
+| D141 | The trace is carried with the live reply and the stored message | The person should see it whether the answer just arrived or the chat was opened again | Backend | Built. `crates/xeloxy-ui/src/chat.rs` and `sessions.rs`. `ChatReply.reasoning` and `SessionMessage.reasoning` |
+| D142 | The transcript shows the trace only while the preference is on | The setting has to change what is on screen, and a person who did not ask for it must not see it | UI | Built. `crates/xeloxy-ui/src/assets/modules/views/chat.js`. A collapsed Thought block, opened with the existing toggle |
+| D143 | The trace is never spoken as the answer | Voice speaks the answer text only. Reasoning is a separate part and is not sent to speech | UI | Built. `crates/xeloxy-ui/src/assets/modules/actions.js`. `speakText` is given the answer, not the trace |

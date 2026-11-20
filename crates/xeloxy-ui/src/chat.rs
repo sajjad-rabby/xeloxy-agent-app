@@ -24,7 +24,7 @@ use xeloxy_rig::{
     build_model, RigEngine, RigEngineConfig, RigPermissionHook, ToolCapabilities, Turn,
 };
 use xeloxy_security::{ApprovalGate, PermissionSet};
-use xeloxy_tasks::{ConversationMessage, EngineSession, RunBinding};
+use xeloxy_tasks::{ConversationMessage, EngineSession, MessagePart, RunBinding};
 
 use crate::engine_router::{self, EngineSelection};
 use crate::readiness::EnginePath;
@@ -117,6 +117,9 @@ pub struct ChatReply {
     /// What was said before the stop is kept, and the answer says so.
     #[serde(default)]
     pub cancelled: bool,
+    /// A reasoning trace the model exposed, when one was kept with the run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<String>,
 }
 
 /// Why a message could not be answered.
@@ -438,8 +441,21 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
         store
             .append_message(&conversation_id, "user", &prompt)
             .map_err(|err| ChatError::Store(err.to_string()))?;
+        let parts = match outcome.reasoning.as_deref() {
+            Some(trace) if !trace.is_empty() => vec![
+                MessagePart::Reasoning {
+                    text: trace.to_string(),
+                },
+                MessagePart::Text {
+                    text: outcome.reply.clone(),
+                },
+            ],
+            _ => vec![MessagePart::Text {
+                text: outcome.reply.clone(),
+            }],
+        };
         store
-            .append_message(&conversation_id, "assistant", &outcome.reply)
+            .append_parts(&conversation_id, "assistant", &outcome.reply, parts)
             .map_err(|err| ChatError::Store(err.to_string()))?;
     }
 
@@ -494,6 +510,7 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
         engine_session: outcome.engine_session,
         note,
         cancelled: outcome.cancelled,
+        reasoning: outcome.reasoning,
     })
 }
 
@@ -566,6 +583,8 @@ struct RunOutcome {
     first_response_ms: Option<u64>,
     /// Whether the person stopped the run before it finished.
     cancelled: bool,
+    /// A reasoning trace the model exposed, when the transport carried one.
+    reasoning: Option<String>,
 }
 
 /// Whether the in-process engine can serve.
@@ -814,6 +833,7 @@ async fn run_on_opencode(
                 .first_text_after
                 .map(|after| (accepted_after + after).as_millis() as u64),
             cancelled: true,
+            reasoning: timing.reasoning,
         });
     }
 
@@ -863,6 +883,7 @@ async fn run_on_opencode(
         engine_session: Some(session_id),
         first_response_ms,
         cancelled: false,
+        reasoning: timing.reasoning,
     })
 }
 
@@ -1113,6 +1134,7 @@ async fn run_on_rig(
                         .lock()
                         .unwrap_or_else(|err| err.into_inner()),
                     cancelled: true,
+                    reasoning: None,
                 });
             }
             return Err(err);
@@ -1129,6 +1151,7 @@ async fn run_on_rig(
         engine_session: outcome.telemetry.rig_run_id.clone(),
         first_response_ms,
         cancelled: false,
+        reasoning: None,
     })
 }
 
@@ -1141,7 +1164,6 @@ pub fn readiness(state: &SharedState) -> Readiness {
 mod tests {
     use super::*;
     use xeloxy_router::ProviderRegistry;
-    use xeloxy_tasks::MessagePart;
 
     #[test]
     fn the_sidecar_is_given_the_provider_qualified_model() {
