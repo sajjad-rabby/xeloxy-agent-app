@@ -490,6 +490,18 @@ class Cdp {
     sent.hasMessage ? "" : "the transcript does not carry the message",
   );
 
+  /* The words have gone to the agent, so the field is empty. A draw reads
+     the field back into the store, so clearing only the store would put
+     the words back on screen. */
+  const fieldAfterSend = await cdp.eval(
+    `(() => { const field = document.querySelector('#dr'); return field ? field.value : null; })()`,
+  );
+  check(
+    "the composer is empty once the message has been sent",
+    fieldAfterSend === "",
+    `the field still holds ${JSON.stringify(fieldAfterSend)}`,
+  );
+
   /* The engine may be slow, and a failed request is an answer too. The
      backend waits up to five minutes for the engine before it gives up, so
      the check waits a little longer than that. */

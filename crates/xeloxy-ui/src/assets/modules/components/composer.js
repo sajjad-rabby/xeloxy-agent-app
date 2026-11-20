@@ -7,14 +7,14 @@
    the model list scrolls; Effort, Engine, Connect more providers and All
    models stay in a fixed area under it, so they are always reachable. */
 
-import { state, currentModel, currentEffort, currentWorkspace } from "../state.js";
+import { state, currentModel, currentEffort, effortLabel, currentWorkspace } from "../state.js";
 import { ic } from "./icons.js";
-import { escapeHtml } from "../dom.js";
+import { escapeHtml, titleCase } from "../dom.js";
 import { modelListHtml, modelRow } from "../model-list.js";
 
 export function chipLabel() {
   const model = currentModel();
-  return `${model?.n || "No model"} · ${currentEffort() || "Default"}`;
+  return `${model?.n || "No model"} · ${effortLabel()}`;
 }
 
 /* The model popover, with its Effort and Engine submenus. */
@@ -30,7 +30,7 @@ export function popModel() {
     return `<div class="pop pop-model" data-pop="model" style="width:320px">${back("Effort", "How hard the model thinks before it answers.")}<div class="pop-list">${efforts
       .map(
         (effort) =>
-          `<button class="pr" data-a="se" data-v="${effort}"><b style="flex:1">${effort}</b>${effort === currentEffort() ? ic("ck") : ""}</button>`,
+          `<button class="pr" data-a="se" data-v="${effort}"><b style="flex:1">${titleCase(effort)}</b>${effort === currentEffort() ? ic("ck") : ""}</button>`,
       )
       .join("")}</div></div>`;
   }
@@ -51,7 +51,7 @@ export function popModel() {
 
   const pinned = list.filter((model) => state.mpin.includes(model.id));
   const rest = list.filter((model) => !state.mpin.includes(model.id));
-  return `<div class="pop pop-model" data-pop="model" style="width:380px"><input class="in" data-a="mq" placeholder="Search models…" value="${escapeHtml(state.q)}" autofocus><div class="pop-list">${pinned.length ? '<div class="grp">Pinned</div>' + pinned.map(modelRow).join("") : ""}${modelListHtml(rest)}</div><div class="pop-actions">${model?.e.length ? `<button class="pr" data-a="pe"><b>Effort</b><span class="sp"></span><span class="mu">${currentEffort()}</span><span class="kb">Ctrl+Alt+T</span>${ic("ch")}</button>` : ""}<button class="pr" data-a="pg"><b>Engine</b><span class="sp"></span><span class="mu">${state.engine}</span>${ic("ch")}</button><div class="row" style="justify-content:space-between"><button class="pr mu" data-a="sub" data-v="providers" style="width:auto">Connect more providers</button><button class="pr mu" data-a="allm" style="width:auto">All models</button></div></div></div>`;
+  return `<div class="pop pop-model" data-pop="model" style="width:380px"><input class="in" data-a="mq" placeholder="Search models…" value="${escapeHtml(state.q)}" autofocus><div class="pop-list">${pinned.length ? '<div class="grp">Pinned</div>' + pinned.map(modelRow).join("") : ""}${modelListHtml(rest)}</div><div class="pop-actions">${model?.e.length ? `<button class="pr" data-a="pe"><b>Effort</b><span class="sp"></span><span class="mu">${effortLabel()}</span><span class="kb">Ctrl+Alt+T</span>${ic("ch")}</button>` : ""}<button class="pr" data-a="pg"><b>Engine</b><span class="sp"></span><span class="mu">${state.engine}</span>${ic("ch")}</button><div class="row" style="justify-content:space-between"><button class="pr mu" data-a="sub" data-v="providers" style="width:auto">Connect more providers</button><button class="pr mu" data-a="allm" style="width:auto">All models</button></div></div></div>`;
 }
 
 /* The composer. */

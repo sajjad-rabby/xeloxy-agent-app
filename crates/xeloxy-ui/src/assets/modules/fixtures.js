@@ -153,13 +153,13 @@ export const fixtures = {
   ],
 
   models: [
-    { id: "nem", n: "Nemotron 3.5 Lightning 30B", p: "NVIDIA NIM", e: ["Default", "Low", "Medium", "High"], model: "nvidia/nemotron-3.5-lightning-30b-a3b", pid: "nvidia-nim", local: false, voice: true, ttft: 90 },
+    { id: "nem", n: "Nemotron 3.5 Lightning 30B", p: "NVIDIA NIM", e: ["low", "medium", "high"], model: "nvidia/nemotron-3.5-lightning-30b-a3b", pid: "nvidia-nim", local: false, voice: true, ttft: 90 },
     { id: "sup", n: "Nemotron 3.5 Super VL 120B", p: "NVIDIA NIM", e: [], model: "nvidia/nemotron-3.5-super-vl-120b-a12b", pid: "nvidia-nim", local: false, voice: true, ttft: 120 },
-    { id: "or", n: "DeepSeek V4.1 Flash", p: "OpenRouter", e: ["Default", "Low", "High"], model: "deepseek/deepseek-v4.1-flash", pid: "openrouter", local: false, voice: true, ttft: 300 },
+    { id: "or", n: "DeepSeek V4.1 Flash", p: "OpenRouter", e: ["low", "high"], model: "deepseek/deepseek-v4.1-flash", pid: "openrouter", local: false, voice: true, ttft: 300 },
     { id: "phi", n: "phi4-mini", p: "Ollama (local)", e: [], model: "phi4-mini:latest", pid: "ollama", local: true, voice: true, ttft: 180 },
   ],
 
-  eff: { nem: "High", or: "Default" },
+  eff: { nem: "high" },
   pins: ["11"],
   mpin: ["nem"],
   cur: "11",

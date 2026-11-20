@@ -57,6 +57,12 @@ pub struct ChatRequest {
     /// A reasoning effort for this message only.
     #[serde(default)]
     pub effort: Option<String>,
+    /// The engine choice for this message.
+    ///
+    /// The interface sends the choice the chat was set to, so a reopened
+    /// chat keeps the engine it had instead of taking the app-wide one.
+    #[serde(default)]
+    pub engine: Option<String>,
     /// A caller-chosen id for this message, so live fragments can be matched
     /// to the reply that finishes.
     #[serde(default)]
@@ -139,6 +145,27 @@ pub enum ChatError {
     Store(String),
 }
 
+/// The engine choice for a message.
+///
+/// The chat's own choice comes first, so a reopened chat keeps the engine
+/// it had instead of taking the app-wide one. A name that is not an engine
+/// falls back to the saved choice rather than failing the message.
+fn engine_choice_for(requested: Option<&str>, saved: EngineChoice) -> EngineChoice {
+    let Some(name) = requested.map(str::trim).filter(|name| !name.is_empty()) else {
+        return saved;
+    };
+    match EngineChoice::parse(&name.to_lowercase()) {
+        Some(choice) => choice,
+        None => {
+            tracing::warn!(
+                target: "xeloxy::ui",
+                "`{name}` is not an engine, so the saved engine choice is used"
+            );
+            saved
+        }
+    }
+}
+
 /// Run one message.
 pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatReply, ChatError> {
     let prompt = request.message.trim().to_string();
@@ -150,7 +177,7 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
 
     // The message's own choice wins, then the saved manual choice, then
     // automatic routing.
-    let (saved_model, saved_effort, engine_choice, routing_mode) = {
+    let (saved_model, saved_effort, saved_engine, routing_mode) = {
         let config = state.config.read().await;
         let saved = if config.routing_mode == RoutingMode::Manual {
             (
@@ -163,6 +190,11 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
         (saved.0, saved.1, config.engine_choice, config.routing_mode)
     };
     let _ = routing_mode;
+
+    // The engine choice for this message. The chat's own choice comes
+    // first, so a reopened chat keeps the engine it had instead of taking
+    // the app-wide one.
+    let engine_choice = engine_choice_for(request.engine.as_deref(), saved_engine);
 
     let chosen = request
         .model
@@ -311,15 +343,22 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
 
     // The conversation is created once the engine is known, so the record
     // says which engine ran it.
+    //
+    // The record keeps the engine *choice*, not the engine that answered.
+    // The choice is what the person set for the chat, and it is what the
+    // chat goes back to when it is reopened. The engine that actually ran
+    // is kept with the run.
     let conversation_id = if conversation_id.is_empty() {
         let workspace = state.paths.root().to_string_lossy().to_string();
-        let engine = match selection.engine {
-            EnginePath::OpenCode => EngineChoice::OpenCode,
-            EnginePath::Rig => EngineChoice::Rig,
-        };
         let store = state.sessions.read().await;
         let session = store
-            .create(&prompt, &workspace, chosen.clone(), effort.clone(), engine)
+            .create(
+                &prompt,
+                &workspace,
+                chosen.clone(),
+                effort.clone(),
+                engine_choice,
+            )
             .map_err(|err| ChatError::Store(err.to_string()))?;
         session.id
     } else {
@@ -402,6 +441,22 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
         store
             .append_message(&conversation_id, "assistant", &outcome.reply)
             .map_err(|err| ChatError::Store(err.to_string()))?;
+    }
+
+    // The selection the chat ran with is kept on the conversation, so the
+    // chat comes back the way it was left. A failure here is a warning and
+    // not an error: the answer is already written, and losing the selection
+    // must not lose the answer.
+    {
+        let store = state.sessions.read().await;
+        if let Err(err) = store.set_selection(
+            &conversation_id,
+            chosen.clone(),
+            effort.clone(),
+            engine_choice,
+        ) {
+            tracing::warn!(target: "xeloxy::ui", "the chat selection could not be stored: {err}");
+        }
     }
 
     // The run is bound to the conversation, so a run can be found again after
@@ -1102,6 +1157,45 @@ mod tests {
         let registry = ProviderRegistry::new();
         assert!(sidecar_model_ref(&registry, Some("nope/nothing")).is_none());
         assert!(sidecar_model_ref(&registry, None).is_none());
+    }
+
+    /// The chat's own engine choice wins over the app-wide one.
+    #[test]
+    fn the_chats_own_engine_choice_wins() {
+        assert_eq!(
+            engine_choice_for(Some("Rig"), EngineChoice::OpenCode),
+            EngineChoice::Rig
+        );
+        assert_eq!(
+            engine_choice_for(Some("opencode"), EngineChoice::Rig),
+            EngineChoice::OpenCode
+        );
+        assert_eq!(
+            engine_choice_for(Some("Auto"), EngineChoice::Rig),
+            EngineChoice::Auto
+        );
+    }
+
+    /// A message that names no engine takes the app-wide choice.
+    #[test]
+    fn a_message_without_an_engine_takes_the_saved_choice() {
+        assert_eq!(
+            engine_choice_for(None, EngineChoice::Rig),
+            EngineChoice::Rig
+        );
+        assert_eq!(
+            engine_choice_for(Some("   "), EngineChoice::Rig),
+            EngineChoice::Rig
+        );
+    }
+
+    /// A name that is not an engine does not fail the message.
+    #[test]
+    fn an_engine_name_that_is_not_an_engine_falls_back() {
+        assert_eq!(
+            engine_choice_for(Some("nonsense"), EngineChoice::OpenCode),
+            EngineChoice::OpenCode
+        );
     }
 
     fn message(role: &str, content: &str) -> ConversationMessage {

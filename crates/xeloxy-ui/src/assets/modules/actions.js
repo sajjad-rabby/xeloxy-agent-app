@@ -56,12 +56,12 @@ async function speakText(text) {
    them call it, and the entries that do not yet have one keep the reference's
    behaviour and say so in the interface. */
 
-import { state, setState } from "./state.js";
+import { state, setState, currentEffort } from "./state.js";
 import { api } from "./api.js";
 import { $ } from "./dom.js";
 import { setAvatarState, setAvatarMouth } from "./avatar.js";
 import { render, toast } from "./render.js";
-import { loadAll, refreshBoard, refreshLocalModels, refreshMcp, stopWatchingLocalModels, watchLocalModels } from "./loader.js";
+import { ENGINE_NAMES, loadAll, refreshBoard, refreshLocalModels, refreshMcp, stopWatchingLocalModels, watchLocalModels } from "./loader.js";
 import { LABELS } from "./views/board.js";
 
 /* Ask the backend for something, and report a failure honestly. */
@@ -255,6 +255,25 @@ async function transcribe(chunks) {
   render();
 }
 
+/* Put a chat's own selection back on screen.
+   The record holds the model id, the effort level and the engine choice the
+   chat ran with. A record without a model means the app was routing on its
+   own, so the app's own choice stands. An effort the model does not take is
+   left out rather than carried over, because the backend would refuse the
+   next message over it. */
+function restoreSelection(record) {
+  if (record.model && state.models.some((model) => model.id === record.model)) {
+    state.model = record.model;
+  }
+  const model = state.models.find((item) => item.id === state.model);
+  if (record.effort && model?.e.includes(record.effort)) {
+    state.eff[state.model] = record.effort;
+  }
+  if (record.engine && ENGINE_NAMES[record.engine]) {
+    state.engine = ENGINE_NAMES[record.engine];
+  }
+}
+
 /* Save the tasks. */
 async function saveTodos() {
   await call("/api/settings", { method: "POST", body: { todos: todoEntries() } }, "The task could not be saved.");
@@ -404,6 +423,9 @@ export const actions = {
   mq() {},
   pm(value) {
     state.model = value;
+    /* Picking a model pins it, so the app stops routing on its own. The
+       backend makes the same move when the choice is saved. */
+    state.routing = "manual";
     state.pop = null;
     call("/api/models/select", { method: "POST", body: { model: value } }, "The model could not be selected.");
   },
@@ -471,7 +493,11 @@ export const actions = {
       return;
     }
     const session = await call(`/api/sessions/${value}`, {}, "The chat could not be opened.");
-    const messages = session?.session?.messages;
+    const record = session?.session;
+    const messages = record?.messages;
+    /* The chat keeps the selection it ran with, so reopening it brings the
+       same model, effort and engine back. */
+    if (record) restoreSelection(record);
     /* The conversation is read while the person may already be typing. The
        transcript is only replaced when nothing has been said in it yet, so
        a message that was sent in the meantime is not lost. */
@@ -584,6 +610,10 @@ export const actions = {
       state.view = "chat";
     }
     state.msgs.push({ k: "me", t: text || "Continue" });
+    /* The field is cleared as well as the store. A draw reads the field
+       back into the store, so clearing only the store would put the words
+       back on screen after the answer arrived. */
+    if (field) field.value = "";
     state.draft = "";
     state.run = 1;
     /* The run carries an id, so the pieces of the answer that arrive on the
@@ -599,6 +629,24 @@ export const actions = {
     const spoken = !!state.t.speakout;
     const brain = spoken ? state.voiceBrain || state.voiceSelection?.brain?.id || "" : "";
 
+    /* The chat carries its own selection: the model, the effort and the
+       engine the person set for it. The backend keeps the selection with
+       the chat, so reopening it brings the same one back.
+
+       A model is sent only when one is pinned. Under automatic routing the
+       app picks the model for each task, and sending one would force the
+       choice and quietly turn automatic routing into a manual one.
+
+       The effort belongs to the model it was chosen for. When the voice
+       brain answers instead, that model is a different one and the effort
+       is left out rather than sent to a model that does not take it. */
+    const effort = currentEffort();
+    const selection = {
+      engine: state.engine,
+      ...(state.routing === "manual" ? { model: state.model } : {}),
+      ...(effort && !brain ? { effort } : {}),
+    };
+
     const reply = await call(
       "/api/chat",
       {
@@ -607,6 +655,7 @@ export const actions = {
           message: text,
           conversation: state.cur,
           run_id: runId,
+          ...selection,
           ...(brain ? { model: brain } : {}),
         },
       },

@@ -517,14 +517,14 @@ acceptable limitation. The delay is fixed and measured (D-1), and the
 conversation now carries across turns and across engines (D-23). What is left
 is done in this order:
 
-| Order | Item | Why it sits here |
-| --- | --- | --- |
-| 1 | D-16 Streaming and cancellation | A person meets it in the first minute of a long answer. The pieces of the answer arrive while it is being made, and the stop button reaches the run |
-| 2 | D-15 The model, engine and effort kept per session | The same minute. A conversation that keeps its engine and its model is what makes the streaming worth reading |
-| 3 | D-10 The board checklist and the comment read path | The board screen is drawn with a checklist that is not stored and with comments that vanish on the next refresh |
-| 4 | D-11 The automations scheduler | The automations screen is drawn with nothing behind it. The scheduler is the largest piece of the work that is left |
-| 5 | D-13 The Kiri detection | The Integrations page reports a state that comes from the frontend. The route and a fake Docker server come first, and the live test waits for Kiri to be installed |
-| 6 | D-17 The licensing audit, the SBOM and the installer | It packages what the others produce, so it comes last. The portrait rights and the signing certificate are the person's calls |
+| Order | Item | Why it sits here | Status |
+| --- | --- | --- | --- |
+| 1 | D-16 Streaming and cancellation | A person meets it in the first minute of a long answer. The pieces of the answer arrive while it is being made, and the stop button reaches the run | COMPLETE |
+| 2 | D-15 The model, engine and effort kept per session | The same minute. A conversation that keeps its engine and its model is what makes the streaming worth reading | COMPLETE |
+| 3 | D-10 The board checklist and the comment read path | The board screen is drawn with a checklist that is not stored and with comments that vanish on the next refresh | NOT STARTED |
+| 4 | D-11 The automations scheduler | The automations screen is drawn with nothing behind it. The scheduler is the largest piece of the work that is left | NOT STARTED |
+| 5 | D-13 The Kiri detection | The Integrations page reports a state that comes from the frontend. The route and a fake Docker server come first, and the live test waits for Kiri to be installed | NOT STARTED |
+| 6 | D-17 The licensing audit, the SBOM and the installer | It packages what the others produce, so it comes last. The portrait rights and the signing certificate are the person's calls | NOT STARTED |
 
 The P2 items and the WP-C to WP-I work are taken in the same order where they
 touch the same screen. The work that needs the person present, or a decision
@@ -637,12 +637,14 @@ from them, is left until the rest is in place.
 - **Tests:** `cargo test --workspace` 885 passed, 0 failed, 2 ignored; `cargo clippy --workspace --all-targets -- -D warnings` clean; the smoke test 38/38; the crawler found nothing wrong on 20 screens; the visual comparison 8 screens within tolerance. A new test in `xeloxy-mcp` starts a server that only answers when the right token is sent, shows that a plain reconcile leaves it waiting for a sign-in, and shows that `restart_now` brings it back connected with the token. A live probe over the DevTools protocol typed a name, moved to the address field, pasted an address, moved back, and typed into the origins field of the permissions editor: all three kept what was in them. The Canva server in the live profile, whose token was stored by the earlier attempt, now reads as connected.
 - **Blockers:** none - **Size:** small.
 
-### D-15 The model pin and session selection persistence - NOT STARTED
+### D-15 The model pin and session selection persistence - COMPLETE
 - **Description:** the model, engine and effort persist per session and come back when the chat is reopened.
 - **Dependencies:** I-4 - **Deliverables:** the settings store and the session record.
 - **Acceptance:** a reopened chat shows the selection it had.
 - **Tests:** a live select, close, reopen.
-- **Blockers:** none.
+- **What was built:** the conversation record already had a model, an effort and an engine, but they were written once, when the conversation was made, and never again. A chat that was opened the next morning came back with the app-wide choice rather than the one it had run with. The chat request now carries the selection the person made for that chat: the model, the effort and the engine choice. The request's engine wins over the app-wide one, so a chat that was set to Rig keeps Rig, and a name that is not an engine falls back to the saved choice rather than failing the message. After the run, the selection is written onto the conversation, so the record says what the chat ran with. The engine that answered is still kept with the run, so the two are not confused for one another. The interface sends a model only when one is pinned: under automatic routing the app picks the model for each task, and sending one would force the choice and quietly turn automatic routing into a manual one. The routing mode is now read from the backend and kept in the store, so the interface knows the difference. The effort is sent in the form the provider takes it, in lower case, and the screen shows it capitalised. Opening a chat puts the selection back: the model, the effort and the engine. An effort the model does not take is left out rather than carried over, because the backend would refuse the next message over it. The composer was also clearing only the store and not the field, so the words a person had sent stayed in the box; the field is cleared as well now, and the smoke test checks it.
+- **Tests:** `cargo test --workspace` 921 passed, 0 failed, 2 ignored; `cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo fmt --all -- --check` clean; the release build finished; the smoke test 39/39; the crawler found nothing wrong on 20 screens; the visual comparison 8 screens within tolerance. Five new tests in `xeloxy-ui` cover the change: the chat's own engine choice wins over the app-wide one, a message that names no engine takes the saved choice, a name that is not an engine falls back, the selection is kept on the conversation, and a chat that routes on its own keeps no model. A live probe over the DevTools protocol opened a chat of its own, picked a model, the effort "low" and the engine Rig, sent a message, closed the chat, opened it again and read the composer: the chip, the engine and the effort were the same both times, and the record held the model, the effort and the engine.
+- **Blockers:** none - **Size:** medium.
 
 ### D-16 Streaming and cancellation - COMPLETE
 - **Description:** the run streams its progress and can be cancelled.

@@ -439,3 +439,20 @@ finish into the void.
 | D96 | The engine is told to stop working on the session | The app can stop waiting, but the engine would keep working on the session until the answer was finished | Backend | Built. `crates/xeloxy-engine/src/client.rs`. The interrupt call is made on the session as soon as the stop is seen |
 | D97 | What was said before the stop is kept, and the run is reported as stopped | A stopped run is not a failed run. The part that was made is the answer, and the person is told that it was cut short | Backend | Built. `crates/xeloxy-ui/src/chat.rs`. A live run that was stopped after 25 seconds kept 7,799 characters and reported `cancelled` |
 | D98 | The conversation is left usable after an interruption | A stop must not cost the person the conversation | Backend | Built. `crates/xeloxy-ui/src/chat.rs`. The message after the interruption was answered in the context of the essay that had been cut short |
+
+## Part N. Decisions taken for the selection that belongs to the chat (2026-11-21)
+
+The composer carries a model, an effort and an engine. The person sets them
+for a chat, and the chat has to come back the way it was left. The decisions
+below are the ones that were open while that was built.
+
+| ID | Decision | Why | Owner | Status and evidence |
+| --- | --- | --- | --- | --- |
+| D99 | The chat request carries the selection the person made for that chat | The app-wide choice is not the chat's choice. A chat that was set to Rig has to keep Rig when it is reopened | Backend | Built. `crates/xeloxy-ui/src/chat.rs`, `crates/xeloxy-ui/src/lib.rs`. A live probe picked a model, the effort `low` and the engine Rig, and the reopened chat showed the same three |
+| D100 | The request's engine wins over the app-wide engine choice | The chat's own choice is the more specific one, and it is the one the person made for this chat | Backend | Built. `crates/xeloxy-ui/src/chat.rs`. A test shows that the chat's own choice wins and that a name that is not an engine falls back to the saved one |
+| D101 | The conversation record keeps the engine choice, and the run keeps the engine that answered | The two are different things. The choice is what the person set for the chat; the engine that ran is what served a turn | Backend | Built. `crates/xeloxy-ui/src/chat.rs`, `crates/xeloxy-ui/src/sessions.rs`. The record held `rig` and the run binding held the engine that served the turn |
+| D102 | The selection is written onto the conversation after the run | The record has to say what the chat ran with, and the run is the moment that is known | Backend | Built. `crates/xeloxy-ui/src/chat.rs`. A test shows that the selection is kept on the conversation and that a chat that routes on its own keeps no model |
+| D103 | A model is sent only when one is pinned | Under automatic routing the app picks the model for each task. Sending one would force the choice and quietly turn automatic routing into a manual one | UI | Built. `crates/xeloxy-ui/src/assets/modules/loader.js`, `modules/actions.js`. The routing mode is read from the backend and kept in the store |
+| D104 | The effort is sent in the form the provider takes it, and the screen shows it capitalised | The provider takes `high`; a person reads `High`. Sending the capitalised form would be refused by the backend | UI | Built. `crates/xeloxy-ui/src/assets/modules/dom.js`, `modules/state.js`, `modules/components/composer.js`, `modules/views/modals.js` |
+| D105 | An effort the model does not take is left out when a chat is opened | The backend would refuse the next message over an effort the model cannot take, so a stale one is dropped rather than carried over | UI | Built. `crates/xeloxy-ui/src/assets/modules/actions.js`. The effort is only restored when the model lists that level |
+| D106 | The composer clears the field as well as the store when a message is sent | A draw reads the field back into the store, so clearing only the store put the words back on screen after the answer arrived | UI | Built. `crates/xeloxy-ui/src/assets/modules/actions.js`. The smoke test checks that the field is empty once the message has been sent |

@@ -2,6 +2,8 @@
    Every view reads from this object; every action writes to it. There is no
    second copy of the state anywhere in the frontend. */
 
+import { titleCase } from "./dom.js";
+
 const listeners = new Set();
 
 export const state = {
@@ -33,6 +35,10 @@ export const state = {
   cur: null,
   model: null,
   engine: "Auto",
+  /* Whether a model is pinned ("manual") or the app picks one for each
+     task ("auto_route"). The interface sends a model only when it is
+     pinned, so automatic routing stays automatic. */
+  routing: "auto_route",
   nws: null,
   wstep: 0,
   camOn: 0,
@@ -165,11 +171,18 @@ export function currentModel() {
   return state.models.find((m) => m.id === state.model) || null;
 }
 
-/* The effort of the selected model. Models without effort levels show none. */
+/* The effort of the selected model, as the provider takes it.
+   Models without effort levels show none. */
 export function currentEffort() {
   const model = currentModel();
   if (!model || !model.e.length) return "";
-  return state.eff[state.model] || "Default";
+  return state.eff[state.model] || "";
+}
+
+/* The effort as it is shown on screen. */
+export function effortLabel() {
+  const effort = currentEffort();
+  return effort ? titleCase(effort) : "Default";
 }
 
 /* The workspace a new session would use. */

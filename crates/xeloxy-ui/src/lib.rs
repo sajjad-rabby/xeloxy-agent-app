@@ -2169,6 +2169,9 @@ struct ChatBody {
     /// A reasoning effort for this message only.
     #[serde(default)]
     effort: Option<String>,
+    /// The engine choice for this message.
+    #[serde(default)]
+    engine: Option<String>,
     /// A caller-chosen id, so live fragments match the reply that finishes.
     #[serde(default)]
     run_id: Option<String>,
@@ -2215,6 +2218,7 @@ async fn chat(State(state): State<SharedState>, Json(request): Json<ChatBody>) -
         conversation: request.conversation,
         model: request.model,
         effort: request.effort,
+        engine: request.engine,
         run_id: request.run_id,
         image: request.image,
     };

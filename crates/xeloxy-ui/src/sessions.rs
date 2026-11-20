@@ -281,6 +281,27 @@ impl SessionStore {
         Ok(self.view(conversation, false))
     }
 
+    /// Keep the selection a chat ran with.
+    ///
+    /// The model, the effort and the engine choice belong to the chat, so
+    /// reopening it brings the same selection back. The record is written
+    /// without touching the recency stamp: the message that carried the
+    /// selection is what made the chat recent.
+    pub fn set_selection(
+        &self,
+        id: &str,
+        model: Option<String>,
+        effort: Option<String>,
+        engine: EngineChoice,
+    ) -> Result<ChatSession> {
+        let conversation = self.store.update_conversation_meta(id, |conversation| {
+            conversation.model = model;
+            conversation.effort = effort;
+            conversation.engine = engine;
+        })?;
+        Ok(self.view(conversation, false))
+    }
+
     /// Add a workspace folder.
     ///
     /// The folder has to exist: a session bound to a folder that is not
@@ -518,6 +539,58 @@ mod tests {
         // window of zero means no limit rather than no history.
         assert_eq!(store.recent_messages(&session.id, 50).len(), 6);
         assert_eq!(store.recent_messages(&session.id, 0).len(), 6);
+    }
+
+    /// The selection a chat ran with is kept on the chat.
+    ///
+    /// The record is what a reopened chat reads, so the model, the effort
+    /// and the engine choice have to be there after the run.
+    #[test]
+    fn the_selection_is_kept_on_the_conversation() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        let session = store
+            .create("Talk", "C:\\work", None, None, EngineChoice::Auto)
+            .unwrap();
+
+        store
+            .set_selection(
+                &session.id,
+                Some("nvidia-nim/nemotron-3.5-lightning-30b-a3b".to_string()),
+                Some("high".to_string()),
+                EngineChoice::Rig,
+            )
+            .unwrap();
+
+        let record = store.get(&session.id).expect("the conversation");
+        assert_eq!(
+            record.model.as_deref(),
+            Some("nvidia-nim/nemotron-3.5-lightning-30b-a3b")
+        );
+        assert_eq!(record.effort.as_deref(), Some("high"));
+        assert_eq!(record.engine, EngineChoice::Rig);
+    }
+
+    /// A chat that routes on its own keeps no model.
+    ///
+    /// The record says what the person chose. Under automatic routing the
+    /// person chose nothing, so the record must not pretend otherwise.
+    #[test]
+    fn a_chat_that_routes_on_its_own_keeps_no_model() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        let session = store
+            .create("Talk", "C:\\work", None, None, EngineChoice::Auto)
+            .unwrap();
+
+        store
+            .set_selection(&session.id, None, None, EngineChoice::Auto)
+            .unwrap();
+
+        let record = store.get(&session.id).expect("the conversation");
+        assert!(record.model.is_none());
+        assert!(record.effort.is_none());
+        assert_eq!(record.engine, EngineChoice::Auto);
     }
 
     #[test]

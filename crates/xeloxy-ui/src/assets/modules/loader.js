@@ -37,12 +37,8 @@ function dateText(milliseconds) {
   return `${date.getFullYear()}-${month}-${day}`;
 }
 
-function titleCase(value) {
-  return value ? value.charAt(0).toUpperCase() + value.slice(1) : value;
-}
-
 /* The engine names the interface uses. */
-const ENGINE_NAMES = { opencode: "OpenCode", rig: "Rig", auto: "Auto" };
+export const ENGINE_NAMES = { opencode: "OpenCode", rig: "Rig", auto: "Auto" };
 
 /* Every workspace gets a number of its own for the interface.
    The backend gives the workspaces it knows a string id, and the ones that
@@ -330,7 +326,10 @@ export async function loadAll() {
       id: model.id,
       n: model.display_name || model.id,
       p: model.provider_name || (model.local ? "Local" : "Provider"),
-      e: (model.effort_levels || []).map(titleCase),
+      /* The effort levels as the provider takes them, in lower case. The
+         screen shows them capitalised; the backend is given the level
+         itself. */
+      e: model.effort_levels || [],
       model: model.model,
       local: !!model.local,
       /* The provider that serves the model, so the list can be grouped
@@ -339,6 +338,19 @@ export async function loadAll() {
       voice: !!model.voice_capable,
       ttft: model.ttft_ms ?? null,
     }));
+  }
+
+  /* The routing mode says whether a model is pinned.
+   *
+   * Under automatic routing the app picks the model for each task, so the
+   * interface must not send one: sending it would force the choice and
+   * quietly turn automatic routing into a manual one. */
+  state.routing = models?.routing_mode || "auto_route";
+
+  /* The effort the app has saved, so the picker shows the level that is in
+     force after a restart. */
+  if (models?.effort && models?.selected) {
+    state.eff[models.selected] = models.effort;
   }
 
   /* The model that is in use.

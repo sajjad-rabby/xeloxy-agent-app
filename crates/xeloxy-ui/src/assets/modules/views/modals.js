@@ -1,9 +1,9 @@
 /* The modals that are not tied to one screen: provider, models, workspace,
    delete and camera. */
 
-import { state, currentModel } from "../state.js";
+import { state, currentModel, effortLabel } from "../state.js";
 import { ic } from "../components/icons.js";
-import { escapeHtml } from "../dom.js";
+import { escapeHtml, titleCase } from "../dom.js";
 import { modelListHtml, modelRow } from "../model-list.js";
 
 /* Connect a provider. */
@@ -29,10 +29,10 @@ export function modelsModal() {
   const pinned = found.filter((item) => state.mpin.includes(item.id));
   const rest = found.filter((item) => !state.mpin.includes(item.id));
 
-  return `<div class="md"><div class="row"><b style="font-size:16px">Models</b><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div><input class="in" style="margin:12px 0" data-a="mq" placeholder="Search models…" value="${escapeHtml(state.q)}"><div style="max-height:220px;overflow:auto">${pinned.length ? '<div class="grp" style="padding-left:0">Pinned</div>' : ""}${pinned.map(modelRow).join("")}${modelListHtml(rest)}</div><details open style="margin-top:12px"><summary><b>Advanced options</b></summary>${model?.e.length ? `<div class="sr"><b>Effort</b><span class="mu">${state.eff[state.model] || "Default"}</span></div><div class="row" style="flex-wrap:wrap">${model.e
+  return `<div class="md"><div class="row"><b style="font-size:16px">Models</b><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div><input class="in" style="margin:12px 0" data-a="mq" placeholder="Search models…" value="${escapeHtml(state.q)}"><div style="max-height:220px;overflow:auto">${pinned.length ? '<div class="grp" style="padding-left:0">Pinned</div>' : ""}${pinned.map(modelRow).join("")}${modelListHtml(rest)}</div><details open style="margin-top:12px"><summary><b>Advanced options</b></summary>${model?.e.length ? `<div class="sr"><b>Effort</b><span class="mu">${effortLabel()}</span></div><div class="row" style="flex-wrap:wrap">${model.e
     .map(
       (effort) =>
-        `<button class="chip" data-a="se2" data-v="${effort}" style="${(state.eff[state.model] || "Default") === effort ? "background:var(--hv)" : ""}">${effort}</button>`,
+        `<button class="chip" data-a="se2" data-v="${effort}" style="${(state.eff[state.model] || "") === effort ? "background:var(--hv)" : ""}">${titleCase(effort)}</button>`,
     )
     .join("")}</div>` : '<div class="mu sm" style="padding:8px 0">This model has no effort levels.</div>'}</details><div class="row" style="margin-top:16px"><button class="pr mu" data-a="sub" data-v="providers" style="width:auto">Connect more providers</button><span class="sp"></span><button class="ol" data-a="sub" data-v="providers">My model connections</button><button class="pb" data-a="mx">Done</button></div></div>`;
 }

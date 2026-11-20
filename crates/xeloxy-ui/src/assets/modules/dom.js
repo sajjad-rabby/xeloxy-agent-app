@@ -21,6 +21,14 @@ export function escapeHtml(value) {
     .split(APOSTROPHE).join(AMP + "#39;");
 }
 
+/* Capitalise the first letter of a word.
+   The backend writes effort levels in lower case ("high"), because that is
+   what the provider takes. The screen shows them the way a person writes
+   them ("High"). */
+export function titleCase(value) {
+  return value ? value.charAt(0).toUpperCase() + value.slice(1) : value;
+}
+
 /* A delegated listener: one listener on a container, matched by selector. */
 export function delegate(root, type, selector, handler) {
   root.addEventListener(type, (event) => {
