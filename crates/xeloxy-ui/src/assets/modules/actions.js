@@ -586,6 +586,11 @@ export const actions = {
     state.msgs.push({ k: "me", t: text || "Continue" });
     state.draft = "";
     state.run = 1;
+    /* The run carries an id, so the pieces of the answer that arrive on the
+       event stream belong to this message and to no other. */
+    const runId = `run_${Date.now()}_${Math.floor(Math.random() * 100000)}`;
+    state.runId = runId;
+    state.streamText = "";
     render();
 
     /* When the replies are spoken out loud, the model that answers is the
@@ -601,18 +606,27 @@ export const actions = {
         body: {
           message: text,
           conversation: state.cur,
+          run_id: runId,
           ...(brain ? { model: brain } : {}),
         },
       },
       "The answer could not be fetched.",
     );
     state.run = 0;
+    state.runId = "";
+    /* The pieces that arrived live are the same answer as the one that
+       comes back at the end. The finished answer is the truth, so it is
+       what is kept, and the live text is let go. */
+    state.streamText = "";
     if (reply) {
       /* The backend wraps the answer: {ok, reply: {reply: "…"}}. */
       const body = reply.reply && typeof reply.reply === "object" ? reply.reply : reply;
       const answer = body.reply || body.text || body.message || "";
       if (answer) {
         state.msgs.push({ k: "ai", t: String(answer) });
+        if (body.cancelled) {
+          state.msgs.push({ k: "ai", t: "The run was stopped.", error: 1 });
+        }
         if (spoken) speakText(String(answer));
       } else state.msgs.push({ k: "ai", t: "The engine returned no answer.", error: 1 });
     } else {
@@ -622,8 +636,17 @@ export const actions = {
     }
     render();
   },
-  stop() {
+  async stop() {
+    if (!state.run) return;
+    const conversation = state.cur;
     state.run = 0;
+    /* The stop reaches the run that is actually working, so the engine
+       stops working on it instead of finishing into the void. */
+    await call(
+      "/api/chat/cancel",
+      { method: "POST", body: { conversation } },
+      "The run could not be stopped.",
+    );
   },
   starter(value) {
     /* The starter puts its text in the field, so the screen is drawn again

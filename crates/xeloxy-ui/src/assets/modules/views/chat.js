@@ -32,6 +32,11 @@ export function chatView() {
   const [title, workspace] = chatTitle();
   const model = currentModel();
   const engine = state.engine === "Rig" ? "Rig" : "OpenCode";
+  /* The answer as it arrives is shown under the messages, so the person
+     reads it while the engine is still making it. */
+  const live = state.streamText
+    ? `<div style="line-height:1.6">${escapeHtml(state.streamText)}</div>`
+    : "";
   return `<div class="hd"><b>${escapeHtml(title)}</b><span class="mu">· ${escapeHtml(workspace)}</span><span class="sp"></span><span class="chip"><span class="dot" style="background:var(--ok)"></span>${engine} · Model ready</span></div>
-<div class="body"><div class="wrap" style="display:flex;flex-direction:column;gap:14px">${state.msgs.map(block).join("")}</div></div>${composer()}`;
+<div class="body"><div class="wrap" style="display:flex;flex-direction:column;gap:14px">${state.msgs.map(block).join("")}${live}</div></div>${composer()}`;
 }

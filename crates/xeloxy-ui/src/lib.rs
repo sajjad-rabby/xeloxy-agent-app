@@ -340,6 +340,7 @@ pub fn router(state: SharedState) -> Router {
         .route("/api/migration/plan", post(migration_plan))
         .route("/api/migration/apply", post(migration_apply))
         .route("/api/chat", post(chat))
+        .route("/api/chat/cancel", post(chat_cancel))
         .route("/api/usage", get(usage_summary))
         .route("/api/usage/budgets", post(usage_set_budget))
         .route("/api/usage/budgets/delete", post(usage_delete_budget))
@@ -2174,6 +2175,34 @@ struct ChatBody {
     /// A frame from the camera, base64 encoded.
     #[serde(default)]
     image: Option<String>,
+}
+
+/// A request to stop a message that is in flight.
+#[derive(Debug, Deserialize)]
+struct ChatCancelBody {
+    /// The conversation whose run should stop.
+    conversation: String,
+}
+
+/// Stop the message that is running in a conversation.
+///
+/// The stop reaches the run that is actually working, so the engine stops
+/// working on it instead of finishing into the void. A conversation with no
+/// run in flight is not an error: there is simply nothing to stop.
+async fn chat_cancel(
+    State(state): State<SharedState>,
+    Json(request): Json<ChatCancelBody>,
+) -> Response {
+    let conversation = request.conversation.trim();
+    if conversation.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "the conversation is missing" })),
+        )
+            .into_response();
+    }
+    let stopped = state.chat_cancels.cancel(conversation).await;
+    Json(json!({ "ok": true, "stopped": stopped })).into_response()
 }
 
 /// Send a message and get the answer.

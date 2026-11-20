@@ -1771,3 +1771,115 @@ async fn the_voice_brain_is_chosen_and_kept() {
     assert_eq!(config.preferred_voice_brain, None);
     assert_eq!(config.voice_mode, xeloxy_core::VoiceMode::AutoBest);
 }
+
+/// The stop button reaches the run that is actually working.
+///
+/// The person stops a message that is taking too long. The stop has to
+/// reach the engine, not only the browser, so the engine stops working on
+/// it instead of finishing into the void.
+#[tokio::test]
+async fn stopping_a_run_reaches_the_run_in_flight() {
+    let _guard = xeloxy_security::test_support::vault_guard();
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let paths = test_paths(dir.path());
+    let vault = test_vault(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), vault)
+            .await
+            .expect("the state is built"),
+    );
+
+    /* A run is in flight for this conversation. */
+    let token = state.chat_cancels.register("conversation-1").await;
+    assert!(!token.is_cancelled());
+
+    let app = crate::router(state.clone());
+    let response = app
+        .oneshot(
+            axum::http::Request::post("/api/chat/cancel")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    serde_json::json!({ "conversation": "conversation-1" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let text = String::from_utf8_lossy(&body);
+    assert!(
+        text.contains("\"stopped\":true"),
+        "the run was stopped: {text}"
+    );
+    assert!(token.is_cancelled(), "the run in flight was told to stop");
+}
+
+/// A conversation with nothing running in it has nothing to stop.
+///
+/// That is not an error: the person pressed the stop button after the
+/// answer had already arrived.
+#[tokio::test]
+async fn stopping_a_conversation_with_no_run_is_not_an_error() {
+    let _guard = xeloxy_security::test_support::vault_guard();
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let paths = test_paths(dir.path());
+    let vault = test_vault(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), vault)
+            .await
+            .expect("the state is built"),
+    );
+
+    let app = crate::router(state.clone());
+    let response = app
+        .oneshot(
+            axum::http::Request::post("/api/chat/cancel")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    serde_json::json!({ "conversation": "conversation-1" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let text = String::from_utf8_lossy(&body);
+    assert!(
+        text.contains("\"stopped\":false"),
+        "there was nothing to stop: {text}"
+    );
+}
+
+/// The stop needs to know which conversation to stop.
+#[tokio::test]
+async fn stopping_without_a_conversation_is_refused() {
+    let _guard = xeloxy_security::test_support::vault_guard();
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let paths = test_paths(dir.path());
+    let vault = test_vault(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), vault)
+            .await
+            .expect("the state is built"),
+    );
+
+    let app = crate::router(state.clone());
+    let response = app
+        .oneshot(
+            axum::http::Request::post("/api/chat/cancel")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    serde_json::json!({ "conversation": "  " }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 400);
+}

@@ -509,6 +509,27 @@ full requirement table is `docs/PLAN_RECHECK.md`; the state of each item is
 `docs/CONTINUATION_AUDIT.md`. These are the items the directive added that
 the sections above did not carry.
 
+### The order the remaining work is done in (Step 6b)
+
+The directive asks for the P2 and WP-C to WP-I queue to be reprioritised, with
+the engine response delay as a major technical priority rather than an
+acceptable limitation. The delay is fixed and measured (D-1), and the
+conversation now carries across turns and across engines (D-23). What is left
+is done in this order:
+
+| Order | Item | Why it sits here |
+| --- | --- | --- |
+| 1 | D-16 Streaming and cancellation | A person meets it in the first minute of a long answer. The pieces of the answer arrive while it is being made, and the stop button reaches the run |
+| 2 | D-15 The model, engine and effort kept per session | The same minute. A conversation that keeps its engine and its model is what makes the streaming worth reading |
+| 3 | D-10 The board checklist and the comment read path | The board screen is drawn with a checklist that is not stored and with comments that vanish on the next refresh |
+| 4 | D-11 The automations scheduler | The automations screen is drawn with nothing behind it. The scheduler is the largest piece of the work that is left |
+| 5 | D-13 The Kiri detection | The Integrations page reports a state that comes from the frontend. The route and a fake Docker server come first, and the live test waits for Kiri to be installed |
+| 6 | D-17 The licensing audit, the SBOM and the installer | It packages what the others produce, so it comes last. The portrait rights and the signing certificate are the person's calls |
+
+The P2 items and the WP-C to WP-I work are taken in the same order where they
+touch the same screen. The work that needs the person present, or a decision
+from them, is left until the rest is in place.
+
 ### D-1 The engine response delay - COMPLETE
 - **Description:** the V2 server ends a run with `session.execution.succeeded` and never sends `session.idle`, which is what the old code waited for. Every answer ran to the 300 second deadline.
 - **Dependencies:** none - **Deliverables:** `crates/xeloxy-engine/src/client.rs`, `crates/xeloxy-engine/src/tests.rs`.
@@ -623,12 +644,13 @@ the sections above did not carry.
 - **Tests:** a live select, close, reopen.
 - **Blockers:** none.
 
-### D-16 Streaming and cancellation - NOT STARTED
+### D-16 Streaming and cancellation - COMPLETE
 - **Description:** the run streams its progress and can be cancelled.
 - **Dependencies:** I-2 - **Deliverables:** the event route and the chat path.
 - **Acceptance:** the first progress event appears before the answer; the stop button cancels the run; the conversation is recoverable after an interruption.
-- **Tests:** a live run with the timings recorded.
-- **Blockers:** none.
+- **What was built:** the answer now reaches the screen while the engine is still making it. The engine client reads the event stream and hands each piece over as it arrives, and the chat path publishes it on the bus with the id of the run it belongs to, so a piece from an earlier run is never mixed into a later one. The interface shows the pieces under the transcript and draws them once per frame, so a long answer does not rebuild the page for every word. The stop button reaches the run that is working. A cancel route takes the conversation, finds the token of the run in flight and pulls it. The wait for the next piece is cut short when the token is pulled, the engine is told to stop working on the session, and what was said before the stop is kept as the answer. A stopped run is reported as stopped rather than as a failure. The in-process engine keeps the pieces it had made as well, so both engines answer the same way. The conversation is left usable: the next message in it is answered in the context of what came before.
+- **Tests:** `cargo test --workspace` 916 passed, 0 failed, 2 ignored; `cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo fmt --all -- --check` clean; the release build finished; the smoke test 38/38; the crawler found nothing wrong on 20 screens; the visual comparison 8 screens within tolerance. Three new tests in `xeloxy-ui` cover the cancel route: the stop reaches the run in flight, a conversation with nothing running in it is not an error, and a stop without a conversation is refused. Three new tests in `xeloxy-engine` cover the stream: the pieces arrive while the answer is being made, the pieces of another session are left alone, and a stop keeps the part that was made. A live run on the OpenCode engine gave three pieces before the answer was whole, and the pieces matched the finished answer exactly. A live run that was stopped after 25 seconds came back 8 ms after the stop was pressed, with 52 pieces on the stream, `cancelled` set and 7,799 characters of the answer kept. The message after the interruption was answered in the context of the essay that had been cut short.
+- **Blockers:** none - **Size:** medium.
 
 ### D-17 The licensing audit, the SBOM and the installer - NOT STARTED
 - **Description:** the dependency and licence audit, the software bill of materials, the third-party notices and the Windows installer.

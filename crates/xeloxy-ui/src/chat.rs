@@ -17,6 +17,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
+use tokio_util::sync::CancellationToken;
 use xeloxy_core::{AppEvent, AvatarState, EngineChoice, ImagePart, RoutingMode};
 use xeloxy_engine::Readiness;
 use xeloxy_rig::{
@@ -105,6 +106,11 @@ pub struct ChatReply {
     /// so nobody is told the agent looked when it did not.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// Whether the person stopped the run before it finished.
+    ///
+    /// What was said before the stop is kept, and the answer says so.
+    #[serde(default)]
+    pub cancelled: bool,
 }
 
 /// Why a message could not be answered.
@@ -332,6 +338,15 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
         sessions.recent_messages(&conversation_id, HISTORY_MESSAGES)
     };
 
+    // The run can be stopped while it is in flight. The token belongs to the
+    // conversation, so the stop button reaches the run that is actually
+    // working, not only the browser.
+    let cancel = state.chat_cancels.register(&conversation_id).await;
+    let control = RunControl {
+        run_id: request.run_id.as_deref(),
+        cancel: &cancel,
+    };
+
     let outcome = match selection.engine {
         EnginePath::OpenCode => {
             run_on_opencode(
@@ -340,6 +355,7 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
                 chosen.as_deref(),
                 &conversation_id,
                 &history,
+                &control,
             )
             .await
         }
@@ -349,13 +365,16 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
                 &prompt,
                 chosen.as_deref(),
                 effort.as_deref(),
-                request.run_id.as_deref(),
                 frame.as_ref(),
                 &history,
+                &control,
             )
             .await
         }
     };
+
+    // The run is over, one way or another, so the token is let go.
+    state.chat_cancels.finish(&conversation_id).await;
 
     let outcome = match outcome {
         Ok(outcome) => outcome,
@@ -366,6 +385,13 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
             return Err(err);
         }
     };
+
+    // The answer is finished, so the interface is told.
+    if let Some(run_id) = request.run_id.as_deref() {
+        state.bus.publish(AppEvent::ChatDone {
+            run_id: run_id.to_string(),
+        });
+    }
 
     // The transcript is XELOXY's own.
     {
@@ -412,6 +438,7 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
         first_response_ms: outcome.first_response_ms,
         engine_session: outcome.engine_session,
         note,
+        cancelled: outcome.cancelled,
     })
 }
 
@@ -482,6 +509,8 @@ struct RunOutcome {
     /// The clock starts when the message is sent, so this is the time the
     /// person waited before the answer began.
     first_response_ms: Option<u64>,
+    /// Whether the person stopped the run before it finished.
+    cancelled: bool,
 }
 
 /// Whether the in-process engine can serve.
@@ -522,6 +551,17 @@ fn sidecar_model_ref(
     })
 }
 
+/// What the person can do to a run while it is in flight.
+///
+/// The id marks the live fragments so the interface can tell them from the
+/// pieces of an earlier run. The token is what the stop button pulls.
+struct RunControl<'a> {
+    /// The id the live fragments carry.
+    run_id: Option<&'a str>,
+    /// The token that stops the run.
+    cancel: &'a CancellationToken,
+}
+
 /// Run the message on the OpenCode sidecar.
 ///
 /// The engine keeps a conversation's context inside a session, so the
@@ -534,6 +574,7 @@ async fn run_on_opencode(
     chosen_model: Option<&str>,
     conversation_id: &str,
     history: &[ConversationMessage],
+    control: &RunControl<'_>,
 ) -> Result<RunOutcome, ChatError> {
     let mut dispatcher = xeloxy_engine::dispatcher_for(&state.engine)
         .map_err(|err| ChatError::Engine(err.to_string()))?;
@@ -674,11 +715,53 @@ async fn run_on_opencode(
     // prompt, so it has to be waited for. A run on this machine has been
     // measured at up to three minutes, so the wait has to outlast that,
     // while still bounding an engine that never answers.
+    //
+    // Each fragment is handed on as it arrives, so the person reads the
+    // answer while it is being made instead of waiting for the whole of it.
+    let bus = state.bus.clone();
+    let stream_run_id = control.run_id.map(str::to_string);
+    let mut publish = |text: &str| {
+        if let Some(run_id) = stream_run_id.as_deref() {
+            bus.publish(AppEvent::ChatDelta {
+                run_id: run_id.to_string(),
+                text: text.to_string(),
+            });
+        }
+    };
     let timing = dispatcher
         .client()
-        .read_reply_with_timing(stream, &session_id, std::time::Duration::from_secs(300))
+        .read_reply_streaming_with_timing(
+            stream,
+            &session_id,
+            std::time::Duration::from_secs(300),
+            Some(control.cancel),
+            &mut publish,
+        )
         .await
         .map_err(|err| ChatError::Engine(err.to_string()))?;
+
+    // A run that was stopped is not a run that failed. The engine is told to
+    // stop working on it, and what was said before the stop is kept.
+    if timing.cancelled {
+        let _ = dispatcher.client().interrupt(&session_id).await;
+        let partial = timing.text.unwrap_or_default();
+        return Ok(RunOutcome {
+            reply: partial,
+            model: outcome.model.clone(),
+            provider: outcome
+                .model
+                .as_ref()
+                .and_then(|model| model.split_once('/'))
+                .map(|(provider, _)| provider.to_string()),
+            transport: "opencode-v2".to_string(),
+            engine_session: Some(session_id),
+            first_response_ms: timing
+                .first_text_after
+                .map(|after| (accepted_after + after).as_millis() as u64),
+            cancelled: true,
+        });
+    }
+
     let reply = timing.text.ok_or_else(|| {
         ChatError::Engine(
             "the engine accepted the message but did not return an answer".to_string(),
@@ -724,6 +807,7 @@ async fn run_on_opencode(
         transport: outcome.transport.as_str().to_string(),
         engine_session: Some(session_id),
         first_response_ms,
+        cancelled: false,
     })
 }
 
@@ -824,9 +908,9 @@ async fn run_on_rig(
     prompt: &str,
     chosen_model: Option<&str>,
     effort: Option<&str>,
-    run_id: Option<&str>,
     frame: Option<&ImagePart>,
     history: &[ConversationMessage],
+    control: &RunControl<'_>,
 ) -> Result<RunOutcome, ChatError> {
     let (definition, model_definition, key) = {
         let router = state.router.read().await;
@@ -875,7 +959,10 @@ async fn run_on_rig(
     // The clock for the first word starts when the message is sent.
     let sent_at = Instant::now();
     let first_fragment = std::sync::Arc::new(std::sync::Mutex::new(None::<u64>));
-    let outcome = match (run_id, frame) {
+    // What was said before a stop is kept, so a stopped run still has an
+    // answer to show.
+    let partial = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+    let outcome = match (control.run_id, frame) {
         // The picture rides along with the words, so the model reads both in
         // one turn.
         (Some(run_id), Some(image)) => {
@@ -884,19 +971,31 @@ async fn run_on_rig(
             let bus = state.bus.clone();
             let run_id = run_id.to_string();
             let first_fragment = std::sync::Arc::clone(&first_fragment);
+            let partial = std::sync::Arc::clone(&partial);
             engine
-                .run_streaming_with_image_and_history(prompt, image, &turns, None, move |text| {
-                    let mut first = first_fragment.lock().unwrap_or_else(|err| err.into_inner());
-                    if first.is_none() {
-                        *first = Some(sent_at.elapsed().as_millis() as u64);
-                    }
-                    bus.publish(AppEvent::ChatDelta {
-                        run_id: run_id.clone(),
-                        text: text.to_string(),
-                    });
-                })
+                .run_streaming_with_image_and_history(
+                    prompt,
+                    image,
+                    &turns,
+                    Some(control.cancel.clone()),
+                    move |text| {
+                        let mut first =
+                            first_fragment.lock().unwrap_or_else(|err| err.into_inner());
+                        if first.is_none() {
+                            *first = Some(sent_at.elapsed().as_millis() as u64);
+                        }
+                        partial
+                            .lock()
+                            .unwrap_or_else(|err| err.into_inner())
+                            .push_str(text);
+                        bus.publish(AppEvent::ChatDelta {
+                            run_id: run_id.clone(),
+                            text: text.to_string(),
+                        });
+                    },
+                )
                 .await
-                .map_err(|err| ChatError::Engine(err.to_string()))?
+                .map_err(|err| ChatError::Engine(err.to_string()))
         }
         (Some(run_id), None) => {
             // The fragments go to the interface as they arrive. They are
@@ -904,35 +1003,66 @@ async fn run_on_rig(
             let bus = state.bus.clone();
             let run_id = run_id.to_string();
             let first_fragment = std::sync::Arc::clone(&first_fragment);
+            let partial = std::sync::Arc::clone(&partial);
             engine
-                .run_streaming_with_history(prompt, &turns, None, move |text| {
-                    let mut first = first_fragment.lock().unwrap_or_else(|err| err.into_inner());
-                    if first.is_none() {
-                        *first = Some(sent_at.elapsed().as_millis() as u64);
-                    }
-                    bus.publish(AppEvent::ChatDelta {
-                        run_id: run_id.clone(),
-                        text: text.to_string(),
-                    });
-                })
+                .run_streaming_with_history(
+                    prompt,
+                    &turns,
+                    Some(control.cancel.clone()),
+                    move |text| {
+                        let mut first =
+                            first_fragment.lock().unwrap_or_else(|err| err.into_inner());
+                        if first.is_none() {
+                            *first = Some(sent_at.elapsed().as_millis() as u64);
+                        }
+                        partial
+                            .lock()
+                            .unwrap_or_else(|err| err.into_inner())
+                            .push_str(text);
+                        bus.publish(AppEvent::ChatDelta {
+                            run_id: run_id.clone(),
+                            text: text.to_string(),
+                        });
+                    },
+                )
                 .await
-                .map_err(|err| ChatError::Engine(err.to_string()))?
+                .map_err(|err| ChatError::Engine(err.to_string()))
         }
         (None, Some(image)) => engine
             .run_with_image_and_history(prompt, image, &turns)
             .await
-            .map_err(|err| ChatError::Engine(err.to_string()))?,
+            .map_err(|err| ChatError::Engine(err.to_string())),
         (None, None) => engine
             .run_with_history(prompt, &turns)
             .await
-            .map_err(|err| ChatError::Engine(err.to_string()))?,
+            .map_err(|err| ChatError::Engine(err.to_string())),
     };
 
-    if let Some(run_id) = run_id {
-        state.bus.publish(AppEvent::ChatDone {
-            run_id: run_id.to_string(),
-        });
-    }
+    let outcome = match outcome {
+        Ok(outcome) => outcome,
+        Err(err) => {
+            // A run that was stopped is not a run that failed. What was said
+            // before the stop is kept.
+            if control.cancel.is_cancelled() {
+                let said = partial
+                    .lock()
+                    .unwrap_or_else(|err| err.into_inner())
+                    .clone();
+                return Ok(RunOutcome {
+                    reply: said,
+                    model: Some(model_definition.id.clone()),
+                    provider: Some(definition.id.clone()),
+                    transport: definition.api_style.as_str().to_string(),
+                    engine_session: None,
+                    first_response_ms: *first_fragment
+                        .lock()
+                        .unwrap_or_else(|err| err.into_inner()),
+                    cancelled: true,
+                });
+            }
+            return Err(err);
+        }
+    };
 
     let first_response_ms = *first_fragment.lock().unwrap_or_else(|err| err.into_inner());
 
@@ -943,6 +1073,7 @@ async fn run_on_rig(
         transport: outcome.telemetry.transport.clone(),
         engine_session: outcome.telemetry.rig_run_id.clone(),
         first_response_ms,
+        cancelled: false,
     })
 }
 

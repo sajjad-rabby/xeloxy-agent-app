@@ -255,6 +255,25 @@ function wireLiveEvents() {
         refreshMcp().then(() => render());
       }
     }
+    /* The pieces of an answer arrive as the engine makes them, so the
+       person reads the answer while it is being written. Only the run that
+       is in flight is shown: a piece from an earlier run belongs to a
+       message that is already in the transcript. */
+    if (type === "chat_delta" && payload.run_id === state.runId) {
+      state.streamText = `${state.streamText || ""}${payload.text || ""}`;
+      /* The pieces arrive faster than the screen can be drawn, so the screen
+         is drawn once per frame instead of once per piece. */
+      if (!state.streamPending) {
+        state.streamPending = true;
+        requestAnimationFrame(() => {
+          state.streamPending = false;
+          render();
+        });
+      }
+    }
+    if (type === "chat_done" && payload.run_id === state.runId) {
+      state.runId = "";
+    }
   });
 }
 

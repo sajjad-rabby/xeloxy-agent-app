@@ -23,6 +23,13 @@ export const state = {
   avOpen: true,
   speaking: 0,
   run: 0,
+  /* The run that is in flight, and the answer as it arrives. The pieces
+     come from the backend's event stream, so the person reads the answer
+     while it is being made. */
+  runId: "",
+  streamText: "",
+  /* Whether a draw is already booked for the live text. */
+  streamPending: false,
   cur: null,
   model: null,
   engine: "Auto",

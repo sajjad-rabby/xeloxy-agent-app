@@ -17,6 +17,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use tokio_util::sync::CancellationToken;
 use xeloxy_core::{Result, XeloxyError};
 
 /// Credentials for the OpenCode server's HTTP Basic authentication.
@@ -144,6 +145,11 @@ pub struct ReplyTiming {
     /// How long the first text took to arrive, measured from the start of
     /// the wait for it.
     pub first_text_after: Option<std::time::Duration>,
+    /// Whether the person stopped the run before it finished.
+    ///
+    /// What was said before the stop is kept, so the answer is the part that
+    /// was made rather than a failure.
+    pub cancelled: bool,
 }
 
 /// A pending permission request.
@@ -473,6 +479,26 @@ impl EngineClient {
         Ok(())
     }
 
+    /// `POST /api/session/{id}/interrupt` — stop the work in a session.
+    ///
+    /// This is how a person stops a run that is taking too long. The engine
+    /// stops working on it instead of finishing into the void.
+    pub async fn interrupt(&self, session_id: &str) -> Result<()> {
+        let path = format!("/api/session/{session_id}/interrupt");
+        let response = self
+            .request(reqwest::Method::POST, &path)
+            .send()
+            .await
+            .map_err(|e| XeloxyError::Engine(format!("POST {path} failed: {e}")))?;
+        if !response.status().is_success() {
+            return Err(XeloxyError::Engine(format!(
+                "POST {path} returned HTTP {}",
+                response.status().as_u16()
+            )));
+        }
+        Ok(())
+    }
+
     /// `GET /api/session` â€” list sessions.
     pub async fn list_sessions(&self) -> Result<Vec<Session>> {
         let value = self.get_json("/api/session").await?;
@@ -735,9 +761,34 @@ impl EngineClient {
     /// question to the first word of the answer.
     pub async fn read_reply_with_timing(
         &self,
+        stream: reqwest::Response,
+        session_id: &str,
+        timeout: std::time::Duration,
+    ) -> Result<ReplyTiming> {
+        let mut ignore = |_: &str| {};
+        self.read_reply_streaming_with_timing(stream, session_id, timeout, None, &mut ignore)
+            .await
+    }
+
+    /// The answer, and how long the first of it took to arrive, with every
+    /// fragment handed over as it arrives.
+    ///
+    /// The callback is called with each piece of the answer while the answer
+    /// is still being made, so the person can read it as it comes. The
+    /// finished answer is still returned whole: the fragments are a view of
+    /// it, not a replacement for it.
+    ///
+    /// A token can be given to stop the wait. The wait for the next piece is
+    /// cut short when the token is cancelled, and what was said before the
+    /// stop is returned with `cancelled` set, so a stopped run is not
+    /// mistaken for a failed one.
+    pub async fn read_reply_streaming_with_timing(
+        &self,
         mut stream: reqwest::Response,
         session_id: &str,
         timeout: std::time::Duration,
+        cancel: Option<&CancellationToken>,
+        on_delta: &mut (dyn FnMut(&str) + Send),
     ) -> Result<ReplyTiming> {
         let mut answer = String::new();
         let mut buffer = String::new();
@@ -746,18 +797,36 @@ impl EngineClient {
         let mut first_text_after = None;
 
         while tokio::time::Instant::now() < deadline {
-            let chunk =
-                match tokio::time::timeout(std::time::Duration::from_secs(5), stream.chunk()).await
-                {
-                    Ok(Ok(Some(bytes))) => bytes,
-                    Ok(Ok(None)) => break,
-                    Ok(Err(err)) => {
-                        return Err(XeloxyError::Engine(format!(
-                            "event stream failed while waiting for the answer: {err}"
-                        )))
+            // The wait for the next piece can be cut short, so a stop reaches
+            // the run instead of waiting for the whole answer.
+            let chunk = match cancel {
+                Some(token) => {
+                    tokio::select! {
+                        biased;
+                        _ = token.cancelled() => {
+                            return Ok(ReplyTiming {
+                                text: if answer.trim().is_empty() { None } else { Some(answer) },
+                                first_text_after,
+                                cancelled: true,
+                            });
+                        }
+                        result = tokio::time::timeout(std::time::Duration::from_secs(5), stream.chunk()) => result,
                     }
-                    Err(_) => continue,
-                };
+                }
+                None => {
+                    tokio::time::timeout(std::time::Duration::from_secs(5), stream.chunk()).await
+                }
+            };
+            let chunk = match chunk {
+                Ok(Ok(Some(bytes))) => bytes,
+                Ok(Ok(None)) => break,
+                Ok(Err(err)) => {
+                    return Err(XeloxyError::Engine(format!(
+                        "event stream failed while waiting for the answer: {err}"
+                    )))
+                }
+                Err(_) => continue,
+            };
             buffer.push_str(&String::from_utf8_lossy(&chunk));
             while let Some(index) = buffer.find('\n') {
                 let line = buffer[..index].trim_end().to_string();
@@ -778,6 +847,7 @@ impl EngineClient {
                                 first_text_after = Some(started.elapsed());
                             }
                             answer.push_str(delta);
+                            on_delta(delta);
                         }
                     }
                     "session.text.ended" => {
@@ -800,6 +870,7 @@ impl EngineClient {
                                 Some(answer)
                             },
                             first_text_after,
+                            cancelled: false,
                         });
                     }
                     "session.execution.failed" | "session.error" => {
@@ -816,6 +887,7 @@ impl EngineClient {
                 Some(answer)
             },
             first_text_after,
+            cancelled: false,
         })
     }
 
@@ -925,6 +997,7 @@ pub fn extract_reply(value: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     #[test]
     fn auth_header_is_basic_and_hides_the_password() {
@@ -1007,5 +1080,127 @@ mod tests {
             ]
         });
         assert!(extract_reply(&value).is_none());
+    }
+
+    /// A tiny server that answers with an event stream.
+    ///
+    /// The stream carries the pieces of an answer and then the event that
+    /// ends the run, which is what the client reads. The connection is held
+    /// open for a moment afterwards, so a test can see what happens when the
+    /// engine is still working.
+    async fn serve_events(body: String) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a port");
+        let address = listener.local_addr().expect("the address");
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("a connection");
+            let mut request = [0u8; 1024];
+            let _ = socket.read(&mut request).await;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n{body}"
+            );
+            let _ = socket.write_all(response.as_bytes()).await;
+            let _ = socket.flush().await;
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        });
+        format!("http://{address}")
+    }
+
+    /// The pieces of an answer are handed over as they arrive.
+    ///
+    /// The person reads the answer while the engine is still making it, so
+    /// the finished answer is still returned whole and the pieces are a
+    /// view of it.
+    #[tokio::test]
+    async fn the_pieces_of_an_answer_arrive_while_it_is_being_made() {
+        let body = concat!(
+            "data: {\"type\":\"session.text.delta\",\"data\":{\"sessionID\":\"ses_1\",\"delta\":\"Hel\"}}\n\n",
+            "data: {\"type\":\"session.text.delta\",\"data\":{\"sessionID\":\"ses_1\",\"delta\":\"lo\"}}\n\n",
+            "data: {\"type\":\"session.execution.succeeded\",\"data\":{\"sessionID\":\"ses_1\"}}\n\n",
+        );
+        let base = serve_events(body.to_string()).await;
+        let client = EngineClient::new(base);
+        let stream = client.open_events().await.expect("the stream opens");
+
+        let mut pieces = Vec::new();
+        let timing = client
+            .read_reply_streaming_with_timing(
+                stream,
+                "ses_1",
+                std::time::Duration::from_secs(5),
+                None,
+                &mut |text| pieces.push(text.to_string()),
+            )
+            .await
+            .expect("the answer is read");
+
+        assert_eq!(pieces, vec!["Hel".to_string(), "lo".to_string()]);
+        assert_eq!(timing.text.as_deref(), Some("Hello"));
+        assert!(timing.first_text_after.is_some());
+        assert!(!timing.cancelled);
+    }
+
+    /// The pieces of another session are not this session's answer.
+    #[tokio::test]
+    async fn the_pieces_of_another_session_are_left_alone() {
+        let body = concat!(
+            "data: {\"type\":\"session.text.delta\",\"data\":{\"sessionID\":\"ses_other\",\"delta\":\"no\"}}\n\n",
+            "data: {\"type\":\"session.execution.succeeded\",\"data\":{\"sessionID\":\"ses_1\"}}\n\n",
+        );
+        let base = serve_events(body.to_string()).await;
+        let client = EngineClient::new(base);
+        let stream = client.open_events().await.expect("the stream opens");
+
+        let mut pieces = Vec::new();
+        let timing = client
+            .read_reply_streaming_with_timing(
+                stream,
+                "ses_1",
+                std::time::Duration::from_secs(5),
+                None,
+                &mut |text| pieces.push(text.to_string()),
+            )
+            .await
+            .expect("the answer is read");
+
+        assert!(pieces.is_empty(), "the other session's piece was not taken");
+        assert_eq!(timing.text, None);
+    }
+
+    /// A stop cuts the wait short and keeps what was said.
+    ///
+    /// The engine is still working when the person stops the run, so the
+    /// answer is the part that was made. The run is not a failure, and the
+    /// wait does not run to the timeout.
+    #[tokio::test]
+    async fn a_stop_keeps_the_part_that_was_made() {
+        let body = "data: {\"type\":\"session.text.delta\",\"data\":{\"sessionID\":\"ses_1\",\"delta\":\"Half\"}}\n\n";
+        let base = serve_events(body.to_string()).await;
+        let client = EngineClient::new(base);
+        let stream = client.open_events().await.expect("the stream opens");
+
+        let cancel = CancellationToken::new();
+        let stopper = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            stopper.cancel();
+        });
+
+        let mut pieces = Vec::new();
+        let timing = client
+            .read_reply_streaming_with_timing(
+                stream,
+                "ses_1",
+                std::time::Duration::from_secs(30),
+                Some(&cancel),
+                &mut |text| pieces.push(text.to_string()),
+            )
+            .await
+            .expect("the answer is read");
+
+        assert!(timing.cancelled, "the run was stopped");
+        assert_eq!(timing.text.as_deref(), Some("Half"));
+        assert_eq!(pieces, vec!["Half".to_string()]);
     }
 }
