@@ -4,6 +4,7 @@
 plan, which is preserved at `docs/history/MASTER_TODO-pre-rebuild-2026-11-19.md`.
 
 Plan date: 2026-11-19 · Branch `wip/phase0-2026-11-07` · Baseline `afcd872`
+Updated 2026-11-21 with the master continuity directive V2, which is section 17.
 
 ## How to read this plan
 
@@ -12,6 +13,7 @@ Plan date: 2026-11-19 · Branch `wip/phase0-2026-11-07` · Baseline `afcd872`
 | NOT STARTED | No work done |
 | IN PROGRESS | Work underway, not yet accepted |
 | BLOCKED | Cannot proceed; the blocker is named |
+| NEEDS VERIFICATION | The work is done but the evidence has not been checked |
 | VERIFIED | Work done and checked, but not yet accepted as final |
 | COMPLETE | Accepted against its acceptance criteria, with evidence recorded |
 
@@ -719,6 +721,128 @@ from them, is left until the rest is in place.
 
 ---
 
+## 17. The master continuity directive V2 (2026-11-21)
+
+The directive is in `XELOXY — MASTER CONTINUITY DIRECTIVE V2.txt`. It adds five
+areas of work to the plan: the skills ecosystem, a permanent skill-migration
+system, a premium refinement pass over the interface, a security hardening
+pass, and the commercial release. It also asks for the work that is already
+done to be carried forward rather than repeated, and for the gaps between the
+interface and the backend to be closed.
+
+The groups below are the directive's groups A to F. Each item has its own id,
+a priority, what it depends on, what proves it is done, and its state. A
+priority of P1 means the release waits for it. P2 means it is wanted before the
+release but does not block it. P3 means it is a later improvement.
+
+Nothing here replaces the work in section 16. The items in section 16 that are
+still open are carried into group E and group F.
+
+### The order the work is done in
+
+There is one order, not two. The open items from section 16 are the concrete
+gaps that were already found, so they are done first, and each one is also
+counted as group E or group F work. The groups then follow.
+
+| Order | Item | Group | Why it sits here |
+| --- | --- | --- | --- |
+| 1 | D-10 The board checklist and the comment read path | V2-E6 | The board screen draws a checklist that is not stored and comments that vanish on the next refresh. It is a small, known gap |
+| 2 | D-11 The automations scheduler | V2-E6 | The automations screen is drawn with nothing behind it. It is the largest piece of the work that is left |
+| 3 | D-13 The Kiri detection | V2-E6 | The Integrations page reports a state that comes from the frontend. The route and a fake Docker server come first, and the live test waits for Kiri to be installed |
+| 4 | V2-E1 The route-by-route audit | V2-E1 | The sweep that finds the rest of the gaps. It comes before the work it finds |
+| 5 | V2-A4 The gap between the interface and the backend | V2-A4 | The sweep's findings, closed one by one |
+| 6 | V2-B1 The skill inventory | V2-B1 | The inventory is what the skill installation, the migration and the licence audit are all built on |
+| 7 | V2-B2, V2-B3, V2-B4, V2-B5, V2-B6, V2-B7 The skills ecosystem | V2-B | The installation, the runtime, the interface and the persistence |
+| 8 | V2-C1 to V2-C8 The migration system | V2-C | The permanent capability that imports skills from other applications |
+| 9 | V2-D1 to V2-D7 The premium refinement | V2-D | The visual pass, after the features it has to show are real |
+| 10 | D-17, V2-F1 to V2-F8 The security and the commercial release | V2-F | The audit, the remediation, the licence work, the SBOM and the installer. The installer comes last, because it packages everything else |
+
+### Group A. Existing development continuity
+
+| ID | Item | Priority | Depends on | Acceptance | Status | Size |
+| --- | --- | --- | --- | --- | --- | --- |
+| V2-A1 | The current state was inspected and the completed work preserved | P1 | none | The branch, the HEAD, the working tree, the untracked files and the last completed operation are recorded, and nothing that was already done was repeated | COMPLETE | small |
+| V2-A2 | The composer keeps the words a person has already sent | P1 | none | The field is empty once the message has been sent, and the words do not come back on the next draw | COMPLETE | small |
+| V2-A3 | The unfinished work from the earlier directive is carried forward | P1 | none | Every open item in section 16 has a home in this plan and its state is accurate | IN PROGRESS | small |
+| V2-A4 | The gap between the interface and the backend is swept | P1 | V2-E1 | Every control in the interface is wired to a real route, or is truthfully disabled with a reason, or is hidden. The sweep is written down | NOT STARTED | large |
+| V2-A5 | "Show model reasoning" is a real setting | P1 | V2-E1 | The preference is saved by the backend, it survives a restart, and it changes what the transcript shows when a model exposes a reasoning trace | NOT STARTED | medium |
+| V2-A6 | The camera and the microphone are proved live | P1 | V2-E1 | A frame is captured with the consent up, a recording is transcribed into the composer, and both are released when they are turned off | BLOCKED | medium |
+
+### Group B. The skills ecosystem
+
+| ID | Item | Priority | Depends on | Acceptance | Status | Size |
+| --- | --- | --- | --- | --- | --- | --- |
+| V2-B1 | The installed OpenWork skills are inventoried | P1 | none | Every installed skill is listed with its name, source, version, compatibility, dependencies, permissions, installation method and state. The inventory is written to `docs/SKILLS.md` | NOT STARTED | medium |
+| V2-B2 | The way skills are installed in XELOXY is decided and built | P1 | V2-B1 | The architecture is chosen from what the code already does, and the choice is written down with the reason | NOT STARTED | medium |
+| V2-B3 | The compatible OpenWork skills are installed into XELOXY | P1 | V2-B2 | The compatible skills are present after a clean install, with their instructions, their references and their metadata intact | NOT STARTED | large |
+| V2-B4 | The skills that cannot be migrated are accounted for | P1 | V2-B1 | Every skill that is not installed is listed with the reason and what would be needed to support it | NOT STARTED | small |
+| V2-B5 | Both engines can find and use the installed skills | P1 | V2-B3 | OpenCode V2 and RIG each discover the skills through their own mechanism, the instructions reach the runtime, the supporting files are readable, the permissions are enforced, an error is reported honestly, and the skills are still there after a restart | NOT STARTED | large |
+| V2-B6 | The skills screen has a list view and a grid view, and no detail view | P1 | V2-B3 | The toggle switches between the two views, both show the same real skills, the detail view and its navigation are gone, and every skill operation still works | NOT STARTED | medium |
+| V2-B7 | The skill state persists | P2 | V2-B3 | The enabled state, the scope, the source, the metadata and the usage survive a restart, and the write path exists | IN PROGRESS | medium |
+
+### Group C. The migration system
+
+| ID | Item | Priority | Depends on | Acceptance | Status | Size |
+| --- | --- | --- | --- | --- | --- | --- |
+| V2-C1 | The migration architecture and its place in the interface | P1 | none | The location is chosen from the existing navigation, the architecture is written down, and the feature is reachable from the interface | NOT STARTED | medium |
+| V2-C2 | The OpenWork adapter | P1 | V2-C1 | The OpenWork skill folders are detected, scanned and normalised into XELOXY's own format | NOT STARTED | medium |
+| V2-C3 | The Hermes adapter | P2 | V2-C1 | The Hermes skill folders are detected, scanned and normalised | NOT STARTED | medium |
+| V2-C4 | The Claude ecosystem adapter | P2 | V2-C1 | The Claude Code and the Claude application skill folders are detected, scanned and normalised where the format is supported | NOT STARTED | medium |
+| V2-C5 | The generic folder and package import | P1 | V2-C1 | A folder the person chooses and a skill package archive are both scanned and imported | NOT STARTED | medium |
+| V2-C6 | The imported skills are scanned before they are installed | P1 | V2-C1 | The scan looks for suspicious commands, credential harvesting, unexpected network access, destructive filesystem operations, hidden executables, path traversal, symlink abuse, external downloads and suspicious permission requests. Nothing is executed during the scan, and the findings are shown | NOT STARTED | large |
+| V2-C7 | The preview, the duplicates and the conflicts | P1 | V2-C1 | The person sees what would be imported before anything is written, the duplicates are marked, and an existing skill is never overwritten without an explicit confirmation | NOT STARTED | medium |
+| V2-C8 | The migration runs through the backend and the interface | P1 | V2-C2, V2-C5, V2-C6, V2-C7 | The progress is shown, the successful, the skipped and the failed migrations are reported, the imported skills open in the skills section, and the source and the changes are recorded | NOT STARTED | large |
+
+### Group D. The premium refinement
+
+| ID | Item | Priority | Depends on | Acceptance | Status | Size |
+| --- | --- | --- | --- | --- | --- | --- |
+| V2-D1 | The design audit | P1 | none | The audit covers the tokens, the typography, the spacing, the surfaces, the states, the motion and the accessibility, and the findings are written down | NOT STARTED | medium |
+| V2-D2 | The glass design language | P1 | V2-D1 | The surfaces are subtly translucent with controlled blur, layered depth, refined borders, soft shadows, one radius scale, balanced contrast, and professional hover, focus, active and selected states. The text stays readable | NOT STARTED | large |
+| V2-D3 | The typography and the component sizing | P1 | V2-D1 | One type scale and one sizing scale are in use across the navigation, the headings, the labels, the buttons, the inputs, the menus, the popovers, the modals, the table rows, the sidebar and the icons | NOT STARTED | large |
+| V2-D4 | The layout is responsive | P1 | V2-D1 | The application is checked at 1920x1080, 1440x900, 1366x768, 1280x720 and in a narrow window. The sidebars adapt, the panels do not overlap, the modals stay inside the viewport, the popovers stay on screen, the tables stay readable, the text does not overflow and the composer stays in place | NOT STARTED | large |
+| V2-D5 | The accessibility and the interaction quality | P1 | V2-D1 | The keyboard reaches every control, the focus is visible, the contrast passes, the hit targets are large enough, the menus dismiss, the modals take and give back the focus, and the errors and the loading states are shown | NOT STARTED | large |
+| V2-D6 | The before and after screenshots | P1 | V2-D2, V2-D3, V2-D4 | The same screens are captured before and after at the same size, and the two sets are compared | NOT STARTED | medium |
+| V2-D7 | The regression verification | P1 | V2-D6 | The smoke test, the crawler and the visual comparison still pass, and the approved layout has not been broken | NOT STARTED | medium |
+
+### Group E. The backend and the engines
+
+| ID | Item | Priority | Depends on | Acceptance | Status | Size |
+| --- | --- | --- | --- | --- | --- | --- |
+| V2-E1 | The route-by-route audit | P1 | none | Every route is listed with the interface that uses it, the request and the response, the persistence, the error handling, the permission enforcement and the engine compatibility. The gaps are written down | NOT STARTED | large |
+| V2-E2 | The workspace and the session integrity | P1 | V2-E1 | A workspace is a real folder, a new workspace makes the folder and registers it, a session keeps its own id, title, history, selection and permissions, and a message continues the right conversation | IN PROGRESS | medium |
+| V2-E3 | OpenCode V2 | P1 | V2-E1 | The engine is on V2 only, the session carries across turns, the answer streams, the stop reaches the run, and a failure is reported with the reason the server gave | IN PROGRESS | medium |
+| V2-E4 | RIG | P1 | V2-E1 | The engine carries the conversation, the tools go through the same permission and audit path, and a failure in RIG does not break the startup or OpenCode | IN PROGRESS | medium |
+| V2-E5 | The MCP servers and the tools | P1 | V2-E1 | The servers can be added, configured, tested, inspected, edited and removed, the status is real, the permissions are per tool, and the audit is written | IN PROGRESS | large |
+| V2-E6 | The missing backend capabilities are built | P1 | V2-E1, V2-A4 | Every gap the audit found is either built and wired, or documented as a real limitation | NOT STARTED | large |
+| V2-E7 | The latency and the reliability | P1 | V2-E1 | The time to the first piece and the total time are measured on both engines and written down, the progress is shown while the answer is made, and the stop works on both | IN PROGRESS | medium |
+
+### Group F. The security and the commercial readiness
+
+| ID | Item | Priority | Depends on | Acceptance | Status | Size |
+| --- | --- | --- | --- | --- | --- | --- |
+| V2-F1 | The security audit | P1 | none | The whole project is audited, not only the interface, and `SECURITY_AUDIT.md` records every finding with its severity, the component, the root cause, the remediation, the verification and the remaining risk | NOT STARTED | large |
+| V2-F2 | The findings are remediated | P1 | V2-F1 | Every critical and high finding is fixed with a regression test, and the medium and low findings that are accepted are written down honestly | NOT STARTED | large |
+| V2-F3 | The permission model and the grant scope | P1 | V2-F1 | A grant covers the folder it was given without asking again, access outside it still needs authorisation, a revoked grant takes effect at once, the access is audited, and a grant never becomes unrestricted access. The distributed product does not hardcode the development machine's E: drive | IN PROGRESS | large |
+| V2-F4 | The licence audit | P1 | V2-B1 | Every bundled asset, dependency and skill is checked for redistribution rights, and the avatar portrait question is answered | NOT STARTED | medium |
+| V2-F5 | The SBOM and the third-party notices | P1 | V2-F4 | The SBOM is generated from the release build and the notices list every third-party item with its licence | NOT STARTED | medium |
+| V2-F6 | The installer | P1 | V2-F3, V2-F5 | The installer puts the right version on the machine, carries the runtime and the approved skills, keeps the user data through an upgrade, uninstalls cleanly, carries no development credentials or development files, and does not depend on the development machine's layout | NOT STARTED | large |
+| V2-F7 | The clean environment test | P1 | V2-F6 | The installer is run in a clean Windows environment and the installed application is checked on its own, away from the development build | NOT STARTED | medium |
+| V2-F8 | The release documentation | P1 | V2-F6 | The documentation describes the product as it is, the signing state is stated honestly, and the release gate is signed off | NOT STARTED | medium |
+
+### The release blockers
+
+| Blocker | Blocks | Note |
+| --- | --- | --- |
+| The avatar portrait redistribution rights | V2-F4, V2-F6 | Unknown today; nothing ships until it is answered |
+| The code signing certificate | V2-F6, V2-F8 | Without one the installer ships unsigned and says so |
+| The camera and the microphone live test | V2-A6 | Needs the person present |
+| The Kiri installation | V2-E6 | XELOXY never installs it by itself |
+| The background reminder service | V2-E6 | Needs explicit approval |
+| The skills that cannot be migrated | V2-B4 | Each one needs a written reason |
+
+---
+
 ## Carried items from the old roadmap
 
 Nothing from the old plan is dropped. Each old item is merged into the new plan:
@@ -741,8 +865,10 @@ Nothing from the old plan is dropped. Each old item is merged into the new plan:
 | Decision | Blocks | Note |
 | --- | --- | --- |
 | Scrub the historical NVIDIA-shaped fixture from git history | S2-3 | Irreversible; the user's call |
-| Avatar portrait redistribution rights | L-1 | Unknown today; nothing ships until resolved |
-| Which imported skills may become Built in | I-7 | Requires a rights and personal-data review |
-| Kiri installation for the live test | I-12 | XELOXY never installs it by itself |
-| Background reminder service / startup entry | I-11 | Needs explicit approval |
-| Code signing certificate | C-3 | If unavailable, the installer ships unsigned and says so |
+| Avatar portrait redistribution rights | L-1, V2-F4 | Unknown today; nothing ships until resolved |
+| Which imported skills may become Built in | I-7, V2-B3 | Requires a rights and personal-data review |
+| Kiri installation for the live test | I-12, V2-E6 | XELOXY never installs it by itself |
+| Background reminder service / startup entry | I-11, V2-E6 | Needs explicit approval |
+| Code signing certificate | C-3, V2-F6 | If unavailable, the installer ships unsigned and says so |
+| The first real migration of skills from another application | V2-C8 | An irreversible data migration; the person approves it before it runs |
+| The set of skills bundled into the installer | V2-B3, V2-F6 | The bundle is chosen from the inventory and the licence audit, not from convenience |
