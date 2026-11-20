@@ -6,6 +6,7 @@
 
 import { state } from "./state.js";
 import { api } from "./api.js";
+import { render } from "./render.js";
 import { LABELS } from "./views/board.js";
 
 /* The colours the workspaces are marked with. */
@@ -230,6 +231,73 @@ export async function refreshMcp() {
   return true;
 }
 
+/* A size in bytes, as the interface shows it. */
+function sizeLabel(bytes) {
+  const mb = Math.round((bytes || 0) / (1024 * 1024));
+  if (mb < 1024) return `${mb} MB`;
+  return `${(mb / 1024).toFixed(1)} GB`;
+}
+
+/* Read the models the local runtime really has.
+ *
+ * The runtime is the authority: a model that is not installed is not
+ * offered, and a runtime that is not running is reported as not running
+ * rather than as an empty list.
+ *
+ * It says whether anything changed, so the page is only redrawn when the
+ * runtime really did say something new. */
+export async function refreshLocalModels() {
+  const answer = await api("/api/local/models?id=ollama").catch(() => null);
+  if (!answer) return false;
+
+  const budgetGb = ((answer.vram_budget_mb || 0) / 1024).toFixed(1);
+  const models = (answer.models || []).map((model) => ({
+    id: model.name,
+    n: model.name,
+    s: sizeLabel(model.size_bytes),
+    f: model.embedding
+      ? "Embeddings only"
+      : model.fits
+        ? `Fits ${budgetGb} GB`
+        : `Too large for ${budgetGb} GB`,
+    embedding: !!model.embedding,
+    fits: !!model.fits,
+  }));
+  const runtime = {
+    running: !!answer.running,
+    reason: answer.reason || "",
+    budget: answer.vram_budget_mb || 0,
+    loaded: true,
+  };
+
+  const before = JSON.stringify([state.oll, state.ollState]);
+  const after = JSON.stringify([models, runtime]);
+  state.oll = models;
+  state.ollState = runtime;
+  return before !== after;
+}
+
+/* The timer that reads the runtime again while its page is open. */
+let localWatch = null;
+
+/* Watch the local runtime, so a runtime that starts or stops is noticed
+   without the person having to press anything. */
+export function watchLocalModels() {
+  if (localWatch) return;
+  localWatch = setInterval(() => {
+    refreshLocalModels().then((changed) => {
+      if (changed) render();
+    });
+  }, 5000);
+}
+
+/* Stop watching. */
+export function stopWatchingLocalModels() {
+  if (!localWatch) return;
+  clearInterval(localWatch);
+  localWatch = null;
+}
+
 /* Fetch everything the interface shows. A failure in one call does not take
    the others down: the part that failed keeps its empty state. */
 export async function loadAll() {
@@ -268,9 +336,17 @@ export async function loadAll() {
     }));
   }
 
-  /* The model that is in use. */
+  /* The model that is in use.
+   *
+   * The app's own choice comes first, because it is what the person chose
+   * and it survives a restart. The engine's active model is the fallback
+   * when the app is routing on its own. */
+  const chosen = models?.routing_mode === "manual" ? models.selected : null;
   const active = status?.engine?.active_model;
-  const activeModel = state.models.find((model) => model.model === active) || state.models[0];
+  const activeModel =
+    (chosen && state.models.find((model) => model.id === chosen)) ||
+    state.models.find((model) => model.model === active) ||
+    state.models[0];
   if (activeModel) state.model = activeModel.id;
 
   /* ---- the engine ---- */

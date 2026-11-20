@@ -198,6 +198,7 @@ pub fn router(state: SharedState) -> Router {
         .route("/api/providers/connect", post(connect_provider))
         .route("/api/providers/disconnect", post(disconnect_provider))
         .route("/api/providers/discover", post(discover_local))
+        .route("/api/local/models", get(local_models))
         .route("/api/voices", get(voices))
         .route("/api/voice/speak", post(voice_api::speak))
         .route("/api/voice/transcribe", post(voice_api::transcribe))
@@ -1391,6 +1392,87 @@ struct LocalDiscoveryRequest {
 
 fn default_local_provider() -> String {
     "ollama".to_string()
+}
+
+/// The models a local runtime really has.
+///
+/// The runtime is the authority. A model that is not installed is not
+/// offered, and a runtime that is not running is reported as not running
+/// rather than as an empty list, so the interface can say which of the two
+/// it is.
+async fn local_models(
+    State(state): State<SharedState>,
+    Query(query): Query<LocalDiscoveryRequest>,
+) -> Response {
+    let definition = {
+        let router = state.router.read().await;
+        router.registry().provider(&query.id).cloned()
+    };
+    let Some(definition) = definition else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": format!("unknown provider `{}`", query.id) })),
+        )
+            .into_response();
+    };
+
+    /* The budget for local models comes from the hardware profile, which is
+    detected once and then reused. */
+    let budget_mb = xeloxy_hal::cached_profile().local_model_vram_budget_mb;
+
+    match xeloxy_router::discover_ollama_models(&definition.base_url).await {
+        Ok(models) => {
+            let listed: Vec<Value> = models
+                .iter()
+                .map(|model| {
+                    let mut entry = serde_json::to_value(model).unwrap_or_else(|_| json!({}));
+                    if let Some(object) = entry.as_object_mut() {
+                        object.insert(
+                            "fits".to_string(),
+                            json!(fits_local_budget(model.size_bytes, budget_mb)),
+                        );
+                    }
+                    entry
+                })
+                .collect();
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": true,
+                    "provider": definition.id,
+                    "running": true,
+                    "models": listed,
+                    "vram_budget_mb": budget_mb,
+                    "reason": "",
+                })),
+            )
+                .into_response()
+        }
+        Err(err) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": true,
+                "provider": definition.id,
+                "running": false,
+                "models": [],
+                "vram_budget_mb": budget_mb,
+                "reason": err.to_string(),
+            })),
+        )
+            .into_response(),
+    }
+}
+
+/// Whether a model of this size fits in the budget for local models.
+///
+/// The budget already leaves room for the avatar and for the system, so a
+/// model that fits in it leaves room for the rest of the app as well.
+fn fits_local_budget(size_bytes: u64, budget_mb: u32) -> bool {
+    if budget_mb == 0 {
+        /* A machine with no measured budget is not a machine that can say no. */
+        return true;
+    }
+    size_bytes <= u64::from(budget_mb) * 1024 * 1024
 }
 
 async fn discover_local(

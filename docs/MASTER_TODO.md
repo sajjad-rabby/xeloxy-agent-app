@@ -637,11 +637,12 @@ the sections above did not carry.
 - **Tests:** the installer acceptance suite.
 - **Blockers:** the portrait redistribution rights and the code-signing certificate are the person's calls.
 
-### D-18 The Ollama model discovery - NOT STARTED
+### D-18 The Ollama model discovery - COMPLETE
 - **Description:** the app says Ollama is running and how many models it has, but it cannot name them, so the Ollama section lists no models. The local Ollama desktop app and its models are already on this machine.
-- **Dependencies:** I-4 - **Deliverables:** the Ollama provider entry in the model catalog and the discovery path that reads the local Ollama.
+- **Dependencies:** I-4 - **Deliverables:** `crates/xeloxy-ui/src/lib.rs`, `crates/xeloxy-ui/src/tests.rs`, `modules/loader.js`, `modules/state.js`, `modules/actions.js`, `modules/views/settings.js`, `modules/fixtures.js`.
 - **Acceptance:** the Ollama section lists every model the local Ollama reports, with its real name; the count in the section header matches the list; a model that is not running is reported as not running rather than as empty; the list refreshes when Ollama starts or stops.
-- **Tests:** a live read of the local Ollama with the 13 models it reports; a Rust test against a fake Ollama response.
+- **What was built:** the backend could already read the local runtime and register what it found, but nothing in the interface asked it to, and the list on screen came from the development fixtures. A read-only route, `GET /api/local/models?id=ollama`, now answers with what the runtime really has: the models with their sizes, whether the runtime is running, the reason when it did not answer, and the budget the sizes are measured against. The budget comes from the hardware profile, which is detected once and then reused, so the fit line on each model is a measurement rather than a guess. The interface reads that route when the Ollama page opens, when the refresh button is pressed, and every five seconds while the page is open, so a runtime that starts or stops is noticed. The page says "Ollama is not running" and gives the reason when the runtime does not answer, instead of showing an empty list. Choosing a model now really chooses it: the runtime is asked for its models, the local provider is connected without a key, and the model is written to the app's own choice. An embedding model is shown but not offered as a choice, because it cannot answer a chat. The model the app is using is now read from the app's own saved choice when it is in manual routing, so the choice survives a restart and the page marks the model that is in use.
+- **Tests:** `cargo test --workspace` 888 passed, 0 failed, 2 ignored; `cargo clippy --workspace --all-targets -- -D warnings` clean; the smoke test 38/38; the crawler found nothing wrong on 20 screens; the visual comparison 8 screens within tolerance. Three new tests in `xeloxy-ui` start a fake Ollama that answers with three models, and show that the route returns those three with their sizes and their fit against the budget, that a runtime which does not answer is reported as not running with a reason, and that the fit helper holds at the edge of the budget. A live probe over the DevTools protocol read the page against the running Ollama: the page listed the same 13 models the runtime reported, the count in the header matched the list, the fit on each row agreed with the backend's own answer, and choosing a model changed the model the app uses.
 - **Blockers:** none - **Size:** medium.
 - **Note:** raised by the person on 2026-11-20. It belongs with the model catalog work, after D-14 and before D-15.
 
@@ -652,6 +653,14 @@ the sections above did not carry.
 - **Tests:** a live pick, a restart, and the settings screen showing the chosen model.
 - **Blockers:** none - **Size:** small.
 - **Note:** raised by the person on 2026-11-20. It belongs with the model selection work, after D-15.
+
+### D-20 The avatar hangs or disappears - NOT STARTED
+- **Description:** the person reports that the avatar sometimes hangs or disappears: after a launch, while moving between menus, and while moving between chat sessions. The avatar panel is drawn by the Three.js nanocube, and the shell redraws the whole app on every navigation, so the canvas is rebuilt more often than it needs to be.
+- **Dependencies:** none - **Deliverables:** `modules/avatar.js`, `modules/render.js`, `modules/views/shell.js`, `crates/xeloxy-ui/src/assets/avatar/nanocube.js`.
+- **Acceptance:** the avatar stays on screen through a launch and through every navigation; it keeps moving when the app is idle; it does not rebuild its scene on a redraw that did not change it; a lost WebGL context is recovered instead of leaving an empty panel.
+- **Tests:** a live run that opens each screen and each chat in turn, with the avatar checked on every screen; a run that leaves the app idle and watches the frame counter.
+- **Blockers:** none - **Size:** medium.
+- **Note:** raised by the person on 2026-11-20. It belongs with the avatar work, after D-19 and before Step 6b.
 
 ---
 

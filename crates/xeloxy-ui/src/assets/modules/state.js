@@ -97,6 +97,9 @@ export const state = {
   allp: [],
   oll: [],
   ollSel: 0,
+  /* What the local runtime said: whether it is running, why it did not
+     answer, and the budget its models are measured against. */
+  ollState: { running: false, reason: "", budget: 0, loaded: false },
   vprov: [],
   grants: [],
   folders: [],

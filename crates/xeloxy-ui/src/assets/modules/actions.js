@@ -9,7 +9,7 @@ import { api } from "./api.js";
 import { $ } from "./dom.js";
 import { setAvatarState, setAvatarMouth } from "./avatar.js";
 import { render, toast } from "./render.js";
-import { refreshBoard, refreshMcp } from "./loader.js";
+import { loadAll, refreshBoard, refreshLocalModels, refreshMcp, stopWatchingLocalModels, watchLocalModels } from "./loader.js";
 import { LABELS } from "./views/board.js";
 
 /* Ask the backend for something, and report a failure honestly. */
@@ -223,6 +223,8 @@ export const actions = {
     state.view = value;
     state.pop = null;
     state.mcpSel = 0;
+    /* The local runtime is only watched while its page is open. */
+    stopWatchingLocalModels();
     /* The board is written to from other places too, so it is read again
        whenever it is opened. */
     if (value === "board") refreshBoard().then(() => render());
@@ -232,11 +234,20 @@ export const actions = {
     state.sub = value;
     state.pop = null;
     state.modal = null;
+    /* The local runtime is watched while its page is open, so a runtime
+       that starts or stops is noticed. */
+    if (value === "ollama") {
+      refreshLocalModels().then(() => render());
+      watchLocalModels();
+    } else {
+      stopWatchingLocalModels();
+    }
   },
   sub2() {
     state.view = "settings";
     state.sub = "home";
     state.pop = null;
+    stopWatchingLocalModels();
   },
   T(value) {
     toast(value);
@@ -856,8 +867,51 @@ export const actions = {
     state.grants.splice(Number(value), 1);
     await call("/api/approvals/revoke", { method: "POST", body: { capability: grant } }, "The grant could not be withdrawn.");
   },
-  os(value) {
-    state.ollSel = Number(value);
+  /* Read the local runtime again. */
+  async ollr() {
+    await refreshLocalModels();
+    render();
+  },
+  /* Choose a local model for the chats.
+   *
+   * The model has to be in the catalogue before it can be chosen, so the
+   * runtime is asked for its models and the local provider is connected
+   * first. A local runtime needs no key. */
+  async os(value) {
+    const index = Number(value);
+    const model = state.oll[index];
+    if (!model) return;
+    state.ollSel = index;
+    render();
+
+    const discovered = await call(
+      "/api/providers/discover",
+      { method: "POST", body: { id: "ollama" } },
+      "The local runtime could not be read.",
+    );
+    if (!discovered) return;
+
+    const connected = await call(
+      "/api/providers/connect",
+      { method: "POST", body: { id: "ollama" } },
+      "The local runtime could not be connected.",
+    );
+    if (!connected) return;
+
+    const chosen = await call(
+      "/api/models/select",
+      { method: "POST", body: { model: `ollama/${model.id}` } },
+      "That model could not be chosen.",
+    );
+    if (!chosen) return;
+
+    /* The catalogue is read again, because the local models are in it now.
+       The choice is set after that, so the reading does not put the old
+       model back. */
+    await loadAll();
+    state.model = `ollama/${model.id}`;
+    toast(`${model.n} is now the model for new chats.`);
+    render();
   },
   pa() {
     state.modal = "prov";

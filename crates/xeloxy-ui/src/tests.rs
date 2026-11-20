@@ -1491,3 +1491,190 @@ async fn a_bound_workspace_is_offered_in_the_rail() {
         "the folder is offered: {folders:?}"
     );
 }
+
+/// A fake Ollama runtime that answers with a fixed list of models.
+async fn start_fake_ollama() -> String {
+    use axum::routing::get;
+    use axum::Json;
+    use axum::Router;
+
+    async fn tags() -> Json<serde_json::Value> {
+        Json(serde_json::json!({
+            "models": [
+                {
+                    "name": "qwen2.5-coder:3b",
+                    "size": 1_929_912_626_u64,
+                    "details": {
+                        "parameter_size": "3B",
+                        "quantization_level": "Q4_K_M",
+                        "family": "qwen2"
+                    }
+                },
+                {
+                    "name": "gemma4:e2b-it-qat",
+                    "size": 4_336_358_185_u64,
+                    "details": {
+                        "parameter_size": "2B",
+                        "quantization_level": "Q8_0",
+                        "family": "gemma4"
+                    }
+                },
+                {
+                    "name": "qwen3-embedding:0.6b",
+                    "size": 639_150_858_u64,
+                    "details": { "parameter_size": "0.6B", "family": "qwen3" }
+                }
+            ]
+        }))
+    }
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("the fake runtime binds");
+    let address = listener.local_addr().expect("the address");
+    let app = Router::new().route("/api/tags", get(tags));
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    format!("http://{address}/v1")
+}
+
+#[tokio::test]
+async fn the_local_models_are_the_ones_the_runtime_reports() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let vault = test_vault(dir.path());
+    let paths = test_paths(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), vault.clone())
+            .await
+            .expect("the state starts"),
+    );
+
+    /* The runtime is pointed at a fake one, so the test does not depend on
+    what happens to be running on the machine. */
+    let base_url = start_fake_ollama().await;
+    {
+        let mut router = state.router.write().await;
+        let mut definition = router
+            .registry()
+            .provider("ollama")
+            .cloned()
+            .expect("the Ollama provider is in the catalogue");
+        definition.base_url = base_url;
+        router.registry_mut().register_provider(definition);
+    }
+
+    let app = crate::router(state);
+    let response = app
+        .oneshot(
+            axum::http::Request::get("/api/local/models?id=ollama")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("the body is read");
+    let body: serde_json::Value = serde_json::from_slice(&body).expect("the body is json");
+
+    assert_eq!(body["running"], true);
+    assert_eq!(body["reason"], "");
+    let models = body["models"].as_array().expect("the models are a list");
+    assert_eq!(models.len(), 3, "every model the runtime reports is listed");
+
+    let names: Vec<&str> = models
+        .iter()
+        .map(|model| model["name"].as_str().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        names,
+        vec![
+            "qwen2.5-coder:3b",
+            "gemma4:e2b-it-qat",
+            "qwen3-embedding:0.6b"
+        ],
+        "the names are the ones the runtime knows"
+    );
+
+    /* The embedding model is marked, so the interface can say what it is. */
+    assert_eq!(models[2]["embedding"], true);
+    assert_eq!(models[0]["embedding"], false);
+
+    /* The fit is decided against the budget for local models. */
+    let budget = body["vram_budget_mb"].as_u64().unwrap_or_default();
+    assert!(budget > 0, "the machine has a budget: {budget}");
+    let fits: Vec<bool> = models
+        .iter()
+        .map(|model| model["fits"].as_bool().unwrap_or(false))
+        .collect();
+    let size = |index: usize| models[index]["size_bytes"].as_u64().unwrap_or_default();
+    assert_eq!(
+        fits[0],
+        size(0) <= budget * 1024 * 1024,
+        "the fit follows the budget"
+    );
+    assert_eq!(
+        fits[1],
+        size(1) <= budget * 1024 * 1024,
+        "the fit follows the budget"
+    );
+}
+
+#[tokio::test]
+async fn a_runtime_that_is_not_running_is_reported_as_not_running() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let vault = test_vault(dir.path());
+    let paths = test_paths(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), vault.clone())
+            .await
+            .expect("the state starts"),
+    );
+
+    /* A port that nothing is listening on. */
+    {
+        let mut router = state.router.write().await;
+        let mut definition = router
+            .registry()
+            .provider("ollama")
+            .cloned()
+            .expect("the Ollama provider is in the catalogue");
+        definition.base_url = "http://127.0.0.1:1/v1".to_string();
+        router.registry_mut().register_provider(definition);
+    }
+
+    let app = crate::router(state);
+    let response = app
+        .oneshot(
+            axum::http::Request::get("/api/local/models?id=ollama")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("the body is read");
+    let body: serde_json::Value = serde_json::from_slice(&body).expect("the body is json");
+
+    assert_eq!(body["running"], false);
+    assert_eq!(body["models"].as_array().map(Vec::len), Some(0));
+    let reason = body["reason"].as_str().unwrap_or_default();
+    assert!(
+        !reason.is_empty(),
+        "the reason the runtime did not answer is kept"
+    );
+}
+
+#[test]
+fn a_model_fits_when_it_is_inside_the_budget() {
+    assert!(crate::fits_local_budget(1_000, 1));
+    assert!(!crate::fits_local_budget(2 * 1024 * 1024, 1));
+    assert!(crate::fits_local_budget(1024 * 1024, 1));
+    assert!(!crate::fits_local_budget(1024 * 1024 + 1, 1));
+    /* A machine with no measured budget is not a machine that can say no. */
+    assert!(crate::fits_local_budget(u64::MAX, 0));
+}

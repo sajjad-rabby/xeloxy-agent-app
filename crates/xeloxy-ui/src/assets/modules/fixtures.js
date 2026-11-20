@@ -128,10 +128,10 @@ export const fixtures = {
   allp: ["OpenAI", "Anthropic", "Google", "Mistral", "Groq", "OpenCode Zen"],
 
   oll: [
-    { n: "phi4-mini:latest", s: "2.3 GB", f: "Fits 6 GB" },
-    { n: "gemma4:e2b-it-qat", s: "4 GB", f: "Fits 6 GB" },
-    { n: "qwen3-embedding:0.6b", s: "609 MB", f: "Embeddings only" },
-    { n: "sample-70b-q4", s: "40 GB", f: "Too large for 6 GB" },
+    { id: "phi4-mini:latest", n: "phi4-mini:latest", s: "2.3 GB", f: "Fits 6 GB" },
+    { id: "gemma4:e2b-it-qat", n: "gemma4:e2b-it-qat", s: "4 GB", f: "Fits 6 GB" },
+    { id: "qwen3-embedding:0.6b", n: "qwen3-embedding:0.6b", s: "609 MB", f: "Embeddings only" },
+    { id: "sample-70b-q4", n: "sample-70b-q4", s: "40 GB", f: "Too large for 6 GB" },
   ],
 
   grants: ["Write files inside src/", "Run cargo test"],
@@ -194,6 +194,7 @@ export function applyFixtures(state) {
   state.mcp = fixtures.mcp.map((m) => ({ ...m }));
   state.prov = fixtures.prov.map((p) => ({ ...p }));
   state.oll = fixtures.oll.map((o) => ({ ...o }));
+  state.ollState = { running: true, reason: "", budget: 6144, loaded: true };
   state.ws = fixtures.ws.map((w) => ({ ...w, chats: [...w.chats] }));
   state.models = fixtures.models.map((m) => ({ ...m, e: [...m.e] }));
   state.eff = { ...fixtures.eff };

@@ -206,14 +206,30 @@ export function settings() {
   }
 
   if (state.sub === "ollama") {
+    /* The runtime is the authority. A runtime that is not running is said
+       so, rather than shown as an empty list. */
+    const runtime = state.ollState || { running: false, reason: "", loaded: false };
+    const budgetGb = ((runtime.budget || 0) / 1024).toFixed(1);
+    const banner = runtime.loaded
+      ? runtime.running
+        ? `<div class="cd pad ok" style="margin:12px 0">● Ollama running (${state.oll.length} models)</div>`
+        : `<div class="cd pad er" style="margin:12px 0">● Ollama is not running. ${escapeHtml(runtime.reason || "")}</div>`
+      : `<div class="cd pad" style="margin:12px 0">Reading the local runtime…</div>`;
     content =
       heading("Ollama", "Connect to Ollama and manage local models") +
-      `<div class="cd pad"><div class="row"><b>Configuration</b><span class="sp"></span><button data-a="T" data-v="Refreshed" aria-label="Refresh">${ic("cl")}</button></div><div class="cd pad ok" style="margin:12px 0">● Ollama running (${state.oll.length} models)</div>${state.oll
-        .map(
-          (model, index) =>
-            `<button class="pr cd" style="margin-bottom:6px" data-a="os" data-v="${index}"><span class="dot" style="background:${state.ollSel === index ? "var(--ac)" : "var(--ln)"}"></span><b style="flex:1">${escapeHtml(model.n)}</b><span class="mu sm">${escapeHtml(model.s)} · ${escapeHtml(model.f)}</span></button>`,
-        )
-        .join("")}<div class="mu sm">Fit is estimated for this machine's VRAM.</div></div>`;
+      `<div class="cd pad"><div class="row"><b>Configuration</b><span class="sp"></span><button data-a="ollr" aria-label="Refresh">${ic("cl")}</button></div>${banner}${state.oll
+        .map((model, index) => {
+          /* An embedding model cannot answer a chat, so it is shown but not
+             offered as a choice. */
+          const chosen = state.model === `ollama/${model.id}`;
+          const dot = `<span class="dot" style="background:${chosen ? "var(--ac)" : "var(--ln)"}"></span>`;
+          const label = `<b style="flex:1">${escapeHtml(model.n)}</b><span class="mu sm">${escapeHtml(model.s)} · ${escapeHtml(model.f)}</span>`;
+          if (model.embedding) {
+            return `<div class="pr cd" style="margin-bottom:6px">${dot}${label}</div>`;
+          }
+          return `<button class="pr cd" style="margin-bottom:6px" data-a="os" data-v="${index}">${dot}${label}</button>`;
+        })
+        .join("")}<div class="mu sm">Fit is estimated for this machine's VRAM${budgetGb !== "0.0" ? ` (${budgetGb} GB is left for local models)` : ""}.</div></div>`;
   }
 
   if (state.sub === "appearance") {
