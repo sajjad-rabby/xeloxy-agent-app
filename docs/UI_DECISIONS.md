@@ -550,3 +550,17 @@ stubs. The decisions below are the ones that were open while that was built.
 | D154 | Approval cards answer through the real route | A count with no way to answer is a dead end. Allow once, Always and Reject call the route the gate already exposes | UI | Built. `crates/xeloxy-ui/src/assets/modules/actions.js` and `views/dashboard.js`. `appr` posts the answer |
 | D155 | An abandoned request is dismissed, not answered | A request left over from a run that ended cannot be answered; offering Allow would only fail with a conflict | UI | Built. `crates/xeloxy-ui/src/assets/modules/actions.js`. `apprd` calls the dismiss route |
 | D156 | The approval card appears only when something is waiting | The reference layout has no such card, and an empty card would change the dashboard for no reason | UI | Built. `crates/xeloxy-ui/src/assets/modules/views/dashboard.js`. The card is conditional |
+
+## Part T. Decisions taken for the skills views (2026-11-21)
+
+The directive removes the skill detail view and asks for a list view and a
+grid view over the same real skills. The decisions below are the ones that
+were open while that was built.
+
+| ID | Decision | Why | Owner | Status and evidence |
+| --- | --- | --- | --- | --- |
+| D157 | The detail view and its navigation are removed | The directive says the design must not have a separate skill view; keeping a hidden one would leave broken navigation | UI | Built. `crates/xeloxy-ui/src/assets/modules/views/skills.js`. `sksel` and `skback` are gone |
+| D158 | One toggle switches between list and grid | Both modes show the same skills, so one small control in the header is enough | UI | Built. `crates/xeloxy-ui/src/assets/modules/views/skills.js`. `skview` sets `state.skView` |
+| D159 | Both views carry the same operations | Switching the view must not hide enable, remove or metadata | UI | Built. `crates/xeloxy-ui/src/assets/modules/views/skills.js`. Shared `skillActions` and `skillMeta` helpers |
+| D160 | The grid is the default | It is the reference's existing shape, so the change is the smallest that satisfies the directive | UI | Built. `crates/xeloxy-ui/src/assets/modules/state.js`. `skView` starts as `grid` |
+| D161 | The visual gate records a budget for this screen | The directive overrides the reference here, so the app intentionally differs and the strict comparison would always fail | Tooling | Built. `tools/visual/deviations.json` and `tools/visual/compare.js`. A `mainBudget` for skills only |

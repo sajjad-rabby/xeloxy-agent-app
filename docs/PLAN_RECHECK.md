@@ -203,7 +203,7 @@ sits behind this table is `docs/CONTINUATION_AUDIT.md`.
 | Requirement | Status | Evidence | Commit | Owner | Next action |
 |---|---|---|---|---|---|
 | The Skills screen matches the reference | DONE | `modules/views/skills.js` | `df8539b` | 7.1 | None |
-| The detail view shows source, scope, tools, usage and SKILL.md | DONE | The same file | `df8539b` | 7.1 | None |
+| The detail view shows source, scope, tools, usage and SKILL.md | SUPERSEDED | The directive V2 section 2.1 removes the detail view; the skills screen now has list and grid views over the same real skills | `67ec1aa` | 7.1 | None |
 | The Add skill sheet has name, description, instructions, scope and folder import | PARTLY DONE | The sheet is drawn; the folder import and the save are not wired | `df8539b` | 7.1 | Wire the import and the save |
 | A skill is a folder with a SKILL.md | PARTLY DONE | `GET /api/skills` reads real folders; the write path does not exist | `df8539b` | 7.2 | Add the write path |
 | Front matter is validated and a bad skill shows a readable error | NOT DONE | No validation | n/a | 7.2 | Add the validation |
