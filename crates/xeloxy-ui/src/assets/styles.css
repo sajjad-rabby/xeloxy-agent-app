@@ -94,3 +94,101 @@ html.compact .sr { padding-top: 8px; padding-bottom: 8px; }
 html.compact .body .wrap { gap: 8px; }
 html.compact .cd.pad { padding: 10px 12px; }
 html.hidebar .hd { display: none; }
+
+/* ------------------------------------------------------------
+   V2-D: the refined glass design system.
+
+   This layer adds tokens and targeted rules on top of the preserved
+   reference stylesheet. It does not rewrite the reference rules; it
+   refines them through a consistent token set. The avatar panel is
+   deliberately excluded. Every effect is progressive: where backdrop
+   filtering is unsupported, the solid fallbacks above still apply.
+   ------------------------------------------------------------ */
+
+:root{
+  /* Radius scale */
+  --r-sm:8px; --r-md:12px; --r-lg:16px; --r-pill:999px;
+  /* Spacing scale */
+  --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:24px;
+  /* Typography scale */
+  --fs-xs:12px; --fs-sm:13px; --fs-md:14px; --fs-lg:18px; --fs-xl:22px;
+  --lh-body:1.5; --lh-head:1.25;
+  /* Control sizing */
+  --control-h:34px; --row-pad:10px;
+  /* Glass surfaces: layered translucency and fine highlights */
+  --glass-1:color-mix(in srgb, var(--cd) 88%, transparent);
+  --glass-2:color-mix(in srgb, var(--cd) 78%, transparent);
+  --glass-3:color-mix(in srgb, var(--cd) 68%, transparent);
+  --glass-line:color-mix(in srgb, var(--tx) 12%, transparent);
+  --glass-hi:color-mix(in srgb, var(--tx) 6%, transparent);
+  --shadow-1:0 2px 8px #0002;
+  --shadow-2:0 8px 28px #0004;
+  --shadow-3:0 18px 48px #0006;
+  --glass-blur:14px;
+  --motion-fast:120ms;
+}
+[data-theme=light]{
+  --glass-1:color-mix(in srgb, var(--cd) 92%, transparent);
+  --glass-2:color-mix(in srgb, var(--cd) 86%, transparent);
+  --glass-3:color-mix(in srgb, var(--cd) 80%, transparent);
+  --glass-line:color-mix(in srgb, var(--tx) 10%, transparent);
+  --glass-hi:color-mix(in srgb, #fff 60%, transparent);
+  --shadow-1:0 2px 8px #0001;
+  --shadow-2:0 8px 28px #0002;
+  --shadow-3:0 18px 48px #0003;
+}
+
+/* Typography: one scale for the shared classes. */
+body{font-size:var(--fs-md);line-height:var(--lh-body)}
+.sm,.grp,.tb th,.ft-model,.kb,pre{font-size:var(--fs-xs)}
+.chip{font-size:var(--fs-sm)}
+h1,h2,h3{line-height:var(--lh-head);font-weight:600}
+
+/* Controls: consistent heights and radii. */
+.pb,.ol{min-height:var(--control-h)}
+.in{min-height:var(--control-h)}
+.it{padding:var(--row-pad) 10px}
+.sr{padding:var(--row-pad) 0}
+.cd{border-radius:var(--r-md)}
+.md{border-radius:var(--r-lg)}
+.pop{border-radius:var(--r-md)}
+.cb{border-radius:var(--r-lg)}
+
+/* Glass surfaces. Elevated layers get more blur and a deeper shadow. */
+.sd{background:var(--glass-1);border-right-color:var(--glass-line)}
+.hd{background:var(--glass-1);border-bottom-color:var(--glass-line)}
+.cd{background:var(--glass-1);border-color:var(--glass-line);box-shadow:var(--shadow-1)}
+.cmp .cb{background:var(--glass-2);border-color:var(--glass-line);box-shadow:var(--shadow-1)}
+.bl{background:var(--glass-1);border-color:var(--glass-line)}
+
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)){
+  .sd,.hd{backdrop-filter:blur(var(--glass-blur));-webkit-backdrop-filter:blur(var(--glass-blur))}
+  .pop,.md{background:var(--glass-3);border-color:var(--glass-line);box-shadow:var(--shadow-3);backdrop-filter:blur(calc(var(--glass-blur) + 6px));-webkit-backdrop-filter:blur(calc(var(--glass-blur) + 6px))}
+  .cmp .cb{backdrop-filter:blur(var(--glass-blur));-webkit-backdrop-filter:blur(var(--glass-blur))}
+  .tst{backdrop-filter:blur(var(--glass-blur));-webkit-backdrop-filter:blur(var(--glass-blur))}
+}
+/* Fallback for browsers without backdrop filtering. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))){
+  .pop,.md{background:var(--cd);box-shadow:var(--shadow-3)}
+}
+
+/* Fine highlight on elevated surfaces, drawn with an inset shadow so it
+   costs no extra layout. */
+.md,.pop{box-shadow:var(--shadow-3),inset 0 1px 0 var(--glass-hi)}
+
+/* Interaction states: hover, active, selected and disabled. */
+.pb:hover,.ol:hover{filter:brightness(1.06)}
+.pb:active,.ol:active{transform:translateY(1px)}
+.it.on{background:var(--hv);box-shadow:inset 2px 0 0 var(--ac)}
+.chip:hover{border-color:var(--ac)}
+button:disabled,.in:disabled{opacity:.45;cursor:not-allowed}
+.cd:hover{border-color:var(--glass-line)}
+
+/* Responsive: cap very wide content, ease short viewports, and respect
+   reduced motion. The existing 1100/800 breakpoints stay in force. */
+@media(min-width:1800px){.wrap,.cmp{max-width:900px}}
+@media(max-height:640px){.body{padding:14px}.hd{height:42px}.sr{padding:6px 0}}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}
+  .sh{animation:none;background:none;color:var(--mu)}
+}

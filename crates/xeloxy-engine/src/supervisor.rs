@@ -247,6 +247,17 @@ impl EngineSupervisor {
 
     /// Start the server and walk the readiness ladder.
     pub async fn start(&self) -> Result<()> {
+        /* A previous start may have left a child behind, for example when
+        its readiness probe timed out. Reap it before launching another,
+        so a failed start cannot leak a sidecar or hold its port. */
+        {
+            let mut inner = self.inner.lock().await;
+            if let Some(mut child) = inner.child.take() {
+                let _ = child.kill().await;
+                let _ = child.wait().await;
+            }
+        }
+
         let binary = match self.config.resolve_binary() {
             Some(binary) => binary,
             None => {
@@ -392,6 +403,16 @@ impl EngineSupervisor {
         match self.wait_ready(timeout).await {
             Ok(()) => Ok(()),
             Err(err) => {
+                /* A child that never became ready is not a running engine.
+                Reap it here so the next start is clean and the port is
+                free, instead of leaving an orphan behind. */
+                {
+                    let mut inner = self.inner.lock().await;
+                    if let Some(mut child) = inner.child.take() {
+                        let _ = child.kill().await;
+                        let _ = child.wait().await;
+                    }
+                }
                 self.set_readiness(Readiness::Failed, Some(err.to_string()))
                     .await;
                 Err(err)

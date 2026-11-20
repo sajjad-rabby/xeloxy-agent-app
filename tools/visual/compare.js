@@ -59,6 +59,12 @@ const REFERENCE = path.resolve(
     "docs/ui-reference/XELOXY_UI_REFERENCE.html",
   ),
 );
+/* An approved baseline of app screenshots. When set, the app is compared
+   against these instead of the immutable reference prototype, so a
+   deliberate design refinement can be regression-tested. */
+const BASELINE_DIR = args.includes("--baseline-dir")
+  ? path.resolve(argValue("--baseline-dir", ""))
+  : null;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -307,6 +313,16 @@ const COMPARE = `
   const shots = { reference: {}, app: {} };
 
   if (DO_CAPTURE) {
+    if (BASELINE_DIR) {
+      /* Compare against an approved baseline of app screenshots. Only the
+         reference side is loaded from disk; the app is captured live below. */
+      console.log(`using approved baseline: ${BASELINE_DIR}`);
+      for (const [name] of SCREENS) {
+        shots.reference[name] = fs
+          .readFileSync(path.join(BASELINE_DIR, `${name}.png`))
+          .toString("base64");
+      }
+    } else {
     /* The reference is served over a local HTTP server, because a file
        URL would not run its module script. */
     const root = path.dirname(REFERENCE);
@@ -333,6 +349,7 @@ const COMPARE = `
       shots.reference[name] = (await cdp.shot()).toString("base64");
       console.log(`  reference/${name}.png`);
     }
+    } /* end of reference capture (else branch) */
 
     console.log("capturing the app…");
     const appUrl = new URL(page.url);
@@ -389,7 +406,7 @@ const COMPARE = `
       console.log(`  app/${name}.png`);
     }
 
-    server.close();
+    if (typeof server !== "undefined") server.close();
   } else {
     for (const [name] of SCREENS) {
       shots.reference[name] = fs
@@ -508,5 +525,6 @@ const COMPARE = `
   process.exit(failures === 0 ? 0 : 1);
 })().catch((err) => {
   console.error(`the comparison failed: ${err && err.message ? err.message : err}`);
+  if (process.env.VISUAL_DEBUG) console.error(err && err.stack);
   process.exit(2);
 });
