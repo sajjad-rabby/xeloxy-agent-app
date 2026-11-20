@@ -73,11 +73,11 @@ const GAIN = { cubes: 0.45, portrait: 0.9, bloom: 0.22 };
    ------------------------------------------------------------ */
 
 const EMO = {
-  idle:              { c: [0.35, 0.65, 1.0], sp: 1.0, ring: 1.0,  smile: 0.30, gaze: [0, 0],     tilt: 0.00 },
-  listening:         { c: [0.20, 1.0, 1.0],  sp: 0.8, ring: 0.7,  smile: 0.40, gaze: [0, 0],     tilt: 0.05 },
-  thinking:          { c: [0.70, 0.45, 1.0], sp: 0.5, ring: -0.6, smile: 0.10, gaze: [-0.5, 0.6], tilt: -0.07 },
-  speaking:          { c: [0.40, 0.55, 1.0], sp: 1.5, ring: 2.4,  smile: 0.55, gaze: [0, 0],     tilt: 0.00 },
-  executing:         { c: [0.25, 0.85, 1.0], sp: 1.8, ring: 1.6,  smile: 0.20, gaze: [0.4, 0.2], tilt: 0.03 },
+  idle:              { c: [0.35, 0.82, 0.78], sp: 1.0, ring: 1.0,  smile: 0.30, gaze: [0, 0],     tilt: 0.00 },
+  listening:         { c: [0.35, 1.0, 0.92],  sp: 0.8, ring: 0.7,  smile: 0.40, gaze: [0, 0],     tilt: 0.05 },
+  thinking:          { c: [0.45, 0.75, 0.85], sp: 0.5, ring: -0.6, smile: 0.10, gaze: [-0.5, 0.6], tilt: -0.07 },
+  speaking:          { c: [0.40, 0.88, 0.82], sp: 1.5, ring: 2.4,  smile: 0.55, gaze: [0, 0],     tilt: 0.00 },
+  executing:         { c: [0.30, 0.95, 0.85], sp: 1.8, ring: 1.6,  smile: 0.20, gaze: [0.4, 0.2], tilt: 0.03 },
   awaiting_approval: { c: [1.0, 0.72, 0.25], sp: 0.6, ring: 0.3,  smile: 0.05, gaze: [0, 0.3],   tilt: 0.08 },
   success:           { c: [0.35, 1.0, 0.75], sp: 1.3, ring: 1.8,  smile: 1.00, gaze: [0, 0],     tilt: 0.06 },
   error:             { c: [1.0, 0.35, 0.40], sp: 0.9, ring: -1.2, smile: 0.00, gaze: [0, -0.4],  tilt: -0.10 },
@@ -142,9 +142,9 @@ export function createNanoCubeAvatar(options = {}) {
     c.width = 2; c.height = 512;
     const x = c.getContext("2d");
     const g = x.createLinearGradient(0, 0, 0, 512);
-    g.addColorStop(0, "#090a2c");
-    g.addColorStop(0.5, "#1a1050");
-    g.addColorStop(1, "#05071a");
+    g.addColorStop(0, "#04191c");
+    g.addColorStop(0.5, "#0a3a3a");
+    g.addColorStop(1, "#021214");
     x.fillStyle = g;
     x.fillRect(0, 0, 2, 512);
     const t = new THREE.CanvasTexture(c);
@@ -183,13 +183,13 @@ export function createNanoCubeAvatar(options = {}) {
   scene.add(plat);
   const base = new THREE.Mesh(
     new THREE.CylinderGeometry(2.7, 2.9, 0.15, 64),
-    new THREE.MeshBasicMaterial({ color: 0x0a0e3a }),
+    new THREE.MeshBasicMaterial({ color: 0x062a2a }),
   );
   base.position.y = -0.1;
   plat.add(base);
   const pRings = [
-    [0.9, 1.0, 0x56e6ff], [1.25, 1.29, 0x8a5cff], [1.6, 1.63, 0x39a0ff],
-    [1.95, 2.0, 0xd04dff], [2.35, 2.38, 0x39a0ff], [2.7, 2.75, 0x56e6ff],
+    [0.9, 1.0, 0x5ad1c8], [1.25, 1.29, 0x8fe9dd], [1.6, 1.63, 0x38b8ae],
+    [1.95, 2.0, 0xa8f0e6], [2.35, 2.38, 0x38b8ae], [2.7, 2.75, 0x5ad1c8],
   ].map(([a, b, c]) => {
     const m = new THREE.Mesh(new THREE.RingGeometry(a, b, 96), glowMat(c, 0.9));
     m.rotation.x = -Math.PI / 2;
@@ -199,7 +199,7 @@ export function createNanoCubeAvatar(options = {}) {
   const disc = new THREE.Mesh(
     new THREE.CircleGeometry(2.9, 64),
     new THREE.MeshBasicMaterial({
-      map: radialTex("rgba(90,200,255,.8)", "rgba(120,60,255,0)"),
+      map: radialTex("rgba(90,209,200,.8)", "rgba(20,90,85,0)"),
       transparent: true, blending: AD, depthWrite: false,
     }),
   );
@@ -211,7 +211,7 @@ export function createNanoCubeAvatar(options = {}) {
     new THREE.ShaderMaterial({
       transparent: true, blending: AD, depthWrite: false, side: THREE.DoubleSide,
       vertexShader: "varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}",
-      fragmentShader: "varying vec2 vUv;void main(){float a=pow(1.-vUv.y,2.)*.16;gl_FragColor=vec4(.3,.6,1.,a);}",
+      fragmentShader: "varying vec2 vUv;void main(){float a=pow(1.-vUv.y,2.)*.16;gl_FragColor=vec4(.35,.82,.78,a);}",
     }),
   );
   beam.position.y = 2.3;
@@ -221,7 +221,7 @@ export function createNanoCubeAvatar(options = {}) {
   const orbs = [
     [1.95, 0.3, 0, 0.5], [2.25, -0.5, 0.4, -0.35], [2.55, 0.9, -0.3, 0.25],
   ].map(([r, rx, rz, s]) => {
-    const m = new THREE.Mesh(new THREE.TorusGeometry(r, 0.008, 6, 180), glowMat(0x56e6ff, 0.85));
+    const m = new THREE.Mesh(new THREE.TorusGeometry(r, 0.008, 6, 180), glowMat(0x5ad1c8, 0.85));
     m.position.y = -0.9;
     m.rotation.set(Math.PI / 2 + rx * 0.3, 0, rz);
     m.userData = { s, rx, rz };
@@ -235,11 +235,11 @@ export function createNanoCubeAvatar(options = {}) {
      competed with the avatar instead of supporting it. The face, the
      platform and the grid are untouched. */
   for (const s of [-1, 1]) {
-    const p = new THREE.Mesh(new THREE.BoxGeometry(0.3, 10, 0.3), new THREE.MeshBasicMaterial({ color: 0x151c70 }));
+    const p = new THREE.Mesh(new THREE.BoxGeometry(0.3, 10, 0.3), new THREE.MeshBasicMaterial({ color: 0x0d3a38 }));
     p.position.set(s * 6.2, 0.5, -6);
     scene.add(p);
   }
-  const grid = new THREE.GridHelper(60, 60, 0x6a3cff, 0x1a2a8a);
+  const grid = new THREE.GridHelper(60, 60, 0x2a9d94, 0x0d3a38);
   grid.position.y = -2.15;
   grid.material.transparent = true;
   grid.material.opacity = 0.4;
@@ -247,7 +247,7 @@ export function createNanoCubeAvatar(options = {}) {
   const backGlow = new THREE.Mesh(
     new THREE.PlaneGeometry(14, 14),
     new THREE.MeshBasicMaterial({
-      map: radialTex("rgba(110,70,255,.3)", "rgba(20,40,160,0)"),
+      map: radialTex("rgba(90,209,200,.3)", "rgba(10,60,58,0)"),
       transparent: true, blending: AD, depthWrite: false,
     }),
   );
@@ -264,7 +264,7 @@ export function createNanoCubeAvatar(options = {}) {
   const fdata = [...Array(FC)].map(() => ({
     a: R() * 6.28, r: 2.2 + R() * 4.5, y: -1.8 + R() * 5, s: 0.3 + R() * 1.2, z: R() * 6.28, k: 0.3 + R() * 1.5,
   }));
-  const fcols = [0x56e6ff, 0x9b5cff, 0xff4fd0, 0x3f8cff];
+  const fcols = [0x5ad1c8, 0x8fe9dd, 0x38b8ae, 0xa8f0e6];
   fdata.forEach((_, i) => fcubes.setColorAt(i, new THREE.Color(fcols[i % 4])));
   scene.add(fcubes);
   const dust = (() => {
@@ -274,7 +274,7 @@ export function createNanoCubeAvatar(options = {}) {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.BufferAttribute(a, 3));
     const p = new THREE.Points(g, new THREE.PointsMaterial({
-      color: 0x9fd0ff, size: 0.035, transparent: true, opacity: 0.7, blending: AD, depthWrite: false,
+      color: 0xa8e8df, size: 0.035, transparent: true, opacity: 0.7, blending: AD, depthWrite: false,
     }));
     scene.add(p);
     return p;
@@ -764,7 +764,7 @@ void main(){
     orbs.forEach((o, i) => {
       o.rotation.y = S.ringPhase * o.userData.s * 2 + i;
       o.rotation.x = Math.PI / 2 + o.userData.rx * 0.3 + Math.sin(t * 0.3 + i) * 0.05 * live;
-      o.material.color.set(0x56e6ff).lerp(emoC, 0.55);
+      o.material.color.set(0x5ad1c8).lerp(emoC, 0.55);
       o.material.opacity = 0.6 + 0.3 * Math.sin(t * 2 + i);
     });
     pRings.forEach((r, i) => {
