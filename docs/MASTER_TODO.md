@@ -853,15 +853,15 @@ the installed release build, not on the development executable.
 | V2-G2 | The Windows version information | P1 | V2-F6 | The executable reports ProductName XELOXY, FileDescription XELOXY Desktop, Company/Publisher Symcora, Sole Developer Sajjad Rabby, and the product and file versions | IN PROGRESS | small |
 | V2-G3 | The AppUserModelID | P1 | V2-F6 | One consistent AppUserModelID is set for the application and its shortcuts | COMPLETE | small |
 | V2-G4 | The Start Menu shortcut icon | P1 | V2-F6 | The Start Menu and the other approved shortcuts use the correct XELOXY icon | IN PROGRESS | small |
-| V2-G5 | The process tree in Task Manager | P1 | V2-F6 | The installed release build's process tree is inspected in Task Manager and recorded | NOT STARTED | medium |
-| V2-G6 | XELOXY as the identifiable main application | P1 | V2-G5 | XELOXY appears as the main application with its logo where Windows supports application grouping | NOT STARTED | medium |
-| V2-G7 | The WebView2 helper processes | P1 | V2-G5 | WebView2 Manager, GPU, renderer and other helper processes are left visible as legitimate processes, not disguised or eliminated | NOT STARTED | small |
+| V2-G5 | The process tree in Task Manager | P1 | V2-F6 | The installed release build's process tree is inspected in Task Manager and recorded | COMPLETE | medium |
+| V2-G6 | XELOXY as the identifiable main application | P1 | V2-G5 | XELOXY appears as the main application with its logo where Windows supports application grouping | COMPLETE | medium |
+| V2-G7 | The WebView2 helper processes | P1 | V2-G5 | WebView2 Manager, GPU, renderer and other helper processes are left visible as legitimate processes, not disguised or eliminated | COMPLETE | small |
 | V2-G8 | No Bun in the architecture | P1 | none | The application stays Rust-first; Bun is not introduced to imitate OpenWork | COMPLETE | small |
 | V2-G9 | OpenCode V2 as a managed child process | P1 | V2-E3 | OpenCode V2 runs as a properly managed child process with accurate lifecycle and shutdown handling | IN PROGRESS | medium |
 | V2-G10 | The runtime data stays on E: | P1 | V2-F3 | WebView2 user data and application-owned runtime data stay in the approved E: locations in development | IN PROGRESS | small |
-| V2-G11 | No remote debugging in production | P1 | V2-F6 | CDP and remote debugging are disabled in release builds and port 9222 is not exposed to ordinary production users | NOT STARTED | medium |
-| V2-G12 | Development and production are separated | P1 | V2-F6 | The development and production configurations are clearly separated | IN PROGRESS | medium |
-| V2-G13 | The installed build is verified | P1 | V2-F7, V2-G5 | The actual installed release build is verified, with Task Manager screenshots and process-tree evidence saved | NOT STARTED | medium |
+| V2-G11 | No remote debugging in production | P1 | V2-F6 | CDP and remote debugging are disabled in release builds and port 9222 is not exposed to ordinary production users | COMPLETE | medium |
+| V2-G12 | Development and production are separated | P1 | V2-F6 | The development and production configurations are clearly separated | COMPLETE | medium |
+| V2-G13 | The installed build is verified | P1 | V2-F7, V2-G5 | The actual installed release build is verified, with Task Manager screenshots and process-tree evidence saved | IN PROGRESS | medium |
 
 ### The release blockers
 
