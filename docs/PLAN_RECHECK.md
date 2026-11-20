@@ -75,7 +75,7 @@ sits behind this table is `docs/CONTINUATION_AUDIT.md`.
 | Connect more providers and All models stay reachable | PARTLY DONE | Both are in the popover, but the whole popover scrolls | `df8539b` | 3.3 | Split the list from the fixed action area |
 | The popover opens inside the visible area and flips | NOT DONE | The popover uses a fixed `left:18px;bottom:100%` | n/a | 3.3 | Anchor to the chip and clamp to the viewport |
 | Only the model list scrolls | NOT DONE | `.pop` carries `max-height:420px;overflow:auto` | n/a | 3.3 | Give the list its own scroll region |
-| The chosen model, engine and effort persist per session | NOT DONE | `state.model`, `state.engine` and `state.eff` are in memory only | n/a | 3.3 | Persist them and restore them when a chat is reopened |
+| The chosen model, engine and effort persist per session | DONE | The chat request carries the selection, the backend writes it onto the conversation after the run, and opening a chat puts it back. A live probe picked a model, the effort `low` and the engine Rig, and the reopened chat showed the same three | `25f8cf4` | 3.3 | None |
 | Only effort levels the live API proves | DONE | The levels come from `/api/models`; the frontend does not invent them | `df8539b` | 3.3 | None |
 
 ### 2.4 MCP details and management
@@ -136,7 +136,7 @@ sits behind this table is `docs/CONTINUATION_AUDIT.md`.
 | New session creates nothing until the prompt is sent | DONE | `send()` in `modules/actions.js` creates the session on submit | `df8539b` | 4.2 | None |
 | The new conversation joins the selected workspace | DONE | The workspace key travels with the request | `df8539b` | 4.2 | None |
 | No empty conversations from opening New session or changing the model | DONE | The session is created only in `send()` | `df8539b` | 4.2 | None |
-| An existing chat loads its history, workspace and selection | PARTLY DONE | The history and the workspace load; the model, engine and effort do not restore | `df8539b` | 4.3 | Persist and restore the selection |
+| An existing chat loads its history, workspace and selection | DONE | The history and the workspace load, and the model, the effort and the engine come back with them. An effort the model does not take is left out rather than carried over | `25f8cf4` | 4.3 | None |
 | The same composer and voice controls in both views | DONE | `composer()` is shared | `df8539b` | 4.3 | None |
 | The stable conversation id is used for every message | DONE | `state.cur` is the backend session id | `df8539b` | 4.3 | None |
 | No message lost to a late response, no duplicates | DONE | `applySessions()` keeps the loaded transcript | `df8539b` | 4.3 | None |
@@ -340,6 +340,6 @@ sits behind this table is `docs/CONTINUATION_AUDIT.md`.
 | Step 3: verify the reference and review Skills, Integrations, the MCP sheet and Settings | DONE | The checksum matches; the four sections were read against the implementation | `df8539b` | 20 | None |
 | Step 4: reconcile the four documents and write this table | PARTLY DONE | `docs/QUEUE_STATUS.md`, `docs/MASTER_TODO.md` and `docs/UI_DECISIONS.md` were read; `docs/openwork-ui/UI_WIRING.md` does not exist | `df8539b` | 20 | Write the missing wiring document |
 | Step 5: validate P1 visually, including the directive's fixes | NOT DONE | The P1 overrides are listed above and are not implemented | n/a | 20 | Implement them |
-| Step 6: reprioritize the P2 and WP-C to WP-I queue | DONE | The P2 order is in the directive; the engine delay is fixed and measured. The order the remaining work is done in is written out in `docs/MASTER_TODO.md` under Step 6b: D-16, D-15, D-10, D-11, D-13, D-17 | `026ee24` | 20 | Keep the order |
+| Step 6: reprioritize the P2 and WP-C to WP-I queue | DONE | The P2 order is in the directive; the engine delay is fixed and measured. The order the remaining work is done in is written out in `docs/MASTER_TODO.md` under Step 6b: D-16, D-15, D-10, D-11, D-13, D-17. The table now carries the state of each item, and D-16 and D-15 are done | `25f8cf4` | 20 | Keep the order |
 | Step 7: implement and test every remaining feature | NOT DONE | The rows above show what is left | n/a | 20 | Work down the P2 list |
 | Step 8: licensing, SBOM, release build, installer, update, rollback and reinstall | NOT DONE | Nothing has started | n/a | 20 | Start after P2 |
