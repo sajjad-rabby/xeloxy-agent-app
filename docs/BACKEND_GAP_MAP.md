@@ -184,9 +184,9 @@ does not reach a route.
 | GAP-11 | Update controls | Check now, roll back, download are tooltips or disabled | Engine update-mode route exists, no caller | Medium | V2-A4 | OPEN |
 | GAP-12 | Cache repair and reset | Both are tooltips | No route | Low | V2-A4 | OPEN |
 | GAP-13 | Model shortcuts | "+ Add model shortcut" is a tooltip | No route | Low | V2-A4 | OPEN |
-| GAP-14 | Authorized folders add | "+ Add folder" is a tooltip | Workspace routes exist, no caller | Medium | V2-F3 | OPEN |
+| GAP-14 | Authorized folders add | "+ Add folder" is a tooltip | Workspace routes exist, no caller | Medium | V2-F3 | CLOSED |
 | GAP-15 | Memory, usage, breakers, HAL | No interface reads these routes | Routes exist, no caller | Low | V2-A4 | OPEN |
-| GAP-16 | Board history and comment remove | No interface calls these routes | Routes exist, no caller | Low | V2-A4 | OPEN |
+| GAP-16 | Board history and comment remove | No interface calls these routes | Routes exist, no caller | Low | V2-A4 | PARTIAL |
 | GAP-17 | Slack connector routes | No interface calls them | Routes exist, no caller | Low | V2-A4 | OPEN |
 | GAP-18 | Migration screen | No interface opens the migration routes | Routes exist, no caller | High | V2-C | CLOSED |
 
