@@ -63,17 +63,17 @@ fn register_uninstall_at(
     let key = format!(r"HKEY_CURRENT_USER\{uninstall_key}");
     // The icon is the desktop shell when it is there, because that is
     // what the person launches.
-    let program = install_dir.join("XELOXY Desktop.exe");
+    let program = install_dir.join("xeloxy-desktop.exe");
     let program = if program.is_file() {
         program
     } else {
-        install_dir.join("XELOXY.exe")
+        install_dir.join("xeloxy.exe")
     };
 
     let values: [(&str, &str, String); 8] = [
         ("DisplayName", "REG_SZ", "XELOXY".to_string()),
         ("DisplayVersion", "REG_SZ", version.to_string()),
-        ("Publisher", "REG_SZ", "XELOXY".to_string()),
+        ("Publisher", "REG_SZ", "Symcora".to_string()),
         ("DisplayIcon", "REG_SZ", program.display().to_string()),
         (
             "InstallLocation",

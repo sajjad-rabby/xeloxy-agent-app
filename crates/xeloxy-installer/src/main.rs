@@ -223,7 +223,7 @@ fn install(
     print_stage(&reports[8]);
 
     println!("\nDone. Start XELOXY with:");
-    println!("  {}", install_dir.join("XELOXY Desktop.exe").display());
+    println!("  {}", install_dir.join("xeloxy-desktop.exe").display());
     Ok(())
 }
 
@@ -246,11 +246,11 @@ fn register(install_dir: &Path, profile_dir: &Path) -> (Option<PathBuf>, bool) {
     // The Start Menu entry opens the desktop shell, which is what a
     // person clicking it expects. The command line program is still
     // installed beside it.
-    let program = install_dir.join("XELOXY Desktop.exe");
+    let program = install_dir.join("xeloxy-desktop.exe");
     let program = if program.is_file() {
         program
     } else {
-        install_dir.join("XELOXY.exe")
+        install_dir.join("xeloxy.exe")
     };
     let uninstaller = install_dir.join("xeloxy-installer.exe");
     let mut shortcuts = Vec::new();
@@ -373,12 +373,14 @@ fn collect_payload(payload_dir: &Path) -> anyhow::Result<Vec<(PathBuf, String)>>
 
     let program = payload_dir.join("xeloxy.exe");
     if program.is_file() {
-        files.push((program, "XELOXY.exe".to_string()));
+        files.push((program, "xeloxy.exe".to_string()));
     }
 
     let desktop = payload_dir.join("xeloxy-desktop.exe");
     if desktop.is_file() {
-        files.push((desktop, "XELOXY Desktop.exe".to_string()));
+        // Keep the build name so the installed executable matches the
+        // Windows identity requirement in V2-G1.
+        files.push((desktop, "xeloxy-desktop.exe".to_string()));
     }
 
     let uninstaller = payload_dir.join("xeloxy-installer.exe");
@@ -407,7 +409,7 @@ mod tests {
         std::fs::write(dir.path().join("xeloxy-desktop.exe"), b"x").unwrap();
         let files = collect_payload(dir.path()).unwrap();
         assert_eq!(files.len(), 2);
-        assert!(files.iter().any(|(_, name)| name == "XELOXY.exe"));
-        assert!(files.iter().any(|(_, name)| name == "XELOXY Desktop.exe"));
+        assert!(files.iter().any(|(_, name)| name == "xeloxy.exe"));
+        assert!(files.iter().any(|(_, name)| name == "xeloxy-desktop.exe"));
     }
 }
