@@ -81,6 +81,7 @@ pub async fn show(State(state): State<SharedState>) -> Json<Value> {
 
     Json(json!({
         "ok": true,
+        "app_version": xeloxy_core::VERSION,
         "engines": [opencode, rig],
         "update": {
             "mode": mode.as_str(),
@@ -89,7 +90,7 @@ pub async fn show(State(state): State<SharedState>) -> Json<Value> {
             "last_checked": Value::Null,
             "available_version": Value::Null,
             "previous_versions": Vec::<Value>::new(),
-            "note": "The updater itself is built in WP-H. Until then XELOXY never reaches for a version, whatever the mode says.",
+            "note": "The updater is built with the installer. Until then XELOXY never reaches for a version, whatever the mode says.",
         },
     }))
 }
@@ -115,10 +116,10 @@ fn opencode_update_note(binary: Option<&str>) -> String {
                 .to_string()
         }
         Some(_) => {
-            "The binary is the one the OpenWork app installed. XELOXY runs it with its own data, configuration and credentials, and ships its own copy in WP-H."
+            "The binary is the one the OpenWork app installed. XELOXY runs it with its own data, configuration and credentials, and ships its own copy with the installer."
                 .to_string()
         }
-        None => "The updater itself is built in WP-H. Until then XELOXY never reaches for a version, whatever the mode says."
+        None => "The updater is built with the installer. Until then XELOXY never reaches for a version, whatever the mode says."
             .to_string(),
     }
 }
@@ -154,7 +155,7 @@ mod tests {
             r"C:\Users\Sajjad\AppData\Local\Programs\@openworkdesktop\resources\sidecars\opencode.exe",
         ));
         assert!(note.contains("OpenWork"));
-        assert!(note.contains("WP-H"));
+        assert!(note.contains("installer"));
     }
 }
 

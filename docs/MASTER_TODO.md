@@ -995,6 +995,30 @@ own data in, so the actions around it decide what happens to that data.
 | P-4 | The interface | The Account screen shows the name and the date the profile was made, and offers the real controls: rename, set or change the password, the lock, the switch, the export and the removal. The removal asks for the name to be typed and leaves the work for the next start, so a profile is never removed while the app is using it | The crawler found nothing wrong on 21 screens, the smoke test is 42 of 42, and every screen is within the visual tolerance | COMPLETE |
 | P-5 | The gate | The whole gate passed on the release build | fmt clean, clippy clean with `-D warnings`, the workspace suite passed, the release build succeeded, the smoke test 42 of 42, the crawler 21 screens with nothing wrong, every screen within the visual tolerance, and the secret scan found nothing | COMPLETE |
 
+## 23. The update controls (2026-11-21)
+
+The Updates screen offered a set of controls that only said the work was not
+available yet. They are live now, and the screen tells the truth about what
+the app can and cannot do.
+
+The work had four parts. The screen reads the real versions from the backend
+rather than strings it made up: the app's own version, the engine's version
+and where the engine's binary comes from. The update mode is saved through
+the backend and read back from it, so the screen shows what was kept rather
+than what was chosen a moment ago. The controls that would use the updater
+are disabled with the reason, because the updater is built with the
+installer: there is no release channel to check, nothing to download, and no
+earlier version to go back to. The two switches that promised an automatic
+check and an automatic download were taken off the screen, because a promise
+the app cannot keep is worse than no promise.
+
+| ID | Item | What was found and what was done | Evidence | Status |
+| --- | --- | --- | --- | --- |
+| U-1 | The versions | The screen showed "0.1.0", "2.0.26" and "0.46" as strings that were written into the page. The backend now reports the app's own version and the engine's real version, and the screen shows those | The route test found the app version in the payload and it is the version the build carries. The live probe read "0.1.0" from the running app and found it on the screen | COMPLETE |
+| U-2 | The update mode | The mode was stored by the backend and had no caller, so the screen's list was a decoration. The screen now saves the mode through the route and reads it back, and the note under it says what the mode means | The route test changed the mode and read it back from the screen's own payload. The live probe changed the mode through the route and found the list showing the saved choice | COMPLETE |
+| U-3 | The controls that cannot work yet | "Check now", "Download" and "Roll back" were tooltips or a button with no reason. They are now disabled with the reason that names the real state: there is no in-app updater yet, there is nothing to download, and no update has been installed, so there is no earlier version to go back to | The crawler found the Updates screen with five controls, none of them a tooltip, and every disabled one with a reason | COMPLETE |
+| U-4 | The gate | The whole gate passed on the release build | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 254 tests in the interface crate, the release build succeeded, the smoke test 43 of 43, the crawler 21 screens with nothing wrong, every screen within the visual tolerance, and the secret scan found nothing | COMPLETE |
+
 ---
 
 ## Carried items from the old roadmap

@@ -164,6 +164,11 @@ export const state = {
   folders: [],
   approvals: [],
   engines: {},
+  /* What the backend knows about updates: the mode, whether a check is
+     allowed and what the updater says about itself. */
+  update: {},
+  /* The version of XELOXY itself. */
+  appVersion: "",
   recent: [],
   /* What the backend knows about memory, usage, the circuit breakers and
      the hardware. The diagnostics panel reads it. */

@@ -564,10 +564,16 @@ export async function loadAll() {
         label: engine.status,
         ok: /running|ready|connected/i.test(engine.status || ""),
         version: engine.version,
+        source: engine.source,
+        update_note: engine.update_note,
       };
     }
     state.engines = map;
   }
+  /* The update mode and the note about the updater come from the backend,
+     so the screen says what the backend says. */
+  if (engines?.update) state.update = engines.update;
+  if (engines?.app_version) state.appVersion = engines.app_version;
 
   /* ---- the MCP servers ---- */
   applyMcp(mcp);

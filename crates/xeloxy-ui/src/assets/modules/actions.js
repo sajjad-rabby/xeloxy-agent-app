@@ -1597,6 +1597,19 @@ export const actions = {
        the change to be seen. */
     render();
   },
+  /* How the app looks for a new engine version. The backend owns the
+     mode, so the screen is drawn again from what the backend kept. */
+  async updatemode(value) {
+    const saved = await call(
+      "/api/engines/update-mode",
+      { method: "POST", body: { mode: value } },
+      "The update mode could not be saved.",
+    );
+    if (!saved) return;
+    state.update = { ...(state.update || {}), ...saved };
+    toast("The update mode is saved.");
+    render();
+  },
   fr(value) {
     state.folders.splice(Number(value), 1);
   },

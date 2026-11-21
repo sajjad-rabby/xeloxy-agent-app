@@ -2502,3 +2502,71 @@ async fn a_renamed_profile_keeps_the_date_it_was_made_on() {
         "the date the profile was made on did not change"
     );
 }
+
+#[tokio::test]
+async fn the_updates_screen_reports_the_real_versions_and_the_saved_mode() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let paths = test_paths(dir.path());
+    let vault = test_vault(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), vault)
+            .await
+            .expect("the state is built"),
+    );
+
+    let app = crate::router(state.clone());
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::get("/api/engines")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+
+    /* The app's own version is the one the build carries, not a string
+    the screen made up. */
+    assert_eq!(
+        answer["app_version"].as_str(),
+        Some(xeloxy_core::VERSION),
+        "the screen reports the version the build carries"
+    );
+
+    /* The mode starts off, and off means no request is allowed. */
+    assert_eq!(answer["update"]["mode"].as_str(), Some("off"));
+    assert_eq!(answer["update"]["may_check"].as_bool(), Some(false));
+
+    /* The mode is changed through the route and the screen reads it back. */
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/engines/update-mode")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(r#"{"mode":"notify"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+
+    let response = app
+        .oneshot(
+            axum::http::Request::get("/api/engines")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(answer["update"]["mode"].as_str(), Some("notify"));
+    assert_eq!(answer["update"]["may_check"].as_bool(), Some(true));
+}

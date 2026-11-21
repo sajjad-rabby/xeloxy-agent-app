@@ -262,6 +262,11 @@ function wireEvents() {
     /* The time the app waits before it locks itself. */
     if (event.target.dataset.a === "autolock") {
       actions.setAutoLock(Number(event.target.value));
+      return;
+    }
+    /* How the app looks for a new engine version. */
+    if (event.target.dataset.a === "updatemode") {
+      actions.updatemode(event.target.value);
     }
   });
 

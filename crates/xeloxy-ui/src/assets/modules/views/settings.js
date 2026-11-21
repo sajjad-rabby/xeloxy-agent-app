@@ -400,9 +400,31 @@ export function settings() {
   }
 
   if (state.sub === "updates") {
+    /* The backend is the authority on the versions and on the update mode,
+       so the screen says what it said. The updater itself is built with
+       the installer, so the controls that would use it are disabled with
+       the reason rather than left as buttons that do nothing. */
+    const update = state.update || {};
+    const opencode = state.engines.opencode || {};
+    const rig = state.engines.rig || {};
+    const mode = update.mode || "off";
+    const modeOptions = [
+      ["off", "Off"],
+      ["notify", "Notify me"],
+      ["install_when_idle", "Install when idle"],
+    ]
+      .map(
+        ([value, label]) =>
+          `<option value="${value}" ${mode === value ? "selected" : ""}>${label}</option>`,
+      )
+      .join("");
+    const modeNote =
+      mode === "off"
+        ? "Off. XELOXY never looks for a new engine version."
+        : "XELOXY may look for a new engine version once the updater is built.";
     content =
-      heading("Updates", "App and engine versions. Updates are off until you turn them on.") +
-      `<div class="cd pad"><b>XELOXY app</b>${row("Current version", 0, '<span class="mu">0.1.0</span>')}${row("Latest version", 0, '<span class="mu">Not checked</span>')}<div class="row"><button class="ol" data-a="T" data-v="Checks the official source">Check now</button><button class="ol" disabled title="Check for an update first">Download</button></div>${row("Check automatically", "Looks for new versions in the background", toggle("chk"))}${row("Download automatically", "Installs when you quit", toggle("dl"))}</div><div class="cd pad" style="margin-top:14px"><b>OpenCode engine</b> <span class="mu sm">XELOXY-managed copy</span>${row("Installed version", 0, '<span class="mu">2.0.26</span>')}${row("Update mode", "Off by default; no requests while off", '<select class="in" style="width:170px"><option>Off</option><option>Notify me</option><option>Install when idle</option></select>')}<div class="row"><button class="ol" data-a="T" data-v="Checks the official source">Check now</button><button class="ol" data-a="T" data-v="Restores the previous version and its state backup">Roll back</button></div><div class="mu sm" style="margin-top:10px">Each update is tested in a temporary profile first and rolls back automatically if the health check fails.</div></div><div class="cd pad" style="margin-top:14px"><b>Rig engine</b>${row("Built-in version", 0, '<span class="mu">0.46</span>')}<div class="mu sm">Rig is updated together with XELOXY releases.</div></div>`;
+      heading("Updates", "App and engine versions. XELOXY never reaches for a version on its own.") +
+      `<div class="cd pad"><b>XELOXY app</b>${row("Current version", 0, `<span class="mu">${escapeHtml(state.appVersion || "Not reported")}</span>`)}${row("How updates arrive", "XELOXY has no in-app updater yet. A new version comes with a new installer.", '<span class="mu sm">Installer</span>')}<div class="row"><button class="ol" disabled title="There is no in-app updater yet, so there is nothing to check">Check now</button><button class="ol" disabled title="There is no in-app updater yet, so there is nothing to download">Download</button></div></div><div class="cd pad" style="margin-top:14px"><b>OpenCode engine</b> <span class="mu sm">${escapeHtml(opencode.source || "")}</span>${row("Installed version", 0, `<span class="mu">${escapeHtml(opencode.version || "Not reported")}</span>`)}${row("Update mode", modeNote, `<select class="in" style="width:170px" data-a="updatemode">${modeOptions}</select>`)}<div class="row"><button class="ol" disabled title="The updater is built with the installer, so there is nothing to check yet">Check now</button><button class="ol" disabled title="No update has been installed, so there is no earlier version to go back to">Roll back</button></div><div class="mu sm" style="margin-top:10px">${escapeHtml(opencode.update_note || "")}</div></div><div class="cd pad" style="margin-top:14px"><b>Rig engine</b>${row("Built-in version", 0, `<span class="mu">${escapeHtml(rig.version || "Not reported")}</span>`)}<div class="mu sm">Rig is updated together with XELOXY releases.</div></div>`;
   }
 
   if (state.sub === "account") {
