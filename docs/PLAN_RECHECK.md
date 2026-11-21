@@ -183,8 +183,8 @@ sits behind this table is `docs/CONTINUATION_AUDIT.md`.
 | Scheduled runs use the same permission gate | NOT DONE | Follows from the missing scheduler | n/a | 6.2 | Build it with the gate |
 | No background service or startup entry without approval | DONE | None was created | n/a | 6.2 | Keep it that way |
 | Board lists, cards, drag and drop, labels, due dates, dependencies | DONE | The routes exist and the crawler and smoke test exercise them | `df8539b` | 6.3 | None |
-| Board checklists persist | NOT DONE | `UpdateCardRequest` has no checklist field | n/a | 6.3 | Add the field and the store |
-| Board comments persist and come back | PARTLY DONE | The write works; the frontend never reads `/api/board/cards/{id}` | `df8539b` | 6.3 | Read the detail route |
+| Board checklists persist | DONE | The card carries a checklist, the update route takes it and the board returns it | `a7537af` | 6.3 | None |
+| Board comments persist and come back | DONE | The write works and the frontend now reads `/api/board/cards/{id}` when a card is opened | `a7537af` | 6.3 | None |
 | Board events, runs and attachments | NOT DONE | No route | n/a | 6.3 | Build them |
 | The board survives a restart | DONE | The board is in the task store | `df8539b` | 6.3 | None |
 | MCP local and remote transports | PARTLY DONE | The supervisor and the routes exist; the remote transport is not proven live | `df8539b` | 6.4 | Prove the remote transport |
@@ -254,7 +254,7 @@ sits behind this table is `docs/CONTINUATION_AUDIT.md`.
 
 | Requirement | Status | Evidence | Commit | Owner | Next action |
 |---|---|---|---|---|---|
-| WP-C: Kanban dependencies, persistent comments, events, runs | PARTLY DONE | Dependencies and the comment write exist; the read path, the events and the runs do not | `df8539b` | 11 | Finish WP-C |
+| WP-C: Kanban dependencies, persistent comments, events, runs | PARTLY DONE | Dependencies, the comment write and the comment read path exist; the events and the runs do not | `a7537af` | 11 | Finish WP-C |
 | WP-C: MCP OAuth against a fixture server, integration and restart tests | NOT DONE | No fixture server | n/a | 11 | Write it |
 | WP-D: file explorer, editor, diff, Git, terminal, task timeline, approvals inbox, revocable grants | PARTLY DONE | The tree and file routes and the grants exist; the rest does not | `df8539b` | 11 | Build the rest |
 | WP-E: prompt-injection coverage, camera and screen consent, memory governance, Python audit gaps, sidecar vault integration, speech and avatar synchronization | PARTLY DONE | The services exist; the coverage and the synchronization do not | `df8539b` | 11 | Write the tests |
@@ -340,6 +340,6 @@ sits behind this table is `docs/CONTINUATION_AUDIT.md`.
 | Step 3: verify the reference and review Skills, Integrations, the MCP sheet and Settings | DONE | The checksum matches; the four sections were read against the implementation | `df8539b` | 20 | None |
 | Step 4: reconcile the four documents and write this table | PARTLY DONE | `docs/QUEUE_STATUS.md`, `docs/MASTER_TODO.md` and `docs/UI_DECISIONS.md` were read; `docs/openwork-ui/UI_WIRING.md` does not exist | `df8539b` | 20 | Write the missing wiring document |
 | Step 5: validate P1 visually, including the directive's fixes | NOT DONE | The P1 overrides are listed above and are not implemented | n/a | 20 | Implement them |
-| Step 6: reprioritize the P2 and WP-C to WP-I queue | DONE | The P2 order is in the directive; the engine delay is fixed and measured. The order the remaining work is done in is written out in `docs/MASTER_TODO.md` under Step 6b: D-16, D-15, D-10, D-11, D-13, D-17. The table now carries the state of each item, and D-16 and D-15 are done | `25f8cf4` | 20 | Keep the order |
+| Step 6: reprioritize the P2 and WP-C to WP-I queue | DONE | The P2 order is in the directive; the engine delay is fixed and measured. The order the remaining work is done in is written out in `docs/MASTER_TODO.md` under Step 6b: D-16, D-15, D-10, D-11, D-13, D-17. The table now carries the state of each item, and D-16, D-15 and D-10 are done | `a7537af` | 20 | Keep the order |
 | Step 7: implement and test every remaining feature | NOT DONE | The rows above show what is left | n/a | 20 | Work down the P2 list |
 | Step 8: licensing, SBOM, release build, installer, update, rollback and reinstall | NOT DONE | Nothing has started | n/a | 20 | Start after P2 |
