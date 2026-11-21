@@ -557,3 +557,47 @@ the app cannot keep is worse than no promise.
 | Off means no request is allowed | DONE | The route test found `may_check` false while the mode is off and true once it is on, and the older test proves the mode is stored and that Off allows no request | `02d0db5` | 14.1 | None |
 | No control on the screen is a tooltip | DONE | The crawler found the Updates screen with five controls, none of them a tooltip, and every disabled one with a reason | `02d0db5` | 14.1 | None |
 | The gate passes on the update controls | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 254 tests in the interface crate, the release build succeeded, the smoke test 43 of 43, the crawler 21 screens with nothing wrong, every screen within the visual tolerance, and the secret scan clean with 12 rules | `02d0db5` | 14.3 | Repeat at each commit |
+
+## 24. The three faults the person reported, 2026-11-21
+
+Three things were reported as broken: the Speak button made no sound, the
+voice input was slow, and a chat said only that the engine did not answer.
+All three are fixed, and each one is now watched by a test so it cannot come
+back quietly.
+
+The Speak button was silent because the decoder in the page read the samples
+out of the audio bytes and threw them away. The buffer was made, filled with
+zeros and played, so the button did nothing without saying so. The decoder
+now writes the samples into the buffer. The smoke test watches the buffer the
+page builds and fails when it is silent.
+
+The voice input was slow because the local speech to text ran the command
+line tool, and the tool loaded its model on every request. The load was most
+of the time a transcription took: twelve seconds and more for the small
+model. The model now lives in a worker process that stays alive, so it is
+loaded once and each request is only the transcription. The command line tool
+is still the fallback when the worker cannot run on the machine. The base
+model is the one that is used, because it is about three times quicker than
+the small model and it writes the same words for ordinary dictation.
+
+A failed chat said "The request failed. The engine did not answer." and
+nothing else, so the person could not tell what to do. The backend already
+gave the reason; the page threw it away. The transcript now carries the
+reason, so a missing conversation, a model that cannot see an image and an
+engine that timed out each say what they are.
+
+The visual gate was also made deterministic. The pointer keeps the place it
+was left in, and a row under it took its hover colour, so a capture
+depended on where the mouse happened to be and the comparison failed for a
+reason that had nothing to do with the code. The capture now parks the
+pointer where it hovers nothing.
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| The Speak button makes a sound | DONE | The live probe measured the page's buffer at a peak of 0.600 and the audio device at a peak of 0.600 while the app spoke, against a device peak of 0 before the fix | `5a15ecc` | 14.1 | None |
+| A silent buffer is caught before it ships | DONE | The smoke test watches the buffer the page builds and passed with the same peak of 0.600 | `5a15ecc` | 14.3 | Repeat at each commit |
+| The voice input answers in about a second | DONE | The live probe transcribed the same clip in 4.7 seconds the first time and about 1.0 second after that, with the exact words, against 12.8 seconds every time before, and the worker process was found running with the base model | `5a15ecc` | 14.1 | None |
+| The command line tool is still the fallback | DONE | The worker is dropped and the command line tool takes the work when the worker cannot run on the machine, and the worker is not started again after it has gone | `5a15ecc` | 14.1 | None |
+| A failed chat says why | DONE | The live probe made the chat fail with a known reason and the transcript read "The request failed: the engine did not answer in 30 seconds" | `5a15ecc` | 14.1 | None |
+| The visual capture does not depend on the mouse | DONE | The capture parks the pointer where it hovers nothing, and the comparison was 0% on all eight screens both on its own and straight after the crawler had left the pointer over a row | `5a15ecc` | 14.3 | Repeat at each commit |
+| The gate passes on the three faults | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 1036 tests, the release build succeeded, the smoke test 44 of 44, the crawler 21 screens with nothing wrong, every screen within the visual tolerance, and the secret scan clean with 12 rules | `5a15ecc` | 14.3 | Repeat at each commit |
