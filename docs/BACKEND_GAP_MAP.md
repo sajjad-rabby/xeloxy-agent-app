@@ -189,7 +189,7 @@ does not reach a route.
 | GAP-07 | Skill edit | "Edit" is a tooltip | No route | Low | V2-B6 | CLOSED |
 | GAP-08 | Search sessions | The sidebar search is a tooltip | No route | Low | V2-A4 | CLOSED |
 | GAP-09 | Log out | The account menu item is a tooltip | No route | Low | V2-A4 | CLOSED |
-| GAP-10 | Profile actions | Edit name, set password, lock, switch, export, delete are tooltips | Only remove-password route exists | Medium | V2-A4 | PARTIAL |
+| GAP-10 | Profile actions | The Account screen renames the profile, sets and changes the password, locks it now or after a time, switches to another profile, exports it to a zip file and leaves a removal for the next start | Profile routes, a store-only zip writer and a restart hook exist | Medium | V2-A4 | CLOSED |
 | GAP-11 | Update controls | Check now, roll back, download are tooltips or disabled | Engine update-mode route exists, no caller | Medium | V2-A4 | OPEN |
 | GAP-12 | Cache repair and reset | The Advanced screen reads the cache, the repair surface opens, a repair rebuilds the memory index and a reset clears the derived cache | Cache routes and a background job exist | Low | V2-A4 | CLOSED |
 | GAP-13 | Model shortcuts | The Keyboard shortcuts screen assigns a key to a model, shows the keys that are set and switches the model when the key is pressed | The settings store holds the map and the backend validates it | Low | V2-A4 | CLOSED |

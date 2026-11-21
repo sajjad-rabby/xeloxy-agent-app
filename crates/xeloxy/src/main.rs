@@ -162,6 +162,14 @@ async fn main() -> anyhow::Result<()> {
 
     let cli = Cli::parse();
     let paths = XeloxyPaths::discover_default();
+    /* A removal asked for this profile. The profile is taken away now,
+    before anything opens it, and the command carries on with the
+    profile it falls back to. */
+    let paths = if xeloxy_ui::profile_data::apply_a_scheduled_delete(&paths) {
+        XeloxyPaths::user_root()
+    } else {
+        paths
+    };
     paths.ensure()?;
 
     match cli.command {

@@ -2125,3 +2125,380 @@ async fn a_model_shortcut_is_saved_and_comes_back() {
         "ctrl+1"
     );
 }
+
+/// The profiles beside the active one are listed, and the active one is
+/// marked as the one in use.
+#[tokio::test]
+async fn the_profiles_beside_the_active_one_are_listed() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let paths = test_paths(dir.path());
+    let vault = test_vault(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), vault)
+            .await
+            .expect("the state is built"),
+    );
+
+    /* A second profile sits beside the one in use. */
+    let other = dir.path().join("other");
+    std::fs::create_dir_all(other.join("config")).expect("the folder is made");
+    std::fs::write(
+        other.join("config").join("profile.json"),
+        r#"{"name":"Other"}"#,
+    )
+    .expect("the record is written");
+
+    let app = crate::router(state.clone());
+    let response = app
+        .oneshot(
+            axum::http::Request::get("/api/profiles")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let profiles = answer["profiles"]
+        .as_array()
+        .expect("the profiles are listed");
+    assert_eq!(profiles.len(), 2, "both profiles are listed");
+    assert!(
+        profiles
+            .iter()
+            .any(|profile| profile["name"] == "Other" && profile["active"] == false),
+        "the other profile is listed and is not the one in use"
+    );
+    assert!(
+        profiles.iter().any(|profile| profile["active"] == true),
+        "the profile in use is marked"
+    );
+}
+
+/// A locked profile refuses the API until the password is given.
+#[tokio::test]
+async fn a_locked_profile_refuses_the_api_until_the_password_is_given() {
+    let _guard = xeloxy_security::test_support::vault_guard();
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let paths = test_paths(dir.path());
+    let vault = test_vault(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), vault)
+            .await
+            .expect("the state is built"),
+    );
+    let app = crate::router(state.clone());
+
+    /* A password is set. */
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/profile/password/set")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(r#"{"password":"a-local-password"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+
+    /* The profile is locked. */
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/profile/lock")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+
+    /* The API stops answering. */
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::get("/api/status")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 423, "the API is locked");
+
+    /* The gate itself still answers, so the person can get in. */
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::get("/api/profile")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+
+    /* The wrong password does not open it. */
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/profile/signin")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(r#"{"password":"wrong"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 401);
+
+    /* The right one does. */
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/profile/signin")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(r#"{"password":"a-local-password"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::get("/api/status")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200, "the API answers again");
+}
+
+/// A profile with no password cannot be locked, because there would be no
+/// way back in.
+#[tokio::test]
+async fn a_profile_with_no_password_cannot_be_locked() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let paths = test_paths(dir.path());
+    let vault = test_vault(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), vault)
+            .await
+            .expect("the state is built"),
+    );
+    let app = crate::router(state.clone());
+
+    let response = app
+        .oneshot(
+            axum::http::Request::post("/api/profile/lock")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 400);
+    assert!(!state.is_locked(), "the profile stayed open");
+}
+
+/// The profile is written to a file that can be opened anywhere.
+#[tokio::test]
+async fn the_profile_is_exported_to_a_file() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let paths = test_paths(dir.path());
+    let vault = test_vault(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), vault)
+            .await
+            .expect("the state is built"),
+    );
+    std::fs::write(
+        paths.config_dir().join("profile.json"),
+        r#"{"name":"Sajjad"}"#,
+    )
+    .expect("the record is written");
+
+    let app = crate::router(state.clone());
+    let response = app
+        .oneshot(
+            axum::http::Request::post("/api/profile/export")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let written = answer["export"]["path"]
+        .as_str()
+        .expect("the path is given")
+        .to_string();
+    assert!(
+        std::path::Path::new(&written).is_file(),
+        "the export was written to {written}"
+    );
+    assert!(written.ends_with(".zip"), "the export is a ZIP file");
+}
+
+/// A removal is left for the next start, and the name has to be typed back.
+#[tokio::test]
+async fn a_removal_is_left_for_the_next_start() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let paths = test_paths(dir.path());
+    let vault = test_vault(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), vault)
+            .await
+            .expect("the state is built"),
+    );
+    std::fs::write(
+        paths.config_dir().join("profile.json"),
+        r#"{"name":"Sajjad"}"#,
+    )
+    .expect("the record is written");
+
+    let app = crate::router(state.clone());
+
+    /* The wrong name does nothing. */
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/profile/delete")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(r#"{"confirm":"something else"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 400);
+    assert!(
+        !paths
+            .config_dir()
+            .join(crate::profile_data::DELETE_MARKER)
+            .is_file(),
+        "nothing was left behind"
+    );
+
+    /* The right name leaves the marker. */
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/profile/delete")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(r#"{"confirm":"Sajjad"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert!(
+        paths
+            .config_dir()
+            .join(crate::profile_data::DELETE_MARKER)
+            .is_file(),
+        "the removal was left for the next start"
+    );
+}
+
+/// A new profile is made beside the one in use.
+#[tokio::test]
+async fn a_new_profile_is_made_beside_the_active_one() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let paths = test_paths(dir.path());
+    let vault = test_vault(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), vault)
+            .await
+            .expect("the state is built"),
+    );
+
+    let app = crate::router(state.clone());
+    let response = app
+        .oneshot(
+            axum::http::Request::post("/api/profiles/create")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(r#"{"name":"Work"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 201);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let made = answer["profile"]["path"]
+        .as_str()
+        .expect("the path is given")
+        .to_string();
+    assert!(
+        std::path::Path::new(&made)
+            .join("config")
+            .join("profile.json")
+            .is_file(),
+        "the new profile has its record"
+    );
+}
+
+/// The name of a profile may be changed without losing the date it was
+/// made on.
+#[tokio::test]
+async fn a_renamed_profile_keeps_the_date_it_was_made_on() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let paths = test_paths(dir.path());
+    let vault = test_vault(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), vault)
+            .await
+            .expect("the state is built"),
+    );
+
+    let app = crate::router(state.clone());
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/profile")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(r#"{"name":"Sajjad"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let made = answer["profile"]["created_at"]
+        .as_str()
+        .expect("the date is given")
+        .to_string();
+
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/profile")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(r#"{"name":"Sajjad Rabby"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        answer["profile"]["created_at"].as_str(),
+        Some(made.as_str()),
+        "the date the profile was made on did not change"
+    );
+}

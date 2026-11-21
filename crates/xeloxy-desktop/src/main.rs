@@ -47,11 +47,19 @@ fn main() -> anyhow::Result<()> {
         )
         .init();
 
+    /* Another copy of the app may be on its way out. The engine listens on
+    a fixed port, so this copy waits for the old one to let go of it. */
+    wait_for_another_copy();
+
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let handle = app.handle().clone();
             let paths = root_paths();
+            /* A removal asked for this profile. The profile is taken away
+            now, before anything opens it, and the app carries on with
+            the profile it falls back to. */
+            let paths = apply_a_scheduled_delete(paths);
 
             // The webview keeps its own profile. Without an explicit
             // folder it lands in the user's local application data on the
@@ -95,6 +103,12 @@ fn main() -> anyhow::Result<()> {
                     gate_for_server,
                 ))?;
             let shared = Arc::new(state);
+            /* The shell knows how to start the app again on another
+            profile. The command line has no window to restart, so the
+            hook is empty there. */
+            tauri::async_runtime::block_on(async {
+                *shared.restart.write().await = Some(Arc::new(start_again_on));
+            });
             /* The shell listens for the reminders before the watcher starts,
             so a reminder that is already due when the app opens is
             announced rather than missed. */
@@ -504,6 +518,119 @@ fn clear_a_scheduled_cache_reset(paths: &XeloxyPaths) {
         target: "xeloxy::desktop",
         "the cache was cleared because a reset asked for it"
     );
+}
+
+/// Remove the profile when a removal asked for it.
+///
+/// The profile cannot be removed while the app is using it, so the request
+/// is left in a marker and the shell carries it out at the next start. The
+/// pointer next to the program is taken away as well, so the app does not
+/// open the profile that is being removed. The app carries on with the
+/// profile it falls back to.
+fn apply_a_scheduled_delete(paths: XeloxyPaths) -> XeloxyPaths {
+    let marker = paths
+        .config_dir()
+        .join(xeloxy_ui::profile_data::DELETE_MARKER);
+    if !marker.is_file() {
+        return paths;
+    }
+    let root = paths.root().to_path_buf();
+
+    if let Some(pointer) = xeloxy_core::profile_pointer_path() {
+        if let Ok(raw) = std::fs::read_to_string(&pointer) {
+            if raw.trim() == root.to_string_lossy().trim() {
+                if let Err(err) = std::fs::remove_file(&pointer) {
+                    tracing::warn!(
+                        target: "xeloxy::desktop",
+                        "the profile pointer could not be removed: {err}"
+                    );
+                }
+            }
+        }
+    }
+
+    if !xeloxy_ui::profile_data::apply_a_scheduled_delete(&paths) {
+        return paths;
+    }
+    XeloxyPaths::user_root()
+}
+
+/// Start the app again on another profile.
+///
+/// The new copy is started with the profile it is to open, and it waits for
+/// this one to go, because the engine listens on a fixed port and this copy
+/// still holds it. This copy answers the request first and goes a moment
+/// later, so the person is told what happened.
+fn start_again_on(profile: String) {
+    let Ok(exe) = std::env::current_exe() else {
+        tracing::warn!(
+            target: "xeloxy::desktop",
+            "the program could not be found, so the app has to be started again by hand"
+        );
+        return;
+    };
+    let old_pid = std::process::id();
+    let mut command = std::process::Command::new(exe);
+    command.env("XELOXY_HOME", &profile);
+    command.env("XELOXY_WAIT_FOR_PID", old_pid.to_string());
+    match command.spawn() {
+        Ok(_) => {
+            tracing::info!(
+                target: "xeloxy::desktop",
+                "the app is starting again on {profile}"
+            );
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(700)).await;
+                std::process::exit(0);
+            });
+        }
+        Err(err) => tracing::warn!(
+            target: "xeloxy::desktop",
+            "the app could not be started again: {err}"
+        ),
+    }
+}
+
+/// Wait for another copy of the app to go.
+///
+/// The engine listens on a fixed port, so the copy that is starting waits
+/// for the one that is leaving to let go of it.
+fn wait_for_another_copy() {
+    let Ok(raw) = std::env::var("XELOXY_WAIT_FOR_PID") else {
+        return;
+    };
+    let Ok(pid) = raw.trim().parse::<u32>() else {
+        return;
+    };
+    for _ in 0..300 {
+        if !process_is_running(pid) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    tracing::warn!(
+        target: "xeloxy::desktop",
+        "the other copy of the app is still running after thirty seconds"
+    );
+}
+
+/// Whether a process is still running.
+///
+/// The list of tasks is asked for rather than the process itself, so no
+/// handle has to be opened on a process this app does not own.
+fn process_is_running(pid: u32) -> bool {
+    let filter = format!("PID eq {pid}");
+    let Ok(output) = std::process::Command::new("tasklist")
+        .args(["/FI", &filter, "/NH", "/FO", "CSV"])
+        .output()
+    else {
+        /* If the list cannot be read, the other copy is assumed to be
+        still running, so this one waits rather than fighting for the
+        port. */
+        return true;
+    };
+    let text = String::from_utf8_lossy(&output.stdout);
+    !text.contains("No tasks") && text.contains(&format!("\"{pid}\""))
 }
 
 #[cfg(test)]

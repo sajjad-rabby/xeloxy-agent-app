@@ -174,10 +174,18 @@ pub fn default_profile_root() -> PathBuf {
 /// installed copy always opens the profile it was installed with rather
 /// than a new one somewhere else.
 pub fn installed_profile_path() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    let pointer = exe.parent()?.join(PROFILE_POINTER);
+    let pointer = profile_pointer_path()?;
     let raw = std::fs::read_to_string(pointer).ok()?;
     parse_profile_pointer(&raw)
+}
+
+/// Where the pointer to the profile is written.
+///
+/// The pointer sits next to the program, so an installed copy opens the
+/// profile it was installed with rather than a new one somewhere else.
+pub fn profile_pointer_path() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    Some(exe.parent()?.join(PROFILE_POINTER))
 }
 
 /// Read a profile path out of the pointer file.

@@ -68,6 +68,12 @@ const SKIP_ACTIONS = {
   dok: "deletes a conversation, not clicked",
   migapply: "imports skills into the profile, not clicked",
   tg: "changes a saved preference, not clicked",
+  locknow: "locks the profile, not clicked",
+  passwordsave: "changes the password, not clicked",
+  profileswitch: "restarts the app on another profile, not clicked",
+  profilenew: "makes a new profile, not clicked",
+  exportprofile: "writes an export file, not clicked",
+  deleteprofileconfirm: "removes the profile, not clicked",
 };
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));

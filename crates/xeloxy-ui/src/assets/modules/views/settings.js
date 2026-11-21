@@ -406,15 +406,50 @@ export function settings() {
   }
 
   if (state.sub === "account") {
+    /* The backend is the authority on the profile, so the screen says what
+       it said: whether a password is set, and whether the profile is
+       locked right now. */
+    const profile = state.profile || {};
+    const hasPassword = !!profile.has_password;
+    const initial = (state.profileName || "L").trim().slice(0, 1).toUpperCase() || "L";
+    const autoLockOptions = [
+      [0, "Never"],
+      [5, "5 minutes"],
+      [30, "30 minutes"],
+    ]
+      .map(
+        ([value, label]) =>
+          `<option value="${value}" ${Number(state.autoLock) === value ? "selected" : ""}>${label}</option>`,
+      )
+      .join("");
+    const lockControl = hasPassword
+      ? '<button class="ol" data-a="locknow">Lock now</button>'
+      : '<button class="ol" disabled title="Set a password first, then the profile can be locked">Lock now</button>';
     content =
       heading("Account", "Local profile. Everything stays on this device.") +
-      `<div class="cd pad row"><span class="logo" style="border-radius:50%;width:40px;height:40px">S</span><div><b>Sajjad</b><div class="mu sm">Local profile</div></div><span class="sp"></span><button class="ol" data-a="editname">Edit name</button></div>` +
-      row("Password", "Locks access to the app. Provider keys stay in the Windows vault.", '<button class="ol" data-a="T" data-v="Set or change password">Set password</button>') +
-      row("Auto-lock", "Lock after inactivity", '<select class="in" style="width:150px"><option>Never</option><option>5 minutes</option><option>30 minutes</option></select>') +
-      row("Lock now", 0, '<button class="ol" data-a="T" data-v="Locks the profile">Lock</button>') +
-      row("Switch profile", "Each profile has its own data folder", '<button class="ol" data-a="T" data-v="Switch profile">Switch</button>') +
-      row("Back up or restore", "Export this profile to a file", '<button class="ol" data-a="T" data-v="Export">Export</button>') +
-      row("Delete profile", "Removes this profile and its data after confirmation", '<button class="ol er" data-a="T" data-v="Asks for confirmation">Delete</button>');
+      `<div class="cd pad row"><span class="logo" style="border-radius:50%;width:40px;height:40px">${escapeHtml(initial)}</span><div><b>${escapeHtml(state.profileName || "Local profile")}</b><div class="mu sm">Local profile</div></div><span class="sp"></span><button class="ol" data-a="editname">Edit name</button></div>` +
+      row(
+        "Password",
+        hasPassword
+          ? "Locks access to the app. Provider keys stay in the Windows vault."
+          : "No password is set, so the app opens without one.",
+        `<button class="ol" data-a="password">${hasPassword ? "Change password" : "Set password"}</button>`,
+      ) +
+      row(
+        "Auto-lock",
+        hasPassword
+          ? "Lock after the app has been left alone."
+          : "Needs a password. Set one first.",
+        `<select class="in" style="width:150px" data-a="autolock" ${hasPassword ? "" : "disabled"}>${autoLockOptions}</select>`,
+      ) +
+      row(
+        "Lock now",
+        hasPassword ? "Ask for the password again." : "Set a password first, then the profile can be locked.",
+        lockControl,
+      ) +
+      row("Switch profile", "Each profile has its own data folder", '<button class="ol" data-a="switchprofile">Switch</button>') +
+      row("Back up or restore", "Export this profile to a file", '<button class="ol" data-a="exportprofile">Export</button>') +
+      row("Delete profile", "Removes this profile and its data after confirmation", '<button class="ol er" data-a="deleteprofile">Delete</button>');
   }
 
   if (state.sub === "voice") content = voiceSettings();

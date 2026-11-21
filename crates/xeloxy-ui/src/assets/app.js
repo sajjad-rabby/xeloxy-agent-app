@@ -18,6 +18,34 @@ import { loadAll, refreshCache, refreshMcp, refreshSessions } from "./modules/lo
 const SIDEBAR_MIN = 180;
 const SIDEBAR_MAX = 480;
 
+/* The last time the person did something. The app locks itself after a
+   while when they asked for it, and only when it has been left alone. */
+let lastActivity = Date.now();
+
+/* Note that the person is still there. */
+function noteActivity() {
+  lastActivity = Date.now();
+}
+
+/* Lock the app when it has been left alone for as long as the person
+   asked for. The lock is the server's, so the server is asked to lock. */
+async function watchTheIdleTime() {
+  setInterval(async () => {
+    if (state.locked || state.needsSetup) return;
+    const minutes = Number(state.autoLock) || 0;
+    if (!minutes) return;
+    /* A profile with no password cannot be locked, so there is nothing to
+       do until one is set. */
+    if (!state.profile?.has_password) return;
+    if (Date.now() - lastActivity < minutes * 60 * 1000) return;
+    const locked = await api("/api/profile/lock", { method: "POST" }).catch(() => null);
+    if (!locked) return;
+    state.locked = true;
+    state.gateError = "";
+    render();
+  }, 30000);
+}
+
 /* Set the sidebar's width and tell the separator about it. */
 function setSidebarWidth(width) {
   const clamped = Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, Math.round(width)));
@@ -227,9 +255,21 @@ function wireEvents() {
   /* The card fields. */
   document.addEventListener("change", (event) => {
     const field = event.target.dataset.f;
-    if (!field || !state.cardSel) return;
-    actions.setCardField(field, event.target.value);
+    if (field && state.cardSel) {
+      actions.setCardField(field, event.target.value);
+      return;
+    }
+    /* The time the app waits before it locks itself. */
+    if (event.target.dataset.a === "autolock") {
+      actions.setAutoLock(Number(event.target.value));
+    }
   });
+
+  /* Any activity means the person is still there. The app only locks
+     itself when it has been left alone. */
+  for (const name of ["pointerdown", "keydown", "wheel"]) {
+    document.addEventListener(name, noteActivity, { passive: true });
+  }
 
   /* The profile gate. */
   document.addEventListener("submit", async (event) => {
@@ -249,8 +289,16 @@ function wireEvents() {
         await signIn(password);
       }
       state.locked = false;
-      state.needsSetup = false;
       state.gateError = "";
+      /* The profile may still need a name. The gate asks for it then,
+         rather than opening an app that has no profile behind it. */
+      const profile = await readProfile();
+      if (profile && !profile.configured) {
+        state.needsSetup = true;
+        render();
+        return;
+      }
+      state.needsSetup = false;
       await start();
     } catch (err) {
       state.gateError = err.message || "That did not work.";
@@ -347,6 +395,7 @@ async function start() {
 
   render();
   wireLiveEvents();
+  watchTheIdleTime();
 
   /* The conversations are watched, so a session made elsewhere shows up
      without a reload. */
@@ -371,6 +420,10 @@ async function boot() {
      the app is not drawn until the person has signed in. */
   try {
     const profile = await readProfile();
+    if (profile) {
+      state.profile = profile;
+      state.profileName = profile.name || "Local profile";
+    }
     if (profile && profile.has_password) {
       state.locked = true;
       render();

@@ -20,7 +20,7 @@ use serde_json::{json, Value};
 use crate::state::{AppState, SharedState};
 
 /// The vault entry that holds the local password.
-const PASSWORD_ENTRY: &str = "profile/local-password";
+pub const PASSWORD_ENTRY: &str = "profile/local-password";
 
 /// The profile record on disk.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -45,15 +45,21 @@ pub struct ProfileView {
     pub has_password: bool,
     /// Whether the profile has been set up at all.
     pub configured: bool,
+    /// Whether the profile is locked right now.
+    pub locked: bool,
+    /// When the profile was created.
+    pub created_at: Option<String>,
 }
 
 impl ProfileView {
-    fn of(profile: &LocalProfile, has_password: bool) -> Self {
+    fn of(profile: &LocalProfile, has_password: bool, locked: bool) -> Self {
         let configured = !profile.name.trim().is_empty();
         Self {
             name: profile.name.clone(),
             has_password,
             configured,
+            locked,
+            created_at: profile.created_at.clone(),
         }
     }
 }
@@ -83,7 +89,7 @@ fn has_password(state: &SharedState) -> bool {
 /// The profile, as the interface sees it.
 pub async fn show(State(state): State<SharedState>) -> Json<Value> {
     let profile = load(&state);
-    let view = ProfileView::of(&profile, has_password(&state));
+    let view = ProfileView::of(&profile, has_password(&state), state.is_locked());
     Json(json!({ "ok": true, "profile": view }))
 }
 
@@ -111,9 +117,15 @@ pub async fn setup(
             .into_response();
     }
 
+    /* The name may be changed later, and the date the profile was made
+    stays as it was. */
+    let previous = load(&state);
     let profile = LocalProfile {
         name: name.clone(),
-        created_at: Some(xeloxy_core::now_ms().to_string()),
+        created_at: previous
+            .created_at
+            .filter(|stamp| !stamp.trim().is_empty())
+            .or_else(|| Some(xeloxy_core::now_ms().to_string())),
     };
     if let Err(err) = save(&state, &profile) {
         return (
@@ -141,7 +153,7 @@ pub async fn setup(
         StatusCode::OK,
         Json(json!({
             "ok": true,
-            "profile": ProfileView::of(&profile, has_password(&state)),
+            "profile": ProfileView::of(&profile, has_password(&state), state.is_locked()),
             "message": format!("Welcome, {name}."),
         })),
     )
@@ -179,6 +191,8 @@ pub async fn signin(
     };
 
     if matches {
+        /* The profile is open now. The server stops refusing the API. */
+        state.set_locked(false);
         (
             StatusCode::OK,
             Json(json!({ "ok": true, "message": "Signed in." })),
@@ -193,15 +207,116 @@ pub async fn signin(
     }
 }
 
+/// Lock the profile.
+///
+/// The server stops answering the API until the password is given again.
+/// A profile with no password cannot be locked, because there would be no
+/// way back in.
+pub async fn lock(State(state): State<SharedState>) -> Response {
+    if !has_password(&state) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "ok": false,
+                "error": "This profile has no password, so there is nothing to unlock it with.",
+            })),
+        )
+            .into_response();
+    }
+    state.set_locked(true);
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "locked": true,
+            "message": "XELOXY is locked.",
+        })),
+    )
+        .into_response()
+}
+
+/// What the person sends to set or change the password.
+#[derive(Debug, Deserialize)]
+pub struct SetPasswordRequest {
+    /// The new password.
+    pub password: String,
+    /// The password that is set now, when there is one.
+    #[serde(default)]
+    pub current: String,
+}
+
+/// Set the local password, or change it.
+///
+/// A password that is already set can only be changed by giving the one
+/// that is set now. The new password goes to the vault and is never written
+/// to a file the app owns.
+pub async fn set_password(
+    State(state): State<SharedState>,
+    Json(request): Json<SetPasswordRequest>,
+) -> Response {
+    let password = request.password.trim().to_string();
+    if password.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Give the profile a password." })),
+        )
+            .into_response();
+    }
+
+    if has_password(&state) {
+        let stored = state.vault.load(PASSWORD_ENTRY);
+        let matches = match stored {
+            Ok(secret) => secret.expose() == request.current,
+            Err(_) => false,
+        };
+        if !matches {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({
+                    "ok": false,
+                    "error": "The password that is set now is not right.",
+                })),
+            )
+                .into_response();
+        }
+    }
+
+    if let Err(err) = state.vault.store(
+        PASSWORD_ENTRY,
+        &password,
+        xeloxy_security::CredentialKind::Generic,
+    ) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("The password could not be stored: {err}") })),
+        )
+            .into_response();
+    }
+
+    /* The person is in, so the profile stays open. */
+    state.set_locked(false);
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "profile": ProfileView::of(&load(&state), true, state.is_locked()),
+            "message": "The password was set.",
+        })),
+    )
+        .into_response()
+}
+
 /// Remove the local password, so the profile opens without one.
 pub async fn remove_password(State(state): State<SharedState>) -> Response {
     let removed = state.vault.delete(PASSWORD_ENTRY).unwrap_or(false);
+    /* A profile with no password cannot be locked, so it is open now. */
+    state.set_locked(false);
     (
         StatusCode::OK,
         Json(json!({
             "ok": true,
             "removed": removed,
-            "profile": ProfileView::of(&load(&state), has_password(&state)),
+            "profile": ProfileView::of(&load(&state), has_password(&state), state.is_locked()),
             "message": if removed { "The password was removed." } else { "There was no password." },
         })),
     )

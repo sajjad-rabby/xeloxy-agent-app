@@ -193,6 +193,48 @@ export function shortcutModal() {
   return `<div class="md" style="width:min(520px,94vw)"><div class="row"><b style="font-size:16px">Add a model shortcut</b><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div><p class="mu sm" style="margin:10px 0 0">Choose the model the key should answer to.</p><input class="in" style="margin:12px 0" data-a="shortcutq" placeholder="Search models…" value="${escapeHtml(state.shortcutQ || "")}"><div style="max-height:300px;overflow:auto">${rows}</div><div class="row" style="margin-top:16px"><span class="sp"></span><button class="ol" data-a="mx">Cancel</button></div></div>`;
 }
 
+/* The password sheet.
+   A password that is already set can only be changed by giving the one
+   that is set now. The password is never shown again, so it cannot be
+   recovered from the app. */
+export function passwordModal() {
+  const hasPassword = !!state.profile?.has_password;
+  return `<div class="md" style="width:min(420px,94vw)"><div class="row"><b style="font-size:16px">${hasPassword ? "Change the password" : "Set a password"}</b><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div><p class="mu sm" style="margin:10px 0 0">The password is checked on this device and kept in the Windows vault. It is not a secret that can be recovered, so keep a note of it somewhere safe.</p>${hasPassword ? '<input class="in" id="pwCurrent" type="password" placeholder="The password that is set now" style="margin-top:12px" autocomplete="current-password">' : ""}<input class="in" id="pwNew" type="password" placeholder="The new password" style="margin-top:${hasPassword ? "8px" : "12px"}" autocomplete="new-password"><div class="row" style="margin-top:16px"><span class="sp"></span><button class="ol" data-a="mx">Cancel</button><button class="pb" data-a="passwordsave">Save</button></div></div>`;
+}
+
+/* The profiles on this machine.
+   The backend knows which folders are profiles, so the list is the one it
+   gives. Switching starts XELOXY again on the profile that was chosen. */
+export function profilesModal() {
+  const profiles = state.profiles || [];
+  const rows = profiles.length
+    ? profiles
+        .map(
+          (profile) =>
+            `<div class="sr"><span style="flex:1"><b>${escapeHtml(profile.name)}</b><div class="mu sm">${escapeHtml(profile.path)}</div></span>${profile.active ? '<span class="mu sm">In use</span>' : `<button class="ol" data-a="profileswitch" data-v="${escapeHtml(profile.path)}">Switch</button>`}</div>`,
+        )
+        .join("")
+    : '<div class="mu sm">No profile was found on this machine.</div>';
+  return `<div class="md" style="width:min(520px,94vw)"><div class="row"><b style="font-size:16px">Profiles</b><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div><p class="mu sm" style="margin:10px 0 0">Each profile has its own data folder. Switching starts XELOXY again on the profile you choose.</p><div style="max-height:280px;overflow:auto;margin-top:12px">${rows}</div><div class="row" style="margin-top:16px"><input class="in" id="newProfileName" placeholder="Name for a new profile" style="flex:1"><button class="ol" data-a="profilenew">New profile</button><span class="sp"></span><button class="pb" data-a="mx">Done</button></div></div>`;
+}
+
+/* The removal sheet.
+   The profile cannot be removed while the app is using it, so the request
+   is left for the next start. The name has to be typed back, so a stray
+   click cannot remove anything. */
+export function deleteProfileModal() {
+  const name = state.profileName || "Local profile";
+  return `<div class="md" style="width:min(440px,94vw)"><div class="row"><b style="font-size:16px">Delete this profile?</b><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div><p class="mu sm" style="margin:10px 0 0">${escapeHtml(name)} and everything in it are removed the next time XELOXY starts. Export it first if you want to keep it.</p><input class="in" id="deleteConfirm" placeholder="Type ${escapeHtml(name)} to confirm" style="margin-top:12px"><div class="row" style="margin-top:16px"><span class="sp"></span><button class="ol" data-a="mx">Cancel</button><button class="ol er" data-a="deleteprofileconfirm">Delete</button></div></div>`;
+}
+
+/* The export sheet.
+   The webview cannot use the clipboard, so the path is shown in a field
+   the person can select and copy themselves. */
+export function exportModal() {
+  const report = state.profileExport || {};
+  return `<div class="md" style="width:min(520px,94vw)"><div class="row"><b style="font-size:16px">The profile was exported</b><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div><p class="mu sm" style="margin:10px 0 0">${report.files ?? 0} file(s) were written. Select the path and copy it with Ctrl+C.</p><input class="in" id="exportPath" readonly value="${escapeHtml(report.path || "")}" style="margin-top:12px" title="Select this path and copy it"><div class="mu sm" style="margin-top:6px">The file is a ZIP. Anything that opens a ZIP can read it.</div><div class="row" style="margin-top:16px"><span class="sp"></span><button class="pb" data-a="mx">Done</button></div></div>`;
+}
+
 /* The permissions editor for one MCP server.
    The permissions and the network policies come from the backend, so the
    editor can only offer what the backend actually understands. */

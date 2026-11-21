@@ -20,7 +20,8 @@ pub use error::{Result, XeloxyError};
 pub use events::{AppEvent, AvatarState, EventBus};
 pub use hardware_gate::HardwareGate;
 pub use paths::{
-    default_profile_root, installed_profile_path, profile_source, XeloxyPaths, PROFILE_POINTER,
+    default_profile_root, installed_profile_path, profile_pointer_path, profile_source,
+    XeloxyPaths, PROFILE_POINTER,
 };
 pub use process::HideConsole;
 pub use types::{

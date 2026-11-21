@@ -332,6 +332,17 @@ export async function refreshCache() {
   return true;
 }
 
+/* Read the profiles on this machine again.
+ *
+ * The backend is the authority on which folders are profiles, so the list
+ * is read from it rather than worked out in the interface. */
+export async function refreshProfiles() {
+  const answer = await api("/api/profiles").catch(() => null);
+  if (!answer?.profiles) return false;
+  state.profiles = answer.profiles;
+  return true;
+}
+
 /* The size of a model, as the interface shows it. */
 function modelSizeLabel(bytes) {
   const mb = Math.round((bytes || 0) / (1024 * 1024));
@@ -432,6 +443,7 @@ export async function loadAll() {
 
   /* ---- the profile ---- */
   if (profile?.profile) {
+    state.profile = profile.profile;
     state.profileName = profile.profile.name || "Local profile";
   }
 
@@ -622,6 +634,7 @@ export async function loadAll() {
   }
   if (preferences.stage_collapsed !== undefined) state.avOpen = !preferences.stage_collapsed;
   if (preferences.sidebar_width) state.sidebarWidth = preferences.sidebar_width;
+  if (preferences.auto_lock_minutes !== undefined) state.autoLock = preferences.auto_lock_minutes;
   if (Array.isArray(preferences.pinned_models)) state.mpin = [...preferences.pinned_models];
   if (preferences.model_shortcuts && typeof preferences.model_shortcuts === "object") {
     state.shortcuts = { ...preferences.model_shortcuts };

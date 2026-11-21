@@ -981,6 +981,20 @@ that switches to one model, so the models the person uses are one key away.
 | S-3 | The key | Ctrl+1 to Ctrl+9 switches to the model that holds that key and says which model was chosen. A key that is not assigned does nothing, and the keys that the app already uses, such as Ctrl+N and Ctrl+K, are left alone | The live probe pressed Ctrl+1 and the model chip changed from the Lightning model to the Bolt model, and an unassigned key did nothing | COMPLETE |
 | S-4 | The gate | The whole gate passed on the release build | fmt clean, clippy clean with `-D warnings`, the workspace suite passed, the release build succeeded, the smoke test 42 of 42, the crawler 21 screens with nothing wrong, every screen within the visual tolerance | COMPLETE |
 
+## 22. The profile actions (2026-11-21)
+
+The Account screen offered a set of controls that only said the work was not
+available yet. They are live now. A profile is the folder the app keeps its
+own data in, so the actions around it decide what happens to that data.
+
+| ID | Item | What was found and what was done | Evidence | Status |
+| --- | --- | --- | --- | --- |
+| P-1 | The profile list | A profile is a folder beside the active one that holds a profile file, so the list is read from the disk and no register has to be kept in step. A new profile is made beside the active one, and a name that is already taken gets a number. Switching writes a small pointer file and asks the desktop shell to start again on the chosen profile, so the old copy lets go of its files before the new one takes them | Seven tests on the listing, the creation, the switch and the removal marker, and seven route tests. The workspace suite is 1033 tests, all passing | COMPLETE |
+| P-2 | The export | The export writes a zip file of the profile's own files. The logs, the backups, the Python folder and the engine's cache and home folders are left out, because they are either large or copied again at every start. The zip is written by a small writer inside the app, so no outside tool is needed | The live export wrote 123,860,698 bytes and 6,200 files. The zip was opened again with the standard reader: it holds `config/profile.json` and holds neither `logs/` nor `config/engine/home/` | COMPLETE |
+| P-3 | The lock | The password is kept in the vault under one entry, and the backend starts locked when the vault holds one. While the profile is locked every route under `/api` answers 423, except the three the gate needs. The lock can be set by hand or after a time, and the times offered are never, five minutes and thirty minutes | A live probe of ten checks passed: the profile reads as locked, the wrong password is refused, the right one opens the routes again, and the lock can be set and taken off | COMPLETE |
+| P-4 | The interface | The Account screen shows the name and the date the profile was made, and offers the real controls: rename, set or change the password, the lock, the switch, the export and the removal. The removal asks for the name to be typed and leaves the work for the next start, so a profile is never removed while the app is using it | The crawler found nothing wrong on 21 screens, the smoke test is 42 of 42, and every screen is within the visual tolerance | COMPLETE |
+| P-5 | The gate | The whole gate passed on the release build | fmt clean, clippy clean with `-D warnings`, the workspace suite passed, the release build succeeded, the smoke test 42 of 42, the crawler 21 screens with nothing wrong, every screen within the visual tolerance, and the secret scan found nothing | COMPLETE |
+
 ---
 
 ## Carried items from the old roadmap

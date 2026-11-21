@@ -20,6 +20,7 @@ pub mod kiri_api;
 pub mod mcp_api;
 pub mod picker;
 pub mod profile_api;
+pub mod profile_data;
 pub mod readiness;
 pub mod reminders;
 pub mod scheduler;
@@ -31,6 +32,7 @@ pub mod state;
 pub mod vision_api;
 pub mod voice_api;
 pub mod workspace_api;
+pub mod zip;
 
 #[cfg(test)]
 mod tests;
@@ -190,6 +192,7 @@ const MODULE_FILES: &[(&str, &str)] = &[
 
 /// Build the axum router.
 pub fn router(state: SharedState) -> Router {
+    let lock_state = state.clone();
     Router::new()
         .route("/", get(index))
         .route("/assets/styles.css", get(styles))
@@ -270,7 +273,14 @@ pub fn router(state: SharedState) -> Router {
         .route("/api/profile", get(profile_api::show))
         .route("/api/profile", post(profile_api::setup))
         .route("/api/profile/signin", post(profile_api::signin))
+        .route("/api/profile/lock", post(profile_api::lock))
         .route("/api/profile/password", post(profile_api::remove_password))
+        .route("/api/profile/password/set", post(profile_api::set_password))
+        .route("/api/profile/export", post(profile_data::export))
+        .route("/api/profile/delete", post(profile_data::delete_profile))
+        .route("/api/profiles", get(profile_data::show_profiles))
+        .route("/api/profiles/create", post(profile_data::create_profile))
+        .route("/api/profiles/switch", post(profile_data::switch_profile))
         .route("/api/engines", get(engines_api::show))
         .route(
             "/api/engines/update-mode",
@@ -392,8 +402,47 @@ pub fn router(state: SharedState) -> Router {
         .route("/api/breakers/reset", post(breaker_reset))
         .route("/api/events", get(events))
         .fallback_service(ServeDir::new("assets"))
+        .layer(axum::middleware::from_fn_with_state(
+            lock_state,
+            refuse_while_locked,
+        ))
         .layer(axum::middleware::from_fn(reject_foreign_origin))
         .with_state(state)
+}
+
+/// Refuse the API while the profile is locked.
+///
+/// The gate is not only a picture on the screen: the server itself stops
+/// answering until the password has been given. The routes that let the
+/// person in are the ones that stay open, and the pages themselves are
+/// always served, because the gate is drawn with them.
+async fn refuse_while_locked(
+    State(state): State<SharedState>,
+    request: Request<axum::body::Body>,
+    next: Next,
+) -> Response {
+    let path = request.uri().path();
+    if !path.starts_with("/api/") {
+        return next.run(request).await;
+    }
+    if !state.is_locked() {
+        return next.run(request).await;
+    }
+    let method = request.method();
+    let open = (path == "/api/profile" && method == axum::http::Method::GET)
+        || path == "/api/profile/signin"
+        || path == "/api/profile/lock";
+    if open {
+        return next.run(request).await;
+    }
+    (
+        StatusCode::LOCKED,
+        Json(json!({
+            "ok": false,
+            "error": "This profile is locked.",
+        })),
+    )
+        .into_response()
 }
 
 /// Refuse a request that claims a foreign origin or host.

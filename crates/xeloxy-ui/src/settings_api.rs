@@ -151,7 +151,17 @@ pub struct AppSettings {
     /// already uses; the values are on or off.
     #[serde(default)]
     pub toggles: std::collections::BTreeMap<String, bool>,
+    /// How long the app waits before it locks itself, in minutes.
+    ///
+    /// Zero means it never locks itself. The other choices are five and
+    /// thirty minutes. A profile with no password cannot be locked, so the
+    /// setting only matters once one is set.
+    #[serde(default)]
+    pub auto_lock_minutes: u32,
 }
+
+/// The times the app may lock itself after.
+pub const AUTO_LOCK_CHOICES: [u32; 3] = [0, 5, 30];
 
 /// The narrowest the left sidebar may be dragged.
 pub const MIN_SIDEBAR_WIDTH: u32 = 180;
@@ -195,6 +205,7 @@ impl Default for AppSettings {
             sidebar_width: default_sidebar_width(),
             show_reasoning: false,
             toggles: std::collections::BTreeMap::new(),
+            auto_lock_minutes: 0,
         }
     }
 }
@@ -304,6 +315,9 @@ pub struct SaveSettingsRequest {
     /// One or more interface toggles by key.
     #[serde(default)]
     pub toggles: Option<std::collections::BTreeMap<String, bool>>,
+    /// How long the app waits before it locks itself, in minutes.
+    #[serde(default)]
+    pub auto_lock_minutes: Option<u32>,
 }
 
 fn apply(settings: &mut AppSettings, request: SaveSettingsRequest) -> Result<(), String> {
@@ -395,6 +409,14 @@ fn apply(settings: &mut AppSettings, request: SaveSettingsRequest) -> Result<(),
         for (key, value) in toggles {
             settings.toggles.insert(key, value);
         }
+    }
+    if let Some(minutes) = request.auto_lock_minutes {
+        if !AUTO_LOCK_CHOICES.contains(&minutes) {
+            return Err(format!(
+                "`{minutes}` is not a time to lock after. Use 0, 5 or 30 minutes."
+            ));
+        }
+        settings.auto_lock_minutes = minutes;
     }
     Ok(())
 }
@@ -660,6 +682,7 @@ mod tests {
                 sidebar_width: None,
                 show_reasoning: None,
                 toggles: None,
+                auto_lock_minutes: None,
             },
         )
         .expect("the stage and the project are ordinary settings");
@@ -698,6 +721,7 @@ mod tests {
                 sidebar_width: None,
                 show_reasoning: None,
                 toggles: None,
+                auto_lock_minutes: None,
             },
         )
         .expect("an empty name is allowed");
@@ -730,6 +754,7 @@ mod tests {
                 sidebar_width: None,
                 show_reasoning: None,
                 toggles: None,
+                auto_lock_minutes: None,
             },
         )
         .expect("the setting is allowed");
@@ -771,6 +796,7 @@ mod tests {
                 sidebar_width: None,
                 show_reasoning: None,
                 toggles: None,
+                auto_lock_minutes: None,
             },
         )
         .expect("the rail state is ordinary settings");
@@ -816,6 +842,7 @@ mod tests {
                 sidebar_width: None,
                 show_reasoning: None,
                 toggles: None,
+                auto_lock_minutes: None,
             },
         )
         .expect("the to-do list is ordinary settings");
@@ -879,6 +906,7 @@ mod tests {
                 sidebar_width: None,
                 show_reasoning: None,
                 toggles: None,
+                auto_lock_minutes: None,
             },
         )
         .expect("the list is ordinary settings");
@@ -929,6 +957,7 @@ mod tests {
                 sidebar_width: None,
                 show_reasoning: None,
                 toggles: None,
+                auto_lock_minutes: None,
             },
         )
         .expect("the list is ordinary settings");
@@ -962,6 +991,7 @@ mod tests {
                 sidebar_width: None,
                 show_reasoning: Some(true),
                 toggles: None,
+                auto_lock_minutes: None,
             },
         )
         .expect("the preference is ordinary settings");
@@ -995,6 +1025,7 @@ mod tests {
                 sidebar_width: Some(360),
                 show_reasoning: None,
                 toggles: None,
+                auto_lock_minutes: None,
             },
         )
         .expect("the sidebar width is ordinary settings");
@@ -1027,6 +1058,7 @@ mod tests {
                 sidebar_width: Some(9_000),
                 show_reasoning: None,
                 toggles: None,
+                auto_lock_minutes: None,
             },
         )
         .expect("a wide drag is clamped, not refused");
@@ -1051,6 +1083,7 @@ mod tests {
                 sidebar_width: Some(10),
                 show_reasoning: None,
                 toggles: None,
+                auto_lock_minutes: None,
             },
         )
         .expect("a narrow drag is clamped, not refused");
@@ -1094,6 +1127,7 @@ mod tests {
                 sidebar_width: None,
                 show_reasoning: None,
                 toggles: None,
+                auto_lock_minutes: None,
             },
         )
         .expect("a shortcut is ordinary settings");
@@ -1133,6 +1167,7 @@ mod tests {
                 sidebar_width: None,
                 show_reasoning: None,
                 toggles: None,
+                auto_lock_minutes: None,
             },
         )
         .expect("a key with spaces around it is still a key");
@@ -1175,6 +1210,7 @@ mod tests {
                 sidebar_width: None,
                 show_reasoning: None,
                 toggles: None,
+                auto_lock_minutes: None,
             },
         );
 
@@ -1210,6 +1246,7 @@ mod tests {
                 sidebar_width: None,
                 show_reasoning: None,
                 toggles: None,
+                auto_lock_minutes: None,
             },
         );
 
@@ -1246,6 +1283,7 @@ mod tests {
                 sidebar_width: None,
                 show_reasoning: None,
                 toggles: None,
+                auto_lock_minutes: None,
             },
         );
 
@@ -1280,6 +1318,7 @@ mod tests {
                 sidebar_width: None,
                 show_reasoning: None,
                 toggles: None,
+                auto_lock_minutes: None,
             },
         )
         .expect("an empty map is a real answer");
@@ -1293,5 +1332,77 @@ mod tests {
         let older = r#"{"theme":"dark","accent":"teal"}"#;
         let settings: AppSettings = serde_json::from_str(older).expect("the old file parses");
         assert!(settings.model_shortcuts.is_empty());
+    }
+
+    /// The time to lock after is one of the three the app offers.
+    #[test]
+    fn the_time_to_lock_after_is_one_of_the_three() {
+        let mut settings = AppSettings::default();
+
+        apply(
+            &mut settings,
+            SaveSettingsRequest {
+                theme: None,
+                accent: None,
+                voice_id: None,
+                avatar_enabled: None,
+                default_request_policy: None,
+                speak_replies: None,
+                stage_collapsed: None,
+                last_project: None,
+                keep_frames_on_device: None,
+                expanded_workspaces: None,
+                pinned_models: None,
+                model_shortcuts: None,
+                todos: None,
+                sidebar_width: None,
+                show_reasoning: None,
+                toggles: None,
+                auto_lock_minutes: Some(5),
+            },
+        )
+        .expect("five minutes is one of the choices");
+
+        assert_eq!(settings.auto_lock_minutes, 5);
+    }
+
+    /// A time the app does not offer is refused rather than stored.
+    #[test]
+    fn a_time_the_app_does_not_offer_is_refused() {
+        let mut settings = AppSettings::default();
+
+        let answer = apply(
+            &mut settings,
+            SaveSettingsRequest {
+                theme: None,
+                accent: None,
+                voice_id: None,
+                avatar_enabled: None,
+                default_request_policy: None,
+                speak_replies: None,
+                stage_collapsed: None,
+                last_project: None,
+                keep_frames_on_device: None,
+                expanded_workspaces: None,
+                pinned_models: None,
+                model_shortcuts: None,
+                todos: None,
+                sidebar_width: None,
+                show_reasoning: None,
+                toggles: None,
+                auto_lock_minutes: Some(7),
+            },
+        );
+
+        assert!(answer.is_err(), "seven minutes is not a choice");
+        assert_eq!(settings.auto_lock_minutes, 0);
+    }
+
+    /// A settings file written before the lock time existed still loads.
+    #[test]
+    fn an_older_settings_file_has_no_lock_time() {
+        let older = r#"{"theme":"dark","accent":"teal"}"#;
+        let settings: AppSettings = serde_json::from_str(older).expect("the old file parses");
+        assert_eq!(settings.auto_lock_minutes, 0);
     }
 }

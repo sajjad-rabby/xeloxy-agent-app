@@ -19,6 +19,16 @@ export const state = {
   needsSetup: false,
   gateError: "",
   profileName: "Local profile",
+  /* The profile as the backend describes it: its name, whether a password
+     is set, whether it has been set up and whether it is locked. */
+  profile: null,
+  /* The profiles on this machine, and the one in use. */
+  profiles: [],
+  /* How long the app waits before it locks itself, in minutes. Zero means
+     it never does. */
+  autoLock: 0,
+  /* The export that was written, and where it went. */
+  profileExport: null,
 
   /* shell */
   theme: "dark",

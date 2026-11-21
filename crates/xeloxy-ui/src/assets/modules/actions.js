@@ -61,7 +61,7 @@ import { api } from "./api.js";
 import { $ } from "./dom.js";
 import { setAvatarState, setAvatarMouth } from "./avatar.js";
 import { render, toast } from "./render.js";
-import { ENGINE_NAMES, loadAll, refreshAutos, refreshBoard, refreshCache, refreshKiri, refreshLocalModels, refreshMcp, refreshSkills, stopWatchingLocalModels, watchLocalModels } from "./loader.js";
+import { ENGINE_NAMES, loadAll, refreshAutos, refreshBoard, refreshCache, refreshKiri, refreshLocalModels, refreshMcp, refreshProfiles, refreshSkills, stopWatchingLocalModels, watchLocalModels } from "./loader.js";
 import { LABELS } from "./views/board.js";
 
 /* Ask the backend for something, and report a failure honestly. */
@@ -1774,10 +1774,112 @@ export const actions = {
     };
     render();
   },
-  logout() {
+  async logout() {
     state.pop = null;
+    /* The lock is the server's, so the server is asked to lock. A profile
+       with no password cannot be locked, and the backend says so. */
+    const locked = await call("/api/profile/lock", { method: "POST" }, "The profile could not be locked.");
+    if (!locked) return;
     state.locked = true;
     state.gateError = "";
+    render();
+  },
+
+  /* ---- the profile ---- */
+  password() {
+    state.modal = "password";
+    render();
+  },
+  async passwordsave() {
+    const next = $("#pwNew")?.value || "";
+    const current = $("#pwCurrent")?.value || "";
+    if (!next) {
+      toast("Give the profile a password.", true);
+      return;
+    }
+    const saved = await call(
+      "/api/profile/password/set",
+      { method: "POST", body: { password: next, current } },
+      "The password could not be set.",
+    );
+    if (!saved) return;
+    state.modal = null;
+    if (saved.profile) state.profile = saved.profile;
+    toast("The password was set.");
+    render();
+  },
+  async locknow() {
+    const locked = await call("/api/profile/lock", { method: "POST" }, "The profile could not be locked.");
+    if (!locked) return;
+    state.locked = true;
+    state.gateError = "";
+    state.modal = null;
+    render();
+  },
+  async setAutoLock(minutes) {
+    const saved = await call(
+      "/api/settings",
+      { method: "POST", body: { auto_lock_minutes: minutes } },
+      "The time could not be saved.",
+    );
+    if (!saved) return;
+    state.autoLock = minutes;
+    toast(minutes ? `XELOXY locks itself after ${minutes} minute(s).` : "XELOXY no longer locks itself.");
+    render();
+  },
+  async switchprofile() {
+    await refreshProfiles();
+    state.modal = "profiles";
+    render();
+  },
+  async profileswitch(value) {
+    const switched = await call(
+      "/api/profiles/switch",
+      { method: "POST", body: { path: value } },
+      "The profile could not be opened.",
+    );
+    if (!switched) return;
+    state.modal = null;
+    toast(switched.message || "XELOXY is restarting.");
+    render();
+  },
+  async profilenew() {
+    const name = $("#newProfileName")?.value.trim() || "";
+    if (!name) {
+      toast("Give the new profile a name.", true);
+      return;
+    }
+    const made = await call(
+      "/api/profiles/create",
+      { method: "POST", body: { name } },
+      "The profile could not be made.",
+    );
+    if (!made) return;
+    await refreshProfiles();
+    toast(made.message || "The profile was made.");
+    render();
+  },
+  async exportprofile() {
+    const answer = await call("/api/profile/export", { method: "POST" }, "The profile could not be exported.");
+    if (!answer) return;
+    state.profileExport = answer.export || null;
+    state.modal = "exportprofile";
+    render();
+  },
+  deleteprofile() {
+    state.modal = "deleteprofile";
+    render();
+  },
+  async deleteprofileconfirm() {
+    const confirm = $("#deleteConfirm")?.value.trim() || "";
+    const answer = await call(
+      "/api/profile/delete",
+      { method: "POST", body: { confirm } },
+      "The profile could not be removed.",
+    );
+    if (!answer) return;
+    state.modal = null;
+    toast(answer.message || "The profile is removed the next time XELOXY starts.");
     render();
   },
 

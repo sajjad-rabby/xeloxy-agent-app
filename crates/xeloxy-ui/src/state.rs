@@ -1,5 +1,6 @@
 //! Shared application state for the XELOXY UI server.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -18,6 +19,13 @@ use xeloxy_vision::CaptureRegistry;
 use xeloxy_voice::{SttEngine, TtsEngine, VoiceDiscovery};
 
 use crate::sessions::SessionStore;
+
+/// What the desktop shell does when the app has to start again on another
+/// profile.
+///
+/// The command line has no window to restart, so the hook is empty there
+/// and the route says the app has to be started again by hand.
+pub type RestartHook = Arc<dyn Fn(String) + Send + Sync>;
 
 /// Everything the UI server needs.
 pub struct AppState {
@@ -88,6 +96,18 @@ pub struct AppState {
     pub oauth_pending: RwLock<std::collections::HashMap<String, crate::mcp_api::PendingSignIn>>,
     /// The cache job that is running, and the flag that stops it.
     pub cache_jobs: crate::cache_api::CacheJobs,
+    /// Whether the profile is locked.
+    ///
+    /// A profile with a password starts locked. The server then refuses
+    /// everything except the gate itself, so the lock is not only a picture
+    /// on the screen.
+    pub locked: AtomicBool,
+    /// What the desktop shell does when the app has to start again on
+    /// another profile.
+    ///
+    /// The command line has no window to restart, so the hook is empty
+    /// there and the route says the app has to be started again by hand.
+    pub restart: RwLock<Option<RestartHook>>,
 }
 
 impl AppState {
@@ -292,6 +312,11 @@ impl AppState {
             Arc::clone(&approvals),
         ));
 
+        /* A profile with a password starts locked. The server then refuses
+        everything except the gate itself, so the lock is not only a
+        picture on the screen. */
+        let locked = vault.load(crate::profile_api::PASSWORD_ENTRY).is_ok();
+
         Ok(Self {
             paths,
             config: RwLock::new(config),
@@ -322,12 +347,39 @@ impl AppState {
             store,
             oauth_pending: RwLock::new(std::collections::HashMap::new()),
             cache_jobs: crate::cache_api::CacheJobs::default(),
+            locked: AtomicBool::new(locked),
+            restart: RwLock::new(None),
         })
     }
 
     /// Seconds since the server started.
     pub fn uptime_seconds(&self) -> u64 {
         self.started_at.elapsed().as_secs()
+    }
+
+    /// Whether the profile is locked.
+    pub fn is_locked(&self) -> bool {
+        self.locked.load(Ordering::SeqCst)
+    }
+
+    /// Lock or unlock the profile.
+    pub fn set_locked(&self, locked: bool) {
+        self.locked.store(locked, Ordering::SeqCst);
+    }
+
+    /// Ask the shell to start the app again on another profile.
+    ///
+    /// The command line has no window to restart, so the hook is empty
+    /// there and the caller says the app has to be started again by hand.
+    pub async fn restart_on(&self, profile: &str) -> bool {
+        let hook = self.restart.read().await.clone();
+        match hook {
+            Some(hook) => {
+                hook(profile.to_string());
+                true
+            }
+            None => false,
+        }
     }
 
     /// Watch the automations and run the ones that come due.
