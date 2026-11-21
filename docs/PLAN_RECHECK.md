@@ -496,3 +496,39 @@ the app already uses, such as Ctrl+N and Ctrl+K, are left alone.
 | The keys the app already uses are left alone | DONE | Ctrl+1 to Ctrl+9 are the only keys the handler reads, so Ctrl+N and Ctrl+K keep their own behaviour | `9245de8` | 14.1 | None |
 | The gate passes on the shortcuts | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 230 tests in the interface crate, the release build succeeded, the smoke test 42 of 42, the crawler 21 screens with nothing wrong, every screen within the visual tolerance, and the secret scan clean with 12 rules | `9245de8` | 14.3 | Repeat at each commit |
 
+## 22. The profile actions, 2026-11-21
+
+The Account screen offered a set of controls that only said the work was not
+available yet. They are live now. A profile is the folder the app keeps its
+own data in, so the actions around it decide what happens to that data.
+
+The work had five parts. A profile is a folder beside the active one that
+holds a profile file, so the list is read from the disk and no register has to
+be kept in step. A new profile is made beside the active one, and a name that
+is already taken gets a number. Switching writes a small pointer file and asks
+the desktop shell to start again on the chosen profile, so the old copy lets go
+of its files before the new one takes them. The export writes a zip file of
+the profile's own files and leaves out the logs, the backups, the Python
+folder and the engine's cache and home folders, because they are either large
+or copied again at every start. The password is kept in the vault under one
+entry, and the backend starts locked when the vault holds one; while the
+profile is locked every route under `/api` answers 423, except the three the
+gate needs, and the lock can be set by hand or after a time, with never, five
+minutes and thirty minutes offered. The Account screen shows the name and the
+date the profile was made and offers the real controls: rename, set or change
+the password, the lock, the switch, the export and the removal. The removal
+asks for the name to be typed and leaves the work for the next start, so a
+profile is never removed while the app is using it.
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| The profiles beside the active one are listed | DONE | The live probe listed the profiles and marked the one in use, and the route test reads the same list | `6592b8f` | 14.1 | None |
+| A new profile is made beside the active one | DONE | The route test made a profile beside the active one and read it back in the list | `6592b8f` | 14.1 | None |
+| Switching starts the app on the chosen profile | DONE | The switch writes the pointer file and calls the desktop restart hook, and the new copy waits for the old one to let go of its files | `6592b8f` | 14.1 | None |
+| The profile is exported to a file | DONE | The live export wrote 123,860,698 bytes and 6,200 files, and the zip was opened again with the standard reader: it holds `config/profile.json` and holds neither `logs/` nor `config/engine/home/` | `6592b8f` | 14.1 | None |
+| A removal is left for the next start | DONE | The route test left the marker and the desktop shell and the command line both read it before the app opens | `6592b8f` | 14.1 | None |
+| The profile is locked and the password opens it | DONE | The live probe found the profile locked, the API answering 423, the wrong password refused with 401 and the right one opening the routes again | `6592b8f` | 14.1 | None |
+| The lock can be set by hand or after a time | DONE | The route test found a profile with no password cannot be locked, and the setting offers never, five minutes and thirty minutes | `6592b8f` | 14.1 | None |
+| The screen shows the name and the date the profile was made | DONE | The route test renamed a profile and the date it was made on was kept | `6592b8f` | 14.1 | None |
+| The gate passes on the profile actions | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 253 tests in the interface crate and 1033 across the workspace, the release build succeeded, the smoke test 42 of 42, the crawler 21 screens with nothing wrong, every screen within the visual tolerance, and the secret scan clean with 12 rules | `6592b8f` | 14.3 | Repeat at each commit |
+
