@@ -94,6 +94,17 @@ fn default_true() -> bool {
     true
 }
 
+/// One item on a card's checklist.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChecklistItem {
+    /// What the item says.
+    #[serde(default)]
+    pub text: String,
+    /// Whether the item is done.
+    #[serde(default)]
+    pub done: bool,
+}
+
 /// One card on the board.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BoardCard {
@@ -137,6 +148,12 @@ pub struct BoardCard {
     /// the work the engines are actually doing.
     #[serde(default)]
     pub task_id: Option<String>,
+    /// The checklist on the card.
+    ///
+    /// The items are kept with the card, so they come back when the card is
+    /// opened.
+    #[serde(default)]
+    pub checklist: Vec<ChecklistItem>,
 }
 
 impl BoardCard {
@@ -157,6 +174,7 @@ impl BoardCard {
             order: 0,
             depends_on: Vec::new(),
             task_id: None,
+            checklist: Vec::new(),
         }
     }
 }
@@ -595,6 +613,42 @@ mod tests {
         let reopened = BoardStore::open(&path).unwrap();
         assert_eq!(reopened.cards().unwrap().len(), 1);
         assert_eq!(reopened.cards().unwrap()[0].title, "Durable");
+    }
+
+    #[test]
+    fn a_card_keeps_its_checklist() {
+        let (_dir, store) = store();
+        let mut card = BoardCard::new("Ship the installer", "progress");
+        card.checklist = vec![
+            ChecklistItem {
+                text: "Hash".to_string(),
+                done: true,
+            },
+            ChecklistItem {
+                text: "Throttle".to_string(),
+                done: false,
+            },
+        ];
+        store.put_card(&card).unwrap();
+
+        let read = store.card(&card.id).unwrap().unwrap();
+        assert_eq!(read.checklist.len(), 2);
+        assert_eq!(read.checklist[0].text, "Hash");
+        assert!(read.checklist[0].done);
+        assert_eq!(read.checklist[1].text, "Throttle");
+        assert!(!read.checklist[1].done);
+    }
+
+    #[test]
+    fn a_card_written_before_the_checklist_still_reads() {
+        let mut card = BoardCard::new("Older card", "backlog");
+        /* A card written before the checklist existed has no field in its
+        stored form. It still reads, with an empty checklist. */
+        let mut stored = serde_json::to_value(&card).unwrap();
+        stored.as_object_mut().unwrap().remove("checklist");
+        card.checklist.clear();
+        let read: BoardCard = serde_json::from_value(stored).unwrap();
+        assert!(read.checklist.is_empty());
     }
 
     #[test]

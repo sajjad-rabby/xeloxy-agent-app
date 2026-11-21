@@ -456,3 +456,21 @@ below are the ones that were open while that was built.
 | D104 | The effort is sent in the form the provider takes it, and the screen shows it capitalised | The provider takes `high`; a person reads `High`. Sending the capitalised form would be refused by the backend | UI | Built. `crates/xeloxy-ui/src/assets/modules/dom.js`, `modules/state.js`, `modules/components/composer.js`, `modules/views/modals.js` |
 | D105 | An effort the model does not take is left out when a chat is opened | The backend would refuse the next message over an effort the model cannot take, so a stale one is dropped rather than carried over | UI | Built. `crates/xeloxy-ui/src/assets/modules/actions.js`. The effort is only restored when the model lists that level |
 | D106 | The composer clears the field as well as the store when a message is sent | A draw reads the field back into the store, so clearing only the store put the words back on screen after the answer arrived | UI | Built. `crates/xeloxy-ui/src/assets/modules/actions.js`. The smoke test checks that the field is empty once the message has been sent |
+
+## Part O. Decisions taken for the board checklist and the comment read path (2026-11-21)
+
+The board screen draws a checklist on every card and a comment list on the
+card that is open. Neither was kept. The decisions below are the ones that
+were open while that was built.
+
+| ID | Decision | Why | Owner | Status and evidence |
+| --- | --- | --- | --- | --- |
+| D107 | The card carries a checklist, and the checklist is stored with the card | A checklist that is drawn but not stored is a picture of a feature. The card is the thing that is kept, so the checklist belongs to it | Backend | Built. `crates/xeloxy-tasks/src/board.rs`. A test shows that a card keeps its checklist |
+| D108 | A card written before the checklist existed still reads, with an empty checklist | The people who already have a board must not lose it to a new field | Backend | Built. `crates/xeloxy-tasks/src/board.rs`. The field has a default, so an old card reads with an empty checklist |
+| D109 | The update route takes the checklist | Ticking an item and adding one are the same operation as editing a card. A second route would be a second way to change the same thing | Backend | Built. `crates/xeloxy-ui/src/board_api.rs`. A test shows that a checklist is saved and read back |
+| D110 | The board carries the checklist with every card | The card face shows "Checklist 1/2". If the checklist were only on the card's own route, the face would be wrong until the card was opened | Backend | Built. `crates/xeloxy-ui/src/board_api.rs`. A test shows that the board carries the checklist |
+| D111 | The comments are read from the card's own route | The backend already kept the comments and already returned them there. The interface was the part that never asked | UI | Built. `crates/xeloxy-ui/src/assets/modules/actions.js`. Opening a card reads `/api/board/cards/{id}` and fills the checklist and the comments |
+| D112 | The count of the comments comes from the board, not from the card's route | The face has to be right before the card is opened, and the board is what is already loaded | UI | Built. `crates/xeloxy-ui/src/assets/modules/loader.js`, `modules/views/board.js`. The face reads "1 comments" |
+| D113 | The sample board carries the same shape as the live one | The screen has to look the same with and without the live data, or the visual comparison measures the samples rather than the app | UI | Built. `crates/xeloxy-ui/src/assets/modules/fixtures.js` |
+| D114 | A comment that is written is the one the backend saved | The list and the face have to agree with what is on the board, and the backend is what holds it | UI | Built. `crates/xeloxy-ui/src/assets/modules/actions.js`. The saved comment is appended and the count follows it |
+| D115 | The card's own route is not read in the sample mode | The sample card ids do not exist in the real store, so the request would fail and the sample screen would break | UI | Built. `crates/xeloxy-ui/src/assets/modules/actions.js` |

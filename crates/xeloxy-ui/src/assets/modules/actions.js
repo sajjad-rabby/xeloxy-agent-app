@@ -94,6 +94,11 @@ function todoEntries() {
   }));
 }
 
+/* Keep the checklist in the shape the backend keeps it in. */
+function checklistBody(card) {
+  return card.ck.map((item) => ({ text: item.t || "", done: !!item.done }));
+}
+
 /* ---- audio ----
    The voice endpoints speak and listen in mono 16 bit little endian PCM.
    The webview records a compressed container and plays raw PCM, so the
@@ -752,9 +757,24 @@ export const actions = {
   },
 
   /* ---- board ---- */
-  cardo(value) {
+  async cardo(value) {
     state.cardSel = value;
     state.modal = "card";
+    /* The card's own route carries the comments and the checklist. The
+       board carries the number of comments, so the card face is right
+       before the card is opened. */
+    if (state.fixtures) return;
+    const detail = await call(`/api/board/cards/${value}`, {}, "The card could not be opened.");
+    if (!detail) return;
+    const card = state.board.flatMap((item) => item.cards).find((item) => item.id === value);
+    if (!card) return;
+    card.ck = (detail.card?.checklist || []).map((item) => ({
+      t: item.text || "",
+      done: !!item.done,
+    }));
+    card.cm = (detail.comments || []).map((comment) => comment.body || "");
+    card.cmc = card.cm.length;
+    render();
   },
   async cadd(value) {
     const columnId = value;
@@ -809,21 +829,38 @@ export const actions = {
     const card = state.board.flatMap((item) => item.cards).find((item) => item.id === state.cardSel);
     if (!card) return;
     card.ck[Number(value)].done = card.ck[Number(value)].done ? 0 : 1;
-    await call("/api/board/cards/update", { method: "POST", body: { id: card.id } }, "The card could not be updated.");
+    await call(
+      "/api/board/cards/update",
+      { method: "POST", body: { id: card.id, checklist: checklistBody(card) } },
+      "The card could not be updated.",
+    );
   },
   async cka() {
     const card = state.board.flatMap((item) => item.cards).find((item) => item.id === state.cardSel);
     const title = ($("#cki")?.value || "").trim();
     if (!card || !title) return;
     card.ck.push({ t: title, done: 0 });
-    await call("/api/board/cards/update", { method: "POST", body: { id: card.id } }, "The card could not be updated.");
+    await call(
+      "/api/board/cards/update",
+      { method: "POST", body: { id: card.id, checklist: checklistBody(card) } },
+      "The card could not be updated.",
+    );
   },
   async cma() {
     const card = state.board.flatMap((item) => item.cards).find((item) => item.id === state.cardSel);
     const comment = ($("#cmi")?.value || "").trim();
     if (!card || !comment) return;
-    card.cm.push(comment);
-    await call("/api/board/comments", { method: "POST", body: { card_id: card.id, body: comment } }, "The comment could not be added.");
+    const added = await call(
+      "/api/board/comments",
+      { method: "POST", body: { card_id: card.id, body: comment } },
+      "The comment could not be added.",
+    );
+    /* The comment the backend saved is the one that is shown, so the list
+       and the card face agree with what is on the board. */
+    if (!added) return;
+    card.cm.push(added.comment?.body || comment);
+    card.cmc = card.cm.length;
+    render();
   },
   crun() {
     toast("Starts a session in the workspace and links the run to this card");

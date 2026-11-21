@@ -12,7 +12,9 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use xeloxy_tasks::board::{BoardCard, BoardColumn, BoardComment, BoardEvent, Priority};
+use xeloxy_tasks::board::{
+    BoardCard, BoardColumn, BoardComment, BoardEvent, ChecklistItem, Priority,
+};
 
 use crate::state::SharedState;
 
@@ -69,6 +71,9 @@ pub struct UpdateCardRequest {
     /// The task this card stands for.
     #[serde(default)]
     pub task_id: Option<String>,
+    /// The checklist on the card. An empty list clears it.
+    #[serde(default)]
+    pub checklist: Option<Vec<ChecklistItem>>,
 }
 
 /// Remove a card.
@@ -324,6 +329,7 @@ pub async fn board(State(state): State<SharedState>) -> Json<Value> {
                 "depends_on": card.depends_on,
                 "blocking": blocking,
                 "comment_count": comments.len(),
+                "checklist": card.checklist,
                 "task": task_summary(&state, card.task_id.as_deref()),
             })
         })
@@ -414,6 +420,7 @@ pub async fn card_detail(
                 "order": card.order,
                 "depends_on": card.depends_on,
                 "blocking": blocking,
+                "checklist": card.checklist,
                 "task": task_summary(&state, card.task_id.as_deref()),
             },
             "dependencies": dependencies,
@@ -640,6 +647,9 @@ pub async fn update_card(
             return (StatusCode::BAD_REQUEST, Json(json!({ "error": reason }))).into_response();
         }
         card.task_id = Some(task_id.clone());
+    }
+    if let Some(checklist) = request.checklist {
+        card.checklist = checklist;
     }
     card.updated_at = chrono::Utc::now().timestamp_millis();
 
@@ -937,6 +947,7 @@ mod tests {
                 order: None,
                 depends_on: None,
                 task_id: None,
+                checklist: None,
             }),
         )
         .await;
@@ -978,6 +989,7 @@ mod tests {
                 order: None,
                 depends_on: None,
                 task_id: None,
+                checklist: None,
             }),
         )
         .await;
@@ -996,6 +1008,7 @@ mod tests {
                 order: None,
                 depends_on: None,
                 task_id: None,
+                checklist: None,
             }),
         )
         .await;
@@ -1069,6 +1082,143 @@ mod tests {
         )
         .await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    /// The checklist is saved with the card and comes back.
+    #[tokio::test]
+    async fn a_checklist_is_saved_and_read_back() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let state = test_state(dir.path()).await;
+        let card = add_card(&state, "Ship it", "backlog").await;
+
+        let response = update_card(
+            State(state.clone()),
+            Json(UpdateCardRequest {
+                id: card.clone(),
+                title: None,
+                body: None,
+                column: None,
+                priority: None,
+                labels: None,
+                assignee: None,
+                due_at: None,
+                order: None,
+                depends_on: None,
+                task_id: None,
+                checklist: Some(vec![
+                    ChecklistItem {
+                        text: "Hash".to_string(),
+                        done: true,
+                    },
+                    ChecklistItem {
+                        text: "Throttle".to_string(),
+                        done: false,
+                    },
+                ]),
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let stored = state.board.card(&card).unwrap().unwrap();
+        assert_eq!(stored.checklist.len(), 2);
+        assert_eq!(stored.checklist[0].text, "Hash");
+        assert!(stored.checklist[0].done);
+        assert_eq!(stored.checklist[1].text, "Throttle");
+        assert!(!stored.checklist[1].done);
+    }
+
+    /// The board carries the checklist, so the card face is right before the
+    /// card is opened.
+    #[tokio::test]
+    async fn the_board_carries_the_checklist() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let state = test_state(dir.path()).await;
+        let card = add_card(&state, "Ship it", "backlog").await;
+
+        update_card(
+            State(state.clone()),
+            Json(UpdateCardRequest {
+                id: card.clone(),
+                title: None,
+                body: None,
+                column: None,
+                priority: None,
+                labels: None,
+                assignee: None,
+                due_at: None,
+                order: None,
+                depends_on: None,
+                task_id: None,
+                checklist: Some(vec![ChecklistItem {
+                    text: "Hash".to_string(),
+                    done: true,
+                }]),
+            }),
+        )
+        .await;
+
+        let payload = board(State(state.clone())).await.0;
+        let cards = payload["cards"].as_array().expect("the cards");
+        let card = cards
+            .iter()
+            .find(|item| item["id"] == card.as_str())
+            .expect("the card");
+        assert_eq!(card["checklist"][0]["text"], "Hash");
+        assert_eq!(card["checklist"][0]["done"], true);
+    }
+
+    /// The card's own route carries the checklist and the comments, so the
+    /// card modal can show them.
+    #[tokio::test]
+    async fn the_card_route_carries_the_checklist_and_the_comments() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let state = test_state(dir.path()).await;
+        let card = add_card(&state, "Discussed", "backlog").await;
+
+        update_card(
+            State(state.clone()),
+            Json(UpdateCardRequest {
+                id: card.clone(),
+                title: None,
+                body: None,
+                column: None,
+                priority: None,
+                labels: None,
+                assignee: None,
+                due_at: None,
+                order: None,
+                depends_on: None,
+                task_id: None,
+                checklist: Some(vec![ChecklistItem {
+                    text: "Hash".to_string(),
+                    done: false,
+                }]),
+            }),
+        )
+        .await;
+
+        add_comment(
+            State(state.clone()),
+            Json(AddCommentRequest {
+                card_id: card.clone(),
+                body: "The first note".to_string(),
+                author: Some("Sajjad".to_string()),
+            }),
+        )
+        .await;
+
+        let response = card_detail(State(state.clone()), axum::extract::Path(card.clone())).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("the body is read");
+        let body: serde_json::Value = serde_json::from_slice(&body).expect("the body is json");
+
+        assert_eq!(body["card"]["checklist"][0]["text"], "Hash");
+        assert_eq!(body["card"]["checklist"][0]["done"], false);
+        assert_eq!(body["comments"][0]["body"], "The first note");
+        assert_eq!(body["comments"][0]["author"], "Sajjad");
     }
 
     #[tokio::test]

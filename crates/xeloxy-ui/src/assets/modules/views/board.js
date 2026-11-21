@@ -33,7 +33,7 @@ function cardFace(card) {
   const checklist = card.ck.length ? `${card.ck.filter((item) => item.done).length}/${card.ck.length}` : "";
   return `<div class="bc" draggable="true" data-card="${card.id}" data-a="cardo" data-v="${card.id}"><div class="row" style="flex-wrap:wrap;gap:4px">${card.lb
     .map((index) => `<span class="lbp"><span class="dot" style="background:${LABELS[index][0]};width:7px;height:7px"></span>${LABELS[index][1]}</span>`)
-    .join("")}</div><div style="margin:6px 0">${escapeHtml(card.t)}</div><div class="mu sm row" style="gap:10px;flex-wrap:wrap">${card.due ? `<span>Due ${escapeHtml(card.due)}</span>` : ""}${checklist ? `<span>Checklist ${checklist}</span>` : ""}${card.cm.length ? `<span>${card.cm.length} comments</span>` : ""}${blocker ? `<span class="er">Blocked by: ${escapeHtml(blocker.t)}</span>` : ""}</div></div>`;
+    .join("")}</div><div style="margin:6px 0">${escapeHtml(card.t)}</div><div class="mu sm row" style="gap:10px;flex-wrap:wrap">${card.due ? `<span>Due ${escapeHtml(card.due)}</span>` : ""}${checklist ? `<span>Checklist ${checklist}</span>` : ""}${card.cmc ? `<span>${card.cmc} comments</span>` : ""}${blocker ? `<span class="er">Blocked by: ${escapeHtml(blocker.t)}</span>` : ""}</div></div>`;
 }
 
 export function boardView() {

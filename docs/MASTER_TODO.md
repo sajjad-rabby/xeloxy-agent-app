@@ -523,7 +523,7 @@ is done in this order:
 | --- | --- | --- | --- |
 | 1 | D-16 Streaming and cancellation | A person meets it in the first minute of a long answer. The pieces of the answer arrive while it is being made, and the stop button reaches the run | COMPLETE |
 | 2 | D-15 The model, engine and effort kept per session | The same minute. A conversation that keeps its engine and its model is what makes the streaming worth reading | COMPLETE |
-| 3 | D-10 The board checklist and the comment read path | The board screen is drawn with a checklist that is not stored and with comments that vanish on the next refresh | NOT STARTED |
+| 3 | D-10 The board checklist and the comment read path | The board screen is drawn with a checklist that is not stored and with comments that vanish on the next refresh | COMPLETE |
 | 4 | D-11 The automations scheduler | The automations screen is drawn with nothing behind it. The scheduler is the largest piece of the work that is left | NOT STARTED |
 | 5 | D-13 The Kiri detection | The Integrations page reports a state that comes from the frontend. The route and a fake Docker server come first, and the live test waits for Kiri to be installed | NOT STARTED |
 | 6 | D-17 The licensing audit, the SBOM and the installer | It packages what the others produce, so it comes last. The portrait rights and the signing certificate are the person's calls | NOT STARTED |
@@ -595,11 +595,13 @@ from them, is left until the rest is in place.
 - **Tests:** the code path is complete - the consent modal, the recorder, the 16 kHz mono conversion and the call to `/api/voice/transcribe`; the gates pass. The live recording has not been run.
 - **Blockers:** the person must be present for the live test.
 
-### D-10 The board checklist and the comment read path - NOT STARTED
+### D-10 The board checklist and the comment read path - COMPLETE
 - **Description:** the checklist persists, and a posted comment comes back on the next refresh.
-- **Dependencies:** I-5 - **Deliverables:** `crates/xeloxy-ui/src/board_api.rs`, `modules/loader.js`.
+- **Dependencies:** I-5 - **Deliverables:** `crates/xeloxy-tasks/src/board.rs`, `crates/xeloxy-ui/src/board_api.rs`, `modules/loader.js`, `modules/views/board.js`, `modules/actions.js`, `modules/fixtures.js`.
 - **Acceptance:** a checklist survives a restart; a comment posted in the card detail is still there after the board reloads.
 - **Tests:** a Rust test for the checklist field; a live post and reload.
+- **What was built:** the card had no checklist at all. The board drew one, but it was an empty list that was thrown away on the next render, and the card face showed "Checklist 0/0" for every card. The card now carries a checklist: a list of items, each with its text and whether it is done. The field is stored with the card, so it survives a restart, and a card written before the field existed still reads, with an empty checklist. The update route takes the checklist, so ticking an item and adding one are the same operation as editing a card. The board carries the checklist with every card, so the card face shows "Checklist 1/2" without opening anything. The comments were the other half of the gap: the backend kept them and the card's own route returned them, but the interface never asked for that route, so the list was empty and a comment the person had written vanished on the next refresh. Opening a card now reads the card's own route and fills the checklist and the comments from it. The count of the comments comes from the board, so the card face is right before the card is opened. A comment that is written is the one the backend saved, so the list and the card face agree with what is on the board. The sample board carries the same shape, so the screen looks the same with and without the live data.
+- **Tests:** `cargo test --workspace` 926 passed, 0 failed, 2 ignored; `cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo fmt --all -- --check` clean; the release build finished; the smoke test 39/39; the crawler found nothing wrong on 20 screens; the visual comparison 8 screens within tolerance. Five new tests cover the change: a card keeps its checklist, a card written before the checklist existed still reads, a checklist is saved and read back through the update route, the board carries the checklist, and the card's own route carries the checklist and the comments. A live probe over the DevTools protocol made a card of its own, opened it, added a checklist item, ticked it, wrote a comment, closed the card and opened it again: the item was still ticked, the comment was still there, and the card face read "Checklist 1/1" and "1 comments". The card was taken away again afterwards.
 - **Blockers:** none - **Size:** medium.
 
 ### D-11 The automations scheduler - NOT STARTED

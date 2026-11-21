@@ -153,9 +153,17 @@ export function applyBoard(board) {
         .map((label) => LABELS.findIndex(([, name]) => name === label))
         .filter((index) => index >= 0),
       due: dateText(card.due_at),
-      /* The board has no checklist and no comment list of its own yet. */
-      ck: [],
+      /* The checklist is kept with the card, so it comes back with the
+         board. */
+      ck: (card.checklist || []).map((item) => ({
+        t: item.text || "",
+        done: !!item.done,
+      })),
+      /* The board carries the number of comments, so the card face is
+         right before the card is opened. The comments themselves are read
+         from the card's own route when it is opened. */
       cm: [],
+      cmc: card.comment_count || 0,
       dep: (card.depends_on || [])[0] || 0,
     });
   }

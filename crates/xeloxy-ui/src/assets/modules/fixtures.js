@@ -62,7 +62,7 @@ export const fixtures = {
       id: 101,
       n: "To do",
       cards: [
-        { id: 1, t: "Wire the engine updater", d: "", lb: [3], due: "", ck: [], cm: [], dep: 0 },
+        { id: 1, t: "Wire the engine updater", d: "", lb: [3], due: "", ck: [], cm: [], cmc: 0, dep: 0 },
         {
           id: 2,
           t: "Local profile lock",
@@ -74,13 +74,14 @@ export const fixtures = {
             { t: "Throttle", done: 0 },
           ],
           cm: ["Sample comment"],
+          cmc: 1,
           dep: 0,
         },
       ],
     },
-    { id: 102, n: "In progress", cards: [{ id: 3, t: "Model picker data", d: "", lb: [1], due: "", ck: [], cm: [], dep: 1 }] },
+    { id: 102, n: "In progress", cards: [{ id: 3, t: "Model picker data", d: "", lb: [1], due: "", ck: [], cm: [], cmc: 0, dep: 1 }] },
     { id: 103, n: "Review", cards: [] },
-    { id: 104, n: "Done", cards: [{ id: 4, t: "Dashboard reminders", d: "", lb: [0], due: "", ck: [], cm: [], dep: 0 }] },
+    { id: 104, n: "Done", cards: [{ id: 4, t: "Dashboard reminders", d: "", lb: [0], due: "", ck: [], cm: [], cmc: 0, dep: 0 }] },
   ],
 
   autos: [
