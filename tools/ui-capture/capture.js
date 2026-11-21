@@ -109,6 +109,9 @@ public class XeloxyWindow {
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
   [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
   [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int hgt, bool repaint);
 }
 "@
@@ -125,6 +128,12 @@ $cb = [XeloxyWindow+EnumProc]{
 }
 [XeloxyWindow]::EnumWindows($cb, [IntPtr]::Zero) | Out-Null
 if ($found -eq [IntPtr]::Zero) { throw "the XELOXY window was not found" }
+# A minimized or maximized window cannot be given a size, so it is put back
+# to a normal window first.
+if ([XeloxyWindow]::IsIconic($found) -or [XeloxyWindow]::IsZoomed($found)) {
+  [XeloxyWindow]::ShowWindow($found, 9) | Out-Null
+  Start-Sleep -Milliseconds 400
+}
 [XeloxyWindow]::MoveWindow($found, 70, 0, ${outerWidth}, ${outerHeight}, $true) | Out-Null
 `;
   execFileSync("powershell", ["-NoProfile", "-Command", script], {
@@ -157,18 +166,19 @@ if ($found -eq [IntPtr]::Zero) { throw "the XELOXY window was not found" }
 
   /* The local profile gate is a lock screen. The capture signs in the same
      way a person does, so the screens are the ones behind the gate. */
-  const gateUp = await cdp.eval(`!document.querySelector('#gate')?.hidden`);
+  const gateUp = await cdp.eval(`!!document.querySelector('#gate-form')`);
   if (gateUp) {
     const password = process.env.XELOXY_SMOKE_PASSWORD || "";
     if (!password) throw new Error("the profile gate is up and no password was given");
     await cdp.eval(`(() => {
-      const field = document.querySelector('#gate-signin-password');
+      const field = document.querySelector('#gate-password');
       field.value = ${JSON.stringify(password)};
       field.dispatchEvent(new Event('input', {bubbles:true}));
-      document.querySelector('#gate-submit').click();
+      const submit = document.querySelector('#gate-form button[type="submit"]');
+      if (submit) submit.click();
       return true;
     })()`);
-    await sleep(2000);
+    await sleep(2500);
   }
 
   /* Wait for the app to finish booting. */
@@ -183,7 +193,12 @@ if ($found -eq [IntPtr]::Zero) { throw "the XELOXY window was not found" }
   await sleep(1500);
 
   const view = async (name) => {
-    await cdp.eval(`document.querySelector('[data-view="${name}"]').click()`);
+    /* The shell reaches its screens through the sidebar's nav actions. */
+    const screens = { dashboard: "dash", chat: "new", mcp: "tools" };
+    const target = screens[name] || name;
+    await cdp.eval(
+      `document.querySelector('[data-a="nav"][data-v="${target}"]')?.click()`,
+    );
     await sleep(2200);
   };
 
