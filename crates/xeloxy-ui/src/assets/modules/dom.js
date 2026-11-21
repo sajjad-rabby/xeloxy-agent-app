@@ -29,6 +29,14 @@ export function titleCase(value) {
   return value ? value.charAt(0).toUpperCase() + value.slice(1) : value;
 }
 
+/* A size in bytes, as the interface shows it. */
+export function sizeLabel(bytes) {
+  const value = Number(bytes) || 0;
+  if (value >= 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+  if (value >= 1024) return `${Math.round(value / 1024)} KB`;
+  return `${value} bytes`;
+}
+
 /* A delegated listener: one listener on a container, matched by selector. */
 export function delegate(root, type, selector, handler) {
   root.addEventListener(type, (event) => {

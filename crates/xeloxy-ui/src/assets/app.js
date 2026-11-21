@@ -12,7 +12,7 @@ import { render, toast } from "./modules/render.js";
 import { setAvatarState } from "./modules/avatar.js";
 import { actions, playAlarm } from "./modules/actions.js";
 import { signIn, setupProfile, readProfile } from "./modules/gate.js";
-import { loadAll, refreshMcp, refreshSessions } from "./modules/loader.js";
+import { loadAll, refreshCache, refreshMcp, refreshSessions } from "./modules/loader.js";
 
 /* The sidebar's width. The narrowest and the widest it may be dragged. */
 const SIDEBAR_MIN = 180;
@@ -290,6 +290,21 @@ function wireLiveEvents() {
       };
       if (state.alarm.kind === "alarm") playAlarm();
       render();
+    }
+    /* A cache job moved on. The repair surface shows the step and how far
+       the job has got, so the person sees the work instead of waiting on
+       a button. */
+    if (type === "cache_job") {
+      state.cacheJob = {
+        kind: payload.kind || "repair",
+        phase: payload.phase || "working",
+        step: payload.step || "",
+        done: payload.done || 0,
+        total: payload.total || 0,
+        message: payload.message || "",
+        freedBytes: payload.freed_bytes || 0,
+      };
+      refreshCache().then(() => render());
     }
   });
 }

@@ -61,7 +61,7 @@ import { api } from "./api.js";
 import { $ } from "./dom.js";
 import { setAvatarState, setAvatarMouth } from "./avatar.js";
 import { render, toast } from "./render.js";
-import { ENGINE_NAMES, loadAll, refreshAutos, refreshBoard, refreshKiri, refreshLocalModels, refreshMcp, refreshSkills, stopWatchingLocalModels, watchLocalModels } from "./loader.js";
+import { ENGINE_NAMES, loadAll, refreshAutos, refreshBoard, refreshCache, refreshKiri, refreshLocalModels, refreshMcp, refreshSkills, stopWatchingLocalModels, watchLocalModels } from "./loader.js";
 import { LABELS } from "./views/board.js";
 
 /* Ask the backend for something, and report a failure honestly. */
@@ -488,6 +488,10 @@ export const actions = {
       watchLocalModels();
     } else {
       stopWatchingLocalModels();
+    }
+    /* The cache is only read when the page that shows it is open. */
+    if (value === "adv") {
+      refreshCache().then(() => render());
     }
   },
   sub2() {
@@ -1422,6 +1426,64 @@ export const actions = {
     const channels = await call("/api/connectors/slack/channels", {}, "The Slack channels could not be read.");
     if (!channels) return;
     state.slack.channels = channels.channels || [];
+    render();
+  },
+
+  /* ---- the cache ---- */
+  async cacheopen() {
+    state.modal = "cache";
+    await refreshCache();
+    render();
+  },
+  async cacherepair() {
+    const started = await call(
+      "/api/cache/repair",
+      { method: "POST", body: {} },
+      "The cache could not be repaired.",
+    );
+    if (!started) return;
+    state.cacheJob = {
+      kind: "repair",
+      phase: "working",
+      step: "Starting",
+      done: 0,
+      total: 2,
+      message: "",
+      freed_bytes: 0,
+    };
+    render();
+  },
+  async cachereset() {
+    if (
+      !window.confirm(
+        "Reset the cache? The window's own cache is cleared the next time XELOXY starts. Your profile is not touched.",
+      )
+    )
+      return;
+    const started = await call(
+      "/api/cache/reset",
+      { method: "POST", body: {} },
+      "The cache could not be reset.",
+    );
+    if (!started) return;
+    state.cacheJob = {
+      kind: "reset",
+      phase: "working",
+      step: "Starting",
+      done: 0,
+      total: 2,
+      message: "",
+      freed_bytes: 0,
+    };
+    render();
+  },
+  async cachecancel() {
+    const stopped = await call(
+      "/api/cache/cancel",
+      { method: "POST", body: {} },
+      "The job could not be stopped.",
+    );
+    if (!stopped) return;
     render();
   },
 

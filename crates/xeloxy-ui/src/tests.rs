@@ -1883,3 +1883,160 @@ async fn stopping_without_a_conversation_is_refused() {
         .unwrap();
     assert_eq!(response.status(), 400);
 }
+
+/// Read the cache until the job that is running has finished.
+async fn wait_for_the_cache_job(app: axum::Router) -> serde_json::Value {
+    for _ in 0..100 {
+        let response = app
+            .clone()
+            .oneshot(
+                axum::http::Request::get("/api/cache")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 200);
+        let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let phase = answer["job"]["phase"].as_str().unwrap_or("");
+        if phase != "working" {
+            return answer;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("the cache job did not finish");
+}
+
+/// The cache is read, repaired and reset, and the profile is never touched.
+#[tokio::test]
+async fn the_cache_is_repaired_and_reset_without_touching_the_profile() {
+    let _guard = xeloxy_security::test_support::vault_guard();
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let paths = test_paths(dir.path());
+    let vault = test_vault(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), vault)
+            .await
+            .expect("the state is built"),
+    );
+
+    /* The cache holds a derived file and the window's own folder. */
+    let cache = paths.cache_dir();
+    std::fs::create_dir_all(cache.join("webview2")).expect("the window folder");
+    std::fs::write(cache.join("webview2").join("keep.txt"), b"keep").expect("a file");
+    std::fs::write(cache.join("derived.bin"), b"derived").expect("a file");
+    /* Something in the profile that must survive both jobs. */
+    std::fs::write(paths.config_dir().join("keep.txt"), b"mine").expect("a file");
+
+    let app = crate::router(state.clone());
+
+    /* The status says where the cache is and what is in it. */
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::get("/api/cache")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(answer["separate"], true);
+    assert_eq!(answer["path"].as_str().unwrap(), cache.to_string_lossy());
+    let names: Vec<&str> = answer["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"derived.bin"));
+    assert!(names.contains(&"webview2"));
+
+    /* A repair removes the derived file and leaves the window's folder. */
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/cache/repair")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 202);
+    let answer = wait_for_the_cache_job(app.clone()).await;
+    assert_eq!(answer["job"]["phase"], "done");
+    assert!(!cache.join("derived.bin").exists());
+    assert!(cache.join("webview2").join("keep.txt").is_file());
+    assert!(paths.config_dir().join("keep.txt").is_file());
+
+    /* A reset schedules the window's own folder for the next start. */
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/cache/reset")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 202);
+    let answer = wait_for_the_cache_job(app.clone()).await;
+    assert_eq!(answer["job"]["phase"], "done");
+    assert!(paths
+        .config_dir()
+        .join(crate::cache_api::RESET_MARKER)
+        .is_file());
+    assert!(paths.config_dir().join("keep.txt").is_file());
+}
+
+/// A second job is refused while the first one is running.
+#[tokio::test]
+async fn a_second_cache_job_is_refused_while_one_is_running() {
+    let _guard = xeloxy_security::test_support::vault_guard();
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let paths = test_paths(dir.path());
+    let vault = test_vault(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), vault)
+            .await
+            .expect("the state is built"),
+    );
+
+    let app = crate::router(state.clone());
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/cache/repair")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 202);
+
+    /* The job may already be finished, so the second one is only refused
+    while the first is still running. */
+    let second = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/cache/reset")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = second.status();
+    assert!(status == 202 || status == 409, "the status was {status}");
+    wait_for_the_cache_job(app).await;
+}

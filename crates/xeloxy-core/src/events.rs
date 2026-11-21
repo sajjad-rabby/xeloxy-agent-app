@@ -104,6 +104,25 @@ pub enum AppEvent {
         /// When it was due, in milliseconds since the epoch.
         due_at: i64,
     },
+    /// A cache job moved on.
+    ///
+    /// The repair surface shows the step and how far the job has got, so
+    /// the person can see the work instead of waiting on a button.
+    CacheJob {
+        /// `repair` or `reset`.
+        kind: String,
+        /// `working`, `done`, `cancelled` or `failed`.
+        phase: String,
+        /// The step being done, in the person's words.
+        step: String,
+        /// How many steps are done, and how many there are.
+        done: usize,
+        total: usize,
+        /// What happened, in the person's words.
+        message: String,
+        /// How many bytes were freed.
+        freed_bytes: u64,
+    },
 }
 
 /// Fan-out bus. Cloning is cheap and every subscriber gets its own buffer.

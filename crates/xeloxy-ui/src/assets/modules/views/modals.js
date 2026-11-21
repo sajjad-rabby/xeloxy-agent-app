@@ -3,7 +3,7 @@
 
 import { state, currentModel, effortLabel } from "../state.js";
 import { ic } from "../components/icons.js";
-import { escapeHtml, titleCase } from "../dom.js";
+import { escapeHtml, sizeLabel, titleCase } from "../dom.js";
 import { modelListHtml, modelRow } from "../model-list.js";
 
 /* Connect a provider. */
@@ -106,6 +106,47 @@ export function slackModal() {
     : '<div class="mu sm">The scope list could not be read.</div>';
 
   return `<div class="md" style="width:min(560px,94vw)"><div class="row"><b style="font-size:16px">Set up the Slack application</b><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div><p class="mu sm" style="margin:10px 0 0">Create an app at api.slack.com, give it the scopes below, then put its details here. The client secret goes to the Windows vault, never to a file the app owns.</p><div class="cd pad" style="margin-top:12px"><b>Scopes XELOXY asks for</b><div style="margin-top:6px">${scopeRows}</div></div><input class="in" id="slackId" placeholder="Client ID" style="margin-top:12px"><input class="in" id="slackSecret" type="password" placeholder="Client secret" style="margin-top:8px"><input class="in" id="slackRedirect" placeholder="Redirect URI" style="margin-top:8px" value="${escapeHtml(slack.redirect || "https://slack.com/redirect")}"><div class="row" style="margin-top:16px"><span class="sp"></span><button class="ol" data-a="mx">Cancel</button><button class="pb" data-a="slackcfg">Save</button></div></div>`;
+}
+
+/* The repair surface.
+   The cache holds derived data only, so a repair or a reset never touches
+   the profile. The window's own folder is in use while the app is running,
+   so a reset schedules it for the next start rather than pulling it out
+   from under the window. */
+export function cacheModal() {
+  const cache = state.cache || {};
+  const job = state.cacheJob;
+  const working = !!job && job.phase === "working";
+  const entries = cache.entries || [];
+  const rows = entries.length
+    ? entries
+        .map(
+          (item) =>
+            `<div class="sr"><span style="flex:1"><b>${escapeHtml(item.name)}</b>${item.in_use ? '<div class="mu sm">In use by the window</div>' : ""}</span><span class="mu sm">${sizeLabel(item.bytes)}</span></div>`,
+        )
+        .join("")
+    : '<div class="mu sm">The cache is empty.</div>';
+
+  const index = cache.memory_index;
+  const indexLine = index
+    ? index.stale
+      ? `The memory index is out of date${index.reason ? `: ${index.reason}` : "."}`
+      : `The memory index holds ${index.indexed} page(s) and is current.`
+    : "";
+
+  let progress = "";
+  if (working) {
+    progress = `<div class="cd pad" style="margin-top:12px"><b>${escapeHtml(job.step || "Working")}</b><div class="mu sm" style="margin-top:4px">${escapeHtml(job.message || "")}</div><div class="mu sm" style="margin-top:4px">Step ${job.done} of ${job.total}</div></div>`;
+  } else if (job && job.message) {
+    const title = job.phase === "done" ? "Finished" : job.phase === "cancelled" ? "Stopped" : "Could not finish";
+    progress = `<div class="cd pad ${job.phase === "failed" ? "er" : ""}" style="margin-top:12px"><b>${title}</b><div class="mu sm" style="margin-top:4px">${escapeHtml(job.message)}</div></div>`;
+  }
+
+  const buttons = working
+    ? '<button class="ol" data-a="cachecancel">Stop</button>'
+    : '<button class="ol" data-a="cacherepair">Repair</button><button class="ol" data-a="cachereset">Reset cache</button>';
+
+  return `<div class="md" style="width:min(520px,94vw)"><div class="row"><b style="font-size:16px">Repair and reset</b><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div><p class="mu sm" style="margin:10px 0 0">The cache holds derived data only. Your profile, your conversations and your files are never touched.</p><div class="cd pad" style="margin-top:12px"><div class="row"><b style="word-break:break-all">${escapeHtml(cache.path || "")}</b><span class="sp"></span><span class="mu sm">${sizeLabel(cache.bytes)}</span></div><div style="margin-top:8px">${rows}</div>${indexLine ? `<div class="mu sm" style="margin-top:8px">${escapeHtml(indexLine)}</div>` : ""}</div>${progress}<div class="row" style="margin-top:16px"><span class="sp"></span>${buttons}<button class="pb" data-a="mx">Done</button></div></div>`;
 }
 
 /* The permissions editor for one MCP server.

@@ -320,8 +320,20 @@ export async function refreshMcp() {
   return true;
 }
 
-/* A size in bytes, as the interface shows it. */
-function sizeLabel(bytes) {
+/* Read the cache again, after a repair or a reset.
+ *
+ * The cache is only read when the page that shows it is open, so the
+ * status is not fetched on every load. */
+export async function refreshCache() {
+  const answer = await api("/api/cache").catch(() => null);
+  if (!answer) return false;
+  state.cache = answer;
+  if (answer.job) state.cacheJob = answer.job;
+  return true;
+}
+
+/* The size of a model, as the interface shows it. */
+function modelSizeLabel(bytes) {
   const mb = Math.round((bytes || 0) / (1024 * 1024));
   if (mb < 1024) return `${mb} MB`;
   return `${(mb / 1024).toFixed(1)} GB`;
@@ -343,7 +355,7 @@ export async function refreshLocalModels() {
   const models = (answer.models || []).map((model) => ({
     id: model.name,
     n: model.name,
-    s: sizeLabel(model.size_bytes),
+    s: modelSizeLabel(model.size_bytes),
     f: model.embedding
       ? "Embeddings only"
       : model.fits

@@ -86,6 +86,8 @@ pub struct AppState {
     /// The entry is the proof key of the flow. It is held in memory only, so
     /// a sign-in that is never finished leaves nothing behind.
     pub oauth_pending: RwLock<std::collections::HashMap<String, crate::mcp_api::PendingSignIn>>,
+    /// The cache job that is running, and the flag that stops it.
+    pub cache_jobs: crate::cache_api::CacheJobs,
 }
 
 impl AppState {
@@ -319,6 +321,7 @@ impl AppState {
             approval_bridge,
             store,
             oauth_pending: RwLock::new(std::collections::HashMap::new()),
+            cache_jobs: crate::cache_api::CacheJobs::default(),
         })
     }
 

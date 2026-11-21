@@ -2,7 +2,7 @@
 
 import { state } from "../state.js";
 import { ic } from "../components/icons.js";
-import { escapeHtml } from "../dom.js";
+import { escapeHtml, sizeLabel } from "../dom.js";
 import { modelListHtml } from "../model-list.js";
 
 const GROUPS = [
@@ -67,6 +67,19 @@ export function row(title, description, control) {
 
 const heading = (title, description) =>
   `<h1 style="margin:0">${title}</h1><div class="mu" style="margin-bottom:18px">${description}</div>`;
+
+/* The cache, in one line.
+   The backend is the authority on what is in the cache and on whether the
+   memory index is current, so the line says what it said. */
+function cacheSummary() {
+  const cache = state.cache;
+  if (!cache) return "Reading the cache…";
+  const index = cache.memory_index;
+  const indexState = index?.stale
+    ? "The memory index is out of date."
+    : `The memory index holds ${index?.indexed ?? 0} page(s).`;
+  return `${sizeLabel(cache.bytes)} · ${indexState}`;
+}
 
 const CLOUD = [
   ["MiniMax", "https://api.minimax.io/v1"],
@@ -311,8 +324,8 @@ export function settings() {
         .join("") +
       `<div style="margin-top:22px"><b>Developer</b></div>` +
       row("Developer mode", "Debug tools and diagnostics", toggle("dev")) +
-      row("Local cache", "Fix startup issues caused by stale data", '<button class="ol" data-a="T" data-v="Repairs the cache">Repair</button>') +
-      row("Repair and reset", "Progress, cancel, repair and reset", '<button class="ol" data-a="T" data-v="Opens the repair surface">Open</button>') +
+      row("Local cache", cacheSummary(), '<button class="ol" data-a="cacherepair">Repair</button>') +
+      row("Repair and reset", "Progress, cancel, repair and reset", '<button class="ol" data-a="cacheopen">Open</button>') +
       diagnostics();
   }
 

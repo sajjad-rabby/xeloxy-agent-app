@@ -171,6 +171,10 @@ does not reach a route.
 | POST /api/reminders/{id}/dismiss | actions | id | ok | settings | 404 | none | both | WIRED |
 | POST /api/reminders/{id}/snooze | actions | id | ok | settings | 404 | none | both | WIRED |
 | POST /api/reminders/test | actions | none | ok | settings | 200 | none | both | WIRED |
+| GET /api/cache | loader | none | cache | no | 200 | none | both | WIRED |
+| POST /api/cache/repair | actions | none | job | no | 202, 409 | none | both | WIRED |
+| POST /api/cache/reset | actions | none | job | no | 202, 409 | none | both | WIRED |
+| POST /api/cache/cancel | actions | none | job | no | 404 | none | both | WIRED |
 
 ## 10. The gap register
 
@@ -187,7 +191,7 @@ does not reach a route.
 | GAP-09 | Log out | The account menu item is a tooltip | No route | Low | V2-A4 | CLOSED |
 | GAP-10 | Profile actions | Edit name, set password, lock, switch, export, delete are tooltips | Only remove-password route exists | Medium | V2-A4 | PARTIAL |
 | GAP-11 | Update controls | Check now, roll back, download are tooltips or disabled | Engine update-mode route exists, no caller | Medium | V2-A4 | OPEN |
-| GAP-12 | Cache repair and reset | Both are tooltips | No route | Low | V2-A4 | OPEN |
+| GAP-12 | Cache repair and reset | The Advanced screen reads the cache, the repair surface opens, a repair rebuilds the memory index and a reset clears the derived cache | Cache routes and a background job exist | Low | V2-A4 | CLOSED |
 | GAP-13 | Model shortcuts | "+ Add model shortcut" is a tooltip | No route | Low | V2-A4 | OPEN |
 | GAP-14 | Authorized folders add | "+ Add folder" is a tooltip | Workspace routes exist, no caller | Medium | V2-F3 | CLOSED |
 | GAP-15 | Memory, usage, breakers, HAL | The Advanced screen reads all four and can read them again on demand | Routes exist, no caller | Low | V2-A4 | CLOSED |
@@ -210,6 +214,12 @@ not the engine is running. The Windows notification is shown by the desktop
 shell while the app is running; a reminder that comes due after the app has
 been closed is fired when the app opens again. No background service and no
 startup entry is created, because that needs the person's approval first.
+
+The cache holds derived data only. It sits beside the profile, never inside
+it, and the backend refuses to touch it when the two overlap. The window's
+own folder is in use while the app runs, so a reset writes a marker and the
+desktop shell clears that folder the next time XELOXY starts. The profile,
+the conversations and the files are never part of a repair or a reset.
 
 ## 12. Method and limits
 

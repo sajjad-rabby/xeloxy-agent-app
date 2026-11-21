@@ -954,6 +954,20 @@ note, so it fires whether or not the engine is running.
 | R-3 | The interface | The time and kind fields are live, the test reminder fires a real reminder on the real list, the alarm box offers a snooze and a dismissal, and an alarm sounds. A reminder that came due while the app was closed is shown when the app opens again | A live probe of sixteen checks passed: the fields are enabled, the event arrives on the stream, the alarm box is on the screen with both buttons, and the dismissal and the snooze are kept. The smoke test is 42 of 42, the crawler found nothing wrong on 21 screens, and every screen is within the visual tolerance | COMPLETE |
 | R-4 | The background service | A reminder that comes due after the app has been closed is fired when the app opens again. A separate background service and a startup entry are not created, because the directive asks for the person's approval before either is made | The directive's rule is recorded in the gap map and in this list | OPEN, needs the person's approval |
 
+## 20. The cache (2026-11-21)
+
+The Advanced screen offered a repair and a reset that only said the work was
+not available yet. Both are live now. The cache holds derived data only, so
+the repair and the reset never touch the profile, the conversations or the
+files.
+
+| ID | Item | What was found and what was done | Evidence | Status |
+| --- | --- | --- | --- | --- |
+| C-1 | The cache backend | A new cache module reads the cache folder, measures it, lists what is inside it and knows which parts are derived. It refuses to work when the cache sits inside the profile or the other way round, so a misconfigured path cannot take the profile with it. A repair rebuilds the memory index and removes the derived entries. A reset removes them and asks the desktop shell to clear the window's own folder at the next start, because that folder is in use while the app runs | Twelve tests on the measuring, the listing, the guard, the repair, the reset and the marker, all passing. The workspace suite is 222 tests in the interface crate | COMPLETE |
+| C-2 | The job | A repair or a reset runs in the background in two steps and reports its progress on the event stream, so the surface can say what is happening. A second job is refused while one is running, and a job can be stopped between its steps | The live probe watched the job go from running to finished and read the same state back from the backend | COMPLETE |
+| C-3 | The interface | The Advanced screen reads the cache and shows the size and the state of the memory index. The repair surface names the cache folder, says that the profile is never touched, lists what is inside the cache and marks the window's own folder as in use. Repair, reset and stop are real buttons | A live probe of twenty-one checks passed: the row reads a real size, the surface opens, the repair finishes and frees the space, the reset finishes, the marker is left for the next start, and the profile's own files are still there afterwards | COMPLETE |
+| C-4 | The next start | The desktop shell reads the marker before it opens the window, clears the cache folder and removes the marker. The app then starts on an empty cache | The release build was stopped and started again: the log says the cache was cleared because a reset asked for it, the marker is gone and the cache holds only the window's fresh folder | COMPLETE |
+
 ---
 
 ## Carried items from the old roadmap

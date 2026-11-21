@@ -8,6 +8,7 @@ pub mod approval_bridge;
 pub mod automation_api;
 pub mod board_api;
 pub mod bundled_skills;
+pub mod cache_api;
 pub mod chat;
 pub mod chat_cancel;
 pub mod connectors_api;
@@ -370,6 +371,10 @@ pub fn router(state: SharedState) -> Router {
         .route("/api/memory/restore", post(memory_restore))
         .route("/api/memory/export", post(memory_export))
         .route("/api/memory/reindex", post(memory_reindex))
+        .route("/api/cache", get(cache_api::status))
+        .route("/api/cache/repair", post(cache_api::repair_cache))
+        .route("/api/cache/reset", post(cache_api::reset_cache))
+        .route("/api/cache/cancel", post(cache_api::cancel))
         .route("/api/skills", get(skills))
         .route("/api/skills/create", post(skill_create))
         .route("/api/skills/state", get(skill_state_show))

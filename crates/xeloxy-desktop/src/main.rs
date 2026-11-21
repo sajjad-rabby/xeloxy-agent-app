@@ -58,6 +58,10 @@ fn main() -> anyhow::Result<()> {
             // system drive, which puts part of an installed program back
             // on C:.
             let webview_data = paths.webview_data_dir();
+            // A reset asked for the window's own cache to be cleared. The
+            // window is not using it yet, so it is removed now rather than
+            // being pulled out from under a running window.
+            clear_a_scheduled_cache_reset(&paths);
             std::fs::create_dir_all(&webview_data)?;
             tracing::info!(
                 target: "xeloxy::desktop",
@@ -470,6 +474,36 @@ fn root_paths() -> XeloxyPaths {
         return XeloxyPaths::new(path);
     }
     XeloxyPaths::user_root()
+}
+
+/// Clear the cache when a reset asked for it.
+///
+/// The reset cannot remove the window's own folder while the window is
+/// using it, so it leaves a marker in the profile. The marker is read
+/// here, before the window is given the folder, and the folder is removed
+/// then.
+fn clear_a_scheduled_cache_reset(paths: &XeloxyPaths) {
+    let marker = paths.config_dir().join(xeloxy_ui::cache_api::RESET_MARKER);
+    if !marker.is_file() {
+        return;
+    }
+    let cache = paths.cache_dir();
+    if let Err(err) = std::fs::remove_dir_all(&cache) {
+        tracing::warn!(
+            target: "xeloxy::desktop",
+            "the cache could not be cleared: {err}"
+        );
+    }
+    if let Err(err) = std::fs::remove_file(&marker) {
+        tracing::warn!(
+            target: "xeloxy::desktop",
+            "the reset marker could not be removed: {err}"
+        );
+    }
+    tracing::info!(
+        target: "xeloxy::desktop",
+        "the cache was cleared because a reset asked for it"
+    );
 }
 
 #[cfg(test)]

@@ -151,6 +151,10 @@ export const state = {
   /* What the backend knows about memory, usage, the circuit breakers and
      the hardware. The diagnostics panel reads it. */
   diag: { memory: null, usage: null, breakers: null, hal: null },
+  /* The local cache: where it is, how big it is and what is in it. */
+  cache: null,
+  /* The cache job that is running, or the last one that ran. */
+  cacheJob: null,
 
   /* True while the development fixtures are on screen. The live data does
      not replace them, so the sample screens stay the same from one draw to
