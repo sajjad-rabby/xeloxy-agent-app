@@ -14,6 +14,13 @@ use crate::discovery::{find_on_path, read_body};
 const HTTP_TIMEOUT: Duration = Duration::from_secs(60);
 /// A local whisper run gets more time: the Python tool loads a model first.
 const LOCAL_WHISPER_TIMEOUT: Duration = Duration::from_secs(180);
+/// How long the warm worker may take to load its model.
+const WORKER_LOAD_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long the warm worker may take to answer one piece of work.
+const WORKER_REPLY_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// The worker that keeps the speech to text model loaded.
+const WORKER_SCRIPT: &str = include_str!("worker.py");
 
 const GROQ_TRANSCRIPTIONS_URL: &str = "https://api.groq.com/openai/v1/audio/transcriptions";
 const NVIDIA_TRANSCRIPTIONS_URL: &str = "https://integrate.api.nvidia.com/v1/audio/transcriptions";
@@ -24,6 +31,28 @@ static BOUNDARY_COUNTER: AtomicU64 = AtomicU64::new(0);
 /// Speech to text engine.
 pub struct SttEngine {
     client: reqwest::Client,
+    /// The warm local worker, when one is running.
+    worker: tokio::sync::Mutex<WorkerState>,
+}
+
+/// The state of the warm local worker.
+enum WorkerState {
+    /// No worker has been tried yet.
+    Fresh,
+    /// A worker is running with its model loaded.
+    Ready(Box<LocalWorker>),
+    /// The worker cannot run on this machine, so the command line tool is
+    /// used instead.
+    Unavailable,
+}
+
+/// What went wrong in the warm worker.
+enum WorkerError {
+    /// The worker answered, but could not do the work. The worker is still
+    /// alive and is kept.
+    Refused(String),
+    /// The worker is gone. It is dropped and not started again.
+    Gone(String),
 }
 
 impl Default for SttEngine {
@@ -40,7 +69,10 @@ impl SttEngine {
             .user_agent("xeloxy-voice/0.1")
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
-        Self { client }
+        Self {
+            client,
+            worker: tokio::sync::Mutex::new(WorkerState::Fresh),
+        }
     }
 
     /// Transcribe mono 16 bit PCM bytes with the engine described by
@@ -164,25 +196,93 @@ impl SttEngine {
     /// as `whisper-cli` and prints the transcript on stdout, while the Python
     /// `whisper` command line tool takes different arguments and writes a
     /// text file. Each gets its own runner.
+    ///
+    /// The command line tool loads its model on every run, and the load is
+    /// most of the time a transcription takes. A warm worker loads the model
+    /// once and stays alive, so the work after the first one is only the
+    /// transcription. The worker is used when it can run; the command line
+    /// tool is the fallback when it cannot.
     async fn transcribe_local(&self, pcm_bytes: &[u8]) -> Result<String> {
         let wav_path = std::env::temp_dir().join(format!("xeloxy-voice-{}.wav", next_boundary()));
         write_wav(&wav_path, pcm_bytes, 16_000)
             .map_err(|error| XeloxyError::Voice(format!("failed to write temp wav: {error}")))?;
 
-        let result = if let Some(binary) = find_on_path(&["whisper-cli", "whisper-cli.exe"]) {
-            self.run_whisper_cpp(&binary, &wav_path).await
-        } else if let Some(binary) = find_on_path(&["whisper", "whisper.exe"]) {
-            self.run_whisper_python(&binary, &wav_path).await
-        } else {
-            Err(XeloxyError::Voice(
-                "no local whisper binary found on PATH (looked for whisper-cli and whisper)"
-                    .to_string(),
-            ))
+        let result = match self.transcribe_with_worker(&wav_path).await {
+            Ok(text) => Ok(text),
+            Err(WorkerError::Refused(message)) => Err(XeloxyError::Voice(message)),
+            Err(WorkerError::Gone(message)) => {
+                // The worker is not usable on this machine, so the command
+                // line tool takes the work.
+                let _ = message;
+                self.transcribe_with_cli(&wav_path).await
+            }
         };
 
         // Remove the temp file no matter how the run went.
         let _ = std::fs::remove_file(&wav_path);
         result
+    }
+
+    /// The command line tool, which loads its model on every run.
+    async fn transcribe_with_cli(&self, wav_path: &std::path::Path) -> Result<String> {
+        if let Some(binary) = find_on_path(&["whisper-cli", "whisper-cli.exe"]) {
+            self.run_whisper_cpp(&binary, wav_path).await
+        } else if let Some(binary) = find_on_path(&["whisper", "whisper.exe"]) {
+            self.run_whisper_python(&binary, wav_path).await
+        } else {
+            Err(XeloxyError::Voice(
+                "no local whisper binary found on PATH (looked for whisper-cli and whisper)"
+                    .to_string(),
+            ))
+        }
+    }
+
+    /// The warm worker, started when it is needed and kept for the next
+    /// piece of work.
+    async fn transcribe_with_worker(
+        &self,
+        wav_path: &std::path::Path,
+    ) -> std::result::Result<String, WorkerError> {
+        let mut state = self.worker.lock().await;
+        if matches!(*state, WorkerState::Unavailable) {
+            return Err(WorkerError::Gone(
+                "the warm speech to text worker is not available on this machine".to_string(),
+            ));
+        }
+        if let WorkerState::Ready(worker) = &mut *state {
+            return match worker.transcribe(wav_path).await {
+                Ok(text) => Ok(text),
+                Err(WorkerError::Refused(message)) => Err(WorkerError::Refused(message)),
+                Err(WorkerError::Gone(message)) => {
+                    *state = WorkerState::Unavailable;
+                    Err(WorkerError::Gone(message))
+                }
+            };
+        }
+
+        let mut worker = match LocalWorker::start().await {
+            Ok(worker) => worker,
+            Err(message) => {
+                *state = WorkerState::Unavailable;
+                return Err(WorkerError::Gone(message));
+            }
+        };
+        let outcome = worker.transcribe(wav_path).await;
+        match outcome {
+            Ok(text) => {
+                *state = WorkerState::Ready(Box::new(worker));
+                Ok(text)
+            }
+            Err(WorkerError::Refused(message)) => {
+                // The worker is alive and answered, so it is kept.
+                *state = WorkerState::Ready(Box::new(worker));
+                Err(WorkerError::Refused(message))
+            }
+            Err(WorkerError::Gone(message)) => {
+                *state = WorkerState::Unavailable;
+                Err(WorkerError::Gone(message))
+            }
+        }
     }
 
     /// whisper.cpp: `whisper-cli -f audio.wav -otxt` prints the transcript.
@@ -298,6 +398,192 @@ fn whisper_cache_dir() -> Option<std::path::PathBuf> {
         .join(".cache")
         .join("whisper");
     dir.is_dir().then_some(dir)
+}
+
+/// The warm speech to text worker.
+///
+/// The worker is a Python process that loads the model once and then answers
+/// one piece of work at a time. The protocol is one line each way: a path
+/// in, a line out.
+struct LocalWorker {
+    child: tokio::process::Child,
+    stdin: tokio::process::ChildStdin,
+    stdout: tokio::io::BufReader<tokio::process::ChildStdout>,
+    /// The script that was written for this worker, removed when it goes.
+    script: std::path::PathBuf,
+}
+
+impl LocalWorker {
+    /// Start the worker and wait for it to say that the model is loaded.
+    async fn start() -> std::result::Result<Self, String> {
+        let python = find_on_path(&["python", "python.exe", "python3", "python3.exe"])
+            .ok_or_else(|| "no Python interpreter was found on PATH".to_string())?;
+        let model = cached_faster_whisper_model().unwrap_or_else(|| "base".to_string());
+
+        let script = std::env::temp_dir().join(format!("xeloxy-whisper-{}.py", next_boundary()));
+        std::fs::write(&script, WORKER_SCRIPT)
+            .map_err(|error| format!("failed to write the speech to text worker: {error}"))?;
+
+        let mut child = match tokio::process::Command::new(&python)
+            .arg(&script)
+            .arg(&model)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            // A desktop application must not open a console window.
+            .hide_console()
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) => {
+                let _ = std::fs::remove_file(&script);
+                return Err(format!(
+                    "failed to start the speech to text worker: {error}"
+                ));
+            }
+        };
+        let stdin = match child.stdin.take() {
+            Some(stdin) => stdin,
+            None => {
+                let _ = std::fs::remove_file(&script);
+                return Err("the speech to text worker has no input".to_string());
+            }
+        };
+        let stdout = match child.stdout.take() {
+            Some(stdout) => stdout,
+            None => {
+                let _ = std::fs::remove_file(&script);
+                return Err("the speech to text worker has no output".to_string());
+            }
+        };
+        let mut worker = Self {
+            child,
+            stdin,
+            stdout: tokio::io::BufReader::new(stdout),
+            script,
+        };
+
+        // The worker says it is ready once the model is loaded. A worker
+        // that cannot load the model says nothing and goes away.
+        match worker.read_line(WORKER_LOAD_TIMEOUT).await {
+            Ok(line) if line.trim() == "__ready__" => Ok(worker),
+            Ok(line) => {
+                let _ = worker.stop().await;
+                Err(format!(
+                    "the speech to text worker answered in a way the app does not understand: {}",
+                    line.trim().chars().take(120).collect::<String>()
+                ))
+            }
+            Err(message) => {
+                let _ = worker.stop().await;
+                Err(message)
+            }
+        }
+    }
+
+    /// Transcribe one WAV file with the warm model.
+    async fn transcribe(
+        &mut self,
+        wav: &std::path::Path,
+    ) -> std::result::Result<String, WorkerError> {
+        use tokio::io::AsyncWriteExt;
+        self.stdin
+            .write_all(format!("{}\n", wav.display()).as_bytes())
+            .await
+            .map_err(|error| {
+                WorkerError::Gone(format!(
+                    "the speech to text worker stopped accepting work: {error}"
+                ))
+            })?;
+        let _ = self.stdin.flush().await;
+
+        let line = self
+            .read_line(WORKER_REPLY_TIMEOUT)
+            .await
+            .map_err(WorkerError::Gone)?;
+        let line = line.trim_end();
+        if let Some(text) = line.strip_prefix("__ok__") {
+            return Ok(text.trim().to_string());
+        }
+        if let Some(message) = line.strip_prefix("__error__") {
+            return Err(WorkerError::Refused(format!(
+                "the speech to text worker could not transcribe: {}",
+                message.trim()
+            )));
+        }
+        Err(WorkerError::Refused(
+            "the speech to text worker answered in a way the app does not understand".to_string(),
+        ))
+    }
+
+    /// Read one line from the worker.
+    async fn read_line(&mut self, timeout: Duration) -> std::result::Result<String, String> {
+        use tokio::io::AsyncBufReadExt;
+        let mut line = String::new();
+        let read = tokio::time::timeout(timeout, self.stdout.read_line(&mut line)).await;
+        match read {
+            Err(_) => Err("the speech to text worker did not answer in time".to_string()),
+            Ok(Err(error)) => Err(format!("the speech to text worker stopped: {error}")),
+            Ok(Ok(0)) => Err("the speech to text worker went away".to_string()),
+            Ok(Ok(_)) => Ok(line),
+        }
+    }
+
+    /// Stop the worker and clean up after it.
+    async fn stop(&mut self) {
+        let _ = self.child.start_kill();
+        let _ = self.child.wait().await;
+        let _ = std::fs::remove_file(&self.script);
+    }
+}
+
+impl Drop for LocalWorker {
+    fn drop(&mut self) {
+        let _ = self.child.start_kill();
+        let _ = std::fs::remove_file(&self.script);
+    }
+}
+
+/// The directory the faster-whisper models are cached in.
+fn huggingface_cache_dir() -> Option<std::path::PathBuf> {
+    if let Ok(dir) = std::env::var("HF_HOME") {
+        if !dir.trim().is_empty() {
+            let dir = std::path::PathBuf::from(dir).join("hub");
+            return dir.is_dir().then_some(dir);
+        }
+    }
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    let dir = std::path::PathBuf::from(home)
+        .join(".cache")
+        .join("huggingface")
+        .join("hub");
+    dir.is_dir().then_some(dir)
+}
+
+/// The best faster-whisper model that is already downloaded.
+///
+/// The worker downloads a model on demand, which is a large and slow
+/// operation, so an already cached model is preferred.
+fn cached_faster_whisper_model() -> Option<String> {
+    cached_faster_whisper_model_in(&huggingface_cache_dir()?)
+}
+
+/// The best faster-whisper model in a given cache folder.
+///
+/// The base model is the one that is wanted: it is about three times
+/// quicker than the small model and it writes the same words for ordinary
+/// dictation. A bigger model is only used when the base one is not on the
+/// machine.
+fn cached_faster_whisper_model_in(dir: &std::path::Path) -> Option<String> {
+    for name in ["base", "small", "tiny", "medium", "large-v3"] {
+        if dir
+            .join(format!("models--Systran--faster-whisper-{name}"))
+            .is_dir()
+        {
+            return Some(name.to_string());
+        }
+    }
+    None
 }
 
 /// The best Python whisper model that is already downloaded.
@@ -546,5 +832,42 @@ mod tests {
         assert_eq!(cached_whisper_model_in(&dir).as_deref(), Some("small"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_cached_faster_whisper_model_is_the_best_one_on_disk() {
+        let dir = std::env::temp_dir().join(format!("xeloxy-hf-cache-{}", next_boundary()));
+        std::fs::create_dir_all(&dir).expect("cache dir");
+        assert_eq!(cached_faster_whisper_model_in(&dir), None);
+
+        std::fs::create_dir_all(dir.join("models--Systran--faster-whisper-small"))
+            .expect("small model");
+        assert_eq!(
+            cached_faster_whisper_model_in(&dir).as_deref(),
+            Some("small")
+        );
+
+        /* The base model is quicker, so it is the one that is wanted when
+        both are on the machine. */
+        std::fs::create_dir_all(dir.join("models--Systran--faster-whisper-base"))
+            .expect("base model");
+        assert_eq!(
+            cached_faster_whisper_model_in(&dir).as_deref(),
+            Some("base")
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_worker_script_speaks_the_protocol_the_app_expects() {
+        // The app reads one line at a time, so the worker has to say the
+        // same three words the Rust side looks for.
+        assert!(WORKER_SCRIPT.contains("__ready__"));
+        assert!(WORKER_SCRIPT.contains("__ok__"));
+        assert!(WORKER_SCRIPT.contains("__error__"));
+        // The script is embedded in the binary, so it must not depend on
+        // anything outside the standard library and faster-whisper.
+        assert!(WORKER_SCRIPT.contains("from faster_whisper import WhisperModel"));
     }
 }

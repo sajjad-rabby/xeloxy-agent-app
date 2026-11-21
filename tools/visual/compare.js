@@ -95,6 +95,21 @@ async function findPage() {
   return page;
 }
 
+/* Put the pointer where it hovers nothing.
+   The pointer keeps the place it was left in, and a row under it takes its
+   hover colour. A capture then depends on where the mouse happened to be,
+   and the comparison fails for a reason that has nothing to do with the
+   code. The bottom edge of the window is empty on every screen, so the
+   pointer is put there before each shot. */
+async function parkPointer(cdp) {
+  await cdp.send("Input.dispatchMouseEvent", {
+    type: "mouseMoved",
+    x: Math.round(WIDTH / 2),
+    y: HEIGHT - 6,
+  });
+  await sleep(250);
+}
+
 class Cdp {
   constructor(ws) {
     this.ws = ws;
@@ -346,6 +361,7 @@ const COMPARE = `
     for (const [name, script] of SCREENS) {
       await cdp.eval(script);
       await sleep(1400);
+      await parkPointer(cdp);
       shots.reference[name] = (await cdp.shot()).toString("base64");
       console.log(`  reference/${name}.png`);
     }
@@ -402,6 +418,7 @@ const COMPARE = `
     for (const [name, script] of SCREENS) {
       await cdp.eval(script);
       await sleep(1400);
+      await parkPointer(cdp);
       shots.app[name] = (await cdp.shot()).toString("base64");
       console.log(`  app/${name}.png`);
     }

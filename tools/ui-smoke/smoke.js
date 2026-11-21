@@ -425,6 +425,64 @@ class Cdp {
     JSON.stringify(composer),
   );
 
+  console.log("\n== the voice ==");
+  /* The speech is made by the backend and played by the page. A decoder
+     that reads the samples without writing them leaves the buffer silent,
+     and the button then does nothing without saying so. The buffer the page
+     builds is watched, so a silent one is caught here. */
+  const voices = await (await fetch(`${appUrl.origin}/api/voices`)).json();
+  const canSpeak = (voices.voices || []).some(
+    (voice) => voice.available && !String(voice.engine).includes("stt"),
+  );
+  if (!canSpeak) {
+    check(
+      "the speech the page plays is not silent",
+      true,
+      "no text to speech voice is available on this machine",
+    );
+  } else {
+    await cdp.eval(`(() => {
+      window.__voicePeaks = [];
+      const Source = window.AudioBufferSourceNode;
+      if (!Source) return false;
+      const original = Source.prototype.start;
+      if (Source.prototype.__voicePatched) return true;
+      Source.prototype.start = function (...args) {
+        /* The buffer is filled after it is made, so the peak is read when
+           the source starts, which is after the samples are in it. */
+        const buffer = this.buffer;
+        let peak = 0;
+        if (buffer) {
+          for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
+            const data = buffer.getChannelData(channel);
+            for (let index = 0; index < data.length; index += 1) {
+              const value = Math.abs(data[index]);
+              if (value > peak) peak = value;
+            }
+          }
+        }
+        window.__voicePeaks.push({
+          peak,
+          length: buffer ? buffer.length : 0,
+          rate: buffer ? buffer.sampleRate : 0,
+        });
+        return original.apply(this, args);
+      };
+      Source.prototype.__voicePatched = true;
+      return true;
+    })()`);
+    await cdp.eval(`document.querySelector('[data-a="speak"]')?.click()`);
+    await sleep(7000);
+    const voice = JSON.parse(
+      await cdp.eval(`JSON.stringify(window.__voicePeaks || [])`),
+    );
+    check(
+      "the speech the page plays is not silent",
+      voice.length > 0 && voice.some((entry) => entry.peak > 0.01),
+      JSON.stringify(voice),
+    );
+  }
+
   console.log("\n== the model menu ==");
   await cdp.eval(`document.querySelector('.cmp [data-a="mdl"]')?.click()`);
   await sleep(800);

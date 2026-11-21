@@ -74,6 +74,19 @@ async function call(path, options, failureMessage) {
   }
 }
 
+/* Ask the backend for something and keep the reason when it fails.
+   A toast is gone by the time it is read, so a failure that belongs in the
+   transcript needs the reason as well as the failure. */
+async function callWithReason(path, options, failureMessage) {
+  try {
+    return { body: await api(path, options), reason: "" };
+  } catch (err) {
+    const reason = err?.message || failureMessage || "That did not work.";
+    toast(reason, true);
+    return { body: null, reason };
+  }
+}
+
 /* The workspace a chat belongs to. */
 function workspaceOf(chatId) {
   for (const workspace of state.ws) {
@@ -125,7 +138,10 @@ function base64ToInt16(base64) {
   for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
   const view = new DataView(bytes.buffer);
   const samples = new Int16Array(Math.floor(bytes.length / 2));
-  for (let index = 0; index < samples.length; index += 1) view.getInt16(index * 2, true);
+  /* The view reads the bytes; the samples are what the audio buffer is
+     filled from. Reading without writing leaves every sample at zero, and
+     the voice is then silent. */
+  for (let index = 0; index < samples.length; index += 1) samples[index] = view.getInt16(index * 2, true);
   return samples;
 }
 
@@ -885,7 +901,7 @@ export const actions = {
       ...(effort && !brain ? { effort } : {}),
     };
 
-    const reply = await call(
+    const attempt = await callWithReason(
       "/api/chat",
       {
         method: "POST",
@@ -900,6 +916,7 @@ export const actions = {
       },
       "The answer could not be fetched.",
     );
+    const reply = attempt.body;
     state.run = 0;
     state.runId = "";
     /* The frame belongs to the message just sent, not the next one. */
@@ -921,8 +938,13 @@ export const actions = {
       } else state.msgs.push({ k: "ai", t: "The engine returned no answer.", error: 1 });
     } else {
       /* The failure belongs in the transcript, not only in a toast that is
-         gone by the time it is read. */
-      state.msgs.push({ k: "ai", t: "The request failed. The engine did not answer.", error: 1 });
+         gone by the time it is read. The reason comes with it, because
+         "the engine did not answer" says nothing about what to do next. */
+      state.msgs.push({
+        k: "ai",
+        t: `The request failed: ${attempt.reason}`,
+        error: 1,
+      });
     }
     render();
   },

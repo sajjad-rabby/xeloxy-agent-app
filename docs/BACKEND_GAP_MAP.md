@@ -198,6 +198,9 @@ does not reach a route.
 | GAP-16 | Board history and comment remove | The card sheet shows the card's history | Routes exist, no caller | Low | V2-A4 | CLOSED |
 | GAP-17 | Slack connector routes | The Integrations screen sets the application up, opens the sign-in and lists the channels | Routes exist, no caller | Low | V2-A4 | CLOSED |
 | GAP-18 | Migration screen | No interface opens the migration routes | Routes exist, no caller | High | V2-C | CLOSED |
+| GAP-19 | Silent speech | The Speak button plays the speech the backend made | The decoder read the samples without writing them, so every buffer was silent | High | V2-A6 | CLOSED |
+| GAP-20 | Slow local speech to text | The voice input answers in about a second once the model is loaded | The command line tool loaded its model on every request | High | V2-A6 | CLOSED |
+| GAP-21 | The reason a chat failed | The transcript says why the request failed, not only that it did | The backend reason was swallowed and replaced with a fixed sentence | High | V2-A4 | CLOSED |
 
 ## 11. What is already honest
 
@@ -222,11 +225,26 @@ desktop shell clears that folder the next time XELOXY starts. The profile,
 the conversations and the files are never part of a repair or a reset.
 
 A model shortcut is a key from Ctrl+1 to Ctrl+9 that switches to one model.
-The map is kept in the settings, so it is saved and read back with the rest
-of the preferences. The backend checks the key, refuses a key that is already
+The map is kept in the settings, so it is saved and read back with the rest of
+the preferences. The backend checks the key, refuses a key that is already
 taken and refuses an empty model, so a bad map never reaches the profile. A
 shortcut for a model that is no longer connected is kept, because the model
 may come back; the screen counts only the models it knows about.
+
+The speech the backend makes is played by the page, so the decoder in the
+page has to fill the audio buffer with the samples it read. Reading them
+without writing them leaves a buffer of zeros, and the button then does
+nothing without saying so. The smoke test watches the buffer the page builds,
+so a silent one is caught before it ships.
+
+The local speech to text keeps its model in a worker process, so the model is
+loaded once and not on every request. The worker answers one piece of work at
+a time over a line protocol, and the command line tool is the fallback when
+the worker cannot run on the machine.
+
+A failed request says why it failed. The backend gives the reason, and the
+transcript carries it, so the person can act on it instead of guessing.
+
 
 ## 12. Method and limits
 

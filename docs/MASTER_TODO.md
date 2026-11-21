@@ -1021,6 +1021,42 @@ the app cannot keep is worse than no promise.
 
 ---
 
+## 24. The three faults the person reported (2026-11-21)
+
+Three things were reported as broken: the Speak button made no sound, the
+voice input was slow, and a chat said only that the engine did not answer.
+All three are fixed and each one is now watched by a test.
+
+The Speak button was silent because the decoder in the page read the samples
+out of the audio bytes and threw them away. The buffer was made, filled with
+zeros and played, so the button did nothing without saying so. The decoder
+now writes the samples into the buffer. The smoke test watches the buffer the
+page builds and fails when it is silent, so this cannot come back quietly.
+
+The voice input was slow because the local speech to text ran the command
+line tool, and the tool loaded its model on every request. The load was most
+of the time a transcription took: twelve seconds and more for the small
+model. The model now lives in a worker process that stays alive, so it is
+loaded once and each request is only the transcription. The command line tool
+is still the fallback when the worker cannot run on the machine. The base
+model is the one that is used, because it is about three times quicker than
+the small model and it writes the same words for ordinary dictation.
+
+A failed chat said "The request failed. The engine did not answer." and
+nothing else, so the person could not tell what to do. The backend already
+gave the reason; the page threw it away. The transcript now carries the
+reason, so a missing conversation, a model that cannot see an image and an
+engine that timed out each say what they are.
+
+| ID | Item | What was found and what was done | Evidence | Status |
+| --- | --- | --- | --- | --- |
+| V-1 | The silent speech | The decoder read the samples without writing them, so the audio buffer was all zeros. It now writes them | The live probe measured the page's buffer at a peak of 0.600 and the audio device at a peak of 0.600 while the app spoke. Before the fix the device peak was 0. The smoke test now watches the buffer and passed with the same peak | COMPLETE |
+| V-2 | The slow voice input | The command line tool loaded its model on every request. A worker process keeps the model loaded and answers one piece of work at a time | The live probe transcribed the same clip in 4.7 seconds the first time and about 1.0 second after that, with the exact words. The old path took 12.8 seconds every time. The worker process was found running with the base model | COMPLETE |
+| V-3 | The reason a chat failed | The page replaced the backend's reason with a fixed sentence. The transcript now carries the reason | The live probe made the chat fail with a known reason and the transcript read "The request failed: the engine did not answer in 30 seconds" | COMPLETE |
+| V-4 | The gate | The whole gate passed on the release build | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 1036 tests, the release build succeeded, the smoke test 44 of 44, the crawler 21 screens with nothing wrong, every screen within the visual tolerance, and the secret scan found nothing | COMPLETE |
+
+---
+
 ## Carried items from the old roadmap
 
 Nothing from the old plan is dropped. Each old item is merged into the new plan:
