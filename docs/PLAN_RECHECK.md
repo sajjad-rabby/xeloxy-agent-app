@@ -532,3 +532,28 @@ profile is never removed while the app is using it.
 | The screen shows the name and the date the profile was made | DONE | The route test renamed a profile and the date it was made on was kept | `6592b8f` | 14.1 | None |
 | The gate passes on the profile actions | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 253 tests in the interface crate and 1033 across the workspace, the release build succeeded, the smoke test 42 of 42, the crawler 21 screens with nothing wrong, every screen within the visual tolerance, and the secret scan clean with 12 rules | `6592b8f` | 14.3 | Repeat at each commit |
 
+
+## 23. The update controls, 2026-11-21
+
+The Updates screen offered a set of controls that only said the work was not
+available yet. They are live now, and the screen tells the truth about what
+the app can and cannot do.
+
+The work had four parts. The screen reads the real versions from the backend
+rather than strings it made up: the app's own version, the engine's version
+and where the engine's binary comes from. The update mode is saved through
+the backend and read back from it, so the screen shows what was kept rather
+than what was chosen a moment ago. The controls that would use the updater
+are disabled with the reason, because the updater is built with the
+installer: there is no release channel to check, nothing to download, and no
+earlier version to go back to. The two switches that promised an automatic
+check and an automatic download were taken off the screen, because a promise
+the app cannot keep is worse than no promise.
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| The screen shows the real versions | DONE | The route test found the app version in the payload and it is the version the build carries, and the live probe read "0.1.0" from the running app and found it on the screen | `02d0db5` | 14.1 | None |
+| The update mode is saved and read back | DONE | The route test changed the mode and read it back from the screen's own payload, and the live probe changed the mode through the route and found the list showing the saved choice | `02d0db5` | 14.1 | None |
+| Off means no request is allowed | DONE | The route test found `may_check` false while the mode is off and true once it is on, and the older test proves the mode is stored and that Off allows no request | `02d0db5` | 14.1 | None |
+| No control on the screen is a tooltip | DONE | The crawler found the Updates screen with five controls, none of them a tooltip, and every disabled one with a reason | `02d0db5` | 14.1 | None |
+| The gate passes on the update controls | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 254 tests in the interface crate, the release build succeeded, the smoke test 43 of 43, the crawler 21 screens with nothing wrong, every screen within the visual tolerance, and the secret scan clean with 12 rules | `02d0db5` | 14.3 | Repeat at each commit |
