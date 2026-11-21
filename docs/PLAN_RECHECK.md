@@ -434,3 +434,35 @@ dismissal.
 | A reminder that came due while the app was closed is not lost | DONE | The interface restores a fired reminder that has not been handled when the app opens again | `ec15534` | 14.1 | None |
 | No background service and no startup entry is created | DONE | The directive asks for the person's approval before either is made, so the in-app watcher was used and the limitation is written down in the gap map and the master list | `ec15534` | 14.1 | Ask the person before adding either |
 | The gate passes on the reminders | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 208 tests in the interface crate, the release build succeeded, the smoke test 42 of 42, the crawler 21 screens with nothing wrong, every screen within the visual tolerance, and the secret scan clean with 12 rules | `ec15534` | 14.3 | Repeat at each commit |
+
+## 20. The cache, 2026-11-21
+
+The Advanced screen offered a repair and a reset that only said the work was
+not available yet. Both are live now. The cache holds derived data only, so
+the repair and the reset never touch the profile, the conversations or the
+files.
+
+The work had four parts. A new cache module reads the cache folder, measures
+it, lists what is inside it and knows which parts are derived, and it refuses
+to work when the cache sits inside the profile or the other way round. A
+repair rebuilds the memory index and removes the derived entries. A reset
+removes them and asks the desktop shell to clear the window's own folder at
+the next start, because that folder is in use while the app runs. The job
+runs in the background in two steps, reports its progress on the event stream,
+refuses a second job while one is running and can be stopped between its
+steps. The Advanced screen reads the cache and shows the size and the state
+of the memory index, and the repair surface names the cache folder, says that
+the profile is never touched and marks the window's own folder as in use.
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| The Advanced screen reads the cache | DONE | The row reads a real size and the state of the memory index, and the live probe found the row is not still reading | `0e0c8c0` | 14.1 | None |
+| The repair surface opens and says what it will not touch | DONE | The surface names the cache folder, says the profile, the conversations and the files are never touched, and lists what is inside the cache | `0e0c8c0` | 14.1 | None |
+| A repair runs and frees the space | DONE | The live probe watched the job go from running to finished, the backend reported the repair as done and the cache fell from 815.5 MB to 325.6 MB | `0e0c8c0` | 14.1 | None |
+| A reset clears the derived cache | DONE | The live probe watched the reset finish and the backend reported it as done | `0e0c8c0` | 14.1 | None |
+| The window's own folder is not deleted while it is in use | DONE | The cache lists the window's folder as in use, and the reset leaves a marker instead of deleting it | `0e0c8c0` | 14.1 | None |
+| The window's own folder is cleared at the next start | DONE | The release build was stopped and started again: the log says the cache was cleared because a reset asked for it, the marker is gone and the cache holds only the window's fresh folder | `0e0c8c0` | 14.1 | None |
+| The profile is never part of a repair or a reset | DONE | The backend refuses to work when the cache and the profile overlap, and the live probe found the profile's own files still there after the repair and the reset | `0e0c8c0` | 14.1 | None |
+| A second job is refused and a job can be stopped | DONE | The backend answers 409 while a job is running, and the cancel route stops the job between its steps | `0e0c8c0` | 14.1 | None |
+| The gate passes on the cache | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 222 tests in the interface crate, the release build succeeded, the smoke test 42 of 42, the crawler 21 screens with nothing wrong, every screen within the visual tolerance, and the secret scan clean with 12 rules | `0e0c8c0` | 14.3 | Repeat at each commit |
+
