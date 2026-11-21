@@ -202,6 +202,11 @@ h1{font-size:var(--fs-2xl)} h2{font-size:var(--fs-xl)} h3{font-size:var(--fs-lg)
 .sd-mid{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;-ms-overflow-style:none}
 .sd-mid::-webkit-scrollbar{width:0;height:0}
 .sd-rz{position:absolute;top:0;right:-3px;width:7px;height:100%;cursor:col-resize;z-index:9;touch-action:none}
+/* The sidebar clips its children, so only the few pixels of the separator
+   that fall inside it can be reached by a pointer. The grab area is widened
+   over the sidebar's own padding, so the handle can be caught without
+   aiming, and the visible line stays where it was. */
+.sd-rz::after{content:"";position:absolute;top:0;bottom:0;left:-4px;right:-4px}
 .sd-rz:hover,.sd-rz:focus-visible{background:var(--ac);opacity:.5}
 .logo{
   width:26px;height:26px;border-radius:var(--r-sm);
