@@ -390,7 +390,7 @@ export function stopWatchingLocalModels() {
 /* Fetch everything the interface shows. A failure in one call does not take
    the others down: the part that failed keeps its empty state. */
 export async function loadAll() {
-  const [status, settings, sessions, models, providers, skills, skillState, board, automations, kiri, approvals, grants, engines, mcp, connectors, mcpPerms, voices, profile, migration] =
+  const [status, settings, sessions, models, providers, skills, skillState, board, automations, kiri, approvals, grants, engines, mcp, connectors, mcpPerms, voices, profile, migration, memory, usage, breakers, hal, slackScopes] =
     await Promise.all([
       api("/api/status").catch(() => null),
       api("/api/settings").catch(() => null),
@@ -411,6 +411,11 @@ export async function loadAll() {
       api("/api/voices").catch(() => null),
       api("/api/profile").catch(() => null),
       api("/api/migration/sources").catch(() => null),
+      api("/api/memory/status").catch(() => null),
+      api("/api/usage").catch(() => null),
+      api("/api/breakers").catch(() => null),
+      api("/api/hal").catch(() => null),
+      api("/api/connectors/slack/scopes").catch(() => null),
     ]);
 
   /* ---- the profile ---- */
@@ -544,6 +549,29 @@ export async function loadAll() {
   applyMcp(mcp);
   /* ---- the connectors, native and MCP, labelled by kind ---- */
   if (connectors?.connectors) state.connectors = connectors;
+
+  /* ---- the Slack connector ----
+     The workspace name comes from the connector list, so the screen names
+     the workspace the backend has, not one the interface remembers. */
+  if (slackScopes) {
+    const slackConnector = (connectors?.connectors || []).find(
+      (connector) => connector.kind === "native_oauth" && connector.id === "slack",
+    );
+    state.slack = {
+      ...state.slack,
+      configured: !!slackScopes.app_configured,
+      scopes: slackScopes.scopes || [],
+      workspace: slackConnector?.workspace || state.slack.workspace,
+    };
+  }
+
+  /* ---- the diagnostics the panel reads ---- */
+  state.diag = {
+    memory: memory || state.diag.memory,
+    usage: usage || state.diag.usage,
+    breakers: breakers || state.diag.breakers,
+    hal: hal || state.diag.hal,
+  };
 
   /* The permissions and the network policies the backend understands. The
      editor is built from these, so it can never offer something the

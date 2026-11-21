@@ -14,7 +14,7 @@ import { boardView, cardModal } from "./views/board.js";
 import { skills, skillModal } from "./views/skills.js";
 import { tools, mcpModal } from "./views/tools.js";
 import { settings, voiceBrainPopover } from "./views/settings.js";
-import { provModal, modelsModal, wsModal, delModal, camModal, micModal, promptModal, mcpPermModal } from "./views/modals.js";
+import { provModal, modelsModal, wsModal, delModal, camModal, micModal, promptModal, mcpPermModal, slackModal } from "./views/modals.js";
 import { accountMenu, sessionMenu, workspaceMenu } from "./components/menus.js";
 import { avatarPanel, avatarVisible } from "./components/avatar-panel.js";
 import { ensureAvatar } from "./avatar.js";
@@ -85,6 +85,7 @@ function modalHost() {
     skill: skillModal,
     mic: micModal,
     mcpperm: mcpPermModal,
+    slack: slackModal,
   };
   const body = (modals[state.modal] || delModal)();
   /* The overlay carries no action of its own. A click on the backdrop is

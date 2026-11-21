@@ -83,6 +83,31 @@ export function promptModal() {
   return `<div class="md" style="width:min(420px,94vw)"><div class="row"><b style="font-size:16px">${escapeHtml(ask.title || "Name")}</b><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div>${ask.description ? `<p class="mu sm" style="margin:10px 0 0">${escapeHtml(ask.description)}</p>` : ""}<input class="in" id="pn" data-a="pn" type="${ask.type === "password" ? "password" : "text"}" style="margin-top:12px" placeholder="${escapeHtml(ask.placeholder || "Name")}" value="${escapeHtml(ask.value || "")}" /><div class="row" style="margin-top:16px"><span class="sp"></span><button class="ol" data-a="mx">Cancel</button><button class="pb" data-a="pok">${escapeHtml(ask.confirm || "Save")}</button></div></div>`;
 }
 
+/* The Slack connector.
+   Two steps: the application the workspace is installed into, and the code
+   Slack hands back after the person approves it. The webview cannot open a
+   browser and cannot use the clipboard, so the approval link is shown in a
+   field the person can select and copy themselves. */
+export function slackModal() {
+  const slack = state.slack || {};
+
+  if (slack.step === "code") {
+    return `<div class="md" style="width:min(520px,94vw)"><div class="row"><b style="font-size:16px">Finish the Slack connection</b><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div><p class="mu sm" style="margin:10px 0 0">Open the link below in your browser, approve the app, then paste the code Slack shows you.</p><input class="in" id="slackUrl" readonly value="${escapeHtml(slack.url || "")}" style="margin-top:12px" title="Select this link and copy it"><div class="mu sm" style="margin-top:6px">Select the link and copy it with Ctrl+C.</div><input class="in" id="slackCode" placeholder="Paste the code" style="margin-top:12px"><div class="row" style="margin-top:16px"><span class="sp"></span><button class="ol" data-a="mx">Cancel</button><button class="pb" data-a="slackcb">Connect</button></div></div>`;
+  }
+
+  const scopes = slack.scopes || [];
+  const scopeRows = scopes.length
+    ? scopes
+        .map(
+          (scope) =>
+            `<div class="sr"><div style="flex:1"><b>${escapeHtml(scope.title || scope.id)}</b><div class="mu sm">${escapeHtml(scope.description || "")}</div></div><span class="mu sm">${escapeHtml(scope.id)}</span></div>`,
+        )
+        .join("")
+    : '<div class="mu sm">The scope list could not be read.</div>';
+
+  return `<div class="md" style="width:min(560px,94vw)"><div class="row"><b style="font-size:16px">Set up the Slack application</b><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div><p class="mu sm" style="margin:10px 0 0">Create an app at api.slack.com, give it the scopes below, then put its details here. The client secret goes to the Windows vault, never to a file the app owns.</p><div class="cd pad" style="margin-top:12px"><b>Scopes XELOXY asks for</b><div style="margin-top:6px">${scopeRows}</div></div><input class="in" id="slackId" placeholder="Client ID" style="margin-top:12px"><input class="in" id="slackSecret" type="password" placeholder="Client secret" style="margin-top:8px"><input class="in" id="slackRedirect" placeholder="Redirect URI" style="margin-top:8px" value="${escapeHtml(slack.redirect || "https://slack.com/redirect")}"><div class="row" style="margin-top:16px"><span class="sp"></span><button class="ol" data-a="mx">Cancel</button><button class="pb" data-a="slackcfg">Save</button></div></div>`;
+}
+
 /* The permissions editor for one MCP server.
    The permissions and the network policies come from the backend, so the
    editor can only offer what the backend actually understands. */

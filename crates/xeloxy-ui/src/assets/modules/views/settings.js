@@ -142,7 +142,26 @@ function integrations() {
   const label = labels[status] || labels.missing;
   const on = state.t.kiri && found;
 
+  /* The Slack connector. The backend carries the whole flow, so the screen
+     shows what is connected and offers the steps that are left. */
+  const slack = state.slack || {};
+  const slackCard = `<div class="cd pad" style="margin-top:14px"><div class="row"><div style="flex:1"><b>Slack</b> <span class="mu sm">team messaging</span><div class="mu sm">Connect a workspace so the agent can read a channel and post a message. Every send asks you first.</div></div>${slack.workspace ? `<span class="ok sm">● ${escapeHtml(slack.workspace)}</span>` : '<span class="mu sm">Not connected</span>'}</div>${
+    slack.workspace
+      ? `<div class="row" style="margin-top:12px"><button class="ol" data-a="slackch">Load channels</button><button class="ol er" data-a="slackdisc">Disconnect</button></div>${
+          slack.channels.length
+            ? `<div style="margin-top:10px">${slack.channels
+                .map(
+                  (channel) =>
+                    `<div class="sr"><span style="flex:1">${escapeHtml(channel.name || channel.id || "")}${channel.is_private ? " · private" : ""}</span><span class="mu sm">${escapeHtml(channel.id || "")}</span></div>`,
+                )
+                .join("")}</div>`
+            : ""
+        }`
+      : `<div class="row" style="margin-top:12px"><button class="pb" data-a="slacknew">${slack.configured ? "Change the application" : "Set up the application"}</button>${slack.configured ? '<button class="ol" data-a="slackauth">Connect a workspace</button>' : ""}</div>`
+  }</div>`;
+
   return `<h1 style="margin:0">Integrations</h1><div class="mu" style="margin-bottom:18px">Optional tools on this machine that XELOXY can connect to.</div><div class="cd pad"><div class="row"><div style="flex:1"><b>Kiri</b> <span class="mu sm">container runtime, separate download</span><div class="mu sm">A small Docker-compatible runtime. XELOXY can run risky commands and local MCP servers inside containers.</div></div><button class="tg ${on ? "on" : ""}" ${found ? "" : 'disabled style="opacity:.4"'} data-a="tg" data-v="kiri" role="switch" aria-checked="${!!on}" aria-label="Use Kiri" title="${found ? "" : "Install Kiri first"}"><i></i></button></div>${row("Status", state.kiriInfo?.detail || "Checked by looking for the executable, the Docker context and a health check", `<span class="${label[0]}">${label[1]}</span>`)}${found ? "" : row("Get Kiri", "Download and install it yourself; XELOXY never downloads or installs it", '<button class="pb" data-a="kget">Download Kiri</button>')}<div class="row" style="margin-top:12px"><button class="ol" data-a="kdet">Re-check</button>${found ? '<button class="ol" data-a="kopen">Open Kiri</button>' : ""}</div></div>
+${slackCard}
 ${on ? `<div class="cd pad" style="margin-top:14px"><b>How XELOXY uses Kiri</b>${row("Run agent shell commands in a container", "Fresh container with only the folders you authorized", toggle("kiriShell"))}${row("Run local MCP servers in a container", "Chosen per server when you add it", toggle("kiriMcp"))}${row("Run skill scripts in a container", "Scripts bundled with a skill", toggle("skkiri"))}${row("Network inside containers", "Off unless you allow it", '<select class="in" style="width:170px"><option>Off</option><option>Allowed hosts only</option><option>On</option></select>')}${row("Authorized folders", "Read-only unless the workspace allows writing", '<select class="in" style="width:170px"><option>Read-only</option><option>Read and write</option></select>')}${row("Default image", "Used when a task does not name one", '<input class="in" style="width:170px" value="ubuntu:24.04">')}<div class="mu sm" style="margin-top:8px">Every action still goes through the approval gate first. A container isolates an action; it does not permit it. If Kiri stops, tasks that need it fail visibly instead of running on this computer.</div></div><div class="cd pad" style="margin-top:14px"><b>Containers started by XELOXY</b>${status === "running" ? '<div class="mu sm" style="margin-top:8px">Kiri is running. Containers XELOXY starts will be listed here.</div>' : '<div class="mu sm" style="margin-top:8px">Kiri is not running. Start it to run containers.</div>'}</div>` : ""}`;
 }
 
@@ -191,6 +210,32 @@ function migration() {
 
   return heading("Migration", "Bring skills and settings in from another agent application.") +
     `<div class="cd pad"><div class="row"><b>Sources</b><span class="sp"></span><button class="ol" data-a="migrefresh">Refresh</button></div><div style="margin-top:8px">${sourceRows}</div></div>${preview}${report}`;
+}
+
+/* The diagnostics panel: what the backend knows about memory, usage, the
+   circuit breakers and the machine. Every line names the backend's own
+   numbers, so a fault can be read without leaving the app. */
+function diagnostics() {
+  const diag = state.diag || {};
+  const memory = diag.memory;
+  const usage = diag.usage?.summary;
+  const breakers = diag.breakers?.open || [];
+  const hal = diag.hal?.profile;
+
+  const memoryLine = memory
+    ? `${memory.index?.indexed ?? 0} document(s) over ${memory.pages ?? 0} page(s) · ${memory.index?.stale ? "the index is stale" : "the index is current"}`
+    : "Not read yet";
+  const usageLine = usage
+    ? `${usage.calls ?? 0} call(s) · ${usage.successes ?? 0} succeeded · ${usage.failures ?? 0} failed · ${usage.total_tokens ?? 0} token(s)`
+    : "Not read yet";
+  const breakerLine = breakers.length
+    ? breakers.map((breaker) => `${breaker.provider_id} (${breaker.state})`).join(", ")
+    : "None open";
+  const machineLine = hal
+    ? `${hal.cpu?.brand || "CPU"} · ${Math.round((hal.memory?.total_bytes || 0) / 1073741824)} GB of memory · ${hal.gpus?.length ?? 0} adapter(s) · ${hal.tier || "unknown tier"}`
+    : "Not read yet";
+
+  return `<div class="cd pad" style="margin-top:14px"><div class="row"><b>Diagnostics</b><span class="sp"></span><button class="ol" data-a="diagref">Read now</button></div>${row("Memory", memoryLine, "")}${row("Usage", usageLine, "")}${row("Circuit breakers", breakerLine, "")}${row("Machine", machineLine, "")}</div>`;
 }
 
 export function settings() {
@@ -267,7 +312,8 @@ export function settings() {
       `<div style="margin-top:22px"><b>Developer</b></div>` +
       row("Developer mode", "Debug tools and diagnostics", toggle("dev")) +
       row("Local cache", "Fix startup issues caused by stale data", '<button class="ol" data-a="T" data-v="Repairs the cache">Repair</button>') +
-      row("Repair and reset", "Progress, cancel, repair and reset", '<button class="ol" data-a="T" data-v="Opens the repair surface">Open</button>');
+      row("Repair and reset", "Progress, cancel, repair and reset", '<button class="ol" data-a="T" data-v="Opens the repair surface">Open</button>') +
+      diagnostics();
   }
 
   if (state.sub === "providers") {

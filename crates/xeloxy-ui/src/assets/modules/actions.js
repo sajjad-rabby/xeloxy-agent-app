@@ -901,7 +901,10 @@ export const actions = {
        board carries the number of comments, so the card face is right
        before the card is opened. */
     if (state.fixtures) return;
-    const detail = await call(`/api/board/cards/${value}`, {}, "The card could not be opened.");
+    const [detail, history] = await Promise.all([
+      call(`/api/board/cards/${value}`, {}, "The card could not be opened."),
+      call(`/api/board/cards/${value}/history`, {}, "The card's history could not be read."),
+    ]);
     if (!detail) return;
     const card = state.board.flatMap((item) => item.cards).find((item) => item.id === value);
     if (!card) return;
@@ -914,6 +917,7 @@ export const actions = {
       body: comment.body || "",
     }));
     card.cmc = card.cm.length;
+    state.cardHistory = history?.events || [];
     render();
   },
   async cadd(value) {
@@ -1268,6 +1272,105 @@ export const actions = {
   },
   kopen() {
     toast("Opens the Kiri app");
+  },
+
+  /* ---- Slack ---- */
+  async slacknew() {
+    /* The scope list is read before the sheet opens, so the person sees
+       what the app will ask Slack for while they are setting it up. */
+    const scopes = await call("/api/connectors/slack/scopes", {}, "The Slack scope list could not be read.");
+    state.slack.scopes = scopes?.scopes || [];
+    state.slack.configured = !!scopes?.app_configured;
+    state.slack.step = "";
+    state.modal = "slack";
+    render();
+  },
+  async slackcfg() {
+    const clientId = ($("#slackId")?.value || "").trim();
+    const clientSecret = ($("#slackSecret")?.value || "").trim();
+    const redirectUri = ($("#slackRedirect")?.value || "").trim();
+    if (!clientId || !clientSecret || !redirectUri) {
+      toast("The client ID, the client secret and the redirect URI are all needed.", true);
+      return;
+    }
+    const saved = await call(
+      "/api/connectors/slack/configure",
+      { method: "POST", body: { client_id: clientId, client_secret: clientSecret, redirect_uri: redirectUri } },
+      "The Slack application could not be saved.",
+    );
+    if (!saved) return;
+    state.slack.configured = true;
+    state.slack.redirect = redirectUri;
+    state.modal = null;
+    toast("The Slack application was saved to the vault.");
+    render();
+  },
+  async slackauth() {
+    const started = await call(
+      "/api/connectors/slack/authorize",
+      { method: "POST", body: { extra_scopes: [] } },
+      "The Slack approval link could not be built.",
+    );
+    if (!started) return;
+    state.slack.url = started.authorize_url || "";
+    state.slack.step = "code";
+    state.modal = "slack";
+    render();
+  },
+  async slackcb() {
+    const code = ($("#slackCode")?.value || "").trim();
+    if (!code) {
+      toast("Paste the code Slack gave you.", true);
+      return;
+    }
+    const done = await call(
+      "/api/connectors/slack/callback",
+      { method: "POST", body: { code } },
+      "The Slack workspace could not be connected.",
+    );
+    if (!done) return;
+    state.slack.workspace = done.workspace || "";
+    state.slack.step = "";
+    state.modal = null;
+    toast(`Slack connected to ${done.workspace || "the workspace"}.`);
+    await loadAll();
+    render();
+  },
+  async slackdisc() {
+    if (!window.confirm("Disconnect this Slack workspace?")) return;
+    const done = await call(
+      "/api/connectors/slack/disconnect",
+      { method: "POST", body: {} },
+      "The Slack workspace could not be disconnected.",
+    );
+    if (!done) return;
+    state.slack.workspace = "";
+    state.slack.channels = [];
+    await loadAll();
+    render();
+  },
+  async slackch() {
+    const channels = await call("/api/connectors/slack/channels", {}, "The Slack channels could not be read.");
+    if (!channels) return;
+    state.slack.channels = channels.channels || [];
+    render();
+  },
+
+  /* ---- diagnostics ---- */
+  async diagref() {
+    const [memory, usage, breakers, hal] = await Promise.all([
+      call("/api/memory/status", {}, "The memory status could not be read."),
+      call("/api/usage", {}, "The usage summary could not be read."),
+      call("/api/breakers", {}, "The circuit breakers could not be read."),
+      call("/api/hal", {}, "The hardware profile could not be read."),
+    ]);
+    state.diag = {
+      memory: memory || state.diag.memory,
+      usage: usage || state.diag.usage,
+      breakers: breakers || state.diag.breakers,
+      hal: hal || state.diag.hal,
+    };
+    render();
   },
 
   /* ---- approvals ---- */

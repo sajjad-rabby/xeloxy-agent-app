@@ -51,6 +51,28 @@ export function boardView() {
   return `<div class="hd"><b>Board</b><span class="mu">· XELOXY app</span><span class="sp"></span><input class="in" style="width:220px" data-a="bq" placeholder="Filter cards" value="${escapeHtml(state.bq)}"><button class="ol" data-a="lst">+ Add list</button></div><div class="bd">${columns}</div>`;
 }
 
+/* One line of the card's history. The backend names the action, so the
+   line says what happened instead of guessing it from the columns. */
+function historyLine(event) {
+  const action = event.action || "changed";
+  if (action === "moved") {
+    const from = event.from_column ? ` from ${event.from_column}` : "";
+    const to = event.to_column ? ` to ${event.to_column}` : "";
+    return `Moved${from}${to}`;
+  }
+  if (action === "commented") return `Comment: ${event.detail || ""}`;
+  if (action === "dependencies") return "Dependencies changed";
+  if (action === "created") return "Created";
+  return action.charAt(0).toUpperCase() + action.slice(1);
+}
+
+/* When it happened, in the reader's own words. */
+function historyTime(milliseconds) {
+  const date = new Date(Number(milliseconds));
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+}
+
 export function cardModal() {
   const [column, card] = findCard(state.cardSel);
   if (!card) return "";
@@ -68,5 +90,14 @@ export function cardModal() {
     )
     .join("")}<div class="row"><input class="in" id="cki" placeholder="Add an item"><button class="ol" data-a="cka">Add</button></div><div class="mu sm" style="margin-top:12px">Comments</div>${card.cm
     .map((comment) => `<div class="cd pad sm row" style="margin:6px 0"><span style="flex:1">${escapeHtml(comment.body ?? comment)}</span>${comment.id ? `<button class="ol" data-a="cmr" data-v="${escapeHtml(comment.id)}" aria-label="Remove comment">×</button>` : ""}</div>`)
-    .join("")}<div class="row"><input class="in" id="cmi" placeholder="Write a comment"><button class="ol" data-a="cma">Add</button></div><div class="row" style="margin-top:16px"><button class="ol" data-a="crun">Run with agent</button><button class="ol er" data-a="cdel">Delete card</button><span class="sp"></span><button class="pb" data-a="mx">Done</button></div></div>`;
+    .join("")}<div class="row"><input class="in" id="cmi" placeholder="Write a comment"><button class="ol" data-a="cma">Add</button></div><div class="mu sm" style="margin-top:12px">History</div>${
+      state.cardHistory.length
+        ? state.cardHistory
+            .map(
+              (event) =>
+                `<div class="cd pad sm row" style="margin:6px 0"><span style="flex:1">${escapeHtml(historyLine(event))}</span><span class="mu sm">${escapeHtml(historyTime(event.at))}</span></div>`,
+            )
+            .join("")
+        : '<div class="mu sm">Nothing has happened to this card yet.</div>'
+    }<div class="row" style="margin-top:16px"><button class="ol" data-a="crun">Run with agent</button><button class="ol er" data-a="cdel">Delete card</button><span class="sp"></span><button class="pb" data-a="mx">Done</button></div></div>`;
 }

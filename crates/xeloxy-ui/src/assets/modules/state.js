@@ -70,6 +70,10 @@ export const state = {
   /* integrations */
   kiriSt: "missing",
   kiriInfo: null,
+  /* The Slack connector: whether the application is set up, the workspace
+     that is connected, and the channels it may post to. "step" is the
+     sheet's own step: the application details, then the code. */
+  slack: { configured: false, workspace: "", channels: [], scopes: [], url: "", redirect: "", step: "" },
   skF: "All",
   skq: "",
   skView: "list",
@@ -80,6 +84,9 @@ export const state = {
   drag: 0,
   cardSel: 0,
   board: [],
+  /* What has happened to the open card: the moves, the edits and the
+     comments, in the order the backend recorded them. */
+  cardHistory: [],
 
   /* automations */
   autoSel: 0,
@@ -140,6 +147,9 @@ export const state = {
   approvals: [],
   engines: {},
   recent: [],
+  /* What the backend knows about memory, usage, the circuit breakers and
+     the hardware. The diagnostics panel reads it. */
+  diag: { memory: null, usage: null, breakers: null, hal: null },
 
   /* True while the development fixtures are on screen. The live data does
      not replace them, so the sample screens stay the same from one draw to
