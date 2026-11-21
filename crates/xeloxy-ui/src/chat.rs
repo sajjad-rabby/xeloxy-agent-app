@@ -655,9 +655,14 @@ async fn run_on_opencode(
     // the state is named instead.
     match state.engine.readiness() {
         xeloxy_engine::Readiness::ModelReady | xeloxy_engine::Readiness::ApiAuthenticated => {}
+        xeloxy_engine::Readiness::ProcessStarted | xeloxy_engine::Readiness::HttpReachable => {
+            return Err(ChatError::Engine(
+                "the engine is still starting. Try again in a moment.".to_string(),
+            ))
+        }
         other => {
             return Err(ChatError::Engine(format!(
-                "the engine is not running ({}). Start it from the engine panel and try again.",
+                "the engine is not running ({}). It starts with XELOXY, so restart the app if it has stopped.",
                 other.label()
             )))
         }
