@@ -424,7 +424,7 @@ async function boot() {
       state.profile = profile;
       state.profileName = profile.name || "Local profile";
     }
-    if (profile && profile.has_password) {
+    if (profile && profile.locked) {
       state.locked = true;
       render();
       return;

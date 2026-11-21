@@ -184,6 +184,18 @@ class Cdp {
     behindGate ? "the app is on screen behind the gate" : "",
   );
 
+  /* The lock belongs to the backend, so a page that is loaded again after
+     the sign-in opens the app rather than asking for the password a second
+     time. */
+  await cdp.send("Page.reload", { ignoreCache: true });
+  await sleep(7000);
+  const gateAgain = await cdp.eval(`!!document.querySelector('#gate-form')`);
+  check(
+    "the password is not asked for again when the page is loaded again",
+    !gateAgain,
+    gateAgain ? "the gate came back" : "",
+  );
+
   console.log("\n== console ==");
   const consoleErrors = cdp.events
     .filter(
