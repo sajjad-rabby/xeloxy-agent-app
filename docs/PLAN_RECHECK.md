@@ -466,3 +466,33 @@ the profile is never touched and marks the window's own folder as in use.
 | A second job is refused and a job can be stopped | DONE | The backend answers 409 while a job is running, and the cancel route stops the job between its steps | `0e0c8c0` | 14.1 | None |
 | The gate passes on the cache | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 222 tests in the interface crate, the release build succeeded, the smoke test 42 of 42, the crawler 21 screens with nothing wrong, every screen within the visual tolerance, and the secret scan clean with 12 rules | `0e0c8c0` | 14.3 | Repeat at each commit |
 
+## 21. The model shortcuts, 2026-11-21
+
+The Keyboard shortcuts screen offered a button that only said the work was
+not available yet. It is live now. A shortcut is a key from Ctrl+1 to Ctrl+9
+that switches to one model, so the models the person uses are one key away.
+
+The work had four parts. The settings hold a map from a model to a key, and
+the backend checks every key before it is written: the key has to be one of
+the nine, a key that is already taken is refused, an empty model is refused,
+and the key is stored in the same lower-case form every time. A shortcut for a
+model that is no longer connected is kept, because the model may come back,
+and the screen counts only the models it knows about. The screen shows how
+many of the keys are set, offers a real button to add one, shows the key
+beside each model, and reads the map from the backend rather than keeping its
+own copy. The picker asks for the model first and then for the key, and a key
+can be taken back. Ctrl+1 to Ctrl+9 switches to the model that holds that key
+and says which model was chosen; an unassigned key does nothing, and the keys
+the app already uses, such as Ctrl+N and Ctrl+K, are left alone.
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| A shortcut can be assigned to a model | DONE | The picker opens, the models are listed and the nine keys are offered, and the backend kept the map it was given | `9245de8` | 14.1 | None |
+| The shortcut is saved and read back | DONE | The route test saves a shortcut and reads it back, and the live probe found the backend still holding the map after the screen was closed and reopened | `9245de8` | 14.1 | None |
+| A bad key is refused | DONE | The backend answers 400 for a key outside the nine, for a key that is already taken and for an empty model | `9245de8` | 14.1 | None |
+| The screen shows what is set | DONE | The count reads "1 of 37 keys set" and the row shows the key beside the model | `9245de8` | 14.1 | None |
+| The key switches the model | DONE | The live probe pressed Ctrl+1 and the model chip changed from the Lightning model to the Bolt model, and an unassigned key did nothing | `9245de8` | 14.1 | None |
+| A shortcut can be taken back | DONE | The removal works and the backend no longer holds the key | `9245de8` | 14.1 | None |
+| The keys the app already uses are left alone | DONE | Ctrl+1 to Ctrl+9 are the only keys the handler reads, so Ctrl+N and Ctrl+K keep their own behaviour | `9245de8` | 14.1 | None |
+| The gate passes on the shortcuts | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 230 tests in the interface crate, the release build succeeded, the smoke test 42 of 42, the crawler 21 screens with nothing wrong, every screen within the visual tolerance, and the secret scan clean with 12 rules | `9245de8` | 14.3 | Repeat at each commit |
+
