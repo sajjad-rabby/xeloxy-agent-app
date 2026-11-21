@@ -212,6 +212,7 @@ export function applyFixtures(state) {
   state.eff = { ...fixtures.eff };
   state.pins = [...fixtures.pins];
   state.mpin = [...fixtures.mpin];
+  state.shortcuts = { ...(fixtures.shortcuts || {}) };
   state.allp = [...fixtures.allp];
   state.grants = [...fixtures.grants];
   state.folders = [...fixtures.folders];

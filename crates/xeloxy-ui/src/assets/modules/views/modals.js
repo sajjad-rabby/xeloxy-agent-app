@@ -3,7 +3,7 @@
 
 import { state, currentModel, effortLabel } from "../state.js";
 import { ic } from "../components/icons.js";
-import { escapeHtml, sizeLabel, titleCase } from "../dom.js";
+import { escapeHtml, shortcutLabel, sizeLabel, titleCase } from "../dom.js";
 import { modelListHtml, modelRow } from "../model-list.js";
 
 /* Connect a provider. */
@@ -147,6 +147,50 @@ export function cacheModal() {
     : '<button class="ol" data-a="cacherepair">Repair</button><button class="ol" data-a="cachereset">Reset cache</button>';
 
   return `<div class="md" style="width:min(520px,94vw)"><div class="row"><b style="font-size:16px">Repair and reset</b><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div><p class="mu sm" style="margin:10px 0 0">The cache holds derived data only. Your profile, your conversations and your files are never touched.</p><div class="cd pad" style="margin-top:12px"><div class="row"><b style="word-break:break-all">${escapeHtml(cache.path || "")}</b><span class="sp"></span><span class="mu sm">${sizeLabel(cache.bytes)}</span></div><div style="margin-top:8px">${rows}</div>${indexLine ? `<div class="mu sm" style="margin-top:8px">${escapeHtml(indexLine)}</div>` : ""}</div>${progress}<div class="row" style="margin-top:16px"><span class="sp"></span>${buttons}<button class="pb" data-a="mx">Done</button></div></div>`;
+}
+
+/* The model shortcut picker.
+   Two steps: the model that gets the key, then the key itself. The keys are
+   the ones the backend accepts, so the sheet cannot offer a key that would
+   be refused. */
+export function shortcutModal() {
+  const pick = state.shortcut || {};
+  const keys = ["ctrl+1", "ctrl+2", "ctrl+3", "ctrl+4", "ctrl+5", "ctrl+6", "ctrl+7", "ctrl+8", "ctrl+9"];
+
+  if (pick.step === "key") {
+    const model = state.models.find((item) => item.id === pick.model);
+    const name = model ? model.n : "this model";
+    const current = state.shortcuts[pick.model] || "";
+    /* A key belongs to one model, so a key that another model holds is
+       shown as taken rather than offered. */
+    const takenBy = (key) => {
+      const owner = Object.entries(state.shortcuts).find(([id, value]) => value === key && id !== pick.model);
+      return owner ? state.models.find((item) => item.id === owner[0])?.n || owner[0] : "";
+    };
+    const grid = keys
+      .map((key) => {
+        const owner = takenBy(key);
+        const mine = key === current;
+        const disabled = owner ? "disabled" : "";
+        const note = owner ? `Used by ${owner}` : mine ? "This model's key" : "";
+        return `<button class="kb" data-a="shortcutkey" data-v="${key}" ${disabled} title="${escapeHtml(note)}" style="${mine ? "border-color:var(--ac)" : ""}">${escapeHtml(shortcutLabel(key))}</button>`;
+      })
+      .join("");
+    return `<div class="md" style="width:min(460px,94vw)"><div class="row"><button class="ol" data-a="shortcutback">Back</button><b style="font-size:16px">Shortcut for ${escapeHtml(name)}</b><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div><p class="mu sm" style="margin:10px 0 0">Press Ctrl and a number from 1 to 9 to switch to this model.</p><div class="row" style="flex-wrap:wrap;margin-top:14px">${grid}</div>${current ? `<div class="row" style="margin-top:16px"><span class="mu sm">This model answers to ${escapeHtml(shortcutLabel(current))}.</span><span class="sp"></span><button class="ol" data-a="shortcutclear">Remove shortcut</button></div>` : ""}<div class="row" style="margin-top:16px"><span class="sp"></span><button class="ol" data-a="mx">Cancel</button><button class="pb" data-a="mx">Done</button></div></div>`;
+  }
+
+  const query = (state.shortcutQ || "").toLowerCase();
+  const found = state.models.filter((item) => `${item.n}${item.p}`.toLowerCase().includes(query));
+  const rows = found.length
+    ? found
+        .map(
+          (model) =>
+            `<div class="sr"><span style="flex:1"><b>${escapeHtml(model.n)}</b><div class="mu sm">${escapeHtml(model.p || "")}</div></span>${state.shortcuts[model.id] ? `<span class="kb">${escapeHtml(shortcutLabel(state.shortcuts[model.id]))}</span>` : ""}<button class="ol" data-a="shortcutmodel" data-v="${escapeHtml(model.id)}">Choose</button></div>`,
+        )
+        .join("")
+    : '<div class="mu sm">No model matches that.</div>';
+
+  return `<div class="md" style="width:min(520px,94vw)"><div class="row"><b style="font-size:16px">Add a model shortcut</b><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div><p class="mu sm" style="margin:10px 0 0">Choose the model the key should answer to.</p><input class="in" style="margin:12px 0" data-a="shortcutq" placeholder="Search models…" value="${escapeHtml(state.shortcutQ || "")}"><div style="max-height:300px;overflow:auto">${rows}</div><div class="row" style="margin-top:16px"><span class="sp"></span><button class="ol" data-a="mx">Cancel</button></div></div>`;
 }
 
 /* The permissions editor for one MCP server.

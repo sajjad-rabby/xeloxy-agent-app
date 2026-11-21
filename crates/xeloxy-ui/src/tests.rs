@@ -2040,3 +2040,88 @@ async fn a_second_cache_job_is_refused_while_one_is_running() {
     assert!(status == 202 || status == 409, "the status was {status}");
     wait_for_the_cache_job(app).await;
 }
+
+/// A model shortcut is saved, comes back, and a broken one is refused.
+#[tokio::test]
+async fn a_model_shortcut_is_saved_and_comes_back() {
+    let _guard = xeloxy_security::test_support::vault_guard();
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let paths = test_paths(dir.path());
+    let vault = test_vault(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), vault)
+            .await
+            .expect("the state is built"),
+    );
+
+    let app = crate::router(state.clone());
+
+    /* The shortcut is saved. */
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/settings")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    r#"{"model_shortcuts":{"nvidia-nim/nemotron":"ctrl+1"}}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+
+    /* It comes back when the settings are read. */
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::get("/api/settings")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        answer["settings"]["model_shortcuts"]["nvidia-nim/nemotron"],
+        "ctrl+1"
+    );
+
+    /* A key the app does not know is refused, and the stored shortcut is
+    left as it was. */
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/settings")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    r#"{"model_shortcuts":{"nvidia-nim/nemotron":"ctrl+0"}}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 400);
+
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::get("/api/settings")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        answer["settings"]["model_shortcuts"]["nvidia-nim/nemotron"],
+        "ctrl+1"
+    );
+}

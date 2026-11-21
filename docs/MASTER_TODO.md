@@ -968,6 +968,19 @@ files.
 | C-3 | The interface | The Advanced screen reads the cache and shows the size and the state of the memory index. The repair surface names the cache folder, says that the profile is never touched, lists what is inside the cache and marks the window's own folder as in use. Repair, reset and stop are real buttons | A live probe of twenty-one checks passed: the row reads a real size, the surface opens, the repair finishes and frees the space, the reset finishes, the marker is left for the next start, and the profile's own files are still there afterwards | COMPLETE |
 | C-4 | The next start | The desktop shell reads the marker before it opens the window, clears the cache folder and removes the marker. The app then starts on an empty cache | The release build was stopped and started again: the log says the cache was cleared because a reset asked for it, the marker is gone and the cache holds only the window's fresh folder | COMPLETE |
 
+## 21. The model shortcuts (2026-11-21)
+
+The Keyboard shortcuts screen offered a button that only said the work was
+not available yet. It is live now. A shortcut is a key from Ctrl+1 to Ctrl+9
+that switches to one model, so the models the person uses are one key away.
+
+| ID | Item | What was found and what was done | Evidence | Status |
+| --- | --- | --- | --- | --- |
+| S-1 | The shortcut store | The settings now hold a map from a model to a key. The backend checks every key before it is written: the key has to be one of the nine, a key that is already taken is refused, an empty model is refused, and the key is stored in the same lower-case form every time. A shortcut for a model that is no longer connected is kept, because the model may come back, and the screen counts only the models it knows about | Six tests on the key format, the duplicate, the empty model and the save, and one route test that saves a shortcut and reads it back. The workspace suite is 230 tests in the interface crate | COMPLETE |
+| S-2 | The interface | The Keyboard shortcuts screen shows how many of the keys are set, offers a real button to add one, and shows the key beside each model. The picker asks for the model first and then for the key, and a key can be taken back. The screen reads the map from the backend rather than keeping its own copy, so what is shown is what is saved | A live probe of eighteen checks passed: the picker opens, the models are listed, the nine keys are offered, the backend kept the map, the count reads "1 of 37 keys set", the row shows the key, and the removal works | COMPLETE |
+| S-3 | The key | Ctrl+1 to Ctrl+9 switches to the model that holds that key and says which model was chosen. A key that is not assigned does nothing, and the keys that the app already uses, such as Ctrl+N and Ctrl+K, are left alone | The live probe pressed Ctrl+1 and the model chip changed from the Lightning model to the Bolt model, and an unassigned key did nothing | COMPLETE |
+| S-4 | The gate | The whole gate passed on the release build | fmt clean, clippy clean with `-D warnings`, the workspace suite passed, the release build succeeded, the smoke test 42 of 42, the crawler 21 screens with nothing wrong, every screen within the visual tolerance | COMPLETE |
+
 ---
 
 ## Carried items from the old roadmap

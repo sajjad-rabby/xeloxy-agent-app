@@ -103,6 +103,13 @@ pub struct AppSettings {
     /// and come back when the app opens.
     #[serde(default)]
     pub pinned_models: Vec<String>,
+    /// The key that switches to each model.
+    ///
+    /// The keys are the person's own shortcut, so they are kept in the
+    /// profile and come back when the app opens. The map runs from the model
+    /// to the key, so a model has one key and a key belongs to one model.
+    #[serde(default)]
+    pub model_shortcuts: std::collections::BTreeMap<String, String>,
     /// Whether the avatar stage is minimized to its small tile.
     ///
     /// The stage is part of the room, so it comes back the way it was
@@ -180,6 +187,7 @@ impl Default for AppSettings {
             expanded_workspaces: Vec::new(),
             workspaces_migrated: false,
             pinned_models: Vec::new(),
+            model_shortcuts: std::collections::BTreeMap::new(),
             stage_collapsed: false,
             last_project: None,
             keep_frames_on_device: false,
@@ -281,6 +289,9 @@ pub struct SaveSettingsRequest {
     /// The models the person pinned in the model picker.
     #[serde(default)]
     pub pinned_models: Option<Vec<String>>,
+    /// The key that switches to each model.
+    #[serde(default)]
+    pub model_shortcuts: Option<std::collections::BTreeMap<String, String>>,
     /// The tasks on the dashboard's to-do list.
     #[serde(default)]
     pub todos: Option<Vec<TodoEntry>>,
@@ -351,6 +362,9 @@ fn apply(settings: &mut AppSettings, request: SaveSettingsRequest) -> Result<(),
     if let Some(pinned) = request.pinned_models {
         settings.pinned_models = pinned;
     }
+    if let Some(shortcuts) = request.model_shortcuts {
+        settings.model_shortcuts = validate_shortcuts(shortcuts)?;
+    }
     if let Some(todos) = request.todos {
         /* The list itself belongs to the interface, but the reminder
         bookkeeping belongs to the backend. A reminder that has fired must
@@ -383,6 +397,45 @@ fn apply(settings: &mut AppSettings, request: SaveSettingsRequest) -> Result<(),
         }
     }
     Ok(())
+}
+
+/// The keys a model shortcut may use.
+///
+/// Ctrl and a number is the scheme every editor uses for this, and it does
+/// not collide with the keys the app already takes.
+pub const SHORTCUT_KEYS: [&str; 9] = [
+    "ctrl+1", "ctrl+2", "ctrl+3", "ctrl+4", "ctrl+5", "ctrl+6", "ctrl+7", "ctrl+8", "ctrl+9",
+];
+
+/// Check a set of model shortcuts and put them in the shape the app stores.
+///
+/// The key has to be one the app knows, two models may not share a key, and
+/// a model has to be named. A shortcut that breaks one of these rules is
+/// refused rather than stored, so the profile never holds a key that cannot
+/// be pressed.
+fn validate_shortcuts(
+    shortcuts: std::collections::BTreeMap<String, String>,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let mut clean = std::collections::BTreeMap::new();
+    let mut taken: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new();
+    for (model, key) in shortcuts {
+        let model = model.trim().to_string();
+        if model.is_empty() {
+            return Err("A model shortcut needs a model.".to_string());
+        }
+        let key = key.trim().to_lowercase();
+        if !SHORTCUT_KEYS.contains(&key.as_str()) {
+            return Err(format!(
+                "`{key}` is not a model shortcut. Use Ctrl and a number from 1 to 9."
+            ));
+        }
+        if let Some(other) = taken.get(&key) {
+            return Err(format!("`{key}` is already used by {other}."));
+        }
+        taken.insert(key.clone(), model.clone());
+        clean.insert(model, key);
+    }
+    Ok(clean)
 }
 
 /// Change the settings.
@@ -602,6 +655,7 @@ mod tests {
                 keep_frames_on_device: None,
                 expanded_workspaces: None,
                 pinned_models: None,
+                model_shortcuts: None,
                 todos: None,
                 sidebar_width: None,
                 show_reasoning: None,
@@ -639,6 +693,7 @@ mod tests {
                 keep_frames_on_device: None,
                 expanded_workspaces: None,
                 pinned_models: None,
+                model_shortcuts: None,
                 todos: None,
                 sidebar_width: None,
                 show_reasoning: None,
@@ -670,6 +725,7 @@ mod tests {
                 keep_frames_on_device: Some(true),
                 expanded_workspaces: None,
                 pinned_models: None,
+                model_shortcuts: None,
                 todos: None,
                 sidebar_width: None,
                 show_reasoning: None,
@@ -710,6 +766,7 @@ mod tests {
                 keep_frames_on_device: None,
                 expanded_workspaces: Some(vec!["E:\\work".to_string()]),
                 pinned_models: Some(vec!["nvidia-nim/nemotron".to_string()]),
+                model_shortcuts: None,
                 todos: None,
                 sidebar_width: None,
                 show_reasoning: None,
@@ -746,6 +803,7 @@ mod tests {
                 keep_frames_on_device: None,
                 expanded_workspaces: None,
                 pinned_models: None,
+                model_shortcuts: None,
                 todos: Some(vec![TodoEntry {
                     text: "Review the weekly report".to_string(),
                     done: false,
@@ -808,6 +866,7 @@ mod tests {
                 keep_frames_on_device: None,
                 expanded_workspaces: None,
                 pinned_models: None,
+                model_shortcuts: None,
                 todos: Some(vec![TodoEntry {
                     text: "Call the workshop".to_string(),
                     done: false,
@@ -857,6 +916,7 @@ mod tests {
                 keep_frames_on_device: None,
                 expanded_workspaces: None,
                 pinned_models: None,
+                model_shortcuts: None,
                 todos: Some(vec![TodoEntry {
                     text: "Call the workshop".to_string(),
                     done: false,
@@ -897,6 +957,7 @@ mod tests {
                 keep_frames_on_device: None,
                 expanded_workspaces: None,
                 pinned_models: None,
+                model_shortcuts: None,
                 todos: None,
                 sidebar_width: None,
                 show_reasoning: Some(true),
@@ -929,6 +990,7 @@ mod tests {
                 keep_frames_on_device: None,
                 expanded_workspaces: None,
                 pinned_models: None,
+                model_shortcuts: None,
                 todos: None,
                 sidebar_width: Some(360),
                 show_reasoning: None,
@@ -960,6 +1022,7 @@ mod tests {
                 keep_frames_on_device: None,
                 expanded_workspaces: None,
                 pinned_models: None,
+                model_shortcuts: None,
                 todos: None,
                 sidebar_width: Some(9_000),
                 show_reasoning: None,
@@ -983,6 +1046,7 @@ mod tests {
                 keep_frames_on_device: None,
                 expanded_workspaces: None,
                 pinned_models: None,
+                model_shortcuts: None,
                 todos: None,
                 sidebar_width: Some(10),
                 show_reasoning: None,
@@ -1000,5 +1064,234 @@ mod tests {
         let older = r#"{"theme":"dark","accent":"teal"}"#;
         let settings: AppSettings = serde_json::from_str(older).expect("the old file parses");
         assert_eq!(settings.sidebar_width, 248);
+    }
+
+    /// A shortcut is kept, so the key comes back when the app opens again.
+    #[test]
+    fn a_model_shortcut_is_kept() {
+        let mut settings = AppSettings::default();
+
+        apply(
+            &mut settings,
+            SaveSettingsRequest {
+                theme: None,
+                accent: None,
+                voice_id: None,
+                avatar_enabled: None,
+                default_request_policy: None,
+                speak_replies: None,
+                stage_collapsed: None,
+                last_project: None,
+                keep_frames_on_device: None,
+                expanded_workspaces: None,
+                pinned_models: None,
+                model_shortcuts: Some(
+                    [("nvidia-nim/nemotron".to_string(), "ctrl+1".to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+                todos: None,
+                sidebar_width: None,
+                show_reasoning: None,
+                toggles: None,
+            },
+        )
+        .expect("a shortcut is ordinary settings");
+
+        assert_eq!(
+            settings.model_shortcuts.get("nvidia-nim/nemotron"),
+            Some(&"ctrl+1".to_string())
+        );
+    }
+
+    /// The key is written the way the app reads it, so a key that arrives in
+    /// a different case still works.
+    #[test]
+    fn a_shortcut_key_is_stored_in_one_shape() {
+        let mut settings = AppSettings::default();
+
+        apply(
+            &mut settings,
+            SaveSettingsRequest {
+                theme: None,
+                accent: None,
+                voice_id: None,
+                avatar_enabled: None,
+                default_request_policy: None,
+                speak_replies: None,
+                stage_collapsed: None,
+                last_project: None,
+                keep_frames_on_device: None,
+                expanded_workspaces: None,
+                pinned_models: None,
+                model_shortcuts: Some(
+                    [("local/llama".to_string(), " Ctrl+3 ".to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+                todos: None,
+                sidebar_width: None,
+                show_reasoning: None,
+                toggles: None,
+            },
+        )
+        .expect("a key with spaces around it is still a key");
+
+        assert_eq!(
+            settings.model_shortcuts.get("local/llama"),
+            Some(&"ctrl+3".to_string())
+        );
+    }
+
+    /// Two models may not share a key, because the key could only answer to
+    /// one of them.
+    #[test]
+    fn two_models_may_not_share_a_key() {
+        let mut settings = AppSettings::default();
+
+        let answer = apply(
+            &mut settings,
+            SaveSettingsRequest {
+                theme: None,
+                accent: None,
+                voice_id: None,
+                avatar_enabled: None,
+                default_request_policy: None,
+                speak_replies: None,
+                stage_collapsed: None,
+                last_project: None,
+                keep_frames_on_device: None,
+                expanded_workspaces: None,
+                pinned_models: None,
+                model_shortcuts: Some(
+                    [
+                        ("nvidia-nim/nemotron".to_string(), "ctrl+1".to_string()),
+                        ("local/llama".to_string(), "ctrl+1".to_string()),
+                    ]
+                    .into_iter()
+                    .collect(),
+                ),
+                todos: None,
+                sidebar_width: None,
+                show_reasoning: None,
+                toggles: None,
+            },
+        );
+
+        assert!(answer.is_err(), "a key can only belong to one model");
+        assert!(settings.model_shortcuts.is_empty());
+    }
+
+    /// A key the app does not know is refused rather than stored.
+    #[test]
+    fn an_unknown_key_is_refused() {
+        let mut settings = AppSettings::default();
+
+        let answer = apply(
+            &mut settings,
+            SaveSettingsRequest {
+                theme: None,
+                accent: None,
+                voice_id: None,
+                avatar_enabled: None,
+                default_request_policy: None,
+                speak_replies: None,
+                stage_collapsed: None,
+                last_project: None,
+                keep_frames_on_device: None,
+                expanded_workspaces: None,
+                pinned_models: None,
+                model_shortcuts: Some(
+                    [("nvidia-nim/nemotron".to_string(), "ctrl+0".to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+                todos: None,
+                sidebar_width: None,
+                show_reasoning: None,
+                toggles: None,
+            },
+        );
+
+        assert!(answer.is_err(), "ctrl+0 is not a shortcut");
+        assert!(settings.model_shortcuts.is_empty());
+    }
+
+    /// A shortcut without a model is refused, because there would be nothing
+    /// for the key to answer to.
+    #[test]
+    fn a_shortcut_without_a_model_is_refused() {
+        let mut settings = AppSettings::default();
+
+        let answer = apply(
+            &mut settings,
+            SaveSettingsRequest {
+                theme: None,
+                accent: None,
+                voice_id: None,
+                avatar_enabled: None,
+                default_request_policy: None,
+                speak_replies: None,
+                stage_collapsed: None,
+                last_project: None,
+                keep_frames_on_device: None,
+                expanded_workspaces: None,
+                pinned_models: None,
+                model_shortcuts: Some(
+                    [("  ".to_string(), "ctrl+1".to_string())]
+                        .into_iter()
+                        .collect(),
+                ),
+                todos: None,
+                sidebar_width: None,
+                show_reasoning: None,
+                toggles: None,
+            },
+        );
+
+        assert!(answer.is_err(), "a shortcut needs a model");
+        assert!(settings.model_shortcuts.is_empty());
+    }
+
+    /// An empty map clears the shortcuts, so a person can take them all back.
+    #[test]
+    fn an_empty_map_clears_the_shortcuts() {
+        let mut settings = AppSettings::default();
+        settings
+            .model_shortcuts
+            .insert("nvidia-nim/nemotron".to_string(), "ctrl+1".to_string());
+
+        apply(
+            &mut settings,
+            SaveSettingsRequest {
+                theme: None,
+                accent: None,
+                voice_id: None,
+                avatar_enabled: None,
+                default_request_policy: None,
+                speak_replies: None,
+                stage_collapsed: None,
+                last_project: None,
+                keep_frames_on_device: None,
+                expanded_workspaces: None,
+                pinned_models: None,
+                model_shortcuts: Some(std::collections::BTreeMap::new()),
+                todos: None,
+                sidebar_width: None,
+                show_reasoning: None,
+                toggles: None,
+            },
+        )
+        .expect("an empty map is a real answer");
+
+        assert!(settings.model_shortcuts.is_empty());
+    }
+
+    /// A settings file written before the shortcuts existed still loads.
+    #[test]
+    fn an_older_settings_file_has_no_shortcuts() {
+        let older = r#"{"theme":"dark","accent":"teal"}"#;
+        let settings: AppSettings = serde_json::from_str(older).expect("the old file parses");
+        assert!(settings.model_shortcuts.is_empty());
     }
 }

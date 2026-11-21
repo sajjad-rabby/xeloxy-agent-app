@@ -282,6 +282,10 @@ button:disabled,.in:disabled{opacity:.45;cursor:not-allowed;filter:none;transfor
 .pr{display:flex;align-items:center;gap:var(--s-3);padding:var(--s-2) var(--s-3);width:100%;text-align:left;border-radius:var(--r-sm)}
 .pr:hover{background:var(--hv)}
 .kb{font-size:var(--fs-2xs);background:var(--hv);padding:2px 7px;border-radius:var(--r-xs);color:var(--mu)}
+/* A key that can be pressed is a button, so it says so and takes the
+   pointer. The chip itself stays the same size. */
+button.kb{border:1px solid var(--glass-border);cursor:pointer;transition:border-color var(--dur-fast) var(--ease),color var(--dur-fast) var(--ease)}
+button.kb:hover{border-color:var(--ac);color:var(--tx)}
 
 /* ------------------------------------------------------------------
    9. Surfaces — cards, composer, popovers, modals, overlays

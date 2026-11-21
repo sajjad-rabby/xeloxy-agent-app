@@ -192,7 +192,7 @@ does not reach a route.
 | GAP-10 | Profile actions | Edit name, set password, lock, switch, export, delete are tooltips | Only remove-password route exists | Medium | V2-A4 | PARTIAL |
 | GAP-11 | Update controls | Check now, roll back, download are tooltips or disabled | Engine update-mode route exists, no caller | Medium | V2-A4 | OPEN |
 | GAP-12 | Cache repair and reset | The Advanced screen reads the cache, the repair surface opens, a repair rebuilds the memory index and a reset clears the derived cache | Cache routes and a background job exist | Low | V2-A4 | CLOSED |
-| GAP-13 | Model shortcuts | "+ Add model shortcut" is a tooltip | No route | Low | V2-A4 | OPEN |
+| GAP-13 | Model shortcuts | The Keyboard shortcuts screen assigns a key to a model, shows the keys that are set and switches the model when the key is pressed | The settings store holds the map and the backend validates it | Low | V2-A4 | CLOSED |
 | GAP-14 | Authorized folders add | "+ Add folder" is a tooltip | Workspace routes exist, no caller | Medium | V2-F3 | CLOSED |
 | GAP-15 | Memory, usage, breakers, HAL | The Advanced screen reads all four and can read them again on demand | Routes exist, no caller | Low | V2-A4 | CLOSED |
 | GAP-16 | Board history and comment remove | The card sheet shows the card's history | Routes exist, no caller | Low | V2-A4 | CLOSED |
@@ -220,6 +220,13 @@ it, and the backend refuses to touch it when the two overlap. The window's
 own folder is in use while the app runs, so a reset writes a marker and the
 desktop shell clears that folder the next time XELOXY starts. The profile,
 the conversations and the files are never part of a repair or a reset.
+
+A model shortcut is a key from Ctrl+1 to Ctrl+9 that switches to one model.
+The map is kept in the settings, so it is saved and read back with the rest
+of the preferences. The backend checks the key, refuses a key that is already
+taken and refuses an empty model, so a bad map never reaches the profile. A
+shortcut for a model that is no longer connected is kept, because the model
+may come back; the screen counts only the models it knows about.
 
 ## 12. Method and limits
 

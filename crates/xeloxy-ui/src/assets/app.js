@@ -112,7 +112,7 @@ function wireEvents() {
       else if (state.mcpEdit) state.mcpEdit[field] = event.target.value;
       return;
     }
-    const fields = { mq: "q", bq: "bq", skq: "skq", mcpfilter: "mcpFilter" };
+    const fields = { mq: "q", bq: "bq", skq: "skq", mcpfilter: "mcpFilter", shortcutq: "shortcutQ" };
     if (!fields[name]) return;
     state[fields[name]] = event.target.value;
     const position = event.target.selectionStart;
@@ -153,6 +153,20 @@ function wireEvents() {
     if (event.ctrlKey && event.key === "k") {
       event.preventDefault();
       toast("Command palette");
+      return;
+    }
+    /* A model shortcut switches to the model it belongs to. The keys are
+       the ones the backend accepts, so only a key that is really assigned
+       does anything. */
+    if (event.ctrlKey && !event.shiftKey && !event.altKey && /^[1-9]$/.test(event.key)) {
+      const key = `ctrl+${event.key}`;
+      const model = Object.entries(state.shortcuts).find(([, value]) => value === key)?.[0];
+      if (model) {
+        event.preventDefault();
+        actions.pm(model);
+        const chosen = state.models.find((item) => item.id === model);
+        toast(chosen ? `Switched to ${chosen.n}.` : "The model was switched.");
+      }
     }
   });
 

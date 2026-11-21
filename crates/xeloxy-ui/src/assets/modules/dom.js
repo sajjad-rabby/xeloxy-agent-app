@@ -37,6 +37,16 @@ export function sizeLabel(bytes) {
   return `${value} bytes`;
 }
 
+/* A shortcut key, as the interface shows it.
+   The backend keeps the key in one shape ("ctrl+1"), so the screen can
+   always write it the same way. */
+export function shortcutLabel(key) {
+  return String(key || "")
+    .split("+")
+    .map((part) => (part === "ctrl" ? "Ctrl" : part.toUpperCase()))
+    .join("+");
+}
+
 /* A delegated listener: one listener on a container, matched by selector. */
 export function delegate(root, type, selector, handler) {
   root.addEventListener(type, (event) => {

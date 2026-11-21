@@ -623,6 +623,9 @@ export async function loadAll() {
   if (preferences.stage_collapsed !== undefined) state.avOpen = !preferences.stage_collapsed;
   if (preferences.sidebar_width) state.sidebarWidth = preferences.sidebar_width;
   if (Array.isArray(preferences.pinned_models)) state.mpin = [...preferences.pinned_models];
+  if (preferences.model_shortcuts && typeof preferences.model_shortcuts === "object") {
+    state.shortcuts = { ...preferences.model_shortcuts };
+  }
   if (Array.isArray(preferences.todos)) {
     /* The backend keeps the tasks in its own shape; the interface keeps them
        in the shape the reference uses. The backend's own id is kept, because

@@ -2,7 +2,7 @@
 
 import { state } from "../state.js";
 import { ic } from "../components/icons.js";
-import { escapeHtml, sizeLabel } from "../dom.js";
+import { escapeHtml, shortcutLabel, sizeLabel } from "../dom.js";
 import { modelListHtml } from "../model-list.js";
 
 const GROUPS = [
@@ -380,10 +380,19 @@ export function settings() {
   }
 
   if (state.sub === "keys") {
+    const assigned = state.models.filter((model) => state.shortcuts[model.id]).length;
     content =
       heading("Keyboard shortcuts", "Keys that switch to the models you use most") +
-      `<div class="row"><b>Model shortcuts</b> <span class="mu sm">0 of ${state.models.length} keys set</span><span class="sp"></span><button class="pb" data-a="T" data-v="Adds a model shortcut">+ Add model shortcut</button></div>` +
-      state.models.map((model) => row(model.n, 0, '<span class="mu">Unassigned</span>')).join("") +
+      `<div class="row"><b>Model shortcuts</b> <span class="mu sm">${assigned} of ${state.models.length} keys set</span><span class="sp"></span><button class="pb" data-a="shortcutadd">+ Add model shortcut</button></div>` +
+      state.models
+        .map((model) => {
+          const key = state.shortcuts[model.id];
+          const control = key
+            ? `<button class="kb" data-a="shortcut" data-v="${escapeHtml(model.id)}" title="Change this shortcut">${escapeHtml(shortcutLabel(key))}</button>`
+            : `<button class="ol" data-a="shortcut" data-v="${escapeHtml(model.id)}">Assign a key</button>`;
+          return row(escapeHtml(model.n), 0, control);
+        })
+        .join("") +
       `<div style="margin-top:22px"><b>Chat</b></div>` +
       [["New chat", "Ctrl+N"], ["Command palette", "Ctrl+K"], ["Next saved model", "Ctrl+Shift+M"], ["Cycle reasoning", "Ctrl+Alt+T"]]
         .map((key) => row(key[0], 0, `<span class="kb">${key[1]}</span>`))

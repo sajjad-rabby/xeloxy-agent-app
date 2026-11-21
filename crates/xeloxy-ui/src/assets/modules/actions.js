@@ -641,6 +641,59 @@ export const actions = {
     state.modal = "models";
   },
 
+  /* ---- model shortcuts ---- */
+  shortcutadd() {
+    state.shortcut = { model: "", step: "model" };
+    state.shortcutQ = "";
+    state.modal = "shortcut";
+  },
+  shortcut(value) {
+    state.shortcut = { model: value, step: "key" };
+    state.modal = "shortcut";
+  },
+  shortcutmodel(value) {
+    state.shortcut = { model: value, step: "key" };
+  },
+  shortcutback() {
+    state.shortcut = { model: "", step: "model" };
+  },
+  shortcutq() {},
+  async shortcutkey(value) {
+    const model = state.shortcut?.model;
+    if (!model) return;
+    const next = { ...state.shortcuts };
+    /* A key belongs to one model, so it is taken away from the model that
+       held it before. */
+    for (const [id, key] of Object.entries(next)) {
+      if (key === value) delete next[id];
+    }
+    next[model] = value;
+    const saved = await call(
+      "/api/settings",
+      { method: "POST", body: { model_shortcuts: next } },
+      "The shortcut could not be saved.",
+    );
+    if (!saved) return;
+    /* The backend's own answer is the authority, so the screen shows what
+       was really stored. */
+    state.shortcuts = saved.settings?.model_shortcuts || next;
+    toast("The shortcut was saved.");
+  },
+  async shortcutclear() {
+    const model = state.shortcut?.model;
+    if (!model) return;
+    const next = { ...state.shortcuts };
+    delete next[model];
+    const saved = await call(
+      "/api/settings",
+      { method: "POST", body: { model_shortcuts: next } },
+      "The shortcut could not be removed.",
+    );
+    if (!saved) return;
+    state.shortcuts = saved.settings?.model_shortcuts || next;
+    toast("The shortcut was removed.");
+  },
+
   /* ---- the brain for voice ---- */
   vb() {
     state.pop = state.pop && state.pop.t === "vbrain" ? null : { t: "vbrain" };

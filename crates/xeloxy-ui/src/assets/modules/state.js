@@ -124,6 +124,13 @@ export const state = {
   eff: {},
   pins: [],
   mpin: [],
+  /* The key that switches to each model, by model id. */
+  shortcuts: {},
+  /* The shortcut picker: {model, step}. The step is "model" while a model is
+     being chosen and "key" once one has been. */
+  shortcut: null,
+  /* The text in the shortcut picker's model filter. */
+  shortcutQ: "",
 
   /* data */
   ws: [],
