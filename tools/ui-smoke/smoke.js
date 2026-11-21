@@ -440,10 +440,25 @@ class Cdp {
       });
     })()`),
   );
+  /* The effort control is there when the model in use has effort levels,
+     and it is left out when it does not. The model in use is the one the
+     chip names, and the list of models comes from the backend, so the test
+     reads both rather than guessing. */
+  const modelList = await (
+    await fetch(`${appUrl.origin}/api/models`)
+  ).json();
+  const inUse = (modelList.models || []).find((model) =>
+    composer.chip.startsWith(model.display_name || " "),
+  );
+  const expectsEffort = !!inUse && (inUse.effort_levels || []).length > 0;
   check(
     "the model menu carries the search, the models, the effort and the engine",
-    modelMenu.open && modelMenu.search && modelMenu.models >= 1 && modelMenu.effort && modelMenu.engine,
-    JSON.stringify(modelMenu),
+    modelMenu.open &&
+      modelMenu.search &&
+      modelMenu.models >= 1 &&
+      modelMenu.effort === expectsEffort &&
+      modelMenu.engine,
+    JSON.stringify({ ...modelMenu, expectsEffort, inUse: inUse?.id || null }),
   );
 
   await cdp.eval(`(() => {
