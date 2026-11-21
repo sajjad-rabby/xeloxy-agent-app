@@ -4,7 +4,7 @@
    point all agree on what is on screen. */
 
 import { state } from "./state.js";
-import { $ } from "./dom.js";
+import { $, escapeHtml } from "./dom.js";
 import { shell } from "./views/shell.js";
 import { newView } from "./views/new-session.js";
 import { chatView } from "./views/chat.js";
@@ -97,7 +97,8 @@ function modalHost() {
 /* The reminder that is firing. */
 function alarmBox() {
   if (!state.alarm) return "";
-  return `<div class="cd pad fx" style="top:16px;right:16px;z-index:60;width:300px;border-color:var(--ac)"><b>${state.alarm.type === "alarm" ? "Alarm" : "Reminder"}</b><div style="margin:6px 0 12px">${state.alarm.t}</div><div class="row"><button class="ol" data-a="snz">Snooze 5 min</button><button class="pb" data-a="dis">Dismiss</button></div></div>`;
+  const kind = state.alarm.kind || "note";
+  return `<div class="cd pad fx" style="top:16px;right:16px;z-index:60;width:300px;border-color:var(--ac)"><b>${kind === "alarm" ? "Alarm" : "Reminder"}</b><div style="margin:6px 0 12px">${escapeHtml(state.alarm.title || "")}</div><div class="row"><button class="ol" data-a="snz">Snooze 5 min</button><button class="pb" data-a="dis">Dismiss</button></div></div>`;
 }
 
 /* The model popover is anchored to the chip it was opened from.

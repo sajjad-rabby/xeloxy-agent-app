@@ -613,15 +613,24 @@ export async function loadAll() {
   if (Array.isArray(preferences.pinned_models)) state.mpin = [...preferences.pinned_models];
   if (Array.isArray(preferences.todos)) {
     /* The backend keeps the tasks in its own shape; the interface keeps them
-       in the shape the reference uses. */
+       in the shape the reference uses. The backend's own id is kept, because
+       a reminder is dismissed and snoozed by that id and not by its place
+       on the list. */
     state.todos = preferences.todos.map((entry, index) => ({
-      id: index + 1,
+      id: entry.id || `local-${index + 1}`,
       t: entry.text || "",
       done: entry.done ? 1 : 0,
       due: entry.due || 0,
       type: entry.kind || "note",
-      fired: 0,
+      fired: entry.fired ? 1 : 0,
+      snoozedUntil: entry.snoozed_until || 0,
     }));
+    /* A reminder that came due while the app was closed is shown at once,
+       so the person sees it rather than having to remember it. */
+    const waiting = state.todos.find((task) => task.fired && !task.done);
+    if (waiting) {
+      state.alarm = { id: waiting.id, title: waiting.t, kind: waiting.type, dueAt: waiting.due };
+    }
   }
   if (Array.isArray(preferences.workspaces)) {
     state.folders = preferences.workspaces.map((workspace) => workspace.folder || workspace);

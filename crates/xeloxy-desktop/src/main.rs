@@ -17,6 +17,7 @@ use std::time::Duration;
 
 use tauri::webview::{PermissionKind, PermissionResponse};
 use tauri::{PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_notification::NotificationExt;
 use xeloxy_core::{AppConfig, XeloxyPaths};
 
 use window_state::{WindowState, DEFAULT_HEIGHT, DEFAULT_WIDTH};
@@ -47,6 +48,7 @@ fn main() -> anyhow::Result<()> {
         .init();
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let handle = app.handle().clone();
             let paths = root_paths();
@@ -89,6 +91,10 @@ fn main() -> anyhow::Result<()> {
                     gate_for_server,
                 ))?;
             let shared = Arc::new(state);
+            /* The shell listens for the reminders before the watcher starts,
+            so a reminder that is already due when the app opens is
+            announced rather than missed. */
+            watch_for_reminders(&handle, &shared);
             let shared_for_server = Arc::clone(&shared);
             tauri::async_runtime::spawn(async move {
                 if let Err(err) = run_server(listener, shared_for_server).await {
@@ -317,6 +323,43 @@ fn write_state(paths: &XeloxyPaths, state: &WindowState) {
     }
 }
 
+/// Show a reminder as a Windows notification.
+///
+/// The notification is the shell's own work: the interface shows the alarm
+/// box, and the notification is what the person sees when the window is
+/// behind something else. A failure to show it is logged and nothing more,
+/// because the reminder itself has already been recorded.
+fn show_notification(handle: &tauri::AppHandle, title: &str, kind: &str) {
+    let label = if kind == "alarm" { "Alarm" } else { "Reminder" };
+    let result = handle
+        .notification()
+        .builder()
+        .title("XELOXY")
+        .body(format!("{label}: {title}"))
+        .show();
+    if let Err(err) = result {
+        tracing::warn!(target: "xeloxy::desktop", "the notification could not be shown: {err}");
+    }
+}
+
+/// Listen for the reminders and show each one as a Windows notification.
+fn watch_for_reminders(handle: &tauri::AppHandle, shared: &Arc<xeloxy_ui::state::AppState>) {
+    let mut reminders = shared.bus.subscribe();
+    let handle = handle.clone();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let event = match reminders.recv().await {
+                Ok(event) => event,
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+            };
+            if let xeloxy_core::AppEvent::Reminder { title, kind, .. } = event {
+                show_notification(&handle, &title, &kind);
+            }
+        }
+    });
+}
+
 /// Hand the window to the state, so a native dialog belongs to it.
 ///
 /// The folder picker opens the folder browser the operating system has.
@@ -362,6 +405,11 @@ async fn run_server(
     let paths = shared.paths.clone();
     paths.ensure()?;
     let config = AppConfig::load(&paths)?;
+
+    // The reminders are local. They fire whether or not the engine is on,
+    // because a reminder is a note on this machine and not a request to a
+    // model.
+    shared.spawn_reminders();
 
     // The engine is the agent that answers. It is optional, and the
     // configuration decides whether it runs.

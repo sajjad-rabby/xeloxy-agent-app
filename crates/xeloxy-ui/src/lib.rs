@@ -20,6 +20,7 @@ pub mod mcp_api;
 pub mod picker;
 pub mod profile_api;
 pub mod readiness;
+pub mod reminders;
 pub mod scheduler;
 pub mod sessions;
 pub mod settings_api;
@@ -276,6 +277,17 @@ pub fn router(state: SharedState) -> Router {
         )
         .route("/api/settings", get(settings_api::show))
         .route("/api/settings", post(settings_api::save_settings))
+        .route("/api/reminders", get(reminders::list))
+        .route("/api/reminders", post(reminders::create))
+        .route(
+            "/api/reminders/{id}/dismiss",
+            post(reminders::dismiss_reminder),
+        )
+        .route(
+            "/api/reminders/{id}/snooze",
+            post(reminders::snooze_reminder),
+        )
+        .route("/api/reminders/test", post(reminders::test))
         .route(
             "/api/settings/workspaces",
             post(settings_api::add_workspace),

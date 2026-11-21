@@ -94,7 +94,8 @@ export const state = {
 
   /* dashboard */
   folder: "",
-  alarm: 0,
+  /* The reminder that is firing, or null when none is. */
+  alarm: null,
   todos: [],
 
   /* settings toggles */

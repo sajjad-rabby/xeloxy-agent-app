@@ -190,6 +190,11 @@ async fn serve(paths: XeloxyPaths, port: Option<u16>, with_engine: bool) -> anyh
     let state = xeloxy_ui::state::AppState::bootstrap(paths).await?;
     let shared = Arc::new(state);
 
+    // The reminders are local. They fire whether or not the engine is on,
+    // because a reminder is a note on this machine and not a request to a
+    // model.
+    shared.spawn_reminders();
+
     if with_engine && config.engine_enabled {
         let engine = shared.engine.clone();
         let bus = shared.bus.clone();

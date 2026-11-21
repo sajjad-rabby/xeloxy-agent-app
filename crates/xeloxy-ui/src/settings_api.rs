@@ -42,6 +42,21 @@ pub struct TodoEntry {
     /// What the reminder does: `note` or `alarm`.
     #[serde(default)]
     pub kind: String,
+    /// The reminder's own id.
+    ///
+    /// A task without one is given one when it is saved, so a reminder can
+    /// be dismissed or snoozed by name rather than by its position.
+    #[serde(default)]
+    pub id: String,
+    /// Whether the reminder has already fired.
+    ///
+    /// A reminder that has fired waits for the person to dismiss it or to
+    /// snooze it. It does not fire again on every tick.
+    #[serde(default)]
+    pub fired: bool,
+    /// When a snoozed reminder comes back, in milliseconds since the epoch.
+    #[serde(default)]
+    pub snoozed_until: Option<i64>,
 }
 
 /// Everything the person can set.
@@ -337,7 +352,22 @@ fn apply(settings: &mut AppSettings, request: SaveSettingsRequest) -> Result<(),
         settings.pinned_models = pinned;
     }
     if let Some(todos) = request.todos {
-        settings.todos = todos;
+        /* The list itself belongs to the interface, but the reminder
+        bookkeeping belongs to the backend. A reminder that has fired must
+        not fire again because the interface saved the list from a copy it
+        made before the reminder came due, so the fired flag and the
+        snooze are carried over from the stored entry. */
+        let previous = std::mem::take(&mut settings.todos);
+        settings.todos = todos
+            .into_iter()
+            .map(|mut entry| {
+                if let Some(old) = previous.iter().find(|old| old.id == entry.id) {
+                    entry.fired = old.fired;
+                    entry.snoozed_until = old.snoozed_until;
+                }
+                entry
+            })
+            .collect();
     }
     if let Some(width) = request.sidebar_width {
         /* The width is clamped rather than refused: a drag that goes past
@@ -721,6 +751,9 @@ mod tests {
                     done: false,
                     due: Some(1_800_000_000_000),
                     kind: "note".to_string(),
+                    id: "rem_test".to_string(),
+                    fired: false,
+                    snoozed_until: None,
                 }]),
                 sidebar_width: None,
                 show_reasoning: None,
@@ -742,6 +775,105 @@ mod tests {
         let older = r#"{"theme":"dark","accent":"teal"}"#;
         let settings: AppSettings = serde_json::from_str(older).expect("the old file parses");
         assert!(settings.todos.is_empty());
+    }
+
+    /// A reminder that has fired does not fire again because the interface
+    /// saved the list from a copy it made before the reminder came due.
+    #[test]
+    fn saving_the_list_keeps_the_reminder_that_has_fired() {
+        let mut settings = AppSettings {
+            todos: vec![TodoEntry {
+                text: "Call the workshop".to_string(),
+                done: false,
+                due: Some(1_800_000_000_000),
+                kind: "alarm".to_string(),
+                id: "rem_one".to_string(),
+                fired: true,
+                snoozed_until: None,
+            }],
+            ..AppSettings::default()
+        };
+
+        apply(
+            &mut settings,
+            SaveSettingsRequest {
+                theme: None,
+                accent: None,
+                voice_id: None,
+                avatar_enabled: None,
+                default_request_policy: None,
+                speak_replies: None,
+                stage_collapsed: None,
+                last_project: None,
+                keep_frames_on_device: None,
+                expanded_workspaces: None,
+                pinned_models: None,
+                todos: Some(vec![TodoEntry {
+                    text: "Call the workshop".to_string(),
+                    done: false,
+                    due: Some(1_800_000_000_000),
+                    kind: "alarm".to_string(),
+                    id: "rem_one".to_string(),
+                    fired: false,
+                    snoozed_until: None,
+                }]),
+                sidebar_width: None,
+                show_reasoning: None,
+                toggles: None,
+            },
+        )
+        .expect("the list is ordinary settings");
+
+        assert!(settings.todos[0].fired);
+    }
+
+    /// A snooze belongs to the backend, so it survives a save of the list.
+    #[test]
+    fn saving_the_list_keeps_the_snooze() {
+        let mut settings = AppSettings {
+            todos: vec![TodoEntry {
+                text: "Call the workshop".to_string(),
+                done: false,
+                due: Some(1_800_000_000_000),
+                kind: "alarm".to_string(),
+                id: "rem_one".to_string(),
+                fired: false,
+                snoozed_until: Some(1_800_000_300_000),
+            }],
+            ..AppSettings::default()
+        };
+
+        apply(
+            &mut settings,
+            SaveSettingsRequest {
+                theme: None,
+                accent: None,
+                voice_id: None,
+                avatar_enabled: None,
+                default_request_policy: None,
+                speak_replies: None,
+                stage_collapsed: None,
+                last_project: None,
+                keep_frames_on_device: None,
+                expanded_workspaces: None,
+                pinned_models: None,
+                todos: Some(vec![TodoEntry {
+                    text: "Call the workshop".to_string(),
+                    done: false,
+                    due: Some(1_800_000_000_000),
+                    kind: "alarm".to_string(),
+                    id: "rem_one".to_string(),
+                    fired: false,
+                    snoozed_until: None,
+                }]),
+                sidebar_width: None,
+                show_reasoning: None,
+                toggles: None,
+            },
+        )
+        .expect("the list is ordinary settings");
+
+        assert_eq!(settings.todos[0].snoozed_until, Some(1_800_000_300_000));
     }
 
     /// The reasoning preference belongs to the profile, so a restart does

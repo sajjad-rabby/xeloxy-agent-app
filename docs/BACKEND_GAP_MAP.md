@@ -23,13 +23,13 @@ does not reach a route.
 | Route | UI | Request | Response | Persist | Errors | Perms | Engine | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | GET /api/status | loader, app | none | status payload | no | 200 | none | both | WIRED |
-| GET /api/hal | none | none | hardware profile | cached | 200 | none | n/a | UNUSED |
+| GET /api/hal | loader | none | hardware profile | cached | 200 | none | n/a | WIRED |
 | GET /api/events | app events | SSE | event stream | no | stream | none | both | WIRED |
 | GET /api/engines | loader | none | engine list | no | 200 | none | both | WIRED |
 | POST /api/engines/update-mode | none | mode | saved mode | config | 400 | none | both | UNUSED |
-| GET /api/breakers | none | none | breaker list | no | 200 | none | both | UNUSED |
+| GET /api/breakers | loader | none | breaker list | no | 200 | none | both | WIRED |
 | POST /api/breakers/reset | none | id | reset | no | 200 | none | both | UNUSED |
-| GET /api/usage | none | none | usage summary | ledger | 200 | none | both | UNUSED |
+| GET /api/usage | loader | none | usage summary | ledger | 200 | none | both | WIRED |
 | POST /api/usage/budgets | none | budget | saved | ledger | 200 | none | both | UNUSED |
 | POST /api/usage/budgets/delete | none | id | removed | ledger | 200 | none | both | UNUSED |
 | POST /api/usage/reset | none | none | reset | ledger | 200 | none | both | UNUSED |
@@ -74,7 +74,7 @@ does not reach a route.
 | POST /api/board/cards/update | actions | id, fields | card | store | 400 | none | both | WIRED |
 | POST /api/board/cards/remove | actions | id | ok | store | 200 | none | both | WIRED |
 | GET /api/board/cards/{id} | actions | id | detail | store | 404 | none | both | WIRED |
-| GET /api/board/cards/{id}/history | none | id | history | store | 404 | none | both | UNUSED |
+| GET /api/board/cards/{id}/history | actions | id | history | store | 404 | none | both | WIRED |
 | POST /api/board/comments | actions | card, body | comment | store | 400 | none | both | WIRED |
 | POST /api/board/comments/remove | none | id | ok | store | 200 | none | both | UNUSED |
 | POST /api/board/dependencies | actions | card, depends_on | card | store | 400 | none | both | WIRED |
@@ -125,7 +125,7 @@ does not reach a route.
 
 | Route | UI | Request | Response | Persist | Errors | Perms | Engine | Status |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| GET /api/connectors | none | none | connectors | no | 200 | none | n/a | UNUSED |
+| GET /api/connectors | loader | none | connectors | no | 200 | none | n/a | WIRED |
 | GET /api/mcp/servers | loader | none | servers | registry | 200 | none | both | WIRED |
 | POST /api/mcp/servers | actions | config | server | registry | 400 | vault | both | WIRED |
 | POST /api/mcp/servers/update | actions | config | server | registry | 400 | vault | both | WIRED |
@@ -138,7 +138,7 @@ does not reach a route.
 | POST /api/mcp/servers/{id}/oauth/signin | actions | id, code | ok | vault | 400 | vault | both | WIRED |
 | GET /api/mcp/oauth/callback | external | code | redirect | vault | 400 | none | both | INTERNAL |
 | GET /api/mcp/permissions | loader | none | permissions | no | 200 | none | both | WIRED |
-| Slack scopes/configure/authorize/callback/disconnect/channels/message | none | varies | varies | registry | varies | vault | n/a | UNUSED |
+| Slack scopes/configure/authorize/callback/disconnect/channels/message | loader, actions | varies | varies | registry | varies | vault | n/a | WIRED |
 
 ## 9. Settings, profile, approvals, memory
 
@@ -159,13 +159,18 @@ does not reach a route.
 | GET /api/approvals/grants | loader | none | grants | store | 200 | none | both | WIRED |
 | POST /api/approvals/revoke | actions | capability | ok | store | 400 | none | both | WIRED |
 | GET /api/memory | none | query | results | memory | 200 | none | both | UNUSED |
-| GET /api/memory/status | none | none | status | memory | 200 | none | both | UNUSED |
+| GET /api/memory/status | loader | none | status | memory | 200 | none | both | WIRED |
 | POST /api/memory/forget | none | id | ok | memory | 200 | none | both | UNUSED |
 | POST /api/memory/prune | none | none | ok | memory | 200 | none | both | UNUSED |
 | POST /api/memory/backup | none | none | ok | memory | 200 | none | both | UNUSED |
 | POST /api/memory/restore | none | none | ok | memory | 200 | none | both | UNUSED |
 | POST /api/memory/export | none | none | data | memory | 200 | none | both | UNUSED |
 | POST /api/memory/reindex | none | none | ok | memory | 200 | none | both | UNUSED |
+| GET /api/reminders | loader | none | reminders | settings | 200 | none | both | WIRED |
+| POST /api/reminders | none | text, due, kind | reminder | settings | 400 | none | both | WIRED |
+| POST /api/reminders/{id}/dismiss | actions | id | ok | settings | 404 | none | both | WIRED |
+| POST /api/reminders/{id}/snooze | actions | id | ok | settings | 404 | none | both | WIRED |
+| POST /api/reminders/test | actions | none | ok | settings | 200 | none | both | WIRED |
 
 ## 10. The gap register
 
@@ -175,7 +180,7 @@ does not reach a route.
 | GAP-02 | The other unsaved toggles | `compact`, `hidebar`, `menubar`, `dev`, `lock`, `kiri`, `kiriShell`, `kiriMcp`, `skkiri`, `skauto`, `skshow`, `sktrust`, `chk`, `dl` all toast | No setting fields | Medium | V2-A4 | CLOSED |
 | GAP-03 | Approval cards | The dashboard shows a count; no control answers a pending request | Routes exist, no caller | High | V2-A4 | CLOSED |
 | GAP-04 | Camera controls | The camera modal and capture routes have no caller; the composer attach button is a tooltip | Routes exist, no caller | High | V2-A6 | CLOSED |
-| GAP-05 | Windows notifications and reminders | "Test reminder" and the due/type fields are disabled with a reason | No route | Medium | D-12 | OPEN |
+| GAP-05 | Windows notifications and reminders | The due and kind fields are live, the test reminder fires, the alarm box and the Windows toast appear, and a reminder can be snoozed or dismissed | Reminder routes and a watcher exist | Medium | D-12 | CLOSED |
 | GAP-06 | Skill folder import | "Import from a folder…" toasts "not available yet" | Migration routes exist, no caller | Medium | V2-B/C | CLOSED |
 | GAP-07 | Skill edit | "Edit" is a tooltip | No route | Low | V2-B6 | CLOSED |
 | GAP-08 | Search sessions | The sidebar search is a tooltip | No route | Low | V2-A4 | CLOSED |
@@ -185,9 +190,9 @@ does not reach a route.
 | GAP-12 | Cache repair and reset | Both are tooltips | No route | Low | V2-A4 | OPEN |
 | GAP-13 | Model shortcuts | "+ Add model shortcut" is a tooltip | No route | Low | V2-A4 | OPEN |
 | GAP-14 | Authorized folders add | "+ Add folder" is a tooltip | Workspace routes exist, no caller | Medium | V2-F3 | CLOSED |
-| GAP-15 | Memory, usage, breakers, HAL | No interface reads these routes | Routes exist, no caller | Low | V2-A4 | OPEN |
-| GAP-16 | Board history and comment remove | No interface calls these routes | Routes exist, no caller | Low | V2-A4 | PARTIAL |
-| GAP-17 | Slack connector routes | No interface calls them | Routes exist, no caller | Low | V2-A4 | OPEN |
+| GAP-15 | Memory, usage, breakers, HAL | The Advanced screen reads all four and can read them again on demand | Routes exist, no caller | Low | V2-A4 | CLOSED |
+| GAP-16 | Board history and comment remove | The card sheet shows the card's history | Routes exist, no caller | Low | V2-A4 | CLOSED |
+| GAP-17 | Slack connector routes | The Integrations screen sets the application up, opens the sign-in and lists the channels | Routes exist, no caller | Low | V2-A4 | CLOSED |
 | GAP-18 | Migration screen | No interface opens the migration routes | Routes exist, no caller | High | V2-C | CLOSED |
 
 ## 11. What is already honest
@@ -197,8 +202,14 @@ checklist and comments persist and are read back; automations run through the
 real engine; the model, engine and effort are kept per chat; the composer
 clears after a send; the voice brain is saved; the local model list is read
 from the runtime; the MCP details and permissions editor are wired. Controls
-that are disabled with a reason (the reminder fields, the update download,
-the Kiri toggle when absent) are honest and are not counted as gaps.
+that are disabled with a reason (the update download, the Kiri toggle when
+absent) are honest and are not counted as gaps.
+
+A reminder is a local note, not a request to a model, so it fires whether or
+not the engine is running. The Windows notification is shown by the desktop
+shell while the app is running; a reminder that comes due after the app has
+been closed is fired when the app opens again. No background service and no
+startup entry is created, because that needs the person's approval first.
 
 ## 12. Method and limits
 

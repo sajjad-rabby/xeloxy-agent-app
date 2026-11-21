@@ -87,11 +87,24 @@ function workspaceOf(chatId) {
 /* Keep the tasks in the shape the backend keeps them in. */
 function todoEntries() {
   return state.todos.map((task) => ({
+    id: task.id,
     text: task.t || "",
     done: !!task.done,
     due: task.due || null,
     kind: task.type || "note",
+    fired: !!task.fired,
+    snoozed_until: task.snoozedUntil || null,
   }));
+}
+
+/* The time a reminder is due, read from the date field.
+   The field gives a local time with no zone on it, so it is read as local
+   time and turned into the milliseconds the backend keeps. An empty field
+   means the task has no time and is only a task. */
+function dueFromField(value) {
+  if (!value) return 0;
+  const when = new Date(value).getTime();
+  return Number.isFinite(when) ? when : 0;
 }
 
 /* Keep the checklist in the shape the backend keeps it in. */
@@ -133,6 +146,35 @@ function int16ToBase64(samples) {
 function audioContext() {
   const Class = window.AudioContext || window.webkitAudioContext;
   return Class ? new Class() : null;
+}
+
+/* The alarm sound.
+   An alarm is three short tones, so it is heard over whatever else the
+   machine is doing. A note has no sound: the notification is enough for a
+   note, and a sound for every reminder would be noise. The context is kept
+   between alarms, because a webview may only hold a few of them. */
+let alarmContext = null;
+export function playAlarm() {
+  const Class = window.AudioContext || window.webkitAudioContext;
+  if (!Class) return;
+  if (!alarmContext) alarmContext = new Class();
+  const context = alarmContext;
+  if (context.state === "suspended") context.resume().catch(() => {});
+  const start = context.currentTime + 0.05;
+  for (let index = 0; index < 3; index += 1) {
+    const at = start + index * 0.7;
+    const oscillator = context.createOscillator();
+    const gain = context.createGain();
+    oscillator.type = "sine";
+    oscillator.frequency.setValueAtTime(880, at);
+    gain.gain.setValueAtTime(0.0001, at);
+    gain.gain.exponentialRampToValueAtTime(0.22, at + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.45);
+    oscillator.connect(gain);
+    gain.connect(context.destination);
+    oscillator.start(at);
+    oscillator.stop(at + 0.5);
+  }
 }
 
 /* Play the synthesised speech.
@@ -863,34 +905,61 @@ export const actions = {
       toast("Type a task first");
       return;
     }
-    const task = { id: Date.now(), t: title, due: 0, type: "none", done: 0, fired: 0 };
+    const due = dueFromField($("#tdd")?.value);
+    const kind = $("#tdy")?.value || "note";
+    const task = {
+      id: `local-${Date.now()}`,
+      t: title,
+      due,
+      type: kind,
+      done: 0,
+      fired: 0,
+      snoozedUntil: 0,
+    };
     state.todos.push(task);
     await saveTodos();
+    toast(due ? "The reminder was added." : "The task was added.");
   },
   tdn(value) {
-    const task = state.todos.find((item) => item.id === Number(value));
+    const task = state.todos.find((item) => String(item.id) === String(value));
     if (task) task.done = task.done ? 0 : 1;
     saveTodos();
   },
   tdx(value) {
-    state.todos = state.todos.filter((item) => item.id !== Number(value));
+    state.todos = state.todos.filter((item) => String(item.id) !== String(value));
     saveTodos();
   },
-  tdtest() {
-    toast("Windows notifications are not available yet.");
+  async tdtest() {
+    const result = await call("/api/reminders/test", { method: "POST" }, "The test reminder could not be made.");
+    if (result) toast(result.message || "The test reminder will fire in five seconds.");
   },
-  snz() {
-    const task = state.todos.find((item) => item.id === state.alarm?.id);
+  async snz() {
+    const id = state.alarm?.id;
+    if (!id) return;
+    const result = await call(`/api/reminders/${encodeURIComponent(id)}/snooze`, { method: "POST" }, "The reminder could not be snoozed.");
+    if (!result) return;
+    const task = state.todos.find((item) => String(item.id) === String(id));
     if (task) {
-      task.due = Date.now() + 300000;
+      task.due = result.snoozed_until || task.due;
+      task.snoozedUntil = result.snoozed_until || 0;
       task.fired = 0;
     }
-    state.alarm = 0;
+    state.alarm = null;
+    toast(result.message || "The reminder will come back in five minutes.");
+    render();
   },
-  dis() {
-    const task = state.todos.find((item) => item.id === state.alarm?.id);
-    if (task) task.done = 1;
-    state.alarm = 0;
+  async dis() {
+    const id = state.alarm?.id;
+    if (!id) return;
+    const result = await call(`/api/reminders/${encodeURIComponent(id)}/dismiss`, { method: "POST" }, "The reminder could not be dismissed.");
+    if (!result) return;
+    const task = state.todos.find((item) => String(item.id) === String(id));
+    if (task) {
+      task.done = 1;
+      task.fired = 1;
+    }
+    state.alarm = null;
+    render();
   },
 
   /* ---- board ---- */

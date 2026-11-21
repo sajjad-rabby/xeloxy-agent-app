@@ -91,6 +91,19 @@ pub enum AppEvent {
     ChatDelta { run_id: String, text: String },
     /// An answer finished streaming.
     ChatDone { run_id: String },
+    /// A reminder came due.
+    ///
+    /// The interface shows the alarm box, and the desktop shell shows a
+    /// Windows notification. The event carries the reminder's own id, so
+    /// the person can dismiss or snooze the one that fired.
+    Reminder {
+        id: String,
+        title: String,
+        /// `note` or `alarm`.
+        kind: String,
+        /// When it was due, in milliseconds since the epoch.
+        due_at: i64,
+    },
 }
 
 /// Fan-out bus. Cloning is cheap and every subscriber gets its own buffer.

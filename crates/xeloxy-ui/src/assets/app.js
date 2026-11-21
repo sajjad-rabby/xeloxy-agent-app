@@ -10,7 +10,7 @@ import { api, events } from "./modules/api.js";
 import { $, delegate } from "./modules/dom.js";
 import { render, toast } from "./modules/render.js";
 import { setAvatarState } from "./modules/avatar.js";
-import { actions } from "./modules/actions.js";
+import { actions, playAlarm } from "./modules/actions.js";
 import { signIn, setupProfile, readProfile } from "./modules/gate.js";
 import { loadAll, refreshMcp, refreshSessions } from "./modules/loader.js";
 
@@ -279,6 +279,17 @@ function wireLiveEvents() {
     }
     if (type === "chat_done" && payload.run_id === state.runId) {
       state.runId = "";
+    }
+    /* A reminder came due. The alarm box is shown, and an alarm sounds. */
+    if (type === "reminder") {
+      state.alarm = {
+        id: payload.id,
+        title: payload.title || "",
+        kind: payload.kind || "note",
+        dueAt: payload.due_at || 0,
+      };
+      if (state.alarm.kind === "alarm") playAlarm();
+      render();
     }
   });
 }

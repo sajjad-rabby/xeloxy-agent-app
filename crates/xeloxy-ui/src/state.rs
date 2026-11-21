@@ -332,6 +332,11 @@ impl AppState {
         crate::scheduler::spawn(Arc::clone(self));
     }
 
+    /// Watch the reminders and fire the ones that come due.
+    pub fn spawn_reminders(self: &Arc<Self>) {
+        crate::reminders::spawn(Arc::clone(self));
+    }
+
     /// Watch the sidecar's permission queue.
     ///
     /// The sidecar keeps its own queue, so this task carries each request

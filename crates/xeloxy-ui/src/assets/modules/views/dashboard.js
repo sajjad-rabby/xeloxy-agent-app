@@ -37,7 +37,7 @@ export function dash() {
     ? state.todos
         .map(
           (task) =>
-            `<div class="sr"><button data-a="tdn" data-v="${task.id}" aria-pressed="${!!task.done}" style="width:28px">${task.done ? "☑" : "☐"}</button><div style="flex:1;${task.done ? "text-decoration:line-through;color:var(--mu)" : ""}">${escapeHtml(task.t)}<div class="mu sm">${dueText(task)}${task.type === "alarm" ? " · Alarm" : task.type === "note" ? " · Notification" : ""}</div></div><button data-a="tdx" data-v="${task.id}" aria-label="Delete">×</button></div>`,
+            `<div class="sr"><button data-a="tdn" data-v="${escapeHtml(task.id)}" aria-pressed="${!!task.done}" style="width:28px">${task.done ? "☑" : "☐"}</button><div style="flex:1;${task.done ? "text-decoration:line-through;color:var(--mu)" : ""}">${escapeHtml(task.t)}<div class="mu sm">${dueText(task)}${task.type === "alarm" ? " · Alarm" : task.type === "note" ? " · Notification" : ""}${task.snoozedUntil ? " · Snoozed" : ""}</div></div><button data-a="tdx" data-v="${escapeHtml(task.id)}" aria-label="Delete">×</button></div>`,
         )
         .join("")
     : '<div class="mu">No tasks yet.</div>';
@@ -51,8 +51,8 @@ export function dash() {
       : ""
      }</div></div></div>
 ${(state.approvals || []).length ? `<div class="cd pad" style="margin-top:16px"><div class="row"><b>Requests waiting for you</b><span class="sp"></span><span class="mu sm">Nothing is approved automatically</span></div><div style="margin-top:8px">${approvals}</div></div>` : ""}
-<div class="cd pad" style="margin-top:16px"><div class="row"><b>To-do and reminders</b><span class="sp"></span><button class="ol" data-a="tdtest" disabled title="Windows notifications are not available yet." aria-disabled="true">Test reminder in 5 s</button></div>
-<div class="row" style="margin:12px 0;flex-wrap:wrap"><input class="in" id="tdt" placeholder="Add a task" style="flex:2;min-width:180px"><input class="in" id="tdd" type="datetime-local" style="flex:1;min-width:190px" disabled title="Reminders need Windows notifications, which are not available yet." aria-disabled="true"><select class="in" id="tdy" style="width:150px" disabled title="Reminders need Windows notifications, which are not available yet." aria-disabled="true"><option value="note">Notification</option><option value="alarm">Alarm</option></select><button class="pb" data-a="tdadd">Add</button></div>
+<div class="cd pad" style="margin-top:16px"><div class="row"><b>To-do and reminders</b><span class="sp"></span><button class="ol" data-a="tdtest">Test reminder in 5 s</button></div>
+<div class="row" style="margin:12px 0;flex-wrap:wrap"><input class="in" id="tdt" placeholder="Add a task" style="flex:2;min-width:180px"><input class="in" id="tdd" type="datetime-local" style="flex:1;min-width:190px" title="When the reminder is due"><select class="in" id="tdy" style="width:150px" title="What the reminder does"><option value="note">Notification</option><option value="alarm">Alarm</option></select><button class="pb" data-a="tdadd">Add</button></div>
 ${tasks}
-<p class="mu sm">The real app shows a Windows notification, and plays the alarm sound for alarms, even when the window is closed.</p></div></div></div>`;
+<p class="mu sm">A reminder with a time comes back as a Windows notification while XELOXY is running, and an alarm also sounds.</p></div></div></div>`;
 }
