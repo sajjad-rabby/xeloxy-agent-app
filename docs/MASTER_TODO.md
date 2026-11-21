@@ -929,6 +929,18 @@ the installed release build, not on the development executable.
 | Remote debugging in a production build | V2-G11 | Port 9222 must not be exposed to ordinary users |
 | The installed build process-tree evidence | V2-G13 | Task Manager screenshots are needed for the release gate |
 
+## 18. The two faults the person reported (2026-11-21)
+
+Two faults were reported against the running release build: the engines never
+answered, and the window did not reflow when it was resized. Both were
+investigated against the running application rather than from the source
+alone, and both are fixed.
+
+| ID | Fault | What was found and what was done | Evidence | Status |
+| --- | --- | --- | --- | --- |
+| X-1 | The engines never answered | The sidecar configuration was written to a path the sidecar never reads, and in a shape it does not accept: the provider block was plural, the package name carried a version, the model entry had no id, and the model key was the wire id rather than the bare name. The sidecar therefore started with no provider and fell back to its own free gateway, which answered with a usage limit instead of the model. The restart path also raced, so one connect click could start several children, and a failed readiness probe reaped a child that belonged to another start. The configuration is now written to the canonical `$XDG_CONFIG_HOME/opencode/opencode.json` in the shape the sidecar reads, the start and the stop are serialised behind one lock, and a restart is coalesced into one ticket. The readiness probe is pointed at the model the person can use when a provider is connected after startup, and a chat that arrives while the engine is down names the engine state instead of passing on a transport error | A live chat answered "PONG" through OpenCode V2 in 1580 ms and "RIGPONG" through Rig in 874 ms on the release build, and a follow-up turn on the same conversation answered again. The sidecar log for the current run holds no reference to another application and loads no plugin from outside the profile | COMPLETE |
+| X-2 | The window did not reflow | The window was resizable and the layout did follow a real resize: a sweep of 10 scenarios and 13 sizes at four display scalings found no overflow and nothing off screen. The one real defect was the sidebar separator, whose grab area was four pixels wide because the sidebar clips its children, so the handle could only be caught by aiming at it. The separator now carries an invisible grab area that reaches over the sidebar's own padding, so the handle is eight pixels wide and the visible line stays where it was | The grab area measures eight pixels at every width, the drag moves the sidebar and the workspace follows in both directions, and nothing overflows. The responsive captures at 1280 by 720, 1000 by 700 and 800 by 600 are clean | COMPLETE |
+
 ---
 
 ## Carried items from the old roadmap

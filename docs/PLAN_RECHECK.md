@@ -371,3 +371,37 @@ sitting flush against the card edge.
 | "Show model reasoning" is a real setting | DONE | The chain was read end to end and checked against the running app: the switch flips, the backend holds `show_reasoning`, the value comes back when the screen is reopened, and the setting was restored to the value it was found with | `f35fb7e` | 6.6 | None |
 | The captures of the repaired screens are the approved baseline | DONE | `docs/visual/v2d-fixed/` holds the eight screens; the comparison against them is 0% on every screen | `f35fb7e` | 14.1 | None |
 | The gate passes on the repaired tree | DONE | fmt clean, clippy clean with `-D warnings`, 976 tests passed and 2 ignored, the release build succeeded, the smoke test 42 of 42, the crawler 21 screens with nothing wrong, and the secret scan clean with 12 rules | `f35fb7e` | 14.3 | Repeat at each commit |
+
+## 18. The two faults the person reported, 2026-11-21
+
+Two faults were reported against the running release build: the engines never
+answered, and the window did not reflow when it was resized. Both were
+investigated against the running application rather than from the source
+alone.
+
+The engine fault had two causes. The sidecar configuration was written to a
+path the sidecar never reads and in a shape it does not accept, so the sidecar
+started with no provider and fell back to its own free gateway, which answered
+with a usage limit instead of the model. The restart path also raced, so one
+connect click could start several children, and a failed readiness probe
+reaped a child that belonged to another start.
+
+The window fault was smaller than it looked. The window was resizable and the
+layout did follow a real resize. The one real defect was the sidebar
+separator, whose grab area was four pixels wide because the sidebar clips its
+children, so the handle could only be caught by aiming at it.
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| The OpenCode V2 engine answers a real message | DONE | A live chat on the release build answered "PONG" through OpenCode V2 in 1580 ms, with the transport recorded as `v2` and the model as `nvidia/nemotron-3.5-lightning-30b-a3b` | `16e62d3` | 14.1 | None |
+| The Rig engine answers a real message | DONE | The same conversation answered "RIGPONG" through Rig in 874 ms, with the transport recorded as `nvidia-nim` | `16e62d3` | 14.1 | None |
+| A follow-up turn on the same conversation answers | DONE | The conversation was carried across turns, and the engine session stayed the same | `16e62d3` | 14.1 | None |
+| The sidecar reads the configuration XELOXY writes | DONE | The configuration is written to the canonical `$XDG_CONFIG_HOME/opencode/opencode.json` in the shape the sidecar reads: a singular `provider` block, a bare package name, the model keyed by its bare name and carrying its id | `16e62d3` | 14.1 | None |
+| The sidecar reads nothing from another application | DONE | The log of the current sidecar run holds no reference to another application and loads no plugin from outside the profile | `16e62d3` | 14.1 | None |
+| One connect click starts one engine | DONE | The start and the stop are serialised behind one lock and a restart is coalesced into one ticket, so overlapping starts cannot reap each other's child | `16e62d3` | 14.1 | None |
+| The readiness probe asks for the model the person can use | DONE | The probe is pointed at the connected model when a provider is connected after startup, so `model_ready` means the model XELOXY would serve answered | `16e62d3` | 14.1 | None |
+| The window reflows when it is resized | DONE | A sweep of 10 scenarios and 13 sizes at four display scalings found no overflow and nothing off screen. The responsive captures at 1280 by 720, 1000 by 700 and 800 by 600 are clean | `99f0af4` | 14.1 | None |
+| The sidebar separator can be caught without aiming | DONE | The grab area measures eight pixels at every width, up from four, and the visible line stays where it was. The drag moves the sidebar and the workspace follows in both directions with nothing overflowing | `99f0af4` | 14.1 | None |
+| A chat that arrives while the engine is down names the state | DONE | The chat path reads the engine state and says that the engine is still starting or that it is not running, instead of passing on a transport error | `3b1c673` | 14.1 | None |
+| The parity capture drives the current shell | DONE | The capture signs in through the gate the shell actually has, reaches the screens through the navigation the shell actually has, and restores a minimised window before it resizes it | `f0b08f4` | 14.1 | None |
+| The gate passes on the repaired tree | DONE | fmt clean, clippy clean with `-D warnings`, 977 tests passed and 2 ignored, the release build succeeded, the smoke test 42 of 42, the crawler 21 screens with nothing wrong, the visual comparison 0% on the main area of all eight screens, and the secret scan clean with 12 rules | `3b1c673` | 14.3 | Repeat at each commit |
