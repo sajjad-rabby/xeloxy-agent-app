@@ -128,6 +128,23 @@ pub struct EngineSupervisor {
     /// a key can be handed to the sidecar without being written down. The
     /// set changes when a provider is connected, so it is behind a lock.
     provider_env: Arc<RwLock<Vec<(String, String)>>>,
+    /// Serialises `start` and `stop`.
+    ///
+    /// A start resolves the port and then waits for the child to become
+    /// ready, and both steps read state that the other start writes. Two
+    /// starts that overlap therefore reap each other's child and probe each
+    /// other's port, which is how one connect click could leave twelve
+    /// sidecars behind and a failed engine. The lock makes a start and a
+    /// stop atomic with respect to each other.
+    lifecycle: Arc<tokio::sync::Mutex<()>>,
+    /// The number of restarts asked for so far.
+    ///
+    /// A caller takes a ticket before it waits for the lifecycle lock. A
+    /// newer request makes an older ticket stale, and the older caller
+    /// returns without restarting: the engine is going to be restarted with
+    /// the newest provider set anyway, and restarting once per request is
+    /// how twelve clicks became twelve sidecars.
+    restart_requests: Arc<AtomicU32>,
 }
 
 impl EngineSupervisor {
@@ -147,6 +164,8 @@ impl EngineSupervisor {
             vault: CredentialVault::new(),
             probe_model: Arc::new(RwLock::new(None)),
             provider_env: Arc::new(RwLock::new(provider_env)),
+            lifecycle: Arc::new(tokio::sync::Mutex::new(())),
+            restart_requests: Arc::new(AtomicU32::new(0)),
         }
     }
 
@@ -247,6 +266,12 @@ impl EngineSupervisor {
 
     /// Start the server and walk the readiness ladder.
     pub async fn start(&self) -> Result<()> {
+        let _lifecycle = self.lifecycle.lock().await;
+        self.start_locked().await
+    }
+
+    /// Start while the lifecycle lock is held.
+    async fn start_locked(&self) -> Result<()> {
         /* A previous start may have left a child behind, for example when
         its readiness probe timed out. Reap it before launching another,
         so a failed start cannot leak a sidecar or hold its port. */
@@ -342,10 +367,9 @@ impl EngineSupervisor {
             // time it starts the agent.
             .hide_console();
 
-        // The sidecar reads the configuration file named here. XELOXY gives
-        // it its own, so the agent runs under XELOXY's rules instead of
-        // inheriting another application's configuration from the
-        // environment.
+        // The configuration path is the canonical
+        // `$XDG_CONFIG_HOME/opencode/opencode.json` that the sidecar reads.
+        // It is exported as well, for a build that prefers the variable.
         if let Some(config_path) = &self.config.config_path {
             command.env("OPENCODE_CONFIG", config_path);
         }
@@ -372,6 +396,10 @@ impl EngineSupervisor {
                 return Err(XeloxyError::Engine(detail));
             }
         };
+
+        // The child this start owns. Only this one is reaped when the start
+        // fails: a child that belongs to another start is not ours to kill.
+        let spawned_pid = child.id();
 
         // Drain the pipes so the child never blocks on a full buffer.
         if let Some(stdout) = child.stdout.take() {
@@ -405,13 +433,24 @@ impl EngineSupervisor {
             Err(err) => {
                 /* A child that never became ready is not a running engine.
                 Reap it here so the next start is clean and the port is
-                free, instead of leaving an orphan behind. */
-                {
+                free, instead of leaving an orphan behind. The pid is
+                checked first: if the child was replaced while this start
+                was waiting, the replacement is not ours to kill. */
+                let reaped = {
                     let mut inner = self.inner.lock().await;
-                    if let Some(mut child) = inner.child.take() {
-                        let _ = child.kill().await;
-                        let _ = child.wait().await;
+                    if inner
+                        .child
+                        .as_ref()
+                        .is_some_and(|child| child.id() == spawned_pid)
+                    {
+                        inner.child.take()
+                    } else {
+                        None
                     }
+                };
+                if let Some(mut child) = reaped {
+                    let _ = child.kill().await;
+                    let _ = child.wait().await;
                 }
                 self.set_readiness(Readiness::Failed, Some(err.to_string()))
                     .await;
@@ -652,6 +691,12 @@ impl EngineSupervisor {
 
     /// Stop the server and reap the child.
     pub async fn stop(&self) -> Result<()> {
+        let _lifecycle = self.lifecycle.lock().await;
+        self.stop_locked().await
+    }
+
+    /// Stop while the lifecycle lock is held.
+    async fn stop_locked(&self) -> Result<()> {
         let mut inner = self.inner.lock().await;
         if let Some(mut child) = inner.child.take() {
             let _ = child.kill().await;
@@ -668,9 +713,20 @@ impl EngineSupervisor {
     }
 
     /// Stop and start again.
+    ///
+    /// Concurrent callers collapse into one restart. Each takes a ticket,
+    /// and only the newest ticket performs the restart: the engine is
+    /// restarted once with the newest provider set instead of once per
+    /// caller. An older caller returns `Ok` because the restart it asked
+    /// for is covered by the newer one.
     pub async fn restart(&self) -> Result<()> {
-        self.stop().await?;
-        self.start().await
+        let mine = self.restart_requests.fetch_add(1, Ordering::SeqCst) + 1;
+        let _lifecycle = self.lifecycle.lock().await;
+        if self.restart_requests.load(Ordering::SeqCst) != mine {
+            return Ok(());
+        }
+        self.stop_locked().await?;
+        self.start_locked().await
     }
 
     /// Watch the child; restart it with backoff when it exits unexpectedly.
@@ -804,6 +860,14 @@ fn apply_isolated_env(command: &mut Command, config: &EngineConfig, password: &s
     if let Some(home_dir) = &config.home_dir {
         command.env("HOME", home_dir);
         command.env("USERPROFILE", home_dir);
+        // Windows does not resolve roaming application data through XDG.
+        // Another application installed for this user keeps its global
+        // configuration there, and an inherited `APPDATA` made the sidecar
+        // read it: the agent ran as that application's agent and tried to
+        // load its plugins. Both point inside the profile, where nothing
+        // lives.
+        command.env("APPDATA", home_dir.join("AppData").join("Roaming"));
+        command.env("LOCALAPPDATA", home_dir.join("AppData").join("Local"));
     }
 }
 

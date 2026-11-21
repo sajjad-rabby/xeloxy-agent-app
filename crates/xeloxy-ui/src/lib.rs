@@ -1411,6 +1411,15 @@ async fn connect_provider(
                 );
             }
             state.engine.set_provider_env(provider_env).await;
+            // The readiness probe asks for a model the user can actually use.
+            // A provider connected after startup changes that model, so the
+            // probe is pointed at it before the engine starts again. Without
+            // this the probe asks the sidecar for its own default, which may
+            // be a model the user has no key for.
+            if let Some(model) = router.registry().connected_models().first() {
+                let (provider_id, model_id) = model.api_model();
+                state.engine.set_probe_model(provider_id, model_id).await;
+            }
             let engine = state.engine.clone();
             tokio::spawn(async move {
                 if let Err(err) = engine.restart().await {

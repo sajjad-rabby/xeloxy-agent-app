@@ -12,9 +12,11 @@ pub struct EngineConfig {
     pub workdir: Option<PathBuf>,
     /// The OpenCode configuration file the sidecar is given.
     ///
-    /// The sidecar reads the file named by `OPENCODE_CONFIG`. XELOXY writes
-    /// its own, so the sidecar runs under XELOXY's rules and does not
-    /// inherit another application's configuration from the environment.
+    /// The sidecar reads `$XDG_CONFIG_HOME/opencode/opencode.json`, and
+    /// XELOXY writes that file, so the sidecar runs under XELOXY's rules
+    /// and does not inherit another application's configuration. The same
+    /// path is also exported as `OPENCODE_CONFIG` for any build that reads
+    /// it, so the two can never disagree.
     pub config_path: Option<PathBuf>,
     /// The sidecar's own data directory (`XDG_DATA_HOME`).
     ///

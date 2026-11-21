@@ -650,6 +650,19 @@ async fn run_on_opencode(
     history: &[ConversationMessage],
     control: &RunControl<'_>,
 ) -> Result<RunOutcome, ChatError> {
+    // An engine that is not serving cannot answer. The transport error it
+    // would give is a wall of text that says nothing about what to do, so
+    // the state is named instead.
+    match state.engine.readiness() {
+        xeloxy_engine::Readiness::ModelReady | xeloxy_engine::Readiness::ApiAuthenticated => {}
+        other => {
+            return Err(ChatError::Engine(format!(
+                "the engine is not running ({}). Start it from the engine panel and try again.",
+                other.label()
+            )))
+        }
+    }
+
     let mut dispatcher = xeloxy_engine::dispatcher_for(&state.engine)
         .map_err(|err| ChatError::Engine(err.to_string()))?;
 

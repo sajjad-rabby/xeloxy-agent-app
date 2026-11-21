@@ -193,7 +193,7 @@ impl AppState {
                 // it neither reads another application's configuration nor
                 // writes into another application's database.
                 data_dir: Some(paths.config_dir().join("engine").join("data")),
-                config_home: Some(paths.config_dir().join("engine").join("config")),
+                config_home: Some(crate::engine_config::config_home(&paths)),
                 // The cache and the state are the engine's own as well, so
                 // the models it downloads and the things it remembers stay
                 // with the profile.

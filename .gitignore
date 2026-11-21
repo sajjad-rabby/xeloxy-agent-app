@@ -27,3 +27,6 @@ probe-profile/
 /docs/visual/
 /docs/issues/*.png
 
+# A provider key dropped in the repository root for local testing. Keys live
+# in the vault; this file must never be staged.
+/NVIDIA API kEY.txt

@@ -1,7 +1,8 @@
 //! The configuration XELOXY gives its OpenCode sidecar.
 //!
-//! The sidecar reads the file named by `OPENCODE_CONFIG`. XELOXY writes
-//! its own, so the agent runs under XELOXY's rules instead of inheriting
+//! The sidecar reads `$XDG_CONFIG_HOME/opencode/opencode.json`, and the
+//! supervisor points `XDG_CONFIG_HOME` at the profile. XELOXY writes that
+//! file, so the agent runs under XELOXY's rules instead of inheriting
 //! another application's configuration from the environment.
 //!
 //! The file uses the OpenCode V2 shape:
@@ -12,7 +13,7 @@
 //!   recorded in one audit log.
 //! * `agents` — XELOXY's own agent, so the sidecar answers as XELOXY.
 //!   The V2 name for the agent's prompt is `system`.
-//! * `providers` — the providers XELOXY has connected, so the sidecar can
+//! * `provider` — the providers XELOXY has connected, so the sidecar can
 //!   serve them without reading another application's configuration.
 //!
 //! The provider keys are not in the file. The file names the environment
@@ -81,18 +82,17 @@ pub fn provider_env_name(provider_id: &str) -> String {
 /// sidecar's configuration rather than named wrongly: a wrong package would
 /// fail at the first request instead of at the start.
 ///
-/// The names carry the `aisdk:` prefix the V2 configuration uses for AI SDK
-/// packages. The generic `@ai-sdk/openai` package posts to the OpenAI
+/// The names are the bare npm package names the V2 configuration loads. The generic `@ai-sdk/openai` package posts to the OpenAI
 /// Responses API, which most OpenAI-compatible servers — NVIDIA NIM among
 /// them — do not serve, so a compatible endpoint is named with
 /// `@ai-sdk/openai-compatible`, which speaks only `/chat/completions`.
 fn npm_package(style: ApiStyle) -> Option<&'static str> {
     match style {
         ApiStyle::OpenAiCompatible | ApiStyle::NvidiaNim | ApiStyle::MiniMax | ApiStyle::Ollama => {
-            Some("aisdk:@ai-sdk/openai-compatible")
+            Some("@ai-sdk/openai-compatible")
         }
-        ApiStyle::Anthropic => Some("aisdk:@ai-sdk/anthropic"),
-        ApiStyle::Gemini => Some("aisdk:@ai-sdk/google"),
+        ApiStyle::Anthropic => Some("@ai-sdk/anthropic"),
+        ApiStyle::Gemini => Some("@ai-sdk/google"),
         ApiStyle::Custom => None,
     }
 }
@@ -122,15 +122,18 @@ pub fn provider_block(
             .iter()
             .filter(|model| model.provider_id == provider.id)
         {
-            let (api_provider, api_model) = model.api_model();
+            let (_api_provider, api_model) = model.api_model();
             // V2 names the model twice: the key is how the configuration
-            // file refers to it, and `modelID` is the name the provider
-            // itself serves it under.
+            // file refers to it and how a session asks for it, and `id` is
+            // the name the provider itself serves it under. The two cannot
+            // be collapsed: NVIDIA NIM serves `nvidia/nemotron-...` and
+            // answers a request for the bare name with a 404, while a
+            // session has to ask for the key it was given.
             entries.insert(
-                api_model.clone(),
+                api_model,
                 json!({
+                    "id": model.model.clone(),
                     "name": model.display_name,
-                    "modelID": format!("{api_provider}/{api_model}"),
                 }),
             );
         }
@@ -140,9 +143,9 @@ pub fn provider_block(
         block.insert(
             provider_id.to_string(),
             json!({
-                "package": npm,
+                "npm": npm,
                 "name": provider.name,
-                "settings": {
+                "options": {
                     "baseURL": provider.base_url,
                     "apiKey": format!("{{env:{}}}", provider_env_name(&provider.id)),
                 },
@@ -162,7 +165,7 @@ pub fn config_with_providers(
     let mut value = config();
     let block = provider_block(providers, models, connected);
     if !block.as_object().is_some_and(|map| map.is_empty()) {
-        value["providers"] = block;
+        value["provider"] = block;
     }
     value
 }
@@ -181,9 +184,22 @@ pub fn provider_env(
         .collect()
 }
 
+/// The directory the sidecar is given as `XDG_CONFIG_HOME`.
+///
+/// It is also where the sidecar looks for its own configuration, so the
+/// profile owns both the file and the directory it is read from.
+pub fn config_home(paths: &XeloxyPaths) -> PathBuf {
+    paths.config_dir().join("engine").join("config")
+}
+
 /// Where the configuration is written.
+///
+/// The sidecar reads `$XDG_CONFIG_HOME/opencode/opencode.json`. It does not
+/// read the file named by `OPENCODE_CONFIG`, so writing anywhere else leaves
+/// the sidecar with no providers at all. The path is derived from
+/// [`config_home`] so the file and the variable cannot drift apart.
 pub fn config_path(paths: &XeloxyPaths) -> PathBuf {
-    paths.config_dir().join("engine").join("opencode.json")
+    config_home(paths).join("opencode").join("opencode.json")
 }
 
 /// Write the configuration and return the path.
@@ -268,6 +284,19 @@ mod tests {
         assert!(is_ours(&path));
     }
 
+    #[test]
+    fn the_configuration_is_written_where_the_sidecar_reads_it() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let paths = XeloxyPaths::new(dir.path().join("profile"));
+        paths.ensure().expect("the profile is created");
+        let path = write(&paths, &[], &[], &[]).expect("the configuration is written");
+        assert_eq!(
+            path,
+            config_home(&paths).join("opencode").join("opencode.json")
+        );
+        assert!(path.ends_with("engine/config/opencode/opencode.json"));
+    }
+
     fn nvidia() -> ProviderDefinition {
         ProviderDefinition {
             id: "nvidia-nim".to_string(),
@@ -309,15 +338,21 @@ mod tests {
     fn a_connected_provider_is_named_for_the_sidecar() {
         let block = provider_block(&[nvidia()], &[nemotron()], &["nvidia-nim".to_string()]);
         let provider = &block["nvidia"];
-        assert_eq!(provider["package"], "aisdk:@ai-sdk/openai-compatible");
+        assert_eq!(provider["npm"], "@ai-sdk/openai-compatible");
         assert_eq!(
-            provider["settings"]["baseURL"],
+            provider["options"]["baseURL"],
             "https://integrate.api.nvidia.com/v1"
         );
         assert_eq!(
-            provider["models"]["nemotron-3.5-lightning-30b-a3b"]["modelID"],
+            provider["models"]["nemotron-3.5-lightning-30b-a3b"]["id"],
             "nvidia/nemotron-3.5-lightning-30b-a3b"
         );
+        // The key is what a session asks for; `id` is what the provider
+        // serves. Collapsing them sends the bare name to the provider, which
+        // answers 404.
+        assert!(provider["models"]["nemotron-3.5-lightning-30b-a3b"]
+            .get("modelID")
+            .is_none());
     }
 
     #[test]
@@ -330,7 +365,7 @@ mod tests {
     fn the_provider_key_is_named_by_its_variable_and_never_written() {
         let block = provider_block(&[nvidia()], &[nemotron()], &["nvidia-nim".to_string()]);
         assert_eq!(
-            block["nvidia"]["settings"]["apiKey"],
+            block["nvidia"]["options"]["apiKey"],
             "{env:XELOXY_PROVIDER_NVIDIA_NIM}"
         );
         let text = serde_json::to_string(&block).unwrap();
