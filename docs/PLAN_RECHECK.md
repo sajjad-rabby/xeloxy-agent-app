@@ -405,3 +405,32 @@ children, so the handle could only be caught by aiming at it.
 | A chat that arrives while the engine is down names the state | DONE | The chat path reads the engine state and says that the engine is still starting or that it is not running, instead of passing on a transport error | `3b1c673` | 14.1 | None |
 | The parity capture drives the current shell | DONE | The capture signs in through the gate the shell actually has, reaches the screens through the navigation the shell actually has, and restores a minimised window before it resizes it | `f0b08f4` | 14.1 | None |
 | The gate passes on the repaired tree | DONE | fmt clean, clippy clean with `-D warnings`, 977 tests passed and 2 ignored, the release build succeeded, the smoke test 42 of 42, the crawler 21 screens with nothing wrong, the visual comparison 0% on the main area of all eight screens, and the secret scan clean with 12 rules | `3b1c673` | 14.3 | Repeat at each commit |
+
+## 19. The reminders, 2026-11-21
+
+The dashboard's reminder fields were disabled with the reason that Windows
+notifications were not available. They are now live. A reminder is a local
+note, so it fires whether or not the engine is running.
+
+The work had three parts. The backend now owns the reminder bookkeeping: a
+task carries its own id, a reminder that has fired waits for the person, and a
+snooze brings it back later. The list itself still belongs to the interface,
+and saving it does not clear a fired flag or a snooze. The desktop shell
+carries the notification plugin and listens for the reminders on the shared
+bus, and it listens before the watcher starts, so a reminder that was already
+due when the app opened is announced rather than missed. The interface enables
+the time and kind fields, sounds an alarm, and offers a snooze and a
+dismissal.
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| A reminder with a time comes due and fires | DONE | A live probe of sixteen checks passed on the release build: the test reminder fires, the event arrives on the stream with its id and kind, and the alarm box is on the screen | `ec15534` | 14.1 | None |
+| Windows shows the reminder | DONE | The toast was captured on the screen of the running release build: "XELOXY / Alarm: Test reminder" | `ec15534` | 14.1 | None |
+| An alarm sounds as well as a toast | DONE | The interface plays three tones at 880 Hz when the reminder event arrives, and the alarm box names the kind | `ec15534` | 14.1 | None |
+| A snooze brings the reminder back later | DONE | The snooze moves the due time five minutes on, clears the fired flag and records the snooze until, and the probe read the snooze back | `ec15534` | 14.1 | None |
+| A dismissal closes the reminder | DONE | The dismissal marks the task done and fired and clears the snooze, and the probe read the dismissal back | `ec15534` | 14.1 | None |
+| A stale save does not resurrect a fired reminder | DONE | The save merges the fired flag and the snooze from the stored entry, and two tests cover the save that keeps them | `ec15534` | 14.1 | None |
+| A reminder fires without the engine running | DONE | The watcher is started outside the engine block in both binaries, and a reminder is a local note rather than a request to a model | `ec15534` | 14.1 | None |
+| A reminder that came due while the app was closed is not lost | DONE | The interface restores a fired reminder that has not been handled when the app opens again | `ec15534` | 14.1 | None |
+| No background service and no startup entry is created | DONE | The directive asks for the person's approval before either is made, so the in-app watcher was used and the limitation is written down in the gap map and the master list | `ec15534` | 14.1 | Ask the person before adding either |
+| The gate passes on the reminders | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 208 tests in the interface crate, the release build succeeded, the smoke test 42 of 42, the crawler 21 screens with nothing wrong, every screen within the visual tolerance, and the secret scan clean with 12 rules | `ec15534` | 14.3 | Repeat at each commit |
