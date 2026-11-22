@@ -104,7 +104,7 @@ function modalHost() {
 function alarmBox() {
   if (!state.alarm) return "";
   const kind = state.alarm.kind || "note";
-  return `<div class="cd pad fx" style="top:16px;right:16px;z-index:60;width:300px;border-color:var(--ac)"><b>${kind === "alarm" ? "Alarm" : "Reminder"}</b><div style="margin:6px 0 12px">${escapeHtml(state.alarm.title || "")}</div><div class="row"><button class="ol" data-a="snz">Snooze 5 min</button><button class="pb" data-a="dis">Dismiss</button></div></div>`;
+  return `<div class="cd pad fx" style="top:16px;right:16px;z-index:60;width:min(300px,calc(100vw - 32px));border-color:var(--ac)"><b>${kind === "alarm" ? "Alarm" : "Reminder"}</b><div style="margin:6px 0 12px">${escapeHtml(state.alarm.title || "")}</div><div class="row"><button class="ol" data-a="snz">Snooze 5 min</button><button class="pb" data-a="dis">Dismiss</button></div></div>`;
 }
 
 /* The model popover is anchored to the chip it was opened from.

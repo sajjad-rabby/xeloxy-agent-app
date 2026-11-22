@@ -32,12 +32,34 @@
   --measure:760px; --gutter:var(--s-6);
   /* Radius scale */
   --r-xs:6px; --r-sm:8px; --r-md:12px; --r-lg:16px; --r-xl:20px; --r-pill:999px;
-  /* Type scale */
+  /* Type scale
+     A tight scale, because this is a desktop app and the person reads a
+     lot of it. The steps sit close enough to read as one family and far
+     enough apart to rank: 11, 12, 13, 14, 15, 17, 20, 24. The body is
+     14, the labels are 12 and 13, and the headings start at 20. */
   --fs-2xs:11px; --fs-xs:12px; --fs-sm:13px; --fs-md:14px; --fs-lg:15px; --fs-xl:17px; --fs-2xl:20px; --fs-3xl:24px;
   --fw-regular:400; --fw-medium:500; --fw-semibold:600; --fw-bold:700;
-  --lh-tight:1.25; --lh-body:1.5;
+  /* Leading. A heading is set tighter than body text, and a line of
+     metadata is set tighter still, because it is read in a glance. */
+  --lh-tight:1.25; --lh-heading:1.3; --lh-body:1.5; --lh-meta:1.45;
   --font-ui:"Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,sans-serif;
   --font-mono:"Cascadia Code","Consolas",ui-monospace,monospace;
+  /* Control sizes
+     Every button, field and chip takes its height from here, so a
+     control is the same size wherever it appears. The small size is for
+     chips and compact list actions, the middle size is the everyday
+     button and field, and the large size is for the one action on a
+     screen that is meant to stand out. */
+  --ctl-h-sm:28px; --ctl-h-md:32px; --ctl-h-lg:40px;
+  --ctl-pad-x:14px; --ctl-pad-y:6px;
+  --field-h:32px; --field-pad-x:10px;
+  /* Icon sizes */
+  --icon-sm:14px; --icon-md:16px; --icon-lg:20px;
+  /* The height of the header row that names the screen */
+  --bar-h:46px;
+  /* The padding inside a card. A card holds a title and a line of
+     description, so it needs less room than a page does. */
+  --card-pad-y:12px; --card-pad-x:14px;
   /* Motion */
   --dur-fast:120ms; --dur-mid:180ms; --ease:cubic-bezier(.2,.7,.3,1);
   /* Depth */
@@ -163,6 +185,12 @@ svg{flex:none}
    ------------------------------------------------------------------ */
 h1,h2,h3,h4{margin:0;line-height:var(--lh-tight);font-weight:var(--fw-semibold);letter-spacing:-.01em}
 h1{font-size:var(--fs-2xl)} h2{font-size:var(--fs-xl)} h3{font-size:var(--fs-lg)}
+/* The browser's own rule for <b> and <strong> is "bolder", which is
+   measured against the parent. Inside a 600 weight header that lands on
+   900, a weight the scale does not have, and the screen title came out
+   heavier than anything else on the screen. The scale's own bold is
+   used instead. */
+b,strong{font-weight:var(--fw-bold)}
 .sm{font-size:var(--fs-xs)} .mu{color:var(--mu)} .mu-2{color:var(--mu-2)}
 .mono,.kb,pre{font-family:var(--font-mono)}
 .tnum{font-variant-numeric:tabular-nums}
@@ -173,7 +201,7 @@ h1{font-size:var(--fs-2xl)} h2{font-size:var(--fs-xl)} h3{font-size:var(--fs-lg)
 .app{display:grid;grid-template-columns:var(--sdw) minmax(0,1fr) auto;height:100vh;height:100dvh}
 .main{display:flex;flex-direction:column;min-width:0;height:100vh;height:100dvh;position:relative}
 .hd{
-  height:52px;flex:none;display:flex;align-items:center;gap:var(--s-3);padding:0 var(--s-5);
+  height:var(--bar-h);flex:none;display:flex;align-items:center;gap:var(--s-3);padding:0 var(--s-5);
   border-bottom:1px solid var(--ln);font-weight:var(--fw-semibold);font-size:var(--fs-lg);
   background:var(--glass-bg-soft);backdrop-filter:blur(var(--glass-blur));-webkit-backdrop-filter:blur(var(--glass-blur));
   position:relative;z-index:5;
@@ -184,8 +212,8 @@ h1{font-size:var(--fs-2xl)} h2{font-size:var(--fs-xl)} h3{font-size:var(--fs-lg)
 /* The settings screen is its own full-screen layout: a navigation column
    beside a scrolling content column. The navigation scrolls on its own, so a
    long list of pages never pushes the content off the screen. */
-.set{display:grid;grid-template-columns:240px minmax(0,1fr);height:100vh;height:100dvh}
-.sc{overflow:auto;min-height:0;padding:var(--s-8)}
+.set{display:grid;grid-template-columns:224px minmax(0,1fr);height:100vh;height:100dvh}
+.sc{overflow:auto;min-height:0;padding:var(--s-6)}
 .set>.sd{overflow-y:auto;overflow-x:hidden}
 
 /* ------------------------------------------------------------------
@@ -226,7 +254,7 @@ h1{font-size:var(--fs-2xl)} h2{font-size:var(--fs-xl)} h3{font-size:var(--fs-lg)
 }
 .it svg{width:16px;height:16px;opacity:.9}
 .grp{padding:var(--s-4) var(--s-3) var(--s-2);font-size:var(--fs-2xs);color:var(--mu-2);
-  text-transform:uppercase;letter-spacing:.08em;font-weight:var(--fw-semibold);display:flex;align-items:center}
+  text-transform:uppercase;letter-spacing:.04em;font-weight:var(--fw-semibold);display:flex;align-items:center}
 .ch{padding-left:var(--s-6)}.ch .it{flex:1;min-width:0}
 .ch-t{display:block;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ch .hv{opacity:0;flex:none;transition:opacity var(--dur-fast) var(--ease)}
@@ -238,6 +266,7 @@ h1{font-size:var(--fs-2xl)} h2{font-size:var(--fs-xl)} h3{font-size:var(--fs-lg)
 @media(hover:none){.wr .hv{opacity:1}}
 .wr .it{flex:1;min-width:0}.wr .lb{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sd-top .it{min-width:0}.sd-top .it .lb{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sd-brand{padding:4px 6px 10px}
 .hv{width:26px;height:26px;display:grid;place-items:center;border-radius:var(--r-xs);color:var(--mu)}
 .hv:hover{background:var(--hv);color:var(--tx)}
 .sd-bot>div{border-top:1px solid var(--ln)!important}
@@ -247,15 +276,17 @@ h1{font-size:var(--fs-2xl)} h2{font-size:var(--fs-xl)} h3{font-size:var(--fs-lg)
    ------------------------------------------------------------------ */
 .pb{
   background:linear-gradient(145deg,var(--teal-300),var(--teal-500));color:var(--ac-contrast);
-  padding:var(--s-2) var(--s-4);min-height:34px;border-radius:var(--r-pill);font-weight:var(--fw-semibold);
+  padding:var(--ctl-pad-y) var(--ctl-pad-x);min-height:var(--ctl-h-md);border-radius:var(--r-pill);font-weight:var(--fw-semibold);
   font-size:var(--fs-sm);box-shadow:var(--sh-accent),var(--glass-highlight);
+  white-space:nowrap;
   transition:transform var(--dur-fast) var(--ease),filter var(--dur-fast) var(--ease),box-shadow var(--dur-fast) var(--ease);
 }
 .pb:hover{filter:brightness(1.07);box-shadow:0 8px 26px rgba(90,209,200,.28),var(--glass-highlight)}
 .pb:active{transform:translateY(1px)}
 .ol{
-  border:1px solid var(--glass-border-strong);padding:var(--s-2) var(--s-4);min-height:34px;
+  border:1px solid var(--glass-border-strong);padding:var(--ctl-pad-y) var(--ctl-pad-x);min-height:var(--ctl-h-md);
   border-radius:var(--r-pill);font-size:var(--fs-sm);color:var(--tx-2);background:var(--glass-bg-soft);
+  white-space:nowrap;
   box-shadow:var(--glass-highlight);transition:border-color var(--dur-fast) var(--ease),color var(--dur-fast) var(--ease),transform var(--dur-fast) var(--ease);
 }
 .ol:hover{border-color:var(--ac);color:var(--tx)}
@@ -264,7 +295,8 @@ h1{font-size:var(--fs-2xl)} h2{font-size:var(--fs-xl)} h3{font-size:var(--fs-lg)
 .ol.er:hover{border-color:var(--er);background:rgba(244,125,120,.08)}
 button:disabled,.in:disabled{opacity:.45;cursor:not-allowed;filter:none;transform:none}
 .chip{
-  display:inline-flex;align-items:center;gap:var(--s-2);padding:5px var(--s-3);border-radius:var(--r-pill);
+  display:inline-flex;align-items:center;gap:var(--s-2);padding:4px 10px;min-height:var(--ctl-h-sm);
+  border-radius:var(--r-pill);
   border:1px solid var(--glass-border);font-size:var(--fs-xs);background:var(--glass-bg-soft);
   color:var(--tx-2);max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   box-shadow:var(--glass-highlight);transition:border-color var(--dur-fast) var(--ease);
@@ -272,16 +304,46 @@ button:disabled,.in:disabled{opacity:.45;cursor:not-allowed;filter:none;transfor
 .chip:hover{border-color:var(--ac)}
 .chip[aria-pressed=true]{background:var(--ac-soft);border-color:var(--ac);color:var(--ac-strong)}
 .tg{
-  width:38px;height:22px;border-radius:var(--r-pill);background:var(--ln-strong);position:relative;flex:none;
+  width:38px;height:24px;border-radius:var(--r-pill);background:var(--ln-strong);position:relative;flex:none;
   box-shadow:inset 0 1px 3px rgba(0,0,0,.2);transition:background var(--dur-mid) var(--ease);
 }
-.tg i{position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;
+.tg i{position:absolute;top:4px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;
   box-shadow:0 1px 3px rgba(0,0,0,.3);transition:left var(--dur-mid) var(--ease)}
 .tg.on{background:linear-gradient(145deg,var(--teal-300),var(--teal-500))}
 .tg.on i{left:19px}
+/* An icon button is a square target around a single glyph. It is the same
+   height as a chip so the row of composer controls lines up. */
+.ib{
+  width:var(--ctl-h-sm);height:var(--ctl-h-sm);min-height:var(--ctl-h-sm);flex:none;
+  display:inline-grid;place-items:center;padding:0;border-radius:var(--r-pill);color:var(--tx-2);
+  transition:background var(--dur-fast) var(--ease),color var(--dur-fast) var(--ease);
+}
+.ib:hover{background:var(--hv);color:var(--tx)}
+.ib svg{width:var(--icon-md);height:var(--icon-md);display:block}
+/* A primary button that holds one glyph is square, so it reads as an icon
+   button and not as a short label. */
+.pb.sq{width:var(--ctl-h-md);padding-left:0;padding-right:0;display:inline-grid;place-items:center}
+/* The close and back buttons on a dialog sit in the corner of the title
+   row. They get the same square target as the other icon buttons. */
+.md button[aria-label="Close"],.md button[aria-label="Back"]{
+  width:var(--ctl-h-sm);height:var(--ctl-h-sm);min-height:var(--ctl-h-sm);flex:none;
+  display:inline-grid;place-items:center;padding:0;border-radius:var(--r-pill);color:var(--tx-2);
+  transition:background var(--dur-fast) var(--ease),color var(--dur-fast) var(--ease);
+}
+.md button[aria-label="Close"]:hover,.md button[aria-label="Back"]:hover{background:var(--hv);color:var(--tx)}
+.md button[aria-label="Close"] svg,.md button[aria-label="Back"] svg{width:var(--icon-md);height:var(--icon-md);display:block}
+/* The back button in a title bar carries a glyph and a label, so it is a
+   button with a label rather than an icon button. */
+.hb{
+  display:inline-flex;align-items:center;gap:var(--s-2);padding:var(--ctl-pad-y) var(--ctl-pad-x);
+  min-height:var(--ctl-h-md);border-radius:var(--r-pill);font-size:var(--fs-sm);color:var(--tx-2);
+  transition:background var(--dur-fast) var(--ease),color var(--dur-fast) var(--ease);
+}
+.hb:hover{background:var(--hv);color:var(--tx)}
+.hb svg{width:var(--icon-md);height:var(--icon-md);display:block}
 .pr{display:flex;align-items:center;gap:var(--s-3);padding:var(--s-2) var(--s-3);width:100%;text-align:left;border-radius:var(--r-sm)}
 .pr:hover{background:var(--hv)}
-.kb{font-size:var(--fs-2xs);background:var(--hv);padding:2px 7px;border-radius:var(--r-xs);color:var(--mu)}
+.kb{font-size:var(--fs-2xs);background:var(--hv);padding:2px 6px;border-radius:var(--r-xs);color:var(--mu)}
 /* A key that can be pressed is a button, so it says so and takes the
    pointer. The chip itself stays the same size. */
 button.kb{border:1px solid var(--glass-border);cursor:pointer;transition:border-color var(--dur-fast) var(--ease),color var(--dur-fast) var(--ease)}
@@ -294,7 +356,7 @@ button.kb:hover{border-color:var(--ac);color:var(--tx)}
   background:var(--glass-bg);border:1px solid var(--glass-border);border-radius:var(--r-md);
   box-shadow:var(--sh-1),var(--glass-highlight);
 }
-.pad{padding:var(--s-4)}
+.pad{padding:var(--card-pad-y) var(--card-pad-x)}
 /* The composer sits on the same measure as the transcript above it. When it
    is a column of its own, the outer box carries the gutter so the inner box
    lands on the same column as the text; when it already sits inside a
@@ -327,8 +389,8 @@ textarea{width:100%;background:none;border:0;color:var(--tx);resize:none;outline
 }
 @keyframes fade-in{from{opacity:0}to{opacity:1}}
 .md{
-  width:min(480px,92vw);max-height:88vh;overflow:auto;background:var(--glass-bg-strong);
-  border:1px solid var(--glass-border-strong);border-radius:var(--r-lg);padding:var(--s-5);
+  width:min(440px,92vw);max-height:88vh;overflow:auto;background:var(--glass-bg-strong);
+  border:1px solid var(--glass-border-strong);border-radius:var(--r-lg);padding:var(--s-4);
   box-shadow:var(--sh-3),var(--glass-highlight);backdrop-filter:blur(var(--blur-strong)) saturate(150%);
   -webkit-backdrop-filter:blur(var(--blur-strong)) saturate(150%);
   animation:modal-in var(--dur-mid) var(--ease);
@@ -336,7 +398,7 @@ textarea{width:100%;background:none;border:0;color:var(--tx);resize:none;outline
 @keyframes modal-in{from{opacity:0;transform:translateY(8px) scale(.98)}to{opacity:1;transform:none}}
 .tst{
   position:fixed;bottom:var(--s-5);left:50%;transform:translateX(-50%);background:var(--glass-bg-strong);
-  color:var(--tx);border:1px solid var(--glass-border-strong);padding:var(--s-3) var(--s-4);
+  color:var(--tx);border:1px solid var(--glass-border-strong);padding:10px 14px;
   border-radius:var(--r-pill);z-index:50;box-shadow:var(--sh-3),var(--glass-highlight);
   backdrop-filter:blur(var(--glass-blur));-webkit-backdrop-filter:blur(var(--glass-blur));font-size:var(--fs-sm);
   animation:toast-in var(--dur-mid) var(--ease);
@@ -348,16 +410,25 @@ textarea{width:100%;background:none;border:0;color:var(--tx);resize:none;outline
    ------------------------------------------------------------------ */
 .in{
   width:100%;background:var(--glass-bg-soft);border:1px solid var(--glass-border);border-radius:var(--r-sm);
-  padding:var(--s-2) var(--s-3);min-height:34px;color:var(--tx);font-size:var(--fs-sm);
+  padding:var(--ctl-pad-y) var(--field-pad-x);min-height:var(--field-h);color:var(--tx);font-size:var(--fs-sm);
   box-shadow:var(--glass-highlight);transition:border-color var(--dur-fast) var(--ease);
 }
 .in:hover{border-color:var(--glass-border-strong)}
 .in:focus{border-color:var(--ac)}
 .in::placeholder{color:var(--mu-2)}
 select.in{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--mu) 50%),linear-gradient(135deg,var(--mu) 50%,transparent 50%);background-position:calc(100% - 16px) 50%,calc(100% - 11px) 50%;background-size:5px 5px,5px 5px;background-repeat:no-repeat;padding-right:var(--s-8)}
+/* Chromium gives the date and time fields an inner box that is two pixels
+   taller than a plain text field. The padding takes those two pixels back
+   so a row of fields lines up. */
+input[type="datetime-local"],input[type="date"],input[type="time"]{padding-top:5px;padding-bottom:5px}
+/* A field that sits beside a button shares the row with it. The field
+   takes the room that is left over and the button keeps the width its
+   own label needs, so a label never wraps onto a second line and the
+   button never grows into a tall pill. */
+.row>.in{flex:1 1 0;min-width:0;width:auto}
 .tb{width:100%;border-collapse:collapse;font-size:var(--fs-sm)}
 .tb td,.tb th{padding:var(--s-3) var(--s-2);text-align:left;border-top:1px solid var(--ln)}
-.tb th{color:var(--mu);font-weight:var(--fw-medium);font-size:var(--fs-2xs);border:0;text-transform:uppercase;letter-spacing:.06em}
+.tb th{color:var(--mu);font-weight:var(--fw-medium);font-size:var(--fs-2xs);border:0;text-transform:uppercase;letter-spacing:.04em}
 .tb tbody tr{transition:background var(--dur-fast) var(--ease)}
 .tb tbody tr:hover{background:var(--hv)}
 
@@ -384,7 +455,7 @@ pre{margin:var(--s-2) 0;padding:var(--s-3);background:var(--glass-bg-soft);borde
 /* ------------------------------------------------------------------
    12. Board
    ------------------------------------------------------------------ */
-.bd{flex:1;display:flex;gap:var(--s-4);overflow-x:auto;padding:var(--s-5);align-items:flex-start}
+.bd{flex:1;display:flex;gap:var(--s-4);overflow-x:auto;padding:var(--s-4);align-items:flex-start}
 /* A column takes an equal share of the board and stops growing past a
    comfortable width, so four columns fit on a normal desktop without a
    horizontal scrollbar. Below that the columns keep a readable minimum and
@@ -418,7 +489,7 @@ pre{margin:var(--s-2) 0;padding:var(--s-3);background:var(--glass-bg-soft);borde
   background:linear-gradient(180deg,rgba(11,11,28,.55),transparent);
 }
 .av .bar button{
-  width:30px;height:30px;display:grid;place-items:center;border-radius:var(--r-pill);
+  width:28px;height:28px;display:grid;place-items:center;border-radius:var(--r-pill);
   border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.07);color:#dbe4f2;
   backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
   transition:background var(--dur-fast) var(--ease),border-color var(--dur-fast) var(--ease);
@@ -444,7 +515,7 @@ pre{margin:var(--s-2) 0;padding:var(--s-3);background:var(--glass-bg-soft);borde
 .ft-state{flex:none;font-size:var(--fs-2xs);padding:2px var(--s-2);border-radius:var(--r-pill);
   background:linear-gradient(145deg,var(--teal-300),var(--teal-500));color:var(--ac-contrast);font-weight:var(--fw-semibold)}
 .ft-btn{
-  align-self:flex-start;padding:5px var(--s-4);border-radius:var(--r-pill);border:1px solid rgba(255,255,255,.2);
+  align-self:flex-start;padding:4px 12px;min-height:var(--ctl-h-sm);border-radius:var(--r-pill);border:1px solid rgba(255,255,255,.2);
   background:linear-gradient(145deg,rgba(255,255,255,.14),rgba(255,255,255,.06));font-size:var(--fs-xs);
   color:#eef3fb;font-weight:var(--fw-medium);box-shadow:inset 0 1px 0 rgba(255,255,255,.14);
   transition:background var(--dur-fast) var(--ease),border-color var(--dur-fast) var(--ease),transform var(--dur-fast) var(--ease);
@@ -459,6 +530,7 @@ pre{margin:var(--s-2) 0;padding:var(--s-3);background:var(--glass-bg-soft);borde
 html.compact .sr{padding-top:var(--s-2);padding-bottom:var(--s-2)}
 html.compact .body .wrap{gap:var(--s-2)}
 html.compact .cd.pad{padding:var(--s-3)}
+html.compact{--ctl-h-sm:24px;--ctl-h-md:28px;--field-h:28px;--bar-h:42px}
 html.hidebar .hd{display:none}
 
 /* ------------------------------------------------------------------
@@ -472,9 +544,14 @@ html.hidebar .hd{display:none}
   .app{grid-template-columns:248px minmax(0,1fr)}
 }
 @media(max-width:900px){.g2{grid-template-columns:1fr}}
-@media(max-width:800px){
+/* The app sidebar folds to icons only when the window is narrow enough
+   that a full sidebar would squeeze the work area. At 800 pixels the
+   sidebar still shows its labels, because a folded rail that hides the
+   search, the notifications and the workspace names is worse than a
+   tighter work area. */
+@media(max-width:700px){
   :root{--gutter:var(--s-4)}
-  .app{grid-template-columns:56px minmax(0,1fr)}
+  .app{grid-template-columns:72px minmax(0,1fr)}
   /* Only the app sidebar folds to icons. The settings navigation has no
      icons of its own, so its labels stay and the column keeps its width. */
   .app>.sd .lb,.app>.sd .grp,.app>.sd .ch{display:none}
@@ -482,8 +559,20 @@ html.hidebar .hd{display:none}
   .sd{padding:var(--s-2) var(--s-1)}
   .it{justify-content:center;padding:var(--s-2)}
   .hd{padding:0 var(--s-3)}
+  /* In the folded rail the brand row becomes a short column, so the logo
+     and the two icon buttons are each centred and nothing is pushed out
+     of the column. */
+  .app>.sd .sd-brand{flex-direction:column;align-items:center;gap:4px;padding:4px 0 8px}
+  .app>.sd .sd-brand .sp{display:none}
+  .app>.sd .sd-brand .logo{margin:0}
+  /* A workspace is just its colour dot in the folded rail, so the row
+     becomes a square target with the dot in the middle. The workspace
+     menu is on the right click, the same as a session row. */
+  .app>.sd .wr .it{flex:none;width:32px;height:32px;min-height:32px;padding:0;justify-content:center}
+  .app>.sd .wr .it>span:not(.dot){display:none}
+  .app>.sd .wr .hv{display:none}
 }
-@media(max-height:640px){.body{padding:var(--s-3)}.hd{height:44px}.sr{padding:var(--s-2) 0}}
+@media(max-height:640px){.body{padding:var(--s-3)}.hd{height:42px}.sr{padding:var(--s-2) 0}}
 
 /* ------------------------------------------------------------------
    16. Reduced motion

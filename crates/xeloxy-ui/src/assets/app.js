@@ -207,6 +207,17 @@ function wireEvents() {
     render();
   });
 
+  /* The workspace menu opens on right click too. In a narrow window the
+     sidebar folds to icons and the hover buttons are gone, so the right
+     click is the way to reach the workspace menu. */
+  document.addEventListener("contextmenu", (event) => {
+    const target = event.target.closest("[data-a=ws]");
+    if (!target) return;
+    event.preventDefault();
+    state.pop = { t: "wm", id: Number(target.dataset.v), x: event.clientX, y: event.clientY };
+    render();
+  });
+
   /* The sidebar separator. */
   document.addEventListener("pointerdown", (event) => {
     const target = event.target;

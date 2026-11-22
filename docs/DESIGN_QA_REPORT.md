@@ -5,9 +5,12 @@ the changes made, the visual evidence, responsive and accessibility results,
 and remaining issues. Baselines are in `docs/visual/v2d-before/` and the
 redesigned captures in `docs/visual/v2d-after/`, both at 1440x900. The layout
 repairs that followed are recorded in the V2-D layout repair section below, and
-their captures are in `docs/visual/v2d-fixed/`, which is the current approved
-baseline for the comparison gate. The design system is in
-`docs/DESIGN_SYSTEM.md`.
+their captures are in `docs/visual/v2d-fixed/`. The typography and control
+sizing pass that followed is recorded in its own section below, with its
+before and after captures in `docs/screenshots/typography-before/` and
+`docs/screenshots/typography-after/`, and its baseline in
+`docs/visual/v2e-type/`, which is the current approved baseline for the
+comparison gate. The design system is in `docs/DESIGN_SYSTEM.md`.
 
 ## Method
 
@@ -134,6 +137,104 @@ warnings`, `cargo test --workspace` (976 passed, 0 failed), `cargo build
 the edge audit (0 hits on 21 screens), the geometry audit (105 combinations,
 1 accepted finding) and the secret scan all passed. The comparison against
 the new baseline is 0% on all eight screens.
+
+## Typography and control sizing
+
+The directive asks for a typography refinement, a button and control sizing
+pass, a denser professional desktop layout, and a screenshot-based acceptance
+record. The work was measured on the running app rather than read off the
+stylesheet, because the stylesheet says what was asked for and the screen says
+what the person gets.
+
+Two tools were written for it and both are in the repository:
+
+- `tools/ui-type/measure.js` walks all 21 screens and records the computed
+  type of every piece of text and the real box of every button, field and
+  control. It writes `docs/visual/type-audit-before.json` and
+  `docs/visual/type-audit-after.json`.
+- `tools/ui-type/responsive.js` puts the app through seven window sizes and
+  three display scalings and fails if the page scrolls sideways, if a control
+  is smaller than 24px in either direction, if a word is cut off, or if the
+  walk did not reach the screen it meant to measure.
+
+The before and after captures of every screen are in
+`docs/screenshots/typography-before/` and `docs/screenshots/typography-after/`,
+and the narrow-window captures are in `docs/screenshots/responsive/`. The
+committed responsive captures are the two narrow widths and the 150% scaling,
+which are the ones that carry information the after set does not; the tool
+writes all forty, and the report covers every combination.
+
+### What was oversized, and what changed
+
+| What | Before | After | Why |
+| --- | --- | --- | --- |
+| Page title in the header bar | 15px at weight **900** | 15px at weight 700 | The title is a `<b>` inside a 600-weight bar, and the browser's `bolder` resolves to 900. 900 is not a step on the scale. `b` and `strong` are now pinned to `--fw-bold`. |
+| "Try the voice" button | **55px** tall, label wrapped to "Try the" / "voice" | 32px, one line | The field beside it had `width:100%` inside a flex row and squeezed the button. A field in a row now takes the room that is left over, and a button never wraps its label. |
+| Starter prompt cards | 55px and 73px | 47px and 65px | Card padding is a token now (12 by 14px) instead of a blanket 16px. The taller card holds three lines of text and is content-driven. |
+| Secondary buttons | 37.5px | 33.5px | Padding is a token (6 by 14px) and the height follows the type. |
+| Primary buttons | 35.5px | 32px | Same tokens. |
+| Inputs and selects | 37.5px | 33.5px | Same tokens. The date and time fields were 35.5px because Chromium gives them a taller inner box; the padding takes those two pixels back so a row of fields lines up. |
+| Chips | 30px | 28px | The chip is the small control size. |
+| Switches | 22px | 24px | 24px is the WCAG 2.2 minimum target size. |
+| Icon buttons with no class | **23px** tall, 16px wide in the folded rail | 28px square | Eight buttons had no size rule at all and fell back to the browser's own. They now carry `.ib`, a 28px square around a 16px glyph. |
+| The send button | 44 by 32.5px | 32 by 32px | A primary button that holds one glyph is square, so it reads as an icon button. |
+| The grid and list toggle | 46 by 34.5px | 28 by 28px | Same: an icon-only button is a square. |
+| The header bar | 52px | 46px | `--bar-h`. |
+| The settings navigation | 240px | 224px | The labels fit in less room, and the content column gets more. |
+| The settings content padding | 32px | 24px | `--s-6`. |
+| Dialogs | 480px wide, 20px padding | 440px wide, 16px padding | A dialog is a task, not a page. |
+| Uppercase group labels | tracked at 0.08em | tracked at 0.04em | A label tracked too widely reads as a different word. |
+
+The type scale itself was not changed. It was already a scale; what was
+missing was that some elements were not on it. After the pass the only sizes
+on the screens are 11, 12, 13, 14, 15 and 20px, the only weights are 400, 500,
+600 and 700, and every line height follows a token.
+
+### Density
+
+The layout is tighter without losing hierarchy: the header bar is 6px
+shorter, the settings content padding is 8px smaller on each side, the
+settings navigation is 16px narrower, the board padding is 4px smaller, the
+avatar bar buttons are 2px smaller and the toast is 4px shorter. The cards
+keep their titles and their descriptions; only the air around them went.
+
+### The narrow window
+
+The first responsive pass found a real defect. The sidebar folded to icons at
+800px, and in the folded rail the search and the notifications were pushed
+out of the column, the workspace names were gone and each workspace row
+collapsed to a 16px-wide target. The fold now happens below 700px instead,
+the rail is 72px, the brand row becomes a short column so the logo, the
+search and the notifications are each centred and reachable, a workspace is a
+32px square carrying its colour dot, and the workspace menu is on the right
+click, the same as a session row.
+
+The alarm card was also capped at `min(300px, 100vw - 32px)`, because at a
+640px window it covered most of the work area.
+
+### Responsive results
+
+`tools/ui-type/responsive.js` checked 1920x1080, 1440x900, 1366x768,
+1280x720, 1024x768, 800x600 and 640x480, and 1366x768 at 100%, 125% and 150%
+display scaling, on the new session, dashboard, board and settings screens.
+That is 40 combinations. The result is **0 problems**: no sideways scroll, no
+control under 24px, no clipped word, and every walk reached the screen it
+meant to measure. The report is in `docs/visual/responsive-check.json`.
+
+### Gate after the pass
+
+`cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D
+warnings`, `cargo test --workspace` (1036 passed, 0 failed, 2 ignored),
+`cargo build --release -p xeloxy-desktop`, the UI smoke suite (44/44), the
+crawler (21 screens, nothing wrong) and the secret scan all passed.
+
+The visual comparison against the previous approved baseline
+(`docs/visual/v2d-fixed/`) now differs by 3.4% to 29.2% on the main area,
+which is the point of the pass: the pixels moved on purpose. The previous
+baseline was **not** overwritten. The new state was captured into a new
+baseline, `docs/visual/v2e-type/`, and the comparison against it is 0% on all
+eight screens. The before and after captures are in the repository, so the
+difference can be read rather than taken on trust.
 
 ## Remaining issues
 

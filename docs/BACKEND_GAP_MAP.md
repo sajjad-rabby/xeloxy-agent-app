@@ -253,6 +253,18 @@ the worker cannot run on the machine.
 A failed request says why it failed. The backend gives the reason, and the
 transcript carries it, so the person can act on it instead of guessing.
 
+The interface's sizes are tokens rather than values picked per element, and
+they are measured on the running app rather than read off the stylesheet. The
+type scale has no step above 700, the control heights are 28, 32 and 40
+pixels, and the fields are 32, so a control is the same size wherever it
+appears. The responsive check is a gate, not a claim: it puts the app through
+seven window sizes and three display scalings and fails if the page scrolls
+sideways, if a control is smaller than the 24 pixel minimum target size, if a
+word is cut off, or if the walk did not reach the screen it meant to measure.
+The previous visual baseline was kept when the pixels moved on purpose, and
+the new state was captured into a new baseline, so the difference is recorded
+rather than concealed.
+
 
 ## 12. Method and limits
 

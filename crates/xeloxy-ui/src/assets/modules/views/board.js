@@ -41,7 +41,7 @@ export function boardView() {
   const columns = state.board
     .map(
       (column) =>
-        `<div class="bl" data-list="${column.id}"><div class="row"><b style="flex:1">${escapeHtml(column.n)}</b><span class="mu sm">${column.cards.length}</span><button data-a="lren" data-v="${column.id}" aria-label="List menu">${ic("dt")}</button></div>${column.cards
+        `<div class="bl" data-list="${column.id}"><div class="row"><b style="flex:1">${escapeHtml(column.n)}</b><span class="mu sm">${column.cards.length}</span><button class="ib" data-a="lren" data-v="${column.id}" aria-label="List menu">${ic("dt")}</button></div>${column.cards
           .filter((card) => card.t.toLowerCase().includes(query))
           .map(cardFace)
           .join("")}<div class="row"><input class="in" id="nc${column.id}" placeholder="Add a card" style="flex:1"><button class="ol" data-a="cadd" data-v="${column.id}">Add</button></div></div>`,
@@ -86,7 +86,7 @@ export function cardModal() {
   ).join("")}</select></div></div><div class="mu sm" style="margin-top:12px">Checklist</div>${card.ck
     .map(
       (item, index) =>
-        `<div class="row"><button data-a="ckt" data-v="${index}">${item.done ? "☑" : "☐"}</button><span style="${item.done ? "text-decoration:line-through;color:var(--mu)" : ""}">${escapeHtml(item.t)}</span></div>`,
+        `<div class="row"><button class="ib" data-a="ckt" data-v="${index}">${item.done ? "☑" : "☐"}</button><span style="${item.done ? "text-decoration:line-through;color:var(--mu)" : ""}">${escapeHtml(item.t)}</span></div>`,
     )
     .join("")}<div class="row"><input class="in" id="cki" placeholder="Add an item"><button class="ol" data-a="cka">Add</button></div><div class="mu sm" style="margin-top:12px">Comments</div>${card.cm
     .map((comment) => `<div class="cd pad sm row" style="margin:6px 0"><span style="flex:1">${escapeHtml(comment.body ?? comment)}</span>${comment.id ? `<button class="ol" data-a="cmr" data-v="${escapeHtml(comment.id)}" aria-label="Remove comment">×</button>` : ""}</div>`)

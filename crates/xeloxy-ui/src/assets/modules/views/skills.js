@@ -49,7 +49,7 @@ export function skills() {
           )
           .join("")}</div>`;
 
-  const toggle = `<span class="row" style="gap:4px"><button class="ol" data-a="skview" data-v="grid" aria-pressed="${state.skView === "grid"}" title="Grid view" style="${state.skView === "grid" ? "color:var(--ac)" : ""}">${ic("gr")}</button><button class="ol" data-a="skview" data-v="list" aria-pressed="${state.skView === "list"}" title="List view" style="${state.skView === "list" ? "color:var(--ac)" : ""}">${ic("ls")}</button></span>`;
+  const toggle = `<span class="row" style="gap:4px"><button class="ol ib" data-a="skview" data-v="grid" aria-pressed="${state.skView === "grid"}" title="Grid view" style="${state.skView === "grid" ? "color:var(--ac)" : ""}">${ic("gr")}</button><button class="ol ib" data-a="skview" data-v="list" aria-pressed="${state.skView === "list"}" title="List view" style="${state.skView === "list" ? "color:var(--ac)" : ""}">${ic("ls")}</button></span>`;
 
   return `<div class="hd"><b>Skills</b><span class="sp"></span>${toggle}<button class="pb" data-a="skadd">Add skill</button></div><div class="body"><div class="wrap" style="max-width:980px"><div class="mu" style="margin-bottom:12px">Reusable instructions the agent can load when a task matches. A skill never grants itself permissions.</div><div class="row" style="margin-bottom:14px;flex-wrap:wrap">${FILTERS.map(
     (filter) => `<button class="chip" data-a="skf" data-v="${filter}" aria-pressed="${state.skF === filter}" style="${state.skF === filter ? "background:var(--hv)" : ""}">${filter}</button>`,

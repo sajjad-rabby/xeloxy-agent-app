@@ -300,7 +300,7 @@ export function settings() {
       state.folders
         .map(
           (folder, index) =>
-            `<div class="cd pad row" style="margin-top:10px"><div><b>${escapeHtml(folder.split("/").pop())}</b> ${index ? "" : '<span class="chip sm">Project root</span>'}<div class="mu sm">${escapeHtml(folder)}</div></div><span class="sp"></span>${index ? `<button data-a="fr" data-v="${index}" aria-label="Remove">×</button>` : ""}</div>`,
+            `<div class="cd pad row" style="margin-top:10px"><div><b>${escapeHtml(folder.split("/").pop())}</b> ${index ? "" : '<span class="chip sm">Project root</span>'}<div class="mu sm">${escapeHtml(folder)}</div></div><span class="sp"></span>${index ? `<button class="ib" data-a="fr" data-v="${index}" aria-label="Remove">×</button>` : ""}</div>`,
         )
         .join("") +
       `<div style="margin-top:22px"><b>Always allowed</b></div>` +
@@ -333,7 +333,7 @@ export function settings() {
     content = `<div class="row"><div><h1 style="margin:0">AI Providers</h1><div class="mu">Keys stay on this device.</div></div><span class="sp"></span><button class="pb" data-a="pa">Connect a provider</button></div><div class="cd" style="margin-top:18px">${state.prov
       .map(
         (provider) =>
-          `<div class="row sr" style="padding:14px 16px"><div><b>${escapeHtml(provider.n)}</b> <span class="ok sm">● Ready to use</span><div class="mu sm">${escapeHtml(provider.d)}</div></div><span class="sp"></span><button data-a="pd" data-v="${provider.id}">Disconnect</button></div>`,
+          `<div class="row sr" style="padding:14px 16px"><div><b>${escapeHtml(provider.n)}</b> <span class="ok sm">● Ready to use</span><div class="mu sm">${escapeHtml(provider.d)}</div></div><span class="sp"></span><button class="ol" data-a="pd" data-v="${provider.id}">Disconnect</button></div>`,
       )
       .join("")}</div>`;
   }
@@ -350,7 +350,7 @@ export function settings() {
       : `<div class="cd pad" style="margin:12px 0">Reading the local runtime…</div>`;
     content =
       heading("Ollama", "Connect to Ollama and manage local models") +
-      `<div class="cd pad"><div class="row"><b>Configuration</b><span class="sp"></span><button data-a="ollr" aria-label="Refresh">${ic("cl")}</button></div>${banner}${state.oll
+      `<div class="cd pad"><div class="row"><b>Configuration</b><span class="sp"></span><button class="ib" data-a="ollr" aria-label="Refresh">${ic("cl")}</button></div>${banner}${state.oll
         .map((model, index) => {
           /* An embedding model cannot answer a chat, so it is shown but not
              offered as a choice. */

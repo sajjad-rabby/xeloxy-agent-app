@@ -1101,6 +1101,80 @@ The attribution name, which is what the person reads, is correct now.
 
 ---
 
+## 26. The typography and control sizing (2026-11-22)
+
+The directive asks for a typography refinement, a button and control sizing
+pass, a denser professional desktop layout, and a screenshot-based acceptance
+record. The work was measured on the running app rather than read off the
+stylesheet, because the stylesheet says what was asked for and the screen says
+what the person gets.
+
+Two tools were written for it and both are in the repository.
+`tools/ui-type/measure.js` walks all 21 screens and records the computed type
+of every piece of text and the real box of every button, field and control.
+`tools/ui-type/responsive.js` puts the app through seven window sizes and
+three display scalings and fails if the page scrolls sideways, if a control is
+smaller than 24px in either direction, if a word is cut off, or if the walk did
+not reach the screen it meant to measure.
+
+The scale itself was already a scale. What was missing was that some elements
+were not on it. The page title in the header bar was a `<b>` inside a
+600-weight bar, so the browser's `bolder` resolved it to 900, and 900 is not a
+step on the scale. `b` and `strong` are now pinned to `--fw-bold`. The "Try
+the voice" button was 55 pixels tall with its label wrapped onto two lines,
+because the field beside it had `width:100%` inside a flex row and squeezed
+the button; a field in a row now takes the room that is left over and a button
+never wraps its label. Eight icon buttons had no size rule at all and fell
+back to the browser's own 23 pixels; they now carry `.ib`, a 28 pixel square
+around a 16 pixel glyph. The switches were 22 pixels, under the WCAG 2.2
+minimum target size, and are now 24. The date and time fields were 35.5
+pixels because Chromium gives them a taller inner box, and their padding now
+takes those two pixels back so a row of fields lines up.
+
+The sizes are tokens now, not values picked per element: `--ctl-h-sm` 28,
+`--ctl-h-md` 32, `--ctl-h-lg` 40, `--field-h` 32, `--bar-h` 46, `--icon-sm`
+14, `--icon-md` 16, `--icon-lg` 20, `--card-pad-y` 12 and `--card-pad-x` 14.
+The compact preference lowers the control heights by 4 pixels and the header
+bar by 4 pixels, so the same tokens carry the denser mode.
+
+The layout is tighter without losing hierarchy. The header bar is 6 pixels
+shorter, the settings content padding is 8 pixels smaller on each side, the
+settings navigation is 16 pixels narrower, the board padding is 4 pixels
+smaller, the avatar bar buttons are 2 pixels smaller and the toast is 4 pixels
+shorter. The cards keep their titles and their descriptions; only the air
+around them went.
+
+The first responsive pass found a real defect. The sidebar folded to icons at
+800 pixels, and in the folded rail the search and the notifications were
+pushed out of the column, the workspace names were gone and each workspace row
+collapsed to a 16 pixel-wide target. The fold now happens below 700 pixels
+instead, the rail is 72 pixels, the brand row becomes a short column so the
+logo, the search and the notifications are each centred and reachable, a
+workspace is a 32 pixel square carrying its colour dot, and the workspace menu
+is on the right click, the same as a session row. The alarm card was also
+capped at `min(300px, 100vw - 32px)`, because at a 640 pixel window it
+covered most of the work area.
+
+The previous approved baseline was not overwritten. The comparison against
+`docs/visual/v2d-fixed/` now differs by 3.4% to 29.2% on the main area, which
+is the point of the pass: the pixels moved on purpose. The new state was
+captured into a new baseline, `docs/visual/v2e-type/`, and the comparison
+against it is 0% on all eight screens. The before and after captures are in
+the repository, so the difference can be read rather than taken on trust.
+
+| ID | Item | What was found and what was done | Evidence | Status |
+| --- | --- | --- | --- | --- |
+| Y-1 | The type scale | The scale was already a scale, but the page title was at weight 900 and some elements were off the scale. `b` and `strong` are pinned to `--fw-bold`, and the only sizes now on the screens are 11, 12, 13, 14, 15 and 20 pixels at weights 400, 500, 600 and 700 | The audit of all 21 screens before and after is in `docs/visual/type-audit-before.json` and `docs/visual/type-audit-after.json`; the captures are in `docs/screenshots/typography-before/` and `docs/screenshots/typography-after/` | COMPLETE |
+| Y-2 | The buttons | The "Try the voice" button was 55 pixels tall with a wrapped label, the secondary buttons were 37.5, the primary buttons 35.5, the chips 30 and eight icon buttons had no size rule at all. The sizes are tokens now, a field in a row takes the room that is left over, and a button never wraps its label | The same audit, and the before and after captures of the new session and settings screens | COMPLETE |
+| Y-3 | The fields and switches | The inputs and selects were 37.5 pixels, the date and time fields 35.5, and the switches 22, which is under the WCAG 2.2 minimum target size. The fields are 33.5, the switches 24, and the date fields take their two extra pixels back through padding | The same audit | COMPLETE |
+| Y-4 | The density | The header bar, the settings navigation, the settings content padding, the board padding, the avatar bar buttons and the toast were all reduced, and the cards keep their hierarchy | The before and after captures | COMPLETE |
+| Y-5 | The narrow window | The sidebar folded at 800 pixels and the folded rail lost the search, the notifications and the workspace names, and the workspace rows collapsed to 16 pixel targets. The fold moved to 700 pixels, the rail is 72 pixels, the brand row is a column, a workspace is a 32 pixel square and the workspace menu is on the right click | The narrow captures are in `docs/screenshots/responsive/`; the report is in `docs/visual/responsive-check.json` | COMPLETE |
+| Y-6 | The responsive check | Seven window sizes and three display scalings on four screens, 40 combinations, checking for sideways scroll, controls under 24 pixels, clipped words and walks that did not reach their screen | 0 problems across all 40 combinations | COMPLETE |
+| Y-7 | The baselines | The previous baseline was kept and the new state was captured into a new one, so the difference is recorded rather than concealed | The comparison against `docs/visual/v2d-fixed/` differs by 3.4% to 29.2% on the main area; the comparison against `docs/visual/v2e-type/` is 0% on all eight screens | COMPLETE |
+| Y-8 | The gate | The whole gate passed on the release build | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 1036 tests and 2 ignored, the release build succeeded, the smoke test 44 of 44, the crawler 21 screens with nothing wrong, every screen within the visual tolerance, and the secret scan found nothing | COMPLETE |
+
+---
+
 ## Carried items from the old roadmap
 
 Nothing from the old plan is dropped. Each old item is merged into the new plan:

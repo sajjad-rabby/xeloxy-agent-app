@@ -37,7 +37,7 @@ export function dash() {
     ? state.todos
         .map(
           (task) =>
-            `<div class="sr"><button data-a="tdn" data-v="${escapeHtml(task.id)}" aria-pressed="${!!task.done}" style="width:28px">${task.done ? "☑" : "☐"}</button><div style="flex:1;${task.done ? "text-decoration:line-through;color:var(--mu)" : ""}">${escapeHtml(task.t)}<div class="mu sm">${dueText(task)}${task.type === "alarm" ? " · Alarm" : task.type === "note" ? " · Notification" : ""}${task.snoozedUntil ? " · Snoozed" : ""}</div></div><button data-a="tdx" data-v="${escapeHtml(task.id)}" aria-label="Delete">×</button></div>`,
+            `<div class="sr"><button class="ib" data-a="tdn" data-v="${escapeHtml(task.id)}" aria-pressed="${!!task.done}">${task.done ? "☑" : "☐"}</button><div style="flex:1;${task.done ? "text-decoration:line-through;color:var(--mu)" : ""}">${escapeHtml(task.t)}<div class="mu sm">${dueText(task)}${task.type === "alarm" ? " · Alarm" : task.type === "note" ? " · Notification" : ""}${task.snoozedUntil ? " · Snoozed" : ""}</div></div><button class="ib" data-a="tdx" data-v="${escapeHtml(task.id)}" aria-label="Delete">×</button></div>`,
         )
         .join("")
     : '<div class="mu">No tasks yet.</div>';
