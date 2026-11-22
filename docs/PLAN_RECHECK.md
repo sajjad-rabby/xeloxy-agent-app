@@ -714,3 +714,75 @@ the repository, so the difference can be read rather than taken on trust.
 | The before and after are recorded | DONE | The captures of all 21 screens are in `docs/screenshots/typography-before/` and `docs/screenshots/typography-after/`, and the narrow captures are in `docs/screenshots/responsive/`; the design system and the QA report were updated | `4c40d77` | 5.3 | None |
 | The accepted baseline was not replaced to hide a difference | DONE | The comparison against `docs/visual/v2d-fixed/` differs by 3.4% to 29.2% on the main area and is reported as such; the new state was captured into `docs/visual/v2e-type/`, against which the comparison is 0% on all eight screens | `4c40d77` | 14.1 | Repeat at each commit |
 | The gate passes on the typography work | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 1036 tests and 2 ignored, the release build succeeded, the smoke test 44 of 44, the crawler 21 screens with nothing wrong, every screen within the visual tolerance, and the secret scan clean with 12 rules | `4c40d77` | 14.3 | Repeat at each commit |
+
+## 27. The security audit, the first four batches, 2026-11-22
+
+The directive asks for a security review of the whole application, a fix for
+every confirmed finding, a regression test for every significant fix, and a
+written audit at the end. Three read-only reviews were run against the
+repository and their reports are kept outside it, in
+`E:\XeloxyGameFactory\reports\`: the Rust core review (AUD-01 to AUD-12), the
+WebView, desktop, sidecar and Rig review (A1 to A11, B1 to B9, C1 to C3), and
+the skills, MCP, connectors, dependencies and code quality review (28
+findings, 9 of them High). The findings are worked in batches, and this
+section records the first four.
+
+Batch 1 hardened the local API. The `Origin` header was compared with the
+`Host` header by prefix, so a lookalike origin was accepted, and the
+comparison is exact now and understands a bracketed IPv6 host. The page
+carries a content security policy together with `X-Content-Type-Options`,
+`Referrer-Policy` and `X-Frame-Options`, the inline import map is gone, a path
+the app does not have answers with a 404, and the development interface is
+only served by a debug build. The MCP sign-in page escaped the server's own
+words and carries its own policy. Removing the profile password asks for the
+current password and answers 401 when it is wrong.
+
+Batch 2 closed the two places where text reached the page unescaped, the
+toast and the error line on the sign-in and setup screens, and made the skill
+creator write its values as quoted YAML scalars, so a name with a newline in
+it can no longer add a key of its own, including the `review:` key.
+
+Batch 3 made the skills actually enforced. The permission manifest and the
+`review:` marker were parsed and then ignored; a skill now has to be switched
+on, reviewed or approved by the person, in scope for the workspace, and free
+of a refused permission. A skill body enters the system prompt as reference
+material inside an untrusted block. The approval poller watches every
+configured workspace and not only the profile root, and the chat request
+carries the workspace.
+
+Batch 4 hardened MCP and connectors. A local MCP server was started as an
+arbitrary command with no confirmation and no record; the command is confirmed
+first, the server has to declare the shell permission, the registry refuses a
+local server that does not, and the command is audited. The network policy
+was checked against the address as it was typed; the name is resolved first
+and the check runs on add, on start, on probe and on every request. The
+endpoints an OAuth server names in its metadata have to share the origin of
+the issuer. A sign-in that is never finished is forgotten after ten minutes.
+The Slack callback checks the proof it handed out. Removing a server takes
+its token and its OAuth client details out of the vault with it. A tool whose
+description or input schema tries to steer the model is refused. The add, the
+update, the remove, the start, the stop and the sign-in are all written to the
+audit log.
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| The local API refuses a foreign origin | DONE | The comparison is exact and understands a bracketed IPv6 host; the tests cover a foreign origin, a lookalike loopback host and another port | `6ce012b` | 14.3 | None |
+| The page carries a policy and the security headers | DONE | The content security policy, `X-Content-Type-Options`, `Referrer-Policy` and `X-Frame-Options` are on every response; the inline import map is gone and a path the app does not have answers with a 404 | `6ce012b` | 14.3 | None |
+| The sign-in page cannot run a server's script | DONE | The title and the message are escaped and the page carries its own policy | `6ce012b` | 14.3 | None |
+| The profile lock cannot be taken off without the password | DONE | Removing the password asks for the current password and answers 401 when it is wrong | `6ce012b` | 14.3 | None |
+| No text reaches the page unescaped | DONE | The toast and the error line on the sign-in and setup screens go through the escape helper | `6ce012b` | 14.3 | None |
+| A skill name cannot add a frontmatter key | DONE | The values are written as quoted YAML scalars | `6ce012b` | 14.3 | None |
+| The skill manifest and the review marker are enforced | DONE | A skill has to be switched on, reviewed or approved, in scope, and free of a refused permission; the twelve skill runtime tests and the approval test cover it | `6ce012b` | 14.3 | None |
+| Skill text enters the prompt as reference material | DONE | The body is wrapped in an untrusted block | `6ce012b` | 14.3 | None |
+| A request raised in a workspace is seen | DONE | The approval poller watches every configured workspace and the chat request carries the workspace | `6ce012b` | 14.3 | None |
+| A local MCP server is confirmed, declared and audited | DONE | The command is confirmed first, the server has to declare the shell permission, the registry refuses a local server that does not, and the command is in the audit log | `6ce012b` | 14.3 | None |
+| The network policy is checked against the resolved address | DONE | The name is resolved first and the check runs on add, on start, on probe and on every request | `6ce012b` | 14.3 | None |
+| An OAuth server cannot point the sign-in elsewhere | DONE | The endpoints in the metadata have to share the origin of the issuer | `6ce012b` | 14.3 | None |
+| A sign-in that is never finished is forgotten | DONE | The proof key is dropped after ten minutes | `6ce012b` | 14.3 | None |
+| The Slack callback checks its proof | DONE | A callback without the right proof is refused | `6ce012b` | 14.3 | None |
+| Removing a server takes its secrets with it | DONE | The token and the OAuth client details are deleted from the vault | `6ce012b` | 14.3 | None |
+| A tool that tries to steer the model is refused | DONE | The description and the input schema are both scanned | `6ce012b` | 14.3 | None |
+| The server lifecycle is audited | DONE | The add, the update, the remove, the start, the stop and the sign-in are all written down with the server id and the transport | `6ce012b` | 14.3 | None |
+| The gate passes on the security work | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 1067 tests and 2 ignored, and the secret scan clean with 12 rules | `6ce012b` | 14.3 | Repeat at each commit |
+| The remaining findings are worked | OPEN | The password generator and the temporary files, the controls that do nothing, and the dependency advisories and the notices are still to do | none | 14.3 | Batches 5 to 7 |
+| The audit document is written | OPEN | `docs/FINAL_SECURITY_AUDIT.md` does not exist yet | none | 14.3 | After batch 7 |
