@@ -640,3 +640,77 @@ when the installer is tested.
 | Closing the window still quits | DONE | No close handler was added and no background service or startup entry was made; the app ends when the window closes | `e5fdfae` | 14.1 | None |
 | The toast's small logo | NOT TESTED, installed build | The logo is not drawn for an application that is not installed and the library offers no call to set it on Windows; the name is correct | `e5fdfae` | 14.3 | Check again after the installer makes the Start Menu shortcut |
 | The gate passes on the identity work | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 1036 tests, the release build succeeded, the smoke test 44 of 44, the crawler 21 screens with nothing wrong, every screen within the visual tolerance, and the secret scan clean with 12 rules | `e5fdfae` | 14.3 | Repeat at each commit |
+
+## 26. The typography and control sizing, 2026-11-22
+
+The directive asks for a typography refinement, a button and control sizing
+pass, a denser professional desktop layout, and a screenshot-based acceptance
+record. The work was measured on the running app rather than read off the
+stylesheet, because the stylesheet says what was asked for and the screen says
+what the person gets.
+
+Two tools were written for it and both are in the repository.
+`tools/ui-type/measure.js` walks all 21 screens and records the computed type
+of every piece of text and the real box of every button, field and control.
+`tools/ui-type/responsive.js` puts the app through seven window sizes and
+three display scalings and fails if the page scrolls sideways, if a control is
+smaller than 24 pixels in either direction, if a word is cut off, or if the
+walk did not reach the screen it meant to measure.
+
+The scale was already a scale. What was missing was that some elements were
+not on it. The page title in the header bar was a `<b>` inside a 600-weight
+bar, so the browser's `bolder` resolved it to 900, and 900 is not a step on
+the scale; `b` and `strong` are now pinned to `--fw-bold`. The "Try the voice"
+button was 55 pixels tall with its label wrapped onto two lines, because the
+field beside it had `width:100%` inside a flex row and squeezed the button; a
+field in a row now takes the room that is left over and a button never wraps
+its label. Eight icon buttons had no size rule at all and fell back to the
+browser's own 23 pixels, and they now carry `.ib`, a 28 pixel square around a
+16 pixel glyph. The switches were 22 pixels, under the WCAG 2.2 minimum target
+size, and are now 24. The date and time fields were 35.5 pixels because
+Chromium gives them a taller inner box, and their padding now takes those two
+pixels back so a row of fields lines up.
+
+The sizes are tokens now, not values picked per element: `--ctl-h-sm` 28,
+`--ctl-h-md` 32, `--ctl-h-lg` 40, `--field-h` 32, `--bar-h` 46, `--icon-sm`
+14, `--icon-md` 16, `--icon-lg` 20, `--card-pad-y` 12 and `--card-pad-x` 14.
+The compact preference lowers the control heights by 4 pixels and the header
+bar by 4 pixels, so the same tokens carry the denser mode.
+
+The layout is tighter without losing hierarchy. The header bar is 6 pixels
+shorter, the settings content padding is 8 pixels smaller on each side, the
+settings navigation is 16 pixels narrower, the board padding is 4 pixels
+smaller, the avatar bar buttons are 2 pixels smaller and the toast is 4 pixels
+shorter. The cards keep their titles and their descriptions; only the air
+around them went.
+
+The first responsive pass found a real defect. The sidebar folded to icons at
+800 pixels, and in the folded rail the search and the notifications were
+pushed out of the column, the workspace names were gone and each workspace row
+collapsed to a 16 pixel-wide target. The fold now happens below 700 pixels
+instead, the rail is 72 pixels, the brand row becomes a short column so the
+logo, the search and the notifications are each centred and reachable, a
+workspace is a 32 pixel square carrying its colour dot, and the workspace menu
+is on the right click, the same as a session row. The alarm card was also
+capped at `min(300px, 100vw - 32px)`, because at a 640 pixel window it covered
+most of the work area.
+
+The previous approved baseline was not overwritten. The comparison against
+`docs/visual/v2d-fixed/` now differs by 3.4% to 29.2% on the main area, which
+is the point of the pass: the pixels moved on purpose. The new state was
+captured into a new baseline, `docs/visual/v2e-type/`, and the comparison
+against it is 0% on all eight screens. The before and after captures are in
+the repository, so the difference can be read rather than taken on trust.
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| One type scale is in use | DONE | The audit of all 21 screens before and after is in `docs/visual/type-audit-before.json` and `docs/visual/type-audit-after.json`; the only sizes now on the screens are 11, 12, 13, 14, 15 and 20 pixels at weights 400, 500, 600 and 700, and nothing is at 900 | `4c40d77` | 5.3 | None |
+| One sizing scale is in use | DONE | The control heights are 28, 32 and 40 pixels and the fields are 32, all from tokens; the audit records the real box of every control on every screen | `4c40d77` | 5.3 | None |
+| A button never wraps its label | DONE | The "Try the voice" button was 55 pixels tall with the label on two lines and is now 32 pixels on one line; the field beside it takes the room that is left over | `4c40d77` | 5.3 | None |
+| Every control meets the target size | DONE | The switches were 22 pixels and are now 24; the eight icon buttons that had no size rule were 23 pixels and are now 28; the responsive check fails on anything under 24 | `4c40d77` | 5.5 | None |
+| The layout is denser without losing hierarchy | DONE | The header bar, the settings navigation, the settings content padding, the board padding, the avatar bar buttons and the toast were all reduced, and the before and after captures show the cards keeping their titles and descriptions | `4c40d77` | 5.3 | None |
+| The narrow window keeps its controls | DONE | The sidebar folded at 800 pixels and the folded rail lost the search, the notifications and the workspace names, and the workspace rows collapsed to 16 pixel targets; the fold moved to 700 pixels, the rail is 72 pixels, the brand row is a column, a workspace is a 32 pixel square and the workspace menu is on the right click | `4c40d77` | 5.4 | None |
+| The responsive check is a gate, not a claim | DONE | Seven window sizes and three display scalings on four screens, 40 combinations, checking for sideways scroll, controls under 24 pixels, clipped words and walks that did not reach their screen; 0 problems | `4c40d77` | 5.4 | Repeat at each commit |
+| The before and after are recorded | DONE | The captures of all 21 screens are in `docs/screenshots/typography-before/` and `docs/screenshots/typography-after/`, and the narrow captures are in `docs/screenshots/responsive/`; the design system and the QA report were updated | `4c40d77` | 5.3 | None |
+| The accepted baseline was not replaced to hide a difference | DONE | The comparison against `docs/visual/v2d-fixed/` differs by 3.4% to 29.2% on the main area and is reported as such; the new state was captured into `docs/visual/v2e-type/`, against which the comparison is 0% on all eight screens | `4c40d77` | 14.1 | Repeat at each commit |
+| The gate passes on the typography work | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 1036 tests and 2 ignored, the release build succeeded, the smoke test 44 of 44, the crawler 21 screens with nothing wrong, every screen within the visual tolerance, and the secret scan clean with 12 rules | `4c40d77` | 14.3 | Repeat at each commit |
