@@ -923,3 +923,47 @@ dependency that switches on its test support.
 | The dependencies that no code uses are gone | DONE | Seven of the nine are removed, and the two that were kept are used in one and nineteen places | `0bb14a3` | 14.3 | None |
 | The gate passes on the security work | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 1076 tests and 2 ignored, the release build succeeded, the smoke test 44 of 44, the crawler 21 screens with nothing wrong, the visual comparison 0% on all eight screens, and the secret scan clean with 12 rules | `0bb14a3` | 14.3 | Repeat at each commit |
 | The audit document is written | OPEN | `docs/FINAL_SECURITY_AUDIT.md` does not exist yet | none | 14.3 | Next |
+
+---
+
+## 31. The security audit, the eighth batch and the audit document, 2026-11-22
+
+The eighth batch closes the findings that were still open, and the audit
+document records the outcome of all sixty-three findings from the three
+reviews.
+
+The only path that runs an MCP tool had no approval gate in it. The check
+lived in the Rig dispatch hook, in the caller, and the tool path skipped it,
+so the first tool call would have run without asking. The gate now sits
+inside the tool-running path, before the turn is claimed, and a call with no
+gate connected is refused rather than run. The capability a tool is judged by
+comes from the permissions the server declares, the strongest one wins, and a
+capability that reaches outside the workspace always asks.
+
+A marker file inside the profile caused the whole profile to be deleted on the
+next launch. The marker now sits beside the profile, it has to name the
+profile that is about to be removed, and a marker that names another profile
+removes nothing.
+
+A truncated skill set was passed to the model without notice, and the preamble
+now says how many skills were left out and why. The bundled skills carried no
+review marker and were never updated; they say that they were reviewed now,
+and a copy the person has not touched is refreshed when the embedded copy
+changes.
+
+`docs/FINAL_SECURITY_AUDIT.md` holds all sixty-three findings with their
+severity and their outcome. Forty-five are fixed and tested, three are
+mitigated with evidence, fourteen are accepted with the reason written down,
+and one is blocked. No Critical finding is open and no High finding is open.
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| A tool cannot run without the person answering | DONE | The gate sits inside the tool-running path, and a call with no gate connected is refused | `2d0716e` | 14.3 | None |
+| A server's declared permissions decide what is asked | DONE | The strongest permission wins, and a capability that reaches outside the workspace always asks | `2d0716e` | 14.3 | None |
+| A marker cannot delete a profile it does not name | DONE | The marker sits beside the profile and has to name it | `2d0716e` | 14.3 | None |
+| The model is told when the skill list was cut short | DONE | The preamble says how many skills were left out and why | `2d0716e` | 14.3 | None |
+| The bundled skills are reviewed and can be updated | DONE | They carry the review marker, and an untouched copy is refreshed while a changed copy is left alone | `2d0716e` | 14.3 | None |
+| The skill permission rule lives in one place | DONE | The rule is in the MCP crate and both engines use it | `2d0716e` | 14.3 | None |
+| Every finding is classified | DONE | `docs/FINAL_SECURITY_AUDIT.md` holds all sixty-three findings with their severity and their outcome | `2d0716e` | 14.3 | None |
+| No Critical or High finding is open | DONE | The document records none, and the one open finding is a Medium that is blocked on the installer | `2d0716e` | 14.3 | None |
+| The gate passes on the security work | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 1089 tests and 2 ignored, the release build succeeded, the smoke test 44 of 44, the crawler walked 21 screens and found nothing wrong, the visual comparison 0% on all eight screens, `cargo audit` reports no advisory against the build, the bill of materials matches the lock file, and the secret scan is clean with 12 rules | `2d0716e` | 14.3 | Repeat at each commit |
