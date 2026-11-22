@@ -286,6 +286,8 @@ The gates that were run after the last batch:
   both clean.
 - `cargo test --workspace`, with every test passing and none ignored beyond
   the two that were already ignored.
+- The count of entries in the Windows credential manager, read before and
+  after the test suite ran, which was the same both times.
 - A release build of the desktop shell.
 - The smoke test, the screen crawler and the visual comparison against the
   approved baseline.

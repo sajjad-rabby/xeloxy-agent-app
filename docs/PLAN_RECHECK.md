@@ -951,10 +951,12 @@ review marker and were never updated; they say that they were reviewed now,
 and a copy the person has not touched is refreshed when the embedded copy
 changes.
 
-`docs/FINAL_SECURITY_AUDIT.md` holds all sixty-three findings with their
-severity and their outcome. Forty-five are fixed and tested, three are
-mitigated with evidence, fourteen are accepted with the reason written down,
-and one is blocked. No Critical finding is open and no High finding is open.
+`docs/FINAL_SECURITY_AUDIT.md` holds every finding with their severity and
+their outcome. The eighth batch left forty-five of them fixed and tested,
+three mitigated with evidence, fourteen accepted with the reason written down,
+and one blocked. No Critical finding is open and no High finding is open. The
+cleanup that came before the release found one more finding, which section 32
+records.
 
 | Requirement | Status | Evidence | Commit | Owner | Next action |
 |---|---|---|---|---|---|
@@ -964,6 +966,37 @@ and one is blocked. No Critical finding is open and no High finding is open.
 | The model is told when the skill list was cut short | DONE | The preamble says how many skills were left out and why | `2d0716e` | 14.3 | None |
 | The bundled skills are reviewed and can be updated | DONE | They carry the review marker, and an untouched copy is refreshed while a changed copy is left alone | `2d0716e` | 14.3 | None |
 | The skill permission rule lives in one place | DONE | The rule is in the MCP crate and both engines use it | `2d0716e` | 14.3 | None |
-| Every finding is classified | DONE | `docs/FINAL_SECURITY_AUDIT.md` holds all sixty-three findings with their severity and their outcome | `2d0716e` | 14.3 | None |
+| Every finding is classified | DONE | `docs/FINAL_SECURITY_AUDIT.md` holds every finding with its severity and its outcome | `2d0716e` | 14.3 | None |
 | No Critical or High finding is open | DONE | The document records none, and the one open finding is a Medium that is blocked on the installer | `2d0716e` | 14.3 | None |
 | The gate passes on the security work | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 1089 tests and 2 ignored, the release build succeeded, the smoke test 44 of 44, the crawler walked 21 screens and found nothing wrong, the visual comparison 0% on all eight screens, `cargo audit` reports no advisory against the build, the bill of materials matches the lock file, and the secret scan is clean with 12 rules | `2d0716e` | 14.3 | Repeat at each commit |
+
+## 32. The credential store the test suite left behind, 2026-11-22
+
+The machine was being cleaned up for the release and the Windows credential
+manager turned out to hold three hundred and thirty-two entries whose names
+all began with `XELOXY-test-`. Every one of them was left by a test run. The
+tests write to the real credential manager, because that is the only way to
+test the real thing, and they never removed what they wrote.
+
+A test vault now removes every credential it created when the last copy of it
+is dropped. The vault keeps the list of names it wrote, so the cleanup does
+not depend on the test remembering to call anything, and it happens when the
+test finishes rather than at some later point. Every test that touches the
+real store uses it: the six helpers in the interface crate, the engine
+supervisor tests, the connector token tests and the migration import test.
+The security crate offers it through its test support module.
+
+The three hundred and thirty-two entries the old harness had left on this
+machine were removed, and the one entry the engine tests had left under a
+fixed name was removed as well. The five entries that belong to the person,
+the connector tokens and the sidecar password, were left alone.
+
+The finding is recorded as D1 in the audit document, so the register now holds
+sixty-four findings, forty-six of them fixed and tested.
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| The test suite leaves nothing in the credential store | DONE | A test vault removes what it wrote when the last copy of it is dropped, and every test that touches the real store uses it | `d6d906f` | 14.3 | None |
+| The entries already on the machine are gone | DONE | Three hundred and thirty-two stale test entries were removed, and the five entries that belong to the person were left alone | `d6d906f` | 14.3 | None |
+| The register is complete | DONE | The finding is D1 in the audit document, and the totals say sixty-four findings and forty-six fixed and tested | `d6d906f` | 14.3 | None |
+| The gate passes on the work | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with every test passing, and the count of test entries in the credential manager was the same before and after the suite ran | `d6d906f` | 14.3 | Repeat at each commit |
