@@ -784,5 +784,48 @@ audit log.
 | A tool that tries to steer the model is refused | DONE | The description and the input schema are both scanned | `6ce012b` | 14.3 | None |
 | The server lifecycle is audited | DONE | The add, the update, the remove, the start, the stop and the sign-in are all written down with the server id and the transport | `6ce012b` | 14.3 | None |
 | The gate passes on the security work | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 1067 tests and 2 ignored, and the secret scan clean with 12 rules | `6ce012b` | 14.3 | Repeat at each commit |
-| The remaining findings are worked | OPEN | The password generator and the temporary files, the controls that do nothing, and the dependency advisories and the notices are still to do | none | 14.3 | Batches 5 to 7 |
+| The remaining findings are worked | OPEN | The password generator and the temporary files are done in section 28; the controls that do nothing, and the dependency advisories and the notices, are still to do | none | 14.3 | Section 28, then batches 6 and 7 |
+| The audit document is written | OPEN | `docs/FINAL_SECURITY_AUDIT.md` does not exist yet | none | 14.3 | After batch 7 |
+
+## 28. The security audit, the fifth batch, 2026-11-22
+
+The fifth batch covers the findings that were about how a value is made and
+where it is written.
+
+The password the local server is started with was made by a generator seeded
+with the clock and the process id, so it could be run backwards from what it
+produced. It is drawn from the operating system's random source now, 48
+characters from a 62 character alphabet, with the bytes that would favour one
+character over another thrown away, and the generator answers with an error
+rather than fall back to a weak password.
+
+The recording of the person, the folder the speech to text tool writes into,
+the worker script that runs the transcription and the synthesised speech were
+named after the clock and a counter, so another program on the same machine
+could work out where they were going to be written. The names are drawn from
+the random source now.
+
+The credential manager hands over a blob that has to be freed. The blob was
+freed when the value was read, but not when the value turned out not to be
+text, so a secret that was not text stayed in the process memory. It is freed
+on that path too now, and a test reads the same secret three times to show
+that the stored credential survives the free.
+
+The configuration XELOXY writes for the sidecar asked before the agent edits a
+file, runs a command, fetches a page or reaches outside the authorised
+folders, but it had no rule for the MCP tools, while the settings screen told
+the person that MCP tools ask first. The sidecar names an MCP tool
+`<server>_<tool>`, and the name of the server is not known when the file is
+written, so the rule matches any action with an underscore in it. The one
+built-in action that is not an MCP tool is allowed again after it, so the rule
+asks for MCP tools and nothing else changes.
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| The password of the local server cannot be run backwards | DONE | The password is drawn from the operating system's random source, the biased bytes are thrown away, and the generator answers with an error rather than fall back | `f016915` | 14.3 | None |
+| The temporary files cannot be guessed | DONE | The recording, the speech to text folder, the worker script and the synthesised speech are named from the random source | `f016915` | 14.3 | None |
+| The vault frees the blob on every path | DONE | The blob is freed when the value is not text as well, and a test reads the same secret three times | `f016915` | 14.3 | None |
+| The sidecar asks before an MCP tool runs | DONE | The configuration has a rule for the MCP tool actions, and the one built-in action that is not an MCP tool keeps the answer it had | `f016915` | 14.3 | None |
+| The gate passes on the security work | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 1071 tests and 2 ignored, and the secret scan clean with 12 rules | `f016915` | 14.3 | Repeat at each commit |
+| The remaining findings are worked | OPEN | The controls that do nothing, and the dependency advisories and the notices, are still to do | none | 14.3 | Batches 6 and 7 |
 | The audit document is written | OPEN | `docs/FINAL_SECURITY_AUDIT.md` does not exist yet | none | 14.3 | After batch 7 |
