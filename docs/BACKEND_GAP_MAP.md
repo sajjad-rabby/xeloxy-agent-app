@@ -218,6 +218,14 @@ shell while the app is running; a reminder that comes due after the app has
 been closed is fired when the app opens again. No background service and no
 startup entry is created, because that needs the person's approval first.
 
+The toast carries XELOXY's own identity, not another program's. The desktop
+shell sets the application id `com.xeloxy.desktop` on the process at startup,
+registers it for the current user with the XELOXY name and the executable's
+icon, and passes it on every notification. The notification area carries the
+XELOXY cube, with a menu to open the window or quit. The toast's small logo is
+not drawn for an application that is not installed; the name is what the
+person reads and it is correct.
+
 The cache holds derived data only. It sits beside the profile, never inside
 it, and the backend refuses to touch it when the two overlap. The window's
 own folder is in use while the app runs, so a reset writes a marker and the

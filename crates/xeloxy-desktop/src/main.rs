@@ -10,6 +10,8 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod identity;
+mod tray;
 mod window_state;
 
 use std::sync::{Arc, Mutex};
@@ -17,7 +19,6 @@ use std::time::Duration;
 
 use tauri::webview::{PermissionKind, PermissionResponse};
 use tauri::{PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder, WindowEvent};
-use tauri_plugin_notification::NotificationExt;
 use xeloxy_core::{AppConfig, XeloxyPaths};
 
 use window_state::{WindowState, DEFAULT_HEIGHT, DEFAULT_WIDTH};
@@ -51,11 +52,22 @@ fn main() -> anyhow::Result<()> {
     a fixed port, so this copy waits for the old one to let go of it. */
     wait_for_another_copy();
 
+    /* The app says which identity it has before it makes a window, because
+    the shell reads the identity when it groups the window and when it
+    shows a toast. */
+    identity::set_process_identity();
+
     tauri::Builder::default()
-        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             let handle = app.handle().clone();
             let paths = root_paths();
+            /* The shell is told where to find the app's name and picture,
+            so a toast carries "XELOXY" and the app's own cube rather than
+            the name of whatever program started it. */
+            identity::register_with_the_shell();
+            /* The app's place in the notification area, so it can be found
+            when the window is behind something else. */
+            tray::build(&handle)?;
             /* A removal asked for this profile. The profile is taken away
             now, before anything opens it, and the app carries on with
             the profile it falls back to. */
@@ -112,7 +124,7 @@ fn main() -> anyhow::Result<()> {
             /* The shell listens for the reminders before the watcher starts,
             so a reminder that is already due when the app opens is
             announced rather than missed. */
-            watch_for_reminders(&handle, &shared);
+            watch_for_reminders(&shared);
             let shared_for_server = Arc::clone(&shared);
             tauri::async_runtime::spawn(async move {
                 if let Err(err) = run_server(listener, shared_for_server).await {
@@ -347,23 +359,25 @@ fn write_state(paths: &XeloxyPaths, state: &WindowState) {
 /// box, and the notification is what the person sees when the window is
 /// behind something else. A failure to show it is logged and nothing more,
 /// because the reminder itself has already been recorded.
-fn show_notification(handle: &tauri::AppHandle, title: &str, kind: &str) {
+///
+/// The toast carries the app's own identity, so Windows names it XELOXY
+/// and shows the app's cube. Without that, the toast is attributed to
+/// whatever program happened to start the app.
+fn show_notification(title: &str, kind: &str) {
     let label = if kind == "alarm" { "Alarm" } else { "Reminder" };
-    let result = handle
-        .notification()
-        .builder()
-        .title("XELOXY")
-        .body(format!("{label}: {title}"))
-        .show();
-    if let Err(err) = result {
+    let mut notification = notify_rust::Notification::new();
+    notification
+        .summary(identity::DISPLAY_NAME)
+        .body(&format!("{label}: {title}"))
+        .app_id(identity::APP_USER_MODEL_ID);
+    if let Err(err) = notification.show() {
         tracing::warn!(target: "xeloxy::desktop", "the notification could not be shown: {err}");
     }
 }
 
 /// Listen for the reminders and show each one as a Windows notification.
-fn watch_for_reminders(handle: &tauri::AppHandle, shared: &Arc<xeloxy_ui::state::AppState>) {
+fn watch_for_reminders(shared: &Arc<xeloxy_ui::state::AppState>) {
     let mut reminders = shared.bus.subscribe();
-    let handle = handle.clone();
     tauri::async_runtime::spawn(async move {
         loop {
             let event = match reminders.recv().await {
@@ -372,7 +386,7 @@ fn watch_for_reminders(handle: &tauri::AppHandle, shared: &Arc<xeloxy_ui::state:
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
             };
             if let xeloxy_core::AppEvent::Reminder { title, kind, .. } = event {
-                show_notification(&handle, &title, &kind);
+                show_notification(&title, &kind);
             }
         }
     });

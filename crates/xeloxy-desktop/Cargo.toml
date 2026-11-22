@@ -11,7 +11,7 @@ description = "The XELOXY desktop shell: a native window around the local UI ser
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
 xeloxy-core.workspace = true
 xeloxy-ui.workspace = true
 tokio.workspace = true
@@ -21,4 +21,14 @@ tracing-subscriber.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 raw-window-handle.workspace = true
-tauri-plugin-notification = "2"
+# The Windows toast. The notification plugin was not used: it leaves the
+# app's own identity off the toast unless the app is run from its
+# installed folder, so a toast said "Windows PowerShell" instead of
+# "XELOXY" whenever the app was started from a build folder.
+notify-rust = "4"
+
+[target.'cfg(windows)'.dependencies]
+# The app's own identity, so Windows can name it.
+windows = { version = "0.57", features = ["Win32_UI_Shell"] }
+# The place the shell looks the identity up.
+winreg = "0.56"

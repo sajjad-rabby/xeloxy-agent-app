@@ -904,7 +904,7 @@ the installed release build, not on the development executable.
 | --- | --- | --- | --- | --- | --- | --- |
 | V2-G1 | The executable name and icon | P1 | V2-F6 | The main executable is named `xeloxy-desktop.exe` and carries the official XELOXY icon | COMPLETE | small |
 | V2-G2 | The Windows version information | P1 | V2-F6 | The executable reports ProductName XELOXY, FileDescription XELOXY Desktop, Company/Publisher Symcora, Sole Developer Sajjad Rabby, and the product and file versions | IN PROGRESS | small |
-| V2-G3 | The AppUserModelID | P1 | V2-F6 | One consistent AppUserModelID is set for the application and its shortcuts | COMPLETE | small |
+| V2-G3 | The AppUserModelID | P1 | V2-F6 | One consistent AppUserModelID is set for the application and its shortcuts. The earlier mark was wrong: the toast was attributed to Windows PowerShell, so the id was not in force. It is now set on the process and passed on every toast; the record is section 25 | COMPLETE | small |
 | V2-G4 | The Start Menu shortcut icon | P1 | V2-F6 | The Start Menu and the other approved shortcuts use the correct XELOXY icon | IN PROGRESS | small |
 | V2-G5 | The process tree in Task Manager | P1 | V2-F6 | The installed release build's process tree is inspected in Task Manager and recorded | COMPLETE | medium |
 | V2-G6 | XELOXY as the identifiable main application | P1 | V2-G5 | XELOXY appears as the main application with its logo where Windows supports application grouping | COMPLETE | medium |
@@ -950,7 +950,7 @@ note, so it fires whether or not the engine is running.
 | ID | Item | What was found and what was done | Evidence | Status |
 | --- | --- | --- | --- | --- |
 | R-1 | The reminder engine | The alarm box in the interface was dead code: the state held a number where a reminder belongs, nothing ever set it, and the snooze and the dismissal read an id that was never there. The to-do list was also saved without an id or a fired flag, so a reminder could not be named and could fire again on every tick. The backend now owns the reminder bookkeeping: a task carries its own id, a reminder that has fired waits for the person, and a snooze brings it back later. The list itself still belongs to the interface, and saving it does not clear a fired flag or a snooze | Nine tests on the due, snooze and dismissal rules and two on the save that keeps them, all passing. The workspace suite is 208 tests | COMPLETE |
-| R-2 | The Windows notification | The desktop shell now carries the notification plugin and listens for the reminders on the shared bus, so a reminder that comes due is shown by Windows even when the window is behind something else. The shell listens before the watcher starts, so a reminder that was already due when the app opened is announced rather than missed | The toast was captured on the screen of the running release build: "XELOXY / Alarm: Test reminder" | COMPLETE |
+| R-2 | The Windows notification | The desktop shell now carries the notification plugin and listens for the reminders on the shared bus, so a reminder that comes due is shown by Windows even when the window is behind something else. The shell listens before the watcher starts, so a reminder that was already due when the app opened is announced rather than missed. The plugin has since been replaced by the notification library used directly, because the plugin left the toast attributed to Windows PowerShell; see section 25 | The toast was captured on the screen of the running release build: "XELOXY / Alarm: Test reminder" | COMPLETE |
 | R-3 | The interface | The time and kind fields are live, the test reminder fires a real reminder on the real list, the alarm box offers a snooze and a dismissal, and an alarm sounds. A reminder that came due while the app was closed is shown when the app opens again | A live probe of sixteen checks passed: the fields are enabled, the event arrives on the stream, the alarm box is on the screen with both buttons, and the dismissal and the snooze are kept. The smoke test is 42 of 42, the crawler found nothing wrong on 21 screens, and every screen is within the visual tolerance | COMPLETE |
 | R-4 | The background service | A reminder that comes due after the app has been closed is fired when the app opens again. A separate background service and a startup entry are not created, because the directive asks for the person's approval before either is made | The directive's rule is recorded in the gap map and in this list | OPEN, needs the person's approval |
 
@@ -1054,6 +1054,50 @@ engine that timed out each say what they are.
 | V-2 | The slow voice input | The command line tool loaded its model on every request. A worker process keeps the model loaded and answers one piece of work at a time | The live probe transcribed the same clip in 4.7 seconds the first time and about 1.0 second after that, with the exact words. The old path took 12.8 seconds every time. The worker process was found running with the base model | COMPLETE |
 | V-3 | The reason a chat failed | The page replaced the backend's reason with a fixed sentence. The transcript now carries the reason | The live probe made the chat fail with a known reason and the transcript read "The request failed: the engine did not answer in 30 seconds" | COMPLETE |
 | V-4 | The gate | The whole gate passed on the release build | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 1036 tests, the release build succeeded, the smoke test 44 of 44, the crawler 21 screens with nothing wrong, every screen within the visual tolerance, and the secret scan found nothing | COMPLETE |
+
+## 25. The window identity (2026-11-22)
+
+The reminder toast worked, but it was not XELOXY's toast. The heading said
+"XELOXY" and the line above it said "Windows PowerShell", and the
+application had no presence in the notification area at all.
+
+The cause was in the plugin, not in the app. `tauri-plugin-notification`
+2.8.1 sets the toast's application id only when the executable's folder does
+not end with `target\debug` or `target\release`. A release build is exactly
+that folder, so the id was never set, and the notification library underneath
+fell back to the id it uses for its own fallback notifier, which belongs to
+Windows PowerShell. The plugin's builder has no method to set the id by hand.
+The plugin was therefore removed and the shell now speaks to the notification
+library directly, with the application id passed on every toast.
+
+The shell now owns its Windows identity. `crates/xeloxy-desktop/src/identity.rs`
+declares the application id `com.xeloxy.desktop` and the name `XELOXY`. At
+startup it sets the process's application id with
+`SetCurrentProcessExplicitAppUserModelID`, and it registers the same id under
+the current user's `Software\Classes\AppUserModelId` with the display name and
+the executable's icon path, so the shell can name the application even when the
+window is closed. Every toast carries the id explicitly.
+
+The notification area now carries the XELOXY cube. A tray icon is built from
+the same 32 pixel icon the executable carries, with a menu that opens the
+window or quits the application, and a left click restores the window. Closing
+the window still quits the application: no background residency was added,
+because the directive asks for the person's approval before the app keeps
+running or starts with Windows.
+
+One cosmetic limit is recorded rather than papered over. The toast's small
+logo is not drawn by this Windows build for an application that is not
+installed. The notification library offers no call to set it on Windows; the
+executable's identity and the registered icon are what the shell has to work
+with, and the installed build's Start Menu shortcut is the remaining piece.
+The attribution name, which is what the person reads, is correct now.
+
+| ID | Item | What was found and what was done | Evidence | Status |
+| --- | --- | --- | --- | --- |
+| T-1 | The toast said Windows PowerShell | The notification plugin skips the application id in `target\release` builds, and its fallback id belongs to PowerShell. The plugin was removed and the shell now passes `com.xeloxy.desktop` on every toast | The toast was captured on the running release build and the line above the heading read "XELOXY" | COMPLETE |
+| T-2 | The shell identity | The process's application id is set at startup and the id is registered for the current user with the display name XELOXY and the executable's icon path | The registry key holds DisplayName XELOXY and the IconUri points at `target\release\xeloxy-desktop.exe`; the executable reports FileDescription and ProductName XELOXY | COMPLETE |
+| T-3 | The notification area | There was no icon in the notification area. A tray icon built from the executable's 32 pixel cube now opens the window on a left click and offers Open and Quit on its menu | The icon was found in the notification area on the running release build, with the XELOXY cube | COMPLETE |
+| T-4 | The gate | The whole gate passed on the release build | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 1036 tests, the release build succeeded, the smoke test 44 of 44, the crawler 21 screens with nothing wrong, every screen within the visual tolerance, and the secret scan found nothing | COMPLETE |
 
 ---
 
