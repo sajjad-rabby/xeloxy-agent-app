@@ -1278,9 +1278,71 @@ update, the remove, the start, the stop and the sign-in.
 | S-17 | The server lifecycle | Nothing was written down when a server was added, removed, started, stopped or signed in. All of it is in the audit log now, with the server id and the transport | `the_lifecycle_of_a_server_is_audited`, `a_sign_in_is_written_to_the_audit_log` | COMPLETE |
 | S-18 | The gate | The whole gate passed on the working tree | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 1067 tests and 2 ignored | COMPLETE |
 
-The remaining findings are in batches 5 to 7: the password generator and the
+The remaining findings were in batches 5 to 7: the password generator and the
 temporary files, the controls that do nothing, and the dependency advisories
-and the notices. The audit document itself is written after those.
+and the notices. Batch 5 is recorded in section 28, and the audit document
+itself is written after the last batch.
+
+---
+
+## 28. The security audit, the fifth batch (2026-11-22)
+
+The fifth batch covers the findings that were about how a value is made and
+where it is written: the password the local server is started with, the
+temporary files the voice code leaves behind, and the rule the sidecar's own
+configuration was missing for MCP tools. The vault was read again while the
+batch was worked, and one thing was found there as well.
+
+### The password of the local server
+
+The sidecar listens on the loopback address behind a password, and the
+password was made by a generator that was seeded with the clock and the
+process id. A generator like that can be run backwards from what it produced,
+so the password was not really a secret. It is drawn from the operating
+system's random source now: 48 characters from a 62 character alphabet, with
+the bytes that would favour one character over another thrown away. The
+generator answers with an error when the random source is not there, so the
+sidecar is never started with a weak password instead.
+
+### The temporary files
+
+The recording of the person, the folder the speech to text tool writes into,
+the worker script that runs the transcription and the synthesised speech were
+all named after the clock and a counter. Another program on the same machine
+could work out where they were going to be written and read them first. The
+names are drawn from the random source now.
+
+### The vault
+
+The credential manager hands over a blob that has to be freed. The blob was
+freed when the value was read, but not when the value turned out not to be
+text, so a secret that was not text stayed in the process memory. It is freed
+on that path too now, and a test reads the same secret three times to show
+that the stored credential survives the free.
+
+### The rule the sidecar was missing
+
+The configuration XELOXY writes for the sidecar asks before the agent edits a
+file, runs a command, fetches a page or reaches outside the authorised
+folders. It had no rule for the MCP tools, so a sidecar that could reach an
+MCP server had no prompt for it, while the settings screen told the person
+that MCP tools ask first. The sidecar names an MCP tool `<server>_<tool>`,
+and the name of the server is not known when the file is written, so the rule
+matches any action with an underscore in it. The one built-in action that is
+not an MCP tool is allowed again after it, so the rule asks for MCP tools and
+nothing else changes.
+
+| ID | Item | What was found and what was done | Evidence | Status |
+| --- | --- | --- | --- | --- |
+| S-19 | The password of the local server | The password was made by a generator seeded with the clock and the process id, so it could be run backwards. It is drawn from the operating system's random source now, and the generator fails rather than fall back | `the_password_does_not_come_from_the_clock`, `generated_passwords_are_long_and_unique` | COMPLETE |
+| S-20 | The temporary files | The recording, the speech to text folder, the worker script and the synthesised speech were named after the clock and a counter. The names are drawn from the random source now | `a_temporary_name_cannot_be_guessed_from_the_clock` | COMPLETE |
+| S-21 | The vault blob | The blob the credential manager hands over was not freed when the value turned out not to be text. It is freed on that path now | `a_secret_can_be_read_more_than_once` | COMPLETE |
+| S-22 | The MCP rule in the sidecar configuration | The configuration asked before an edit, a command, a fetch or a path outside the authorised folders, but had no rule for the MCP tools. It asks for them now, and the one built-in action that is not an MCP tool keeps the answer it had | `the_sidecar_asks_before_it_uses_an_mcp_tool` | COMPLETE |
+| S-23 | The gate | The whole gate passed on the working tree | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 1071 tests and 2 ignored | COMPLETE |
+
+The remaining findings are in batches 6 and 7: the controls that do nothing,
+and the dependency advisories and the notices. The audit document itself is
+written after those.
 
 ---
 

@@ -19,3 +19,4 @@ thiserror.workspace = true
 anyhow.workspace = true
 futures-util.workspace = true
 base64 = "0.22"
+getrandom.workspace = true

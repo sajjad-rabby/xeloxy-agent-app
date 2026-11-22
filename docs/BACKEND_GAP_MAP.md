@@ -298,9 +298,9 @@ after the last batch.
 | B9 | Low | Nothing was written down when a server was added, removed, started, stopped or signed in | All of it is in the audit log, with the server id and the transport | Fixed and tested |
 | B10 | Informational | An action the approval bridge does not recognise falls back to the connector capability, which still asks | The path already fails closed; a test now says so | Accepted with documented reasoning |
 | B11 | Low | The sidecar is not given XELOXY's MCP servers, so the tool set differs between the two engine paths | Not a vulnerability but a parity gap; it is recorded in the audit document and left for the release review | Accepted with documented reasoning |
-| AUD-10 | Medium | The temporary files in the voice and window code have predictable names | Not yet worked | Open |
-| AUD-11 | Medium | The profile password is generated with a non-cryptographic generator | Not yet worked | Open |
-| AUD-12 | Medium | The sidecar's MCP permission rule is not read by the sidecar configuration | Not yet worked | Open |
+| AUD-10 | Medium | The temporary files in the voice and window code have predictable names | The names are drawn from the random source instead of the clock and a counter | Fixed and tested |
+| AUD-11 | Medium | The profile password is generated with a non-cryptographic generator | The password is drawn from the operating system's random source, and the generator answers with an error rather than fall back | Fixed and tested |
+| AUD-12 | Medium | The sidecar configuration has no rule for the MCP tool actions, so a sidecar that can reach an MCP server has no prompt for it | The configuration asks before an MCP tool runs, and the one built-in action that is not an MCP tool keeps the answer it had | Fixed and tested |
 | C1 | Medium | No dependency advisory scan is available; `cargo audit` is not installed | Not yet worked | Open |
 | C4 | High | The Kiri isolation switches are saved to the profile and read by nothing | Not yet worked | Open |
 

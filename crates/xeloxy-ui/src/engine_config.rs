@@ -8,9 +8,9 @@
 //! The file uses the OpenCode V2 shape:
 //!
 //! * `permissions` — an ordered list of `{action, resource, effect}` rules,
-//!   so a tool that wants to write or run a command asks the shared gate
-//!   first. The gate is the only thing that can allow it, and the answer is
-//!   recorded in one audit log.
+//!   so a tool that wants to write, run a command or reach an MCP server
+//!   asks the shared gate first. The gate is the only thing that can allow
+//!   it, and the answer is recorded in one audit log.
 //! * `agents` — XELOXY's own agent, so the sidecar answers as XELOXY.
 //!   The V2 name for the agent's prompt is `system`.
 //! * `provider` — the providers XELOXY has connected, so the sidecar can
@@ -50,7 +50,14 @@ pub fn config() -> Value {
             { "action": "edit", "resource": "*", "effect": "ask" },
             { "action": "shell", "resource": "*", "effect": "ask" },
             { "action": "webfetch", "resource": "*", "effect": "ask" },
-            { "action": "external_directory", "resource": "*", "effect": "ask" }
+            { "action": "external_directory", "resource": "*", "effect": "ask" },
+            // The sidecar names an MCP tool `<server>_<tool>`, and the server
+            // name is not known here, so the rule matches any action with an
+            // underscore in it. The last matching rule wins, so the one
+            // built-in action that is not an MCP tool is allowed again below
+            // and keeps the answer the base policy gives it.
+            { "action": "*_*", "resource": "*", "effect": "ask" },
+            { "action": "experimental_image_generate", "resource": "*", "effect": "allow" }
         ],
         "agents": {
             AGENT_NAME: {
@@ -256,6 +263,26 @@ mod tests {
             assert_eq!(rule["resource"], "*");
             assert_eq!(rule["effect"], "ask");
         }
+    }
+
+    #[test]
+    fn the_sidecar_asks_before_it_uses_an_mcp_tool() {
+        let value = config();
+        let rules = value["permissions"].as_array().expect("a list of rules");
+        let mcp = rules
+            .iter()
+            .position(|rule| rule["action"] == "*_*")
+            .unwrap_or_else(|| panic!("a rule for the MCP tool actions"));
+        assert_eq!(rules[mcp]["resource"], "*");
+        assert_eq!(rules[mcp]["effect"], "ask");
+        // The last matching rule wins, so the one built-in action that is
+        // not an MCP tool keeps the answer the base policy gives it.
+        let image = rules
+            .iter()
+            .position(|rule| rule["action"] == "experimental_image_generate")
+            .unwrap_or_else(|| panic!("a rule for image generation"));
+        assert_eq!(rules[image]["effect"], "allow");
+        assert!(mcp < image, "the image rule has to come after the MCP rule");
     }
 
     #[test]

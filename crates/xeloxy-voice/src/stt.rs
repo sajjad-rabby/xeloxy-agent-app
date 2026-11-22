@@ -203,7 +203,7 @@ impl SttEngine {
     /// transcription. The worker is used when it can run; the command line
     /// tool is the fallback when it cannot.
     async fn transcribe_local(&self, pcm_bytes: &[u8]) -> Result<String> {
-        let wav_path = std::env::temp_dir().join(format!("xeloxy-voice-{}.wav", next_boundary()));
+        let wav_path = std::env::temp_dir().join(format!("xeloxy-voice-{}.wav", unique_name()));
         write_wav(&wav_path, pcm_bytes, 16_000)
             .map_err(|error| XeloxyError::Voice(format!("failed to write temp wav: {error}")))?;
 
@@ -331,7 +331,7 @@ impl SttEngine {
         binary: &std::path::Path,
         wav: &std::path::Path,
     ) -> Result<String> {
-        let out_dir = std::env::temp_dir().join(format!("xeloxy-whisper-{}", next_boundary()));
+        let out_dir = std::env::temp_dir().join(format!("xeloxy-whisper-{}", unique_name()));
         std::fs::create_dir_all(&out_dir).map_err(|error| {
             XeloxyError::Voice(format!("failed to create whisper output dir: {error}"))
         })?;
@@ -420,7 +420,7 @@ impl LocalWorker {
             .ok_or_else(|| "no Python interpreter was found on PATH".to_string())?;
         let model = cached_faster_whisper_model().unwrap_or_else(|| "base".to_string());
 
-        let script = std::env::temp_dir().join(format!("xeloxy-whisper-{}.py", next_boundary()));
+        let script = std::env::temp_dir().join(format!("xeloxy-whisper-{}.py", unique_name()));
         std::fs::write(&script, WORKER_SCRIPT)
             .map_err(|error| format!("failed to write the speech to text worker: {error}"))?;
 
@@ -645,6 +645,15 @@ fn next_boundary() -> String {
     format!("xeloxy-voice-{nanos:032x}-{counter:08x}")
 }
 
+/// A name for a temporary file or folder.
+///
+/// The name is drawn from the random source rather than from the clock, so
+/// another program on this machine cannot guess where the recording or the
+/// worker script is going to be written.
+fn unique_name() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
 /// Extract the transcript from a JSON response with a `text` field, falling
 /// back to the raw body text.
 fn transcript_from_json(body: &[u8], provider: &str) -> String {
@@ -713,6 +722,23 @@ mod tests {
             local,
             available: true,
         }
+    }
+
+    /// The name of a temporary file is not worked out from the clock.
+    ///
+    /// The recording of the person and the worker script are written to the
+    /// temporary folder, so the name has to be one another program on this
+    /// machine cannot guess.
+    #[test]
+    fn a_temporary_name_cannot_be_guessed_from_the_clock() {
+        let first = unique_name();
+        let second = unique_name();
+        assert_ne!(first, second);
+        assert_eq!(first.len(), 36, "the name is a uuid");
+        assert!(
+            first.chars().all(|c| c.is_ascii_hexdigit() || c == '-'),
+            "the name holds no clock reading: {first}"
+        );
     }
 
     #[test]

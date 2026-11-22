@@ -362,7 +362,16 @@ impl CredentialVault {
                     credential.credential_blob_size as usize,
                 )
             };
-            let value = String::from_utf8(slice.to_vec()).map_err(|_| VaultError::NotUtf8)?;
+            /* The blob is freed before the value is handed back, and also
+            before an error is returned, so the secret does not stay in the
+            process memory longer than it has to. */
+            let value = match String::from_utf8(slice.to_vec()) {
+                Ok(value) => value,
+                Err(_) => {
+                    unsafe { ffi::CredFree(out as *mut c_void) };
+                    return Err(VaultError::NotUtf8);
+                }
+            };
 
             unsafe { ffi::CredFree(out as *mut c_void) };
 
@@ -584,6 +593,26 @@ mod tests {
             "the credential must be removable"
         );
         assert!(vault.load(&name).is_err());
+    }
+
+    /// A secret can be read more than once.
+    ///
+    /// The blob the credential manager hands over is freed before the value
+    /// is returned, and the stored credential has to survive that.
+    #[cfg(windows)]
+    #[test]
+    fn a_secret_can_be_read_more_than_once() {
+        let _guard = crate::test_support::vault_guard();
+        let isolated = IsolatedVault::new("reread");
+        let vault = &isolated.vault;
+        let name = format!("test-{}", uuid::Uuid::new_v4());
+        let value = format!("value-{}", uuid::Uuid::new_v4());
+
+        isolated.store(&name, &value, CredentialKind::ProviderApiKey);
+        for _ in 0..3 {
+            let loaded = vault.load(&name).expect("load should succeed");
+            assert_eq!(loaded.expose(), value);
+        }
     }
 
     #[cfg(windows)]

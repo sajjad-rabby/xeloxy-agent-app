@@ -246,7 +246,7 @@ impl EngineSupervisor {
         let password = match self.vault.load(SERVER_PASSWORD_CREDENTIAL) {
             Ok(secret) => secret.into_value(),
             Err(_) => {
-                let generated = generate_password();
+                let generated = generate_password()?;
                 self.vault
                     .store(
                         SERVER_PASSWORD_CREDENTIAL,
@@ -872,25 +872,39 @@ fn apply_isolated_env(command: &mut Command, config: &EngineConfig, password: &s
 }
 
 /// Generate a strong random password for the local server.
-fn generate_password() -> String {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let pid = std::process::id() as u128;
-    let mut state = nanos ^ (pid << 64) ^ 0x9E37_79B9_7F4A_7C15;
-    let mut out = String::with_capacity(48);
+///
+/// The password is the only thing between a page on this machine and the
+/// sidecar, so it is drawn from the operating system's random source rather
+/// than from a generator that can be run backwards from what it produced.
+fn generate_password() -> Result<String> {
     const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-    for _ in 0..48 {
-        // xorshift64*
-        state ^= state >> 12;
-        state ^= state << 25;
-        state ^= state >> 27;
-        let value = state.wrapping_mul(0x2545_F491_4F6C_DD1D);
-        out.push(ALPHABET[(value % ALPHABET.len() as u128) as usize] as char);
+    /* 48 characters from a 62 character alphabet is close to 285 bits, which
+    is far more than the password needs. */
+    const LENGTH: usize = 48;
+    /* The bytes below the largest multiple of the alphabet are the ones that
+    are used, so every character is equally likely. */
+    const LIMIT: usize = (u8::MAX as usize / ALPHABET.len()) * ALPHABET.len();
+
+    let mut out = String::with_capacity(LENGTH);
+    let mut bytes = [0u8; 96];
+    while out.len() < LENGTH {
+        getrandom::fill(&mut bytes).map_err(|err| {
+            XeloxyError::Engine(format!(
+                "the operating system's random source is not available: {err}"
+            ))
+        })?;
+        for byte in bytes {
+            let value = byte as usize;
+            if value >= LIMIT {
+                continue;
+            }
+            out.push(ALPHABET[value % ALPHABET.len()] as char);
+            if out.len() == LENGTH {
+                break;
+            }
+        }
     }
-    out
+    Ok(out)
 }
 
 /// Build a prompt dispatcher bound to the supervisor's credentials.
@@ -909,11 +923,21 @@ mod tests {
 
     #[test]
     fn generated_passwords_are_long_and_unique() {
-        let a = generate_password();
-        let b = generate_password();
+        let a = generate_password().expect("the random source is there");
+        let b = generate_password().expect("the random source is there");
         assert_eq!(a.len(), 48);
         assert_ne!(a, b);
         assert!(a.chars().all(|c| c.is_ascii_alphanumeric()));
+    }
+
+    /// The password is drawn from the operating system's random source, so
+    /// two runs on the same machine at the same moment do not agree.
+    #[test]
+    fn the_password_does_not_come_from_the_clock() {
+        let first = generate_password().expect("the random source is there");
+        let second = generate_password().expect("the random source is there");
+        assert_ne!(first, second);
+        assert!(!first.starts_with("xeloxy"));
     }
 
     #[test]

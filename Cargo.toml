@@ -68,6 +68,9 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 sysinfo = "0.33"
 rustfft = "6"
 uuid = { version = "1", features = ["v4", "serde"] }
+# The operating system's random source. It is used where a value has to be
+# unguessable rather than merely unique.
+getrandom = "0.3"
 chrono = { version = "0.4", features = ["serde", "clock"] }
 dirs = "6"
 once_cell = "1"

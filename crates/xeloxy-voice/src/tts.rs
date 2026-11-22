@@ -409,11 +409,12 @@ fn resample_mono(samples: &[i16], from: u32, to: u32) -> Vec<i16> {
 }
 
 /// A short unique suffix for temporary file names.
+///
+/// The name is drawn from the random source rather than from the process id
+/// and a counter, so another program on this machine cannot guess where the
+/// synthesised speech is going to be written.
 fn unique_suffix() -> String {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let count = COUNTER.fetch_add(1, Ordering::Relaxed);
-    format!("{}-{}", std::process::id(), count)
+    uuid::Uuid::new_v4().to_string()
 }
 
 /// The voice id without the `<provider>/` prefix, as the APIs expect it.

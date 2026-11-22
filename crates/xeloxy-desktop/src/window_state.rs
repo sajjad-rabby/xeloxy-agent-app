@@ -326,13 +326,9 @@ mod tests {
         assert_eq!(state.y, Some(40));
     }
 
-    /// A name for the temporary directory, without pulling in a dependency.
+    /// A name for the temporary directory, drawn from the random source so
+    /// two test runs cannot land in the same folder.
     fn uuid_like() -> String {
-        use std::time::{SystemTime, UNIX_EPOCH};
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
-        format!("{nanos}")
+        uuid::Uuid::new_v4().to_string()
     }
 }

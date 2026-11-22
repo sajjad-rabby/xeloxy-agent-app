@@ -18,3 +18,4 @@ thiserror.workspace = true
 rustfft.workspace = true
 futures-util.workspace = true
 once_cell.workspace = true
+uuid.workspace = true
