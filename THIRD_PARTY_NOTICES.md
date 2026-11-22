@@ -1,7 +1,7 @@
 # Third party notices
 
-Date: 2026-11-08
-Revision: `ed7e8a1` (branch `wip/phase0-2026-11-07`)
+Date: 2026-11-22
+Revision: `1a5cbf0` (branch `wip/phase0-2026-11-07`)
 Directive: *XELOXY Post-Build Audit, Workspace Expansion & Upgrade Directive* section 23
 
 ## XELOXY
@@ -25,15 +25,18 @@ cache.
 |---|---|---|
 | anyhow | 1.0.104 | MIT OR Apache-2.0 |
 | axum | 0.8.9 | MIT |
-| base64 | 0.23.1, 0.22.1, 0.21.7 | MIT OR Apache-2.0 |
+| base64 | 0.22.1 | MIT OR Apache-2.0 |
 | chrono | 0.4.45 | MIT OR Apache-2.0 |
 | clap | 4.6.7 | MIT OR Apache-2.0 |
-| dirs | 7.0.0, 6.0.0 | MIT OR Apache-2.0 |
+| dirs | 7.0.0 | MIT OR Apache-2.0 |
 | futures-util | 0.3.34 | MIT OR Apache-2.0 |
-| libc | 0.2.191 | MIT OR Apache-2.0 |
+| getrandom | 0.3.4 | MIT OR Apache-2.0 |
+| notify-rust | 4.19.0 | MIT OR Apache-2.0 |
 | once_cell | 1.21.4 | MIT OR Apache-2.0 |
+| raw-window-handle | 0.6.2 | MIT OR Apache-2.0 OR Zlib |
 | redb | 2.6.4 | MIT OR Apache-2.0 |
-| reqwest | 0.13.5, 0.12.28 | MIT OR Apache-2.0 |
+| reqwest | 0.13.5 | MIT OR Apache-2.0 |
+| rfd | 0.18.0 | MIT |
 | rig | 0.46.0 | MIT |
 | rustfft | 6.4.1 | MIT OR Apache-2.0 |
 | serde | 1.0.229 | MIT OR Apache-2.0 |
@@ -43,16 +46,17 @@ cache.
 | tauri | 2.12.5 | Apache-2.0 OR MIT |
 | tauri-build | 2.7.4 | Apache-2.0 OR MIT |
 | tempfile | 3.27.0 | MIT OR Apache-2.0 |
-| thiserror | 2.0.21, 1.0.69 | MIT OR Apache-2.0 |
+| thiserror | 2.0.21 | MIT OR Apache-2.0 |
 | tokio | 1.54.1 | MIT |
 | tokio-util | 0.7.20 | MIT |
 | tower | 0.5.3 | MIT |
 | tower-http | 0.6.11 | MIT |
 | tracing | 0.1.44 | MIT |
 | tracing-subscriber | 0.3.23 | MIT |
-| url | 2.5.8 | MIT OR Apache-2.0 |
+| url | 2.5.9 | MIT OR Apache-2.0 |
 | uuid | 1.29.0 | Apache-2.0 OR MIT |
-| windows-sys | 0.61.2, 0.45.0 | MIT OR Apache-2.0 |
+| windows | 0.57.0 | MIT OR Apache-2.0 |
+| winreg | 0.56.0 | MIT |
 
 Rig is the second engine's framework. It is MIT licensed,
 `Copyright (c) 2024 Playgrounds Analytics Inc.`, from
@@ -62,10 +66,7 @@ crates are all under that licence.
 The transitive dependencies are pinned in `Cargo.lock` and carry their own
 licences. The complete set can be regenerated at any time:
 ```powershell
-cargo metadata --format-version 1 | ConvertFrom-Json |
-  ForEach-Object { $_.packages } |
-  Where-Object { $_.source } |
-  Select-Object name, version, license
+python tools/security/make-sbom.py
 ```
 
 The licences that appear in that set, beyond MIT and Apache-2.0, are BSD-3-Clause,

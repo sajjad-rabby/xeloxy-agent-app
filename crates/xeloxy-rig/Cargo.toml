@@ -11,10 +11,8 @@ description = "Rig adapter for XELOXY: a second, native Rust agent engine that s
 xeloxy-core = { workspace = true }
 xeloxy-security = { workspace = true }
 xeloxy-router = { workspace = true }
-xeloxy-tasks = { workspace = true }
 xeloxy-mcp = { workspace = true }
 
-anyhow = { workspace = true }
 thiserror = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -22,7 +20,6 @@ tokio = { workspace = true }
 tokio-util = { workspace = true }
 futures-util = { workspace = true }
 tracing = { workspace = true }
-uuid = { workspace = true }
 chrono = { workspace = true }
 
 # The Rig facade: rig-core contracts, the rig-agent runtime, the derive

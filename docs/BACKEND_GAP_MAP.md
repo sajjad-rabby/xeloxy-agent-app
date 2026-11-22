@@ -301,11 +301,54 @@ after the last batch.
 | AUD-10 | Medium | The temporary files in the voice and window code have predictable names | The names are drawn from the random source instead of the clock and a counter | Fixed and tested |
 | AUD-11 | Medium | The profile password is generated with a non-cryptographic generator | The password is drawn from the operating system's random source, and the generator answers with an error rather than fall back | Fixed and tested |
 | AUD-12 | Medium | The sidecar configuration has no rule for the MCP tool actions, so a sidecar that can reach an MCP server has no prompt for it | The configuration asks before an MCP tool runs, and the one built-in action that is not an MCP tool keeps the answer it had | Fixed and tested |
-| C1 | Medium | No dependency advisory scan is available; `cargo audit` is not installed | Not yet worked | Open |
+| C1 | Medium | No dependency advisory scan is available; `cargo audit` is not installed | The scan is installed and run against the lock file. It found one real advisory, a stack overflow in the URL crate on a nested `blob:` address, and the crate was moved to the fixed release. The scan now reports no advisory against the build | Fixed and tested |
+| C2 | Medium | The bill of materials and both notice files were written by hand and had fallen behind the lock file, and twelve crates that ship in the desktop build were missing from them | A generator reads the resolved graph and writes the bill of materials and both notice files, and it stops when the numbers do not agree. A check mode says whether the files still match the lock file | Fixed and tested |
+| C3 | Low | Two majors of several crates sat in the graph, and the two reqwest majors meant two TLS stacks in one binary | The versions that can be aligned are aligned: reqwest is on 0.13 and dirs on 7, so one TLS stack and one copy of each remain. The rest are held by the window toolkit and the engine framework, and the reason is written down | Fixed and tested |
 | C4 | High | The Kiri isolation switches are saved to the profile and read by nothing | The switches, the cards that described them and the per-server isolation box are gone, and the page says plainly that nothing runs inside a container in this build | Fixed and tested |
 | C5 | Low | The skills screen offered an import from a folder that no code carried out | The button is gone | Fixed and tested |
+| C6 | Low | Nine declared dependencies were named by no code | Seven are gone. The two that were kept were checked and are used: the engine crate logs through `tracing`, and the security crate uses `tempfile` in nineteen places, including the self dependency that switches on its test support | Fixed and tested |
+| C7 | Informational | The advisory scan reports eight warnings: seven crates that are no longer maintained, and one unsound crate | Six of the seven and the unsound one are not in the Windows build. The seventh is the date library, which is used in fifty-five places and has no fixed release, so it is accepted with the reason written down | Accepted with documented reasoning |
 | C8 | Low | The sidecar's output was written to the log as it came, so a key the sidecar printed would be written down in plain text | The output goes through the redactor, which knows the sidecar password and the provider keys | Fixed and tested |
 | R1 | Medium | The first security batch made the development interface a debug-only thing, and that also turned off the sample data the visual comparison captures, so the comparison was measuring the person's own data against a baseline of sample data | The sample data has a switch of its own, separate from the development interface, and a release build shows it only when that switch is deliberately turned on | Fixed and tested |
+| R2 | High | The URL crate ran out of stack when it read the origin of a nested `blob:` address, and the MCP sign-in reads the origin of an address the server gave it, so one address could end the application | The crate is on the fixed release, and a test reads the origin of an address with ten thousand nested `blob:` prefixes | Fixed and tested |
+
+### 12.1 The dependency graph after the seventh batch
+
+The advisory scan is `cargo audit` against the lock file. It reports no
+advisory against the build. The eight warnings it does report are seven crates
+that are no longer maintained and one unsound crate. Six of the seven and the
+unsound one are not in the Windows build at all: `cargo tree` for the Windows
+target does not hold `chrono-tz`, `humantime`, `number_prefix`, `paste`,
+`proc-macro-error`, `unsafe-libyaml`, `glib` or `zbus`. The seventh is
+`chrono`, which is used in fifty-five places across twenty-four files and has
+no fixed release, so it is accepted with the reason written down rather than
+left as an open finding.
+
+The duplicate versions were looked at one by one. Two were aligned:
+
+| Crate | Before | After | Why |
+| --- | --- | --- | --- |
+| reqwest | 0.12.28 and 0.13.5 | 0.13.5 | The 0.12 line was ours and the 0.13 line came from the engine framework. Moving ours to 0.13 leaves one HTTP stack and one TLS stack in the binary. The 0.13 release moved the query and form builders behind features of their own, so those two features were named |
+| dirs | 6.0.0 and 7.0.0 | 7.0.0 | The 6 line was ours and the 7 line came from the window toolkit. The five calls the workspace makes are the same in both |
+
+The rest cannot be aligned without moving the window toolkit or the engine
+framework, which is a larger change than the finding asks for:
+
+| Crate | Versions | Held by |
+| --- | --- | --- |
+| base64 | 0.22.1 and 0.23.1 | The 0.22 line is ours and the engine framework's; the 0.23 line comes from the HTTP stack |
+| getrandom | 0.3.4 and 0.4.3 | The 0.3 line is ours and the window toolkit's; the 0.4 line comes from the temporary file crate and the identifier crate |
+| hashbrown, indexmap | 0.12.3 and 0.17.1, 1.9.3 and 2.14.2 | The older pair comes from the schema crate the window toolkit uses |
+| schemars | 0.8.22 and 1.2.3 | The 0.8 line comes from the window toolkit and the 1.2 line from the engine framework |
+| syn | 2.0.119 and 3.0.9 | The 2 line is used by the window toolkit and the engine framework; the 3 line by the newer derive crates |
+| miniz_oxide | 0.8.9 and 0.9.1 | Both come from the image crate the window toolkit uses |
+| windows, windows-core, windows-implement, windows-interface, windows-result | 0.57 and 0.62 | The 0.57 line comes from the window toolkit's own bindings and the 0.62 line from the toolkit itself |
+
+The bill of materials and the two notice files are now written by
+`tools/security/make-sbom.py`, which reads the resolved graph with
+`cargo metadata --locked` and stops when the numbers do not agree. The check
+mode, `python tools/security/make-sbom.py --check`, says whether the files
+still match the lock file and is meant for the release gate.
 
 ## 13. Method and limits
 

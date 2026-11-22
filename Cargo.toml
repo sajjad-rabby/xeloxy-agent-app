@@ -58,7 +58,7 @@ serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "fs", "io-util", "io-std", "time", "sync", "signal", "net"] }
 tokio-util = "0.7"
 futures-util = "0.3"
-reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "multipart", "native-tls"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "stream", "multipart", "native-tls", "query", "form"] }
 axum = { version = "0.8", features = ["multipart"] }
 tower = "0.5"
 tower-http = { version = "0.6", features = ["fs"] }
@@ -72,7 +72,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 # unguessable rather than merely unique.
 getrandom = "0.3"
 chrono = { version = "0.4", features = ["serde", "clock"] }
-dirs = "6"
+dirs = "7"
 once_cell = "1"
 url = "2"
 sha2 = "0.10"

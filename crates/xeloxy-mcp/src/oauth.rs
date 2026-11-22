@@ -503,6 +503,29 @@ mod tests {
                 || character == '~'));
     }
 
+    /// A `blob:` address that holds another `blob:` address used to send the
+    /// reader of the origin into an endless descent, and the stack ran out.
+    /// The address comes from a server the person asked to connect to, so
+    /// reading its origin must not be able to end the application.
+    #[test]
+    fn a_nested_blob_address_does_not_overflow_the_stack() {
+        let mut address = String::from("https://example.com/");
+        for _ in 0..10_000 {
+            address.insert_str(0, "blob:");
+        }
+        let url = Url::parse(&address).expect("the address is a URL");
+        assert!(!url.origin().is_tuple());
+        assert_eq!(url.origin().ascii_serialization(), "null");
+    }
+
+    /// The same address, read through the check that decides whether an
+    /// endpoint belongs to the issuer.
+    #[test]
+    fn a_nested_blob_endpoint_is_not_the_issuer() {
+        let issuer = Url::parse("https://issuer.example/").expect("the issuer is a URL");
+        assert!(!same_origin("blob:blob:https://issuer.example/", &issuer));
+    }
+
     /// A fake authorization server, so the whole flow can be tried without a
     /// network and without a real account.
     mod fake_server {
