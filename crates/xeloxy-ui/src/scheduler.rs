@@ -155,12 +155,10 @@ mod tests {
     use crate::state::AppState;
     use std::sync::Arc;
     use xeloxy_core::XeloxyPaths;
-    use xeloxy_security::CredentialVault;
     use xeloxy_tasks::automation::Schedule;
 
     async fn test_state(dir: &std::path::Path) -> SharedState {
-        let prefix = format!("XELOXY-test-{}/", uuid::Uuid::new_v4());
-        let vault = CredentialVault::with_prefix_and_index_dir(prefix, dir.join("vault-index"));
+        let vault = xeloxy_security::test_support::test_vault("scheduler", dir.join("vault-index"));
         let paths = XeloxyPaths::new(dir.join("profile"));
         Arc::new(
             AppState::bootstrap_with_vault(paths, vault)

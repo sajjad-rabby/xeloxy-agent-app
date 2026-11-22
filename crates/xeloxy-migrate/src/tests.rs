@@ -619,11 +619,10 @@ fn an_imported_provider_key_never_lands_on_disk() {
     let paths = XeloxyPaths::new(&target);
     paths.ensure().expect("ensure");
     // An isolated vault keeps the imported key out of the real profile and
-    // out of the way of other runs.
-    let prefix = format!("XELOXY-TEST-MIGRATE-{}/", uuid::Uuid::new_v4().simple());
+    // out of the way of other runs. The vault removes its own entries when
+    // it goes, so a failed test cannot leave a credential behind.
     let index_dir = tempfile::tempdir().expect("a temporary index directory");
-    let vault =
-        xeloxy_security::CredentialVault::with_prefix_and_index_dir(&prefix, index_dir.path());
+    let vault = xeloxy_security::test_support::test_vault("migrate", index_dir.path());
     let engine = MigrationEngine::new(paths.clone(), SourceDetector::new(&home, &workspace))
         .with_vault(vault.clone());
 

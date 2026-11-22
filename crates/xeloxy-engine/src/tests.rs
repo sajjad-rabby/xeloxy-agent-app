@@ -157,7 +157,7 @@ fn reply_extraction_handles_multiple_shapes() {
 
 use std::collections::HashMap;
 
-use xeloxy_security::CredentialVault;
+use xeloxy_security::test_support::{test_vault, vault_guard};
 
 use crate::openapi::EXPECTED_ENDPOINTS;
 use crate::supervisor::MINIMAL_PROMPT;
@@ -266,10 +266,14 @@ fn openapi_document() -> String {
 
 /// A supervisor pointed at a canned server, with a vault that touches
 /// neither the real profile nor the real credential names.
-fn supervisor_on(port: u16) -> EngineSupervisor {
+fn supervisor_on(port: u16) -> (EngineSupervisor, xeloxy_security::test_support::VaultGuard) {
+    // The Windows credential store is machine-global, so the test takes the
+    // shared guard and uses a vault that removes its own entries when it
+    // goes. A test that leaves a credential behind leaves it behind for good.
+    let guard = vault_guard();
     let index_dir = std::env::temp_dir().join(format!("xeloxy-engine-test-{port}"));
-    let vault = CredentialVault::with_prefix_and_index_dir("XELOXY-TEST/engine/", index_dir);
-    EngineSupervisor::new(
+    let vault = test_vault("engine", index_dir);
+    let supervisor = EngineSupervisor::new(
         EngineConfig {
             port,
             hostname: "127.0.0.1".into(),
@@ -278,7 +282,8 @@ fn supervisor_on(port: u16) -> EngineSupervisor {
         },
         EventBus::new(16),
     )
-    .with_vault(vault)
+    .with_vault(vault);
+    (supervisor, guard)
 }
 
 /// The session a canned engine hands out: no model field, exactly like a
@@ -326,7 +331,7 @@ async fn a_session_without_a_working_model_is_not_model_ready() {
     );
 
     let port = spawn_canned_server(routes).await;
-    let supervisor = supervisor_on(port);
+    let (supervisor, _guard) = supervisor_on(port);
     supervisor
         .wait_ready(Duration::from_secs(5))
         .await
@@ -387,7 +392,7 @@ async fn an_answering_model_is_reported_model_ready_with_the_transport_it_used()
     );
 
     let port = spawn_canned_server(routes).await;
-    let supervisor = supervisor_on(port);
+    let (supervisor, _guard) = supervisor_on(port);
     supervisor
         .set_probe_model("opencode", "deepseek-v4.1-flash-free")
         .await;

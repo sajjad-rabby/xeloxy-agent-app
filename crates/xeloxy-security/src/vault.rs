@@ -218,8 +218,19 @@ mod ffi {
 }
 
 /// The OS-native credential vault.
+///
+/// The vault is a handle onto a shared inner state, so every copy of it
+/// points at the same prefix, the same index and the same list of stored
+/// names. That is what lets a test vault remove its credentials when the
+/// last copy of it goes away.
 #[derive(Debug, Clone)]
 pub struct CredentialVault {
+    inner: std::sync::Arc<VaultInner>,
+}
+
+/// The state every copy of a vault shares.
+#[derive(Debug)]
+struct VaultInner {
     /// Prefix applied to every target name so XELOXY entries are grouped and
     /// easy to identify (and revoke) in the Windows credential manager UI.
     prefix: String,
@@ -229,6 +240,19 @@ pub struct CredentialVault {
     /// part of the profile, so it follows the profile root rather than
     /// landing in a fixed location on the system drive.
     index_dir: Option<std::path::PathBuf>,
+    /// The names this vault has stored.
+    ///
+    /// The Windows credential manager cannot be enumerated without another
+    /// Win32 call, so the vault keeps its own list of the names it wrote.
+    /// A test vault uses that list to remove what it created.
+    stored: std::sync::Mutex<Vec<String>>,
+    /// Whether every credential this vault stored is removed when the last
+    /// copy of the vault is dropped.
+    ///
+    /// Only a test vault sets this. A production vault keeps its
+    /// credentials, because the person who connected a provider expects the
+    /// key to still be there next time.
+    cleanup_on_drop: bool,
 }
 
 impl Default for CredentialVault {
@@ -243,18 +267,12 @@ impl CredentialVault {
     /// The name index is written to the profile root, so it lands beside
     /// the rest of the profile rather than on the system drive.
     pub fn new() -> Self {
-        Self {
-            prefix: "XELOXY/".to_string(),
-            index_dir: Some(xeloxy_core::default_profile_root()),
-        }
+        Self::with_prefix_and_index_dir("XELOXY/", xeloxy_core::default_profile_root())
     }
 
     /// Create a vault with a custom target prefix.
     pub fn with_prefix(prefix: impl Into<String>) -> Self {
-        Self {
-            prefix: prefix.into(),
-            index_dir: Some(xeloxy_core::default_profile_root()),
-        }
+        Self::with_prefix_and_index_dir(prefix, xeloxy_core::default_profile_root())
     }
 
     /// Create a vault whose name index lives in the given directory.
@@ -262,10 +280,7 @@ impl CredentialVault {
     /// The secrets themselves always live in the Windows credential
     /// manager. Only the list of names is written here.
     pub fn with_index_dir(dir: impl Into<std::path::PathBuf>) -> Self {
-        Self {
-            prefix: "XELOXY/".to_string(),
-            index_dir: Some(dir.into()),
-        }
+        Self::with_prefix_and_index_dir("XELOXY/", dir)
     }
 
     /// Create a vault with a custom target prefix whose name index lives
@@ -278,14 +293,40 @@ impl CredentialVault {
         dir: impl Into<std::path::PathBuf>,
     ) -> Self {
         Self {
-            prefix: prefix.into(),
-            index_dir: Some(dir.into()),
+            inner: std::sync::Arc::new(VaultInner {
+                prefix: prefix.into(),
+                index_dir: Some(dir.into()),
+                stored: std::sync::Mutex::new(Vec::new()),
+                cleanup_on_drop: false,
+            }),
+        }
+    }
+
+    /// Create a vault that removes every credential it stored when the last
+    /// copy of it is dropped.
+    ///
+    /// The Windows credential manager is one machine-global store, so a
+    /// test that writes to it has to clean up after itself. This vault
+    /// does that on its own, which means the cleanup happens when the test
+    /// finishes rather than when the test remembers to call something.
+    #[cfg(feature = "test-support")]
+    pub(crate) fn with_cleanup(
+        prefix: impl Into<String>,
+        dir: impl Into<std::path::PathBuf>,
+    ) -> Self {
+        Self {
+            inner: std::sync::Arc::new(VaultInner {
+                prefix: prefix.into(),
+                index_dir: Some(dir.into()),
+                stored: std::sync::Mutex::new(Vec::new()),
+                cleanup_on_drop: true,
+            }),
         }
     }
 
     /// The full credential-manager target for a logical name.
     pub fn target_for(&self, name: &str) -> String {
-        format!("{}{}", self.prefix, name)
+        format!("{}{}", self.inner.prefix, name)
     }
 
     /// Store (or replace) a secret.
@@ -321,6 +362,11 @@ impl CredentialVault {
             if ok == 0 {
                 return Err(VaultError::Api(ffi::last_error()));
             }
+
+            /* The name is remembered so a test vault can remove what it
+             * wrote, and so the name-only index mirrors the vault. */
+            self.inner.remember_stored(name);
+            self.remember_name(name);
 
             Ok(CredentialInfo {
                 name: name.to_string(),
@@ -395,6 +441,8 @@ impl CredentialVault {
             if ok == 0 {
                 return Ok(false);
             }
+            self.inner.forget_stored(name);
+            self.forget_name(name);
             Ok(true)
         }
     }
@@ -441,7 +489,7 @@ impl CredentialVault {
     /// Path of the name-only index file.
     #[cfg(windows)]
     fn index_path(&self) -> Option<std::path::PathBuf> {
-        match &self.index_dir {
+        match &self.inner.index_dir {
             Some(dir) => Some(dir.join("vault-index.txt")),
             None => dirs::data_dir().map(|dir| dir.join("xeloxy").join("vault-index.txt")),
         }
@@ -485,6 +533,50 @@ impl CredentialVault {
         #[cfg(not(windows))]
         {
             let _ = name;
+        }
+    }
+}
+
+impl VaultInner {
+    /// Record a name this vault has written.
+    fn remember_stored(&self, name: &str) {
+        let Ok(mut stored) = self.stored.lock() else {
+            return;
+        };
+        if !stored.iter().any(|n| n == name) {
+            stored.push(name.to_string());
+        }
+    }
+
+    /// Forget a name this vault no longer holds.
+    fn forget_stored(&self, name: &str) {
+        let Ok(mut stored) = self.stored.lock() else {
+            return;
+        };
+        stored.retain(|n| n != name);
+    }
+
+    /// The names this vault has written.
+    fn stored_names(&self) -> Vec<String> {
+        self.stored
+            .lock()
+            .map(|stored| stored.clone())
+            .unwrap_or_default()
+    }
+}
+
+impl Drop for VaultInner {
+    fn drop(&mut self) {
+        if !self.cleanup_on_drop {
+            return;
+        }
+        /* A test vault removes what it wrote, so the machine-wide
+         * credential store does not fill up with test entries. */
+        #[cfg(windows)]
+        for name in self.stored_names() {
+            let target = format!("{}{}", self.prefix, name);
+            let target_w = ffi::wide(&target);
+            unsafe { ffi::CredDeleteW(target_w.as_ptr(), ffi::CRED_TYPE_GENERIC, 0) };
         }
     }
 }

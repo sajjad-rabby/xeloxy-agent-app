@@ -5,8 +5,9 @@ branch `wip/phase0-2026-11-07`.
 
 This document is the outcome of the security review that the release directive
 asks for. Three read-only reviews were run against the repository on 22
-November 2026. They found sixty-three findings between them. Every one of them
-is listed below with its severity and what was done about it.
+November 2026. They found sixty-three findings between them. The pre-release
+cleanup found one more, which is recorded here as well. Every one of them is
+listed below with its severity and what was done about it.
 
 The three source reports are kept outside the repository, in
 `E:\XeloxyGameFactory\reports\`, so that the findings can be read in full
@@ -25,8 +26,8 @@ they did not build, test or send a live request, because the release binary
 was locked by a running instance of the app at the time. Every finding
 therefore describes the code as it was written at commit `4416f9b`.
 
-The work that followed was done in eight batches, each one committed with its
-own tests. The gates that were run after each batch are listed in section 8.
+The work that followed was done in nine batches, each one committed with its
+own tests. The gates that were run after each batch are listed in section 9.
 The findings below are classified against the code as it stands now, not
 against the code the reviews read.
 
@@ -40,7 +41,7 @@ can claim.
 - The `xeloxy-workspace`, `xeloxy-memory` and `xeloxy-py` crates were outside
   the scope of the reviews. They are reachable from the API surface and
   deserve their own pass before the release.
-- The reviews were static. The live gates in section 8 are what turned the
+- The reviews were static. The live gates in section 9 are what turned the
   code changes into evidence.
 
 ## 2. How to read the outcomes
@@ -63,11 +64,12 @@ Every finding carries one of four outcomes.
 | Rust core | 12 | 0 | 0 | 3 | 8 | 1 |
 | Webview, desktop, sidecar, Rig | 23 | 0 | 1 | 6 | 7 | 9 |
 | Skills, MCP, connectors, dependencies | 28 | 0 | 9 | 6 | 10 | 3 |
-| **Total** | **63** | **0** | **10** | **15** | **25** | **13** |
+| Pre-release cleanup | 1 | 0 | 0 | 0 | 1 | 0 |
+| **Total** | **64** | **0** | **10** | **15** | **26** | **13** |
 
 | Outcome | Count |
 | --- | --- |
-| Fixed and tested | 45 |
+| Fixed and tested | 46 |
 | Mitigated with evidence | 3 |
 | Accepted with documented reasoning | 14 |
 | Blocked | 1 |
@@ -155,6 +157,16 @@ release notes have to carry the item.
 | C6 | Low | Nine declared dependencies were named by no code | Fixed and tested | Seven are gone. The two that were kept were checked and are used: the engine crate logs through `tracing`, and the security crate uses `tempfile` in nineteen places, including the self dependency that switches on its test support |
 | C7 | Informational | The advisory scan reports eight warnings: seven crates that are no longer maintained, and one unsound crate | Accepted with documented reasoning | See section 6 of this document, under the dependency graph |
 | C8 | Low | The sidecar's output was written to the log as it came, so a key the sidecar printed would be written down in plain text | Fixed and tested | The output goes through the redactor, which knows the sidecar password and the provider keys |
+
+### A finding from the pre-release cleanup
+
+This one was not in the three reviews. It was found while the machine was
+being cleaned up for the release, and it is recorded here so that the register
+is complete.
+
+| ID | Severity | Finding | Outcome | What was done |
+| --- | --- | --- | --- | --- |
+| D1 | Low | The test suite wrote to the machine-wide Windows credential manager and left every entry behind, so the person's credential store filled up with test entries that meant nothing | Fixed and tested | A test vault now removes every credential it created when the last copy of it is dropped, so the cleanup happens when the test finishes rather than when the test remembers to do it. Every test that touches the real store uses it: the six helpers in the interface crate, the engine supervisor tests, the connector token tests and the migration import test. `a_test_vault_removes_its_credentials_when_it_is_dropped` covers it, and the three hundred and thirty-two entries the old harness had already left on this machine were removed |
 
 ## 7. The accepted design, and why it is safe to keep
 
@@ -253,7 +265,7 @@ needs a same-user write to reach, and it is named in the release notes.
 
 ## 9. The evidence
 
-The work was done in eight batches. Each one was committed on its own, with
+The work was done in nine batches. Each one was committed on its own, with
 its own tests, and each one was put through the same gates.
 
 | Batch | What it closed | Commit |
@@ -266,6 +278,7 @@ its own tests, and each one was put through the same gates.
 | 6 | The honesty and the dead controls: C4, C5, C8, and the fixtures switch | `fix(security): close the sixth batch of the audit` |
 | 7 | The dependency graph, the bill of materials and the notices: C1, C2, C3, C6, and the URL advisory | `fix(security): close the seventh batch of the audit` |
 | 8 | The remaining open findings: AUD-03, AUD-04, AUD-09, A6, A8, and the skill permission rule | `fix(security): close the eighth batch of the audit` |
+| 9 | The credential store the test suite left behind: D1 | `fix(security): stop the test suite leaving credentials behind` |
 
 The gates that were run after the last batch:
 

@@ -1456,7 +1456,6 @@ mod oauth_tests {
     use std::collections::HashMap;
     use std::sync::{Arc, Mutex};
     use xeloxy_core::XeloxyPaths;
-    use xeloxy_security::CredentialVault;
 
     /// A fake authorization server.
     #[derive(Clone)]
@@ -1531,8 +1530,7 @@ mod oauth_tests {
 
     /// A state with a throwaway profile and a vault only this test uses.
     async fn test_state(dir: &std::path::Path) -> SharedState {
-        let prefix = format!("XELOXY-test-{}/", uuid::Uuid::new_v4());
-        let vault = CredentialVault::with_prefix_and_index_dir(prefix, dir.join("vault-index"));
+        let vault = xeloxy_security::test_support::test_vault("mcp", dir.join("vault-index"));
         let paths = XeloxyPaths::new(dir.join("profile"));
         Arc::new(
             AppState::bootstrap_with_vault(paths, vault)

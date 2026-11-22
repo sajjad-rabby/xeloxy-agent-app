@@ -1464,7 +1464,6 @@ The audit document itself is the next piece of work.
 The eighth batch closes the findings that were still open, and the audit
 document records the outcome of all sixty-three findings from the three
 reviews.
-
 ### The approval gate inside the tool path
 
 The only path that runs an MCP tool had no approval gate in it. The check
@@ -1501,8 +1500,8 @@ the person has changed is left alone.
 
 ### The audit document
 
-`docs/FINAL_SECURITY_AUDIT.md` holds all sixty-three findings with their
-severity and their outcome. Forty-five are fixed and tested, three are
+`docs/FINAL_SECURITY_AUDIT.md` holds all sixty-four findings with their
+severity and their outcome. Forty-six are fixed and tested, three are
 mitigated with evidence, fourteen are accepted with the reason written down,
 and one is blocked. No Critical finding is open and no High finding is open.
 
@@ -1514,13 +1513,46 @@ and one is blocked. No Critical finding is open and no High finding is open.
 | S-37 | The skill list | A truncated skill set was passed to the model without notice. The preamble says how many were left out | `a_list_that_had_to_leave_skills_out_says_so` | COMPLETE |
 | S-38 | The bundled skills | They carried no review marker and were never updated. They say that they were reviewed, and an untouched copy is refreshed | `the_bundled_skills_carry_a_review_marker`, `a_copy_the_person_has_not_touched_is_refreshed` and `a_copy_the_person_has_changed_is_not_refreshed` | COMPLETE |
 | S-39 | The skill permission rule | The rule that decides whether a skill may be used lived in the interface. It lives in the MCP crate now, and both engines use it | `a_skill_the_person_approved_is_allowed` and `a_skill_that_declares_a_refused_permission_is_not_used` | COMPLETE |
-| S-40 | The audit document | `docs/FINAL_SECURITY_AUDIT.md` holds all sixty-three findings with their severity and their outcome, and the accepted and the blocked ones have their reasoning written down | the document, and the register in `docs/BACKEND_GAP_MAP.md` section 12 | COMPLETE |
+| S-40 | The audit document | `docs/FINAL_SECURITY_AUDIT.md` holds every finding with its severity and its outcome, and the accepted and the blocked ones have their reasoning written down | the document, and the register in `docs/BACKEND_GAP_MAP.md` section 12 | COMPLETE |
 
 The one finding that is still open is a Medium: the sidecar binary is taken
 from `PATH` and executed before it is validated. It is blocked on the
 installer work in Stage D, which writes the path of the binary it shipped
 into the profile configuration, and an explicit path is the first thing the
 resolver looks at. The release notes have to carry the item.
+
+---
+
+## 32. The credential store the test suite left behind (2026-11-22)
+
+The machine was being cleaned up for the release, and the credential manager
+turned out to hold three hundred and thirty-two entries whose names all began
+with `XELOXY-test-`. Every one of them was left by a test run. The tests
+write to the Windows credential manager, because that is the only way to
+test the real thing, and they never removed what they wrote. The entries
+hold test values, they are visible to the person in the credential manager,
+and they accumulate with every run of the suite.
+
+### The fix
+
+A test vault now removes every credential it created when the last copy of it
+is dropped. The vault keeps the list of names it wrote, so the cleanup does
+not depend on the test remembering to call anything, and it happens when the
+test finishes rather than at some later point. Every test that touches the
+real store uses it: the six helpers in the interface crate, the engine
+supervisor tests, the connector token tests and the migration import test.
+The security crate offers it through its test support module.
+
+The three hundred and thirty-two entries the old harness had already left on
+this machine were removed, and the one entry the engine tests had left under a
+fixed name was removed as well. The five entries that belong to the person,
+the connector tokens and the sidecar password, were left alone.
+
+| ID | Item | What was found and what was done | Evidence | Status |
+| --- | --- | --- | --- | --- |
+| S-41 | The test vault | The test suite wrote to the machine-wide credential manager and left every entry behind. A test vault now removes what it wrote when the last copy of it is dropped | `a_test_vault_removes_its_credentials_when_it_is_dropped` | COMPLETE |
+| S-42 | The entries already on the machine | Three hundred and thirty-two stale test entries were removed, and the five entries that belong to the person were left alone | the count before and after the test suite was run | COMPLETE |
+| S-43 | The audit document | The new finding is recorded as D1, and the totals in the audit document and in the register now say sixty-four findings, forty-six of them fixed and tested | `docs/FINAL_SECURITY_AUDIT.md` and `docs/BACKEND_GAP_MAP.md` section 12 | COMPLETE |
 
 ---
 

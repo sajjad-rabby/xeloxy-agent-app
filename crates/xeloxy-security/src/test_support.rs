@@ -11,7 +11,26 @@
 
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
+use crate::vault::CredentialVault;
+
 static VAULT_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+/// A vault that writes to the real Windows credential manager under a name
+/// only this test uses, and removes every credential it created when the
+/// last copy of it is dropped.
+///
+/// The Windows credential manager is one machine-global store. A test that
+/// writes to it and does not clean up leaves the entry behind for good, so
+/// the test suite would slowly fill the person's credential store with
+/// entries that mean nothing. This vault removes its own entries when the
+/// test finishes, whether the test remembered to do it or not.
+///
+/// The index directory has to live inside the test's own temporary
+/// directory, so the caller passes it in.
+pub fn test_vault(tag: &str, index_dir: impl Into<std::path::PathBuf>) -> CredentialVault {
+    let prefix = format!("XELOXY-TEST-{tag}-{}/", uuid::Uuid::new_v4().simple());
+    CredentialVault::with_cleanup(prefix, index_dir)
+}
 
 /// The name of the machine-wide mutex.
 #[cfg(windows)]
@@ -103,5 +122,46 @@ impl Drop for NamedMutex {
             ReleaseMutex(self.handle);
             CloseHandle(self.handle);
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use crate::vault::CredentialKind;
+
+    /// A test vault takes its credentials with it when it goes.
+    ///
+    /// The Windows credential manager is machine-global and cannot be
+    /// emptied by deleting a profile, so a test that leaves an entry behind
+    /// leaves it behind for good. The vault removes its own entries.
+    #[test]
+    fn a_test_vault_removes_its_credentials_when_it_is_dropped() {
+        let _guard = vault_guard();
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let name = "provider/example";
+
+        let prefix = {
+            let vault = test_vault("cleanup", dir.path());
+            let target = vault.target_for(name);
+            let prefix = target
+                .strip_suffix(name)
+                .expect("the target ends with the name")
+                .to_string();
+            vault
+                .store(name, "a-test-value", CredentialKind::ProviderApiKey)
+                .expect("the credential is stored");
+            assert!(
+                vault.contains(name),
+                "the credential is there while the vault is alive"
+            );
+            prefix
+        };
+
+        let check = CredentialVault::with_prefix_and_index_dir(prefix, dir.path());
+        assert!(
+            !check.contains(name),
+            "the credential must not outlive the test vault"
+        );
     }
 }

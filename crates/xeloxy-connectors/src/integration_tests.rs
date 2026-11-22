@@ -2,7 +2,7 @@
 //!
 //! These tests never touch the real Slack API and never need a workspace.
 
-use xeloxy_security::{CredentialVault, PermissionSet};
+use xeloxy_security::PermissionSet;
 
 use crate::slack::api::SlackClient;
 use crate::slack::mock::MockSlack;
@@ -332,11 +332,11 @@ async fn a_token_survives_a_vault_round_trip() {
     // The guard is taken after the last await so it is never held across
     // one.
     let _vault = crate::test_support::vault_guard();
-    // A unique prefix and a temporary index directory keep this test out
-    // of the real profile and out of the way of other runs.
-    let prefix = format!("XELOXY-TEST-SLACK-RT-{}/", uuid::Uuid::new_v4().simple());
+    // A temporary index directory and a vault that removes its own entries
+    // keep this test out of the real profile and out of the way of other
+    // runs, even when the test fails halfway through.
     let index_dir = tempfile::tempdir().expect("a temporary index directory");
-    let vault = CredentialVault::with_prefix_and_index_dir(&prefix, index_dir.path());
+    let vault = xeloxy_security::test_support::test_vault("slack-rt", index_dir.path());
     let store = SlackTokenStore::with_vault(vault);
     store.save(&token).expect("save");
     let loaded = store.load("T-MOCK").expect("load");

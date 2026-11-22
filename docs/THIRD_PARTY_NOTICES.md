@@ -1,6 +1,6 @@
 # XELOXY third-party notices
 
-Generated 2026-11-22T15:54:53.423Z from `cargo metadata`. 900 packages in the resolved dependency graph.
+Generated 2026-11-22T17:05:22.061Z from `cargo metadata`. 900 packages in the resolved dependency graph.
 This list covers the Rust dependency graph. JavaScript dependencies are vendored or embedded and are reviewed separately in the licence audit.
 
 ## Licence groups

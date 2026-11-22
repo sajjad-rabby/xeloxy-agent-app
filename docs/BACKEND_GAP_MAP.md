@@ -273,7 +273,7 @@ reports are kept outside the repository, in `E:\XeloxyGameFactory\reports\`,
 so the findings can be read in full without being mistaken for work that is
 already done. The register below records the outcome of each finding that has
 been worked on. The audit document, `docs/FINAL_SECURITY_AUDIT.md`, holds all
-sixty-three findings with their severity and their outcome.
+sixty-four findings with their severity and their outcome.
 
 | Finding | Severity | What it was | What was done | Outcome |
 | --- | --- | --- | --- | --- |
@@ -316,6 +316,7 @@ sixty-three findings with their severity and their outcome.
 | C8 | Low | The sidecar's output was written to the log as it came, so a key the sidecar printed would be written down in plain text | The output goes through the redactor, which knows the sidecar password and the provider keys | Fixed and tested |
 | R1 | Medium | The first security batch made the development interface a debug-only thing, and that also turned off the sample data the visual comparison captures, so the comparison was measuring the person's own data against a baseline of sample data | The sample data has a switch of its own, separate from the development interface, and a release build shows it only when that switch is deliberately turned on | Fixed and tested |
 | R2 | High | The URL crate ran out of stack when it read the origin of a nested `blob:` address, and the MCP sign-in reads the origin of an address the server gave it, so one address could end the application | The crate is on the fixed release, and a test reads the origin of an address with ten thousand nested `blob:` prefixes | Fixed and tested |
+| D1 | Low | The test suite wrote to the machine-wide Windows credential manager and left every entry behind, so the person's credential store filled up with test entries that meant nothing | A test vault removes every credential it created when the last copy of it is dropped, so the cleanup happens when the test finishes. Every test that touches the real store uses it, and the three hundred and thirty-two entries the old harness had left on this machine were removed | Fixed and tested |
 
 ### 12.1 The dependency graph after the seventh batch
 

@@ -15,9 +15,12 @@ use crate::state::AppState;
 
 /// A vault that writes to the real Windows credential manager under a name
 /// only this test uses, so the user's own entries are never touched.
+///
+/// The vault removes every credential it created when the last copy of it
+/// is dropped, so the test suite leaves nothing behind in the machine-wide
+/// credential store.
 fn test_vault(dir: &std::path::Path) -> CredentialVault {
-    let prefix = format!("XELOXY-test-{}/", uuid::Uuid::new_v4());
-    CredentialVault::with_prefix_and_index_dir(prefix, dir.join("vault-index"))
+    xeloxy_security::test_support::test_vault("ui", dir.join("vault-index"))
 }
 
 /// The paths of a throwaway profile.
