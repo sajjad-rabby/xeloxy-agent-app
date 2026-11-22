@@ -827,5 +827,48 @@ asks for MCP tools and nothing else changes.
 | The vault frees the blob on every path | DONE | The blob is freed when the value is not text as well, and a test reads the same secret three times | `f016915` | 14.3 | None |
 | The sidecar asks before an MCP tool runs | DONE | The configuration has a rule for the MCP tool actions, and the one built-in action that is not an MCP tool keeps the answer it had | `f016915` | 14.3 | None |
 | The gate passes on the security work | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 1071 tests and 2 ignored, and the secret scan clean with 12 rules | `f016915` | 14.3 | Repeat at each commit |
-| The remaining findings are worked | OPEN | The controls that do nothing, and the dependency advisories and the notices, are still to do | none | 14.3 | Batches 6 and 7 |
+| The remaining findings are worked | OPEN | The controls that do nothing, and the dependency advisories and the notices, are still to do | none | 14.3 | Batch 6 is section 29 |
+| The audit document is written | OPEN | `docs/FINAL_SECURITY_AUDIT.md` does not exist yet | none | 14.3 | After batch 7 |
+
+## 29. The security audit, the sixth batch, 2026-11-22
+
+The sixth batch covers the findings that were about what the interface promises,
+and one regression the first batch caused.
+
+The settings screen offered isolation for agent shell commands, for MCP servers
+and for skills, and the values were saved to the profile. No code read them,
+and no code path ran a command, a server or a skill script inside a container,
+so the screen told the person that work was contained when it was not. The
+switches, the cards that described them and the per-server box in the MCP sheet
+are gone. The page says what is true: XELOXY checks whether Kiri is installed
+and can open it, and nothing runs inside a container in this build.
+
+The skills screen had an import button that reported that the feature was not
+available yet, and a remove button that filtered a list in the browser without
+ever asking the backend, because there is no route that removes a skill. Both
+are gone. The migration tool remains the one way a skill set comes in.
+
+The sidecar's standard output and its error output were written to the log as
+they came. The redactor that protects the audit log was not applied to them, so
+a key the sidecar printed in an error message would have been written down in
+plain text. The output goes through the redactor now, and the redactor knows
+the sidecar's own password and the provider keys that were handed to the child.
+
+The first batch made the development interface a debug-only thing, because a
+release build should not read the source tree. The same switch also turned off
+the sample data that the visual comparison captures, so the comparison was
+measuring the person's own data against a baseline of sample data, and seven
+of the eight screens were outside the tolerance for that reason alone. The
+sample data has a switch of its own now. A release build shows it only when
+that switch is deliberately turned on, and an installed build never turns it
+on, so the app always shows the person's own data.
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| The interface does not promise containment it cannot deliver | DONE | The Kiri switches, the cards that described them and the per-server box are gone, and the page says that nothing runs inside a container in this build | `1f8cb89` | 14.3 | None |
+| The interface does not offer a control that does nothing | DONE | The skill import button and the skill remove button are gone, and the crawler walks all 21 screens and finds no control that does nothing | `1f8cb89` | 14.3 | None |
+| The sidecar's output cannot carry a key into the log | DONE | The child's output goes through the redactor, which knows the sidecar password and the provider keys, and a test reads a line with both in it | `1f8cb89` | 14.3 | None |
+| The visual comparison measures the interface and not the person's data | DONE | The sample data has a switch of its own, and the comparison is 0% on all eight screens against the approved baseline | `1f8cb89` | 14.3 | None |
+| The gate passes on the security work | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 1074 tests and 2 ignored, the release build succeeded, the smoke test 44 of 44, the crawler 21 screens with nothing wrong, the visual comparison 0% on all eight screens, and the secret scan clean with 12 rules | `1f8cb89` | 14.3 | Repeat at each commit |
+| The remaining findings are worked | OPEN | The dependency advisories, the notices and the unused dependencies are still to do | none | 14.3 | Batch 7 |
 | The audit document is written | OPEN | `docs/FINAL_SECURITY_AUDIT.md` does not exist yet | none | 14.3 | After batch 7 |
