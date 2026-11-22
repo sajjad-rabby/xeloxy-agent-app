@@ -872,3 +872,54 @@ on, so the app always shows the person's own data.
 | The gate passes on the security work | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 1074 tests and 2 ignored, the release build succeeded, the smoke test 44 of 44, the crawler 21 screens with nothing wrong, the visual comparison 0% on all eight screens, and the secret scan clean with 12 rules | `1f8cb89` | 14.3 | Repeat at each commit |
 | The remaining findings are worked | OPEN | The dependency advisories, the notices and the unused dependencies are still to do | none | 14.3 | Batch 7 |
 | The audit document is written | OPEN | `docs/FINAL_SECURITY_AUDIT.md` does not exist yet | none | 14.3 | After batch 7 |
+
+---
+
+## 30. The security audit, the seventh batch, 2026-11-22
+
+The seventh batch covers the dependency graph: the advisories, the bill of
+materials and the notices, the duplicate versions and the dependencies that no
+code uses.
+
+Nothing in the repository ran an advisory check, so there was no evidence for
+this build either way. `cargo audit` is installed now and run against the lock
+file. It found one real advisory, RUSTSEC-2026-0592: a stack overflow in the
+URL crate when it reads the origin of a nested `blob:` address. The MCP sign-in
+reads the origin of an address the server gave it, so one address could have
+ended the application. The crate is on the fixed release, 2.5.9, and a test
+reads the origin of an address with ten thousand nested `blob:` prefixes.
+
+The scan now reports no advisory against the build. It reports eight warnings:
+seven crates that are no longer maintained and one unsound crate. Six of the
+seven and the unsound one are not in the Windows build at all. The seventh is
+`chrono`, which is used in fifty-five places across twenty-four files and has
+no fixed release, so it is accepted with the reason written down rather than
+left as an open finding.
+
+The bill of materials and both notice files had fallen behind the lock file,
+and twelve crates that ship in the desktop build were missing from them.
+`tools/security/make-sbom.py` reads the resolved graph with
+`cargo metadata --locked` and writes all three. It stops when the numbers do
+not agree, and its check mode says whether the files still match the lock
+file.
+
+Two majors of the HTTP client sat in the graph, which meant two TLS stacks in
+one binary. The HTTP client is on 0.13 and the directory helper on 7, so one
+copy of each remains. The reason each remaining duplicate cannot be aligned
+is written down in `docs/BACKEND_GAP_MAP.md` section 12.1.
+
+Nine declared dependencies were named by no code. Seven are gone. The two that
+were kept were checked and are used: the engine crate logs through `tracing`,
+and the security crate uses `tempfile` in nineteen places, including the self
+dependency that switches on its test support.
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| The build is checked against the advisories | DONE | `cargo audit` reports no advisory against the build, and the one it found, RUSTSEC-2026-0592, is fixed | `0bb14a3` | 14.3 | None |
+| A nested `blob:` address cannot end the application | DONE | The URL crate is on 2.5.9, and `a_nested_blob_address_does_not_overflow_the_stack` reads the origin of an address with ten thousand nested `blob:` prefixes | `0bb14a3` | 14.3 | None |
+| The warnings that remain are accounted for | DONE | Six of the seven unmaintained crates and the unsound one are not in the Windows build, and `chrono` is accepted with the reason written down | `0bb14a3` | 14.3 | None |
+| The bill of materials and the notices describe the build | DONE | `python tools/security/make-sbom.py --check` reports 900 packages and says the files match the lock file, and the generator stops when the numbers do not agree | `0bb14a3` | 14.3 | Repeat at each release |
+| One copy of the crates that can be aligned | DONE | `cargo tree --duplicates` holds one copy of reqwest and one of dirs, and section 12.1 records why each remaining duplicate is held by the window toolkit or the engine framework | `0bb14a3` | 14.3 | None |
+| The dependencies that no code uses are gone | DONE | Seven of the nine are removed, and the two that were kept are used in one and nineteen places | `0bb14a3` | 14.3 | None |
+| The gate passes on the security work | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 1076 tests and 2 ignored, the release build succeeded, the smoke test 44 of 44, the crawler 21 screens with nothing wrong, the visual comparison 0% on all eight screens, and the secret scan clean with 12 rules | `0bb14a3` | 14.3 | Repeat at each commit |
+| The audit document is written | OPEN | `docs/FINAL_SECURITY_AUDIT.md` does not exist yet | none | 14.3 | Next |
