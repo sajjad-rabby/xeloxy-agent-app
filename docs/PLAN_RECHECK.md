@@ -601,3 +601,42 @@ pointer where it hovers nothing.
 | A failed chat says why | DONE | The live probe made the chat fail with a known reason and the transcript read "The request failed: the engine did not answer in 30 seconds" | `5a15ecc` | 14.1 | None |
 | The visual capture does not depend on the mouse | DONE | The capture parks the pointer where it hovers nothing, and the comparison was 0% on all eight screens both on its own and straight after the crawler had left the pointer over a row | `5a15ecc` | 14.3 | Repeat at each commit |
 | The gate passes on the three faults | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 1036 tests, the release build succeeded, the smoke test 44 of 44, the crawler 21 screens with nothing wrong, every screen within the visual tolerance, and the secret scan clean with 12 rules | `5a15ecc` | 14.3 | Repeat at each commit |
+
+## 25. The window identity, 2026-11-22
+
+The reminder toast worked, but it was not XELOXY's toast. The heading said
+"XELOXY" and the line above it said "Windows PowerShell", and the application
+had no presence in the notification area at all.
+
+The cause was in the notification plugin, not in the app.
+`tauri-plugin-notification` sets the toast's application id only when the
+executable's folder does not end with `target\debug` or `target\release`. A
+release build lives in exactly that folder, so the id was never set, and the
+notification library underneath fell back to the id it uses for its own
+notifier, which belongs to Windows PowerShell. The plugin's builder has no
+method to set the id by hand. The plugin was removed and the shell speaks to
+the notification library directly, with the application id on every toast.
+
+The shell now owns its Windows identity. `identity.rs` declares the id
+`com.xeloxy.desktop` and the name XELOXY, sets the process's id at startup,
+and registers the same id for the current user with the display name and the
+executable's icon path. `tray.rs` puts the cube in the notification area,
+with Open and Quit on the menu and a left click that restores the window.
+Closing the window still quits: no background residency and no startup entry
+were added, because the directive asks for the person's approval first.
+
+One cosmetic limit is recorded rather than papered over. The toast's small
+logo is not drawn by this Windows build for an application that is not
+installed, and the notification library offers no call to set it on Windows.
+The attribution name, which is what the person reads, is correct. The
+installed build's Start Menu shortcut is the remaining piece and is checked
+when the installer is tested.
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| The toast is attributed to XELOXY | DONE | The toast was captured on the running release build and the line above the heading read "XELOXY" instead of "Windows PowerShell" | `e5fdfae` | 14.1 | None |
+| The process carries its own application id | DONE | The shell sets the id with `SetCurrentProcessExplicitAppUserModelID` before the window is made, and the registry key under `Software\Classes\AppUserModelId\com.xeloxy.desktop` holds DisplayName XELOXY with the executable's icon path | `e5fdfae` | 14.1 | None |
+| The app is findable in the notification area | DONE | The XELOXY cube was found in the notification area of the running release build; a left click restores the window and the menu offers Open and Quit | `e5fdfae` | 14.1 | None |
+| Closing the window still quits | DONE | No close handler was added and no background service or startup entry was made; the app ends when the window closes | `e5fdfae` | 14.1 | None |
+| The toast's small logo | NOT TESTED, installed build | The logo is not drawn for an application that is not installed and the library offers no call to set it on Windows; the name is correct | `e5fdfae` | 14.3 | Check again after the installer makes the Start Menu shortcut |
+| The gate passes on the identity work | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 1036 tests, the release build succeeded, the smoke test 44 of 44, the crawler 21 screens with nothing wrong, every screen within the visual tolerance, and the secret scan clean with 12 rules | `e5fdfae` | 14.3 | Repeat at each commit |
