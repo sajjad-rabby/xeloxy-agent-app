@@ -21,39 +21,11 @@ use crate::permission::ToolCapabilities;
 /// The capability an MCP server's declared permissions need.
 ///
 /// A server that declares nothing is treated as a connector, so an
-/// undeclared tool is never treated as harmless.
+/// undeclared tool is never treated as harmless. The mapping itself lives
+/// in the MCP crate, so the Rig bridge and the capability hub cannot drift
+/// apart.
 pub fn capability_for_permissions(permissions: &[McpPermission], read_only: bool) -> Capability {
-    let mut capability: Option<Capability> = None;
-    for permission in permissions {
-        let mapped = match permission {
-            McpPermission::Shell => Capability::Shell,
-            McpPermission::Filesystem => {
-                if read_only {
-                    Capability::FsRead
-                } else {
-                    Capability::FsWrite
-                }
-            }
-            McpPermission::Network => Capability::Network,
-            McpPermission::Connector => Capability::Connector,
-        };
-        capability = Some(match capability {
-            // The strongest capability wins: a tool that can both write files
-            // and reach the network needs both, and the permission model
-            // decides on one capability at a time, so the external one is
-            // reported.
-            None => mapped,
-            Some(current) if current.is_external() || mapped.is_external() => {
-                if current.is_external() {
-                    current
-                } else {
-                    mapped
-                }
-            }
-            Some(current) => current,
-        });
-    }
-    capability.unwrap_or(Capability::Connector)
+    xeloxy_mcp::capability_for_permissions(permissions, read_only)
 }
 
 /// Build the capability map for the tools of one server.

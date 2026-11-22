@@ -17,6 +17,7 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use serde::{Deserialize, Serialize};
+use xeloxy_security::permissions::Capability;
 
 /// A permission an MCP server or a skill may hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -77,6 +78,62 @@ impl std::fmt::Display for McpPermission {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(self.as_str())
     }
+}
+
+/// The capability a server's declared permissions need.
+///
+/// A server that declares nothing is treated as a connector, so an
+/// undeclared tool is never treated as harmless. The strongest capability
+/// wins: a tool that can both write files and reach the network needs
+/// both, and the permission model decides on one capability at a time, so
+/// the external one is reported.
+pub fn capability_for_permissions(permissions: &[McpPermission], read_only: bool) -> Capability {
+    let mut capability: Option<Capability> = None;
+    for permission in permissions {
+        let mapped = match permission {
+            McpPermission::Shell => Capability::Shell,
+            McpPermission::Filesystem => {
+                if read_only {
+                    Capability::FsRead
+                } else {
+                    Capability::FsWrite
+                }
+            }
+            McpPermission::Network => Capability::Network,
+            McpPermission::Connector => Capability::Connector,
+        };
+        capability = Some(match capability {
+            None => mapped,
+            Some(current) if current.is_external() || mapped.is_external() => {
+                if current.is_external() {
+                    current
+                } else {
+                    mapped
+                }
+            }
+            Some(current) => current,
+        });
+    }
+    capability.unwrap_or(Capability::Connector)
+}
+
+/// Whether a capability reaches outside the workspace.
+///
+/// A third-party server runs as the person and is not held inside the
+/// workspace, so a write or a network call it makes is asked about even
+/// when the profile allows those capabilities for the agent's own tools.
+pub fn reaches_outside_the_workspace(capability: Capability) -> bool {
+    matches!(
+        capability,
+        Capability::FsWrite
+            | Capability::FsDelete
+            | Capability::FsReadExternal
+            | Capability::FsWriteExternal
+            | Capability::Network
+            | Capability::Shell
+            | Capability::Connector
+            | Capability::Install
+    )
 }
 
 /// Where an MCP server may send network traffic.
@@ -154,6 +211,12 @@ pub enum McpConfigError {
 
     #[error("skill `{name}` has not been reviewed by the user")]
     SkillNotReviewed { name: String },
+
+    #[error("skill `{name}` declares the permission `{permission}`, which the profile refuses")]
+    SkillPermissionRefused {
+        name: String,
+        permission: McpPermission,
+    },
 }
 
 /// The host an endpoint points at, without the port.

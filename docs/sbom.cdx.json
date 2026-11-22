@@ -4,7 +4,7 @@
   "serialNumber": "urn:uuid:3786e440-9603-595d-9115-4bf0e5fb56bc",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-11-22T14:34:15.415Z",
+    "timestamp": "2026-11-22T15:54:53.423Z",
     "tools": [
       {
         "vendor": "XELOXY",
@@ -21,7 +21,7 @@
     "properties": [
       {
         "name": "xeloxy:cargo-lock-sha256",
-        "value": "1592bec5ad038b75bd5b7d86d210c30729b084637076da040b59aabce2f797de"
+        "value": "58f1cad21b3e7c957bcad96cdf0fcda1c9f6492f25cbc0675ff8c25c708d7cff"
       },
       {
         "name": "xeloxy:package-count",

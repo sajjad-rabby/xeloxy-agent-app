@@ -551,9 +551,7 @@ fn clear_a_scheduled_cache_reset(paths: &XeloxyPaths) {
 /// open the profile that is being removed. The app carries on with the
 /// profile it falls back to.
 fn apply_a_scheduled_delete(paths: XeloxyPaths) -> XeloxyPaths {
-    let marker = paths
-        .config_dir()
-        .join(xeloxy_ui::profile_data::DELETE_MARKER);
+    let marker = xeloxy_ui::profile_data::delete_marker_path(&paths);
     if !marker.is_file() {
         return paths;
     }

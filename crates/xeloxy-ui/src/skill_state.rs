@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use xeloxy_core::{Result, XeloxyError, XeloxyPaths};
-use xeloxy_mcp::{McpPermission, SkillPermissions};
-use xeloxy_security::permissions::{Capability, Decision, PermissionSet};
+use xeloxy_mcp::SkillPermissions;
+use xeloxy_security::permissions::PermissionSet;
 
 /// The scope that means every workspace.
 pub const ALL_WORKSPACES: &str = "All workspaces";
@@ -110,8 +110,11 @@ impl SkillState {
             return false;
         }
 
-        let approved = manifest.reviewed || entry.map(|entry| entry.reviewed).unwrap_or(false);
-        if !approved {
+        let approved = entry.map(|entry| entry.reviewed).unwrap_or(false);
+        /* The rule itself lives in the MCP crate, so the review state and
+         * the declared permissions are judged the same way wherever a
+         * skill is read. */
+        if xeloxy_mcp::skills::ensure_skill_allowed(manifest, approved, permissions).is_err() {
             return false;
         }
 
@@ -126,23 +129,7 @@ impl SkillState {
             }
         }
 
-        manifest.declared.iter().all(|permission| {
-            permissions.decide(capability_for(permission)).decision != Decision::Deny
-        })
-    }
-}
-
-/// The capability a skill permission needs.
-///
-/// A skill that declares a permission the profile has refused is not used
-/// at all. A skill that declares one the profile asks about is used, and
-/// the tool call still goes through the approval gate.
-fn capability_for(permission: &McpPermission) -> Capability {
-    match permission {
-        McpPermission::Shell => Capability::Shell,
-        McpPermission::Filesystem => Capability::FsRead,
-        McpPermission::Network => Capability::Network,
-        McpPermission::Connector => Capability::Connector,
+        true
     }
 }
 

@@ -1459,6 +1459,71 @@ The audit document itself is the next piece of work.
 
 ---
 
+## 31. The security audit, the eighth batch and the audit document (2026-11-22)
+
+The eighth batch closes the findings that were still open, and the audit
+document records the outcome of all sixty-three findings from the three
+reviews.
+
+### The approval gate inside the tool path
+
+The only path that runs an MCP tool had no approval gate in it. The check
+lived in the Rig dispatch hook, in the caller, and the tool path skipped it,
+so the first tool call would have run without asking. The gate now sits
+inside `call_tool_in_turn`, before the turn is claimed, so every path to the
+supervisor passes through it. With no gate connected the call is refused
+rather than run.
+
+The capability a tool is judged by comes from the permissions the server
+declares, and the strongest one wins, so a server that declares both the
+filesystem and the network is not judged as one of them alone. A capability
+that reaches outside the workspace always asks, even when the policy would
+allow it, which closes the case where a filesystem server mapped to a write
+capability the default policy already allowed.
+
+### The delete marker
+
+A marker file inside the profile caused the whole profile to be deleted on the
+next launch. The marker now sits beside the profile rather than inside it, it
+has to name the profile that is about to be removed, and a marker that names
+another profile removes nothing.
+
+### The skill list and the bundled skills
+
+A truncated skill set was passed to the model without notice, so the model
+could say that no skill covered the task when one did. The preamble now says
+how many skills were left out and why.
+
+The bundled skills carried no review marker, and a copy that was already in a
+profile was never updated. Both now say that they were reviewed, and a copy
+the person has not touched is refreshed when the embedded copy changes. A copy
+the person has changed is left alone.
+
+### The audit document
+
+`docs/FINAL_SECURITY_AUDIT.md` holds all sixty-three findings with their
+severity and their outcome. Forty-five are fixed and tested, three are
+mitigated with evidence, fourteen are accepted with the reason written down,
+and one is blocked. No Critical finding is open and no High finding is open.
+
+| ID | Item | What was found and what was done | Evidence | Status |
+| --- | --- | --- | --- | --- |
+| S-34 | The approval gate in the tool path | The only path that runs an MCP tool had no gate in it. The gate sits inside the tool-running path now, and a call with no gate connected is refused | `a_tool_that_needs_approval_is_refused_without_a_gate`, `a_tool_that_needs_approval_is_put_to_the_person` and `a_tool_the_person_allowed_runs` | COMPLETE |
+| S-35 | The capability a tool is judged by | A server's declared permissions collapsed into one capability, and a filesystem server mapped to a write capability the policy already allowed. The strongest permission wins, and a capability that reaches outside the workspace always asks | `a_read_only_tool_of_a_write_server_is_not_asked_about` and `a_server_that_declares_nothing_is_asked_about` | COMPLETE |
+| S-36 | The delete marker | A marker inside the profile deleted the whole profile. It sits beside the profile now and has to name the profile it removes | `the_marker_sits_beside_the_profile` and `a_marker_that_names_another_profile_removes_nothing` | COMPLETE |
+| S-37 | The skill list | A truncated skill set was passed to the model without notice. The preamble says how many were left out | `a_list_that_had_to_leave_skills_out_says_so` | COMPLETE |
+| S-38 | The bundled skills | They carried no review marker and were never updated. They say that they were reviewed, and an untouched copy is refreshed | `the_bundled_skills_carry_a_review_marker`, `a_copy_the_person_has_not_touched_is_refreshed` and `a_copy_the_person_has_changed_is_not_refreshed` | COMPLETE |
+| S-39 | The skill permission rule | The rule that decides whether a skill may be used lived in the interface. It lives in the MCP crate now, and both engines use it | `a_skill_the_person_approved_is_allowed` and `a_skill_that_declares_a_refused_permission_is_not_used` | COMPLETE |
+| S-40 | The audit document | `docs/FINAL_SECURITY_AUDIT.md` holds all sixty-three findings with their severity and their outcome, and the accepted and the blocked ones have their reasoning written down | the document, and the register in `docs/BACKEND_GAP_MAP.md` section 12 | COMPLETE |
+
+The one finding that is still open is a Medium: the sidecar binary is taken
+from `PATH` and executed before it is validated. It is blocked on the
+installer work in Stage D, which writes the path of the binary it shipped
+into the profile configuration, and an explicit path is the first thing the
+resolver looks at. The release notes have to carry the item.
+
+---
+
 ## Carried items from the old roadmap
 
 Nothing from the old plan is dropped. Each old item is merged into the new plan:

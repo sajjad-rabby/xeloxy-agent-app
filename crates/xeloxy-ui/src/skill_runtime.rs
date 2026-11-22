@@ -213,9 +213,11 @@ pub fn preamble_from(
     let Ok(entries) = std::fs::read_dir(dir) else {
         return String::new();
     };
+    let entries: Vec<std::fs::DirEntry> = entries.flatten().collect();
     let mut parts = Vec::new();
     let mut used = 0;
-    for entry in entries.flatten() {
+    let mut omitted = 0usize;
+    for entry in &entries {
         let file = entry.path().join("SKILL.md");
         if !file.is_file() {
             continue;
@@ -240,7 +242,10 @@ pub fn preamble_from(
         let guarded = guard_text(&format!("skill_{name}"), body).guarded;
         let block = format!("## Skill: {name}\n{guarded}");
         if used + block.len() > MAX_CHARS {
-            break;
+            // The skill is left out, and the count is kept so the model can
+            // be told that the list is not the whole set.
+            omitted += 1;
+            continue;
         }
         used += block.len();
         parts.push(block);
@@ -248,10 +253,18 @@ pub fn preamble_from(
     if parts.is_empty() {
         return String::new();
     }
-    format!(
+    let mut text = format!(
         "The following skills are installed. Follow one when the task matches it.\n\n{}",
         parts.join("\n\n")
-    )
+    );
+    if omitted > 0 {
+        let word = if omitted == 1 { "skill" } else { "skills" };
+        let verb = if omitted == 1 { "was" } else { "were" };
+        text.push_str(&format!(
+            "\n\nThis list is not the whole set: {omitted} installed {word} {verb} left out to keep it short. Read the skill folder when the task needs one of them."
+        ));
+    }
+    text
 }
 
 /// The part of a SKILL.md after its YAML frontmatter.
@@ -361,6 +374,40 @@ mod tests {
         assert!(text.contains("Skill: demo"));
         assert!(text.contains("Do the thing."));
         assert!(!text.contains("hidden metadata"));
+    }
+
+    /// A list that had to leave skills out says so.
+    ///
+    /// The model has to know that the list is not the whole set, or it
+    /// will say that no skill covers the task when one does.
+    #[test]
+    fn a_list_that_had_to_leave_skills_out_says_so() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let body = "x".repeat(5000);
+        for name in ["one", "two", "three"] {
+            let skill = dir.path().join(name);
+            std::fs::create_dir_all(&skill).expect("the skill folder");
+            std::fs::write(
+                skill.join("SKILL.md"),
+                format!("---\nname: {name}\n---\n{body}"),
+            )
+            .expect("the skill file");
+        }
+
+        let text = preamble_from(
+            dir.path(),
+            &open_state(),
+            &PermissionSet::default_agent(),
+            None,
+        );
+        assert!(
+            text.contains("This list is not the whole set"),
+            "the model is told the list is short: {text}"
+        );
+        assert!(
+            text.contains("2 installed skills were left out"),
+            "the model is told how many were left out: {text}"
+        );
     }
 
     #[test]

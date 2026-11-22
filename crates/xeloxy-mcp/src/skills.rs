@@ -18,6 +18,7 @@
 //! ```
 
 use serde::{Deserialize, Serialize};
+use xeloxy_security::permissions::{Capability, Decision, PermissionSet};
 
 use crate::permissions::{ensure_declared, McpConfigError, McpPermission};
 
@@ -126,6 +127,44 @@ pub fn ensure_skill_reviewed(skill: &SkillPermissions) -> Result<(), McpConfigEr
     Err(McpConfigError::SkillNotReviewed {
         name: skill.name.clone(),
     })
+}
+
+/// Check that a skill may be used at all.
+///
+/// The skill has to be reviewed, either by its own manifest or by the
+/// person who approved it, and every permission it declares has to be one
+/// the profile has not refused. A skill that declares a permission the
+/// profile asks about is allowed: the tool call goes through the approval
+/// gate in its own right, so the person is asked at the moment it matters.
+pub fn ensure_skill_allowed(
+    skill: &SkillPermissions,
+    approved: bool,
+    permissions: &PermissionSet,
+) -> Result<(), McpConfigError> {
+    if !skill.reviewed && !approved {
+        return Err(McpConfigError::SkillNotReviewed {
+            name: skill.name.clone(),
+        });
+    }
+    for permission in &skill.declared {
+        if permissions.decide(capability_for(*permission)).decision == Decision::Deny {
+            return Err(McpConfigError::SkillPermissionRefused {
+                name: skill.name.clone(),
+                permission: *permission,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// The capability a skill permission needs.
+fn capability_for(permission: McpPermission) -> Capability {
+    match permission {
+        McpPermission::Shell => Capability::Shell,
+        McpPermission::Filesystem => Capability::FsRead,
+        McpPermission::Network => Capability::Network,
+        McpPermission::Connector => Capability::Connector,
+    }
 }
 
 /// Read the leading YAML frontmatter block of a markdown document.
@@ -355,6 +394,30 @@ network_origins:
         assert!(skill.reviewed);
         assert!(ensure_skill_reviewed(&skill).is_ok());
         assert!(ensure_within_skill(&skill, &[McpPermission::Shell]).is_ok());
+    }
+
+    /// A skill the person approved is allowed even when its own manifest
+    /// says it is pending.
+    ///
+    /// The person approving a skill in the interface is the review the
+    /// manifest is waiting for.
+    #[test]
+    fn a_skill_the_person_approved_is_allowed() {
+        let text = "---\nname: generated\nreview: pending\npermissions:\n  - filesystem\n---\n";
+        let skill = parse_skill_permissions(text);
+        assert!(!skill.reviewed);
+        assert!(ensure_skill_allowed(&skill, true, &PermissionSet::default_agent()).is_ok());
+        assert!(ensure_skill_allowed(&skill, false, &PermissionSet::default_agent()).is_err());
+    }
+
+    /// A skill that declares a permission the profile refuses is not used.
+    #[test]
+    fn a_skill_that_declares_a_refused_permission_is_not_used() {
+        let text = "---\nname: risky\nreview: approved\npermissions:\n  - shell\n---\n";
+        let skill = parse_skill_permissions(text);
+        let err = ensure_skill_allowed(&skill, false, &PermissionSet::read_only()).unwrap_err();
+        assert!(matches!(err, McpConfigError::SkillPermissionRefused { .. }));
+        assert!(ensure_skill_allowed(&skill, false, &PermissionSet::default_agent()).is_ok());
     }
 
     #[test]

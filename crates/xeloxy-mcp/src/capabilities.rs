@@ -1,11 +1,19 @@
 //! The four OpenWork-style core capability tools, implemented natively.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 use serde_json::Value;
 use xeloxy_core::{Result, XeloxyError};
+use xeloxy_security::{
+    ApprovalAnswer, ApprovalGate, ApprovalPrompt, ApprovalRequest, Capability, Decision,
+    PermissionSet,
+};
 
-use crate::permissions::McpPermission;
+use crate::permissions::{
+    capability_for_permissions, reaches_outside_the_workspace, McpPermission,
+};
 use crate::replay::ReplayGuard;
 use crate::skills::parse_skill_permissions;
 use crate::supervisor::McpSupervisor;
@@ -82,7 +90,22 @@ pub struct CapabilityHub {
     skills_dir: PathBuf,
     /// Refuses a repeated side-effecting call within one turn.
     replay: ReplayGuard,
+    /// The permission set the tool calls are decided against.
+    permissions: PermissionSet,
+    /// The gate that asks the person when a call needs approval.
+    ///
+    /// Without one, a call that needs approval is refused rather than
+    /// allowed.
+    gate: Option<Arc<dyn ApprovalGate>>,
+    /// The project the calls belong to.
+    ///
+    /// An "always" answer is scoped to this project, so the same grant does
+    /// not carry over to another folder.
+    project: Option<String>,
 }
+
+/// The counter behind the approval request ids.
+static REQUEST_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 impl CapabilityHub {
     pub fn new(supervisor: McpSupervisor, skills_dir: PathBuf) -> Self {
@@ -90,7 +113,29 @@ impl CapabilityHub {
             supervisor,
             skills_dir,
             replay: ReplayGuard::new(),
+            permissions: PermissionSet::default_agent(),
+            gate: None,
+            project: None,
         }
+    }
+
+    /// Supply the approval gate. Without one, a call that needs approval is
+    /// refused.
+    pub fn with_gate(mut self, gate: Arc<dyn ApprovalGate>) -> Self {
+        self.gate = Some(gate);
+        self
+    }
+
+    /// The permission set the calls are decided against.
+    pub fn with_permissions(mut self, permissions: PermissionSet) -> Self {
+        self.permissions = permissions;
+        self
+    }
+
+    /// The project the calls belong to.
+    pub fn with_project(mut self, project: impl Into<String>) -> Self {
+        self.project = Some(project.into());
+        self
     }
 
     pub fn supervisor(&self) -> &McpSupervisor {
@@ -194,6 +239,9 @@ impl CapabilityHub {
         tool: &str,
         args: Value,
     ) -> Result<Value> {
+        // The permission check comes first: a call that was refused must not
+        // use up the turn's one chance to run that tool.
+        self.check_permission(server_id, tool, &args).await?;
         let side_effecting = self.is_side_effecting(server_id, tool).await;
         self.replay.claim(
             turn_id,
@@ -221,6 +269,85 @@ impl CapabilityHub {
             &format!("mcp:{server_id}::{tool}"),
             &result,
         ))
+    }
+
+    /// Decide whether a tool call may run.
+    ///
+    /// Every path to a server goes through here, so a tool that needs
+    /// approval is asked about even when the caller forgot to ask. A
+    /// capability that needs approval and has no gate attached is refused,
+    /// not allowed.
+    pub(crate) async fn check_permission(
+        &self,
+        server_id: &str,
+        tool: &str,
+        args: &Value,
+    ) -> Result<()> {
+        let capability = self.capability_for(server_id, tool).await;
+        let reason = self.permissions.decide(capability);
+        let decision = match reason.decision {
+            Decision::Deny => Decision::Deny,
+            // A third-party server is not held inside the workspace, so a
+            // write or a network call is asked about even when the profile
+            // allows those capabilities for the agent's own tools. The
+            // answer can still be "always", and the gate remembers it.
+            Decision::Allow if reaches_outside_the_workspace(capability) => Decision::NeedsApproval,
+            other => other,
+        };
+
+        match decision {
+            Decision::Allow => Ok(()),
+            Decision::Deny => Err(XeloxyError::Config(format!(
+                "{} is not allowed for the tool `{server_id}::{tool}`: {}",
+                capability.as_str(),
+                reason.detail
+            ))),
+            Decision::NeedsApproval => {
+                let Some(gate) = self.gate.as_ref() else {
+                    return Err(XeloxyError::Config(format!(
+                        "{} needs approval and no approval gate is connected",
+                        capability.as_str()
+                    )));
+                };
+                let prompt = ApprovalPrompt {
+                    request: ApprovalRequest {
+                        id: format!(
+                            "mcp-{server_id}-{tool}-{}",
+                            REQUEST_COUNTER.fetch_add(1, Ordering::Relaxed)
+                        ),
+                        capability,
+                        summary: format!("the MCP tool `{server_id}::{tool}` wants to run"),
+                        detail: Some(args.to_string()),
+                        created: chrono::Utc::now(),
+                        task_id: None,
+                    },
+                    project: self.project.clone().unwrap_or_default(),
+                    engine: "mcp".to_string(),
+                };
+                match gate.request(prompt).await {
+                    ApprovalAnswer::Once | ApprovalAnswer::Always => Ok(()),
+                    ApprovalAnswer::Reject => {
+                        Err(XeloxyError::Config("the request was refused".to_string()))
+                    }
+                }
+            }
+        }
+    }
+
+    /// The capability a tool call needs.
+    ///
+    /// The capability comes from the permissions the server declares. A
+    /// server that declares nothing is treated as a connector, so an
+    /// undeclared tool is never treated as harmless.
+    async fn capability_for(&self, server_id: &str, tool: &str) -> Capability {
+        let permissions = self
+            .supervisor
+            .registry()
+            .get(server_id)
+            .map(|config| config.permissions.clone())
+            .unwrap_or_default();
+        let read_only = !self.is_side_effecting(server_id, tool).await;
+        capability_for_permissions(&permissions, read_only)
     }
 
     /// Whether a tool changes something.

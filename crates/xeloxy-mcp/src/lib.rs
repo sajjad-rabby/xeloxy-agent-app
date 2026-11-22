@@ -19,8 +19,9 @@ pub use capabilities::{CapabilityHub, CapabilityMatch, CapabilityOrigin, SkillDe
 pub use guard::{guard_text, guard_value, scan_value, GuardReport};
 pub use oauth::{AuthorizationServer, OAuthClient, PendingAuthorization, TokenSet};
 pub use permissions::{
-    endpoint_authority, endpoint_host, ensure_declared, host_matches, is_private_address,
-    validate_origin, validate_origin_resolved, McpConfigError, McpPermission, NetworkPolicy,
+    capability_for_permissions, endpoint_authority, endpoint_host, ensure_declared, host_matches,
+    is_private_address, reaches_outside_the_workspace, validate_origin, validate_origin_resolved,
+    McpConfigError, McpPermission, NetworkPolicy,
 };
 pub use protocol::{InitializeResult, JsonRpcError, JsonRpcRequest, JsonRpcResponse, McpTool};
 pub use registry::{McpOrigin, McpRegistry, McpServerConfig};

@@ -2294,13 +2294,26 @@ async fn memory_reindex(State(state): State<SharedState>) -> Response {
     }
 }
 
+/// The capability hub, with the approval gate attached.
+///
+/// Every tool call goes through the hub, and the hub asks the shared gate
+/// before a call that needs approval runs. A hub without a gate refuses
+/// those calls, so the gate is attached wherever the hub is built.
+pub fn capability_hub(state: &SharedState, project: &str) -> xeloxy_mcp::CapabilityHub {
+    xeloxy_mcp::CapabilityHub::new((*state.mcp).clone(), state.paths.skills_dir())
+        .with_gate(std::sync::Arc::clone(&state.approvals)
+            as std::sync::Arc<dyn xeloxy_security::ApprovalGate>)
+        .with_permissions(xeloxy_security::PermissionSet::default_agent())
+        .with_project(project.to_string())
+}
+
 /// The skills the profile holds, with the state the person gave them.
 ///
 /// The list says whether a skill is on, where it applies and whether it
 /// still needs the person's approval, so the screen can show the truth
 /// rather than a list of folders.
 async fn skills(State(state): State<SharedState>) -> Json<Value> {
-    let hub = xeloxy_mcp::CapabilityHub::new((*state.mcp).clone(), state.paths.skills_dir());
+    let hub = capability_hub(&state, &state.paths.root().to_string_lossy());
     let saved = crate::skill_state::SkillState::load(&crate::skill_state::state_path(&state.paths))
         .unwrap_or_default();
     match hub.list_skills() {

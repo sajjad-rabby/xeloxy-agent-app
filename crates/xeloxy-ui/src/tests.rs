@@ -2379,10 +2379,7 @@ async fn a_removal_is_left_for_the_next_start() {
         .unwrap();
     assert_eq!(response.status(), 400);
     assert!(
-        !paths
-            .config_dir()
-            .join(crate::profile_data::DELETE_MARKER)
-            .is_file(),
+        !crate::profile_data::delete_marker_path(&paths).is_file(),
         "nothing was left behind"
     );
 
@@ -2399,10 +2396,7 @@ async fn a_removal_is_left_for_the_next_start() {
         .unwrap();
     assert_eq!(response.status(), 200);
     assert!(
-        paths
-            .config_dir()
-            .join(crate::profile_data::DELETE_MARKER)
-            .is_file(),
+        crate::profile_data::delete_marker_path(&paths).is_file(),
         "the removal was left for the next start"
     );
 }

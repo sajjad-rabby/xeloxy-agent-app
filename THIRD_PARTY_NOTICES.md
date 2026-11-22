@@ -1,7 +1,7 @@
 # Third party notices
 
 Date: 2026-11-22
-Revision: `1a5cbf0` (branch `wip/phase0-2026-11-07`)
+Revision: `091e280` (branch `wip/phase0-2026-11-07`)
 Directive: *XELOXY Post-Build Audit, Workspace Expansion & Upgrade Directive* section 23
 
 ## XELOXY

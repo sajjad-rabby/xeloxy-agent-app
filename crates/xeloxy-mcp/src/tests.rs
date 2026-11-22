@@ -1,6 +1,6 @@
 //! MCP hub tests.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -434,6 +434,177 @@ async fn the_lifecycle_of_a_server_is_audited() {
     assert!(log.contains("started"), "the start is in the log: {log}");
     assert!(log.contains("stopped"), "the stop is in the log: {log}");
     assert!(log.contains("guarded"), "the server is named: {log}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A gate that answers with a fixed answer and remembers what it was asked.
+struct TestGate {
+    answer: xeloxy_security::ApprovalAnswer,
+    seen: Mutex<Vec<xeloxy_security::ApprovalPrompt>>,
+}
+
+impl TestGate {
+    fn new(answer: xeloxy_security::ApprovalAnswer) -> Arc<Self> {
+        Arc::new(Self {
+            answer,
+            seen: Mutex::new(Vec::new()),
+        })
+    }
+}
+
+impl xeloxy_security::ApprovalGate for TestGate {
+    fn request(&self, prompt: xeloxy_security::ApprovalPrompt) -> xeloxy_security::ApprovalFuture {
+        self.seen.lock().expect("the lock").push(prompt);
+        let answer = self.answer;
+        Box::pin(async move { answer })
+    }
+}
+
+/// A hub with one server that declares the given permissions.
+fn hub_with_server(
+    dir: &Path,
+    permissions: Vec<crate::permissions::McpPermission>,
+) -> CapabilityHub {
+    let mut registry = McpRegistry::new();
+    let mut config = McpServerConfig::restricted(
+        "files",
+        "Files",
+        TransportKind::Stdio {
+            command: "echo".to_string(),
+            args: Vec::new(),
+            env: Vec::new(),
+        },
+    );
+    config.permissions = permissions;
+    config.reviewed = true;
+    registry.add(config);
+
+    let supervisor = McpSupervisor::new(registry, EventBus::new(8));
+    CapabilityHub::new(supervisor, dir.to_path_buf())
+}
+
+/// A tool call that needs approval is refused when no gate is connected.
+///
+/// The refusal is the point: a capability that needs a decision and has
+/// nowhere to ask is not allowed.
+#[tokio::test]
+async fn a_tool_that_needs_approval_is_refused_without_a_gate() {
+    let dir = temp_dir("gate-missing");
+    let hub = hub_with_server(&dir, vec![crate::permissions::McpPermission::Filesystem]);
+
+    let outcome = hub
+        .check_permission("files", "write_file", &json!({"path": "a.txt"}))
+        .await;
+    let err = outcome.expect_err("the call must be refused");
+    assert!(
+        err.to_string().contains("no approval gate is connected"),
+        "the refusal says why: {err}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A tool call that needs approval is put to the person.
+///
+/// The gate is asked, and the answer is what decides.
+#[tokio::test]
+async fn a_tool_that_needs_approval_is_put_to_the_person() {
+    let dir = temp_dir("gate-ask");
+    let gate = TestGate::new(xeloxy_security::ApprovalAnswer::Reject);
+    let hub = hub_with_server(&dir, vec![crate::permissions::McpPermission::Filesystem])
+        .with_gate(gate.clone())
+        .with_project("E:\\work");
+
+    let outcome = hub
+        .check_permission("files", "write_file", &json!({"path": "a.txt"}))
+        .await;
+    let err = outcome.expect_err("the person refused the call");
+    assert!(
+        err.to_string().contains("refused"),
+        "the refusal says why: {err}"
+    );
+
+    let seen = gate.seen.lock().expect("the lock").clone();
+    assert_eq!(seen.len(), 1, "the person was asked once");
+    assert_eq!(seen[0].project, "E:\\work");
+    assert_eq!(
+        seen[0].request.capability,
+        xeloxy_security::Capability::FsWrite
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A tool the person allowed runs.
+///
+/// The answer is the permission, so a call that was allowed goes through.
+#[tokio::test]
+async fn a_tool_the_person_allowed_runs() {
+    let dir = temp_dir("gate-allow");
+    let gate = TestGate::new(xeloxy_security::ApprovalAnswer::Once);
+    let hub =
+        hub_with_server(&dir, vec![crate::permissions::McpPermission::Filesystem]).with_gate(gate);
+
+    let outcome = hub
+        .check_permission("files", "write_file", &json!({"path": "a.txt"}))
+        .await;
+    assert!(outcome.is_ok(), "the call was allowed: {outcome:?}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A read-only tool of a write server is not asked about.
+///
+/// The server holds the write permission, but this tool only reads, so it
+/// needs the read capability and nothing is asked.
+#[tokio::test]
+async fn a_read_only_tool_of_a_write_server_is_not_asked_about() {
+    let dir = temp_dir("gate-read");
+    let mut registry = McpRegistry::new();
+    let mut config = McpServerConfig::restricted(
+        "files",
+        "Files",
+        TransportKind::Stdio {
+            command: "echo".to_string(),
+            args: Vec::new(),
+            env: Vec::new(),
+        },
+    );
+    config.permissions = vec![crate::permissions::McpPermission::Filesystem];
+    config.read_only_tools = vec!["read_file".to_string()];
+    config.reviewed = true;
+    registry.add(config);
+
+    let supervisor = McpSupervisor::new(registry, EventBus::new(8));
+    let hub = CapabilityHub::new(supervisor, dir.clone());
+
+    let outcome = hub
+        .check_permission("files", "read_file", &json!({"path": "a.txt"}))
+        .await;
+    assert!(outcome.is_ok(), "the read was allowed: {outcome:?}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A server that declares nothing is treated as a connector.
+///
+/// An undeclared tool is never treated as harmless, so it is asked about.
+#[tokio::test]
+async fn a_server_that_declares_nothing_is_asked_about() {
+    let dir = temp_dir("gate-undeclared");
+    let gate = TestGate::new(xeloxy_security::ApprovalAnswer::Reject);
+    let hub = hub_with_server(&dir, Vec::new()).with_gate(gate.clone());
+
+    let outcome = hub.check_permission("files", "mystery", &json!({})).await;
+    assert!(outcome.is_err(), "the call was refused");
+
+    let seen = gate.seen.lock().expect("the lock").clone();
+    assert_eq!(seen.len(), 1, "the person was asked once");
+    assert_eq!(
+        seen[0].request.capability,
+        xeloxy_security::Capability::Connector
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

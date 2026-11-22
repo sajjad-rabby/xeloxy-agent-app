@@ -272,14 +272,14 @@ Three read-only reviews were run against the repository on 2026-11-22. Their
 reports are kept outside the repository, in `E:\XeloxyGameFactory\reports\`,
 so the findings can be read in full without being mistaken for work that is
 already done. The register below records the outcome of each finding that has
-been worked on. The audit document, `docs/FINAL_SECURITY_AUDIT.md`, is written
-after the last batch.
+been worked on. The audit document, `docs/FINAL_SECURITY_AUDIT.md`, holds all
+sixty-three findings with their severity and their outcome.
 
 | Finding | Severity | What it was | What was done | Outcome |
 | --- | --- | --- | --- | --- |
 | A1 (WebView) | High | The MCP sign-in page put the server's own words into the page without escaping them, so a script in an error message could run in the person's browser | The title and the message are escaped and the page carries its own content security policy | Fixed and tested |
 | A2 (WebView) | Medium | The `Origin` header was compared with the `Host` header by prefix, so a lookalike origin was accepted | The comparison is exact and understands a bracketed IPv6 host | Fixed and tested |
-| A3 (WebView) | Medium | The write routes that carry no body were reachable from another site | The exact origin check covers them, and the page carries a content security policy and the other security headers | Fixed and tested |
+| A3 (WebView) | Medium | The write routes that carry no body were reachable from another site | The exact origin check closes the path, because a browser sends an origin header on every cross-site post, and the page carries a content security policy and the other security headers. The routes still take no body, so a process running as the same user can call them, which is inside the accepted boundary | Mitigated with evidence |
 | A5 (WebView) | Medium | Removing the profile password asked for nothing | It asks for the current password and answers 401 when it is wrong | Fixed and tested |
 | AUD-02 | Medium | The skill creator wrote the name and the description into the frontmatter as raw text, so a name with a newline in it could add a key of its own | The values are written as quoted YAML scalars | Fixed and tested |
 | AUD-06 | Medium | The toast and the error line on the sign-in and setup screens put text into the page unescaped | Both go through the escape helper the rest of the page uses | Fixed and tested |
@@ -301,6 +301,11 @@ after the last batch.
 | AUD-10 | Medium | The temporary files in the voice and window code have predictable names | The names are drawn from the random source instead of the clock and a counter | Fixed and tested |
 | AUD-11 | Medium | The profile password is generated with a non-cryptographic generator | The password is drawn from the operating system's random source, and the generator answers with an error rather than fall back | Fixed and tested |
 | AUD-12 | Medium | The sidecar configuration has no rule for the MCP tool actions, so a sidecar that can reach an MCP server has no prompt for it | The configuration asks before an MCP tool runs, and the one built-in action that is not an MCP tool keeps the answer it had | Fixed and tested |
+| AUD-03 | Medium | The only path that runs an MCP tool had no approval gate in it, so the first tool call would have run without asking | The gate sits inside the tool-running path, before the turn is claimed, and a call with no gate connected is refused rather than run | Fixed and tested |
+| AUD-04 | Low | A server that declared the filesystem permission mapped to a write capability that the default policy already allowed | The capability comes from the permissions the server declares, the strongest one wins, and a capability that reaches outside the workspace always asks | Fixed and tested |
+| AUD-09 | Low | A marker file inside the profile caused the whole profile to be deleted on the next launch | The marker sits beside the profile, it has to name the profile that is about to be removed, and a marker that names another profile removes nothing | Fixed and tested |
+| A6 (skills) | Low | A truncated skill set was passed to the model without notice | The preamble says how many skills were left out and why, so the model does not claim that no skill covers the task when one does | Fixed and tested |
+| A8 (skills) | Low | The bundled skills carried no review marker and were never updated | Both say that they were reviewed, and a copy the person has not touched is refreshed when the embedded copy changes, while a copy the person has changed is left alone | Fixed and tested |
 | C1 | Medium | No dependency advisory scan is available; `cargo audit` is not installed | The scan is installed and run against the lock file. It found one real advisory, a stack overflow in the URL crate on a nested `blob:` address, and the crate was moved to the fixed release. The scan now reports no advisory against the build | Fixed and tested |
 | C2 | Medium | The bill of materials and both notice files were written by hand and had fallen behind the lock file, and twelve crates that ship in the desktop build were missing from them | A generator reads the resolved graph and writes the bill of materials and both notice files, and it stops when the numbers do not agree. A check mode says whether the files still match the lock file | Fixed and tested |
 | C3 | Low | Two majors of several crates sat in the graph, and the two reqwest majors meant two TLS stacks in one binary | The versions that can be aligned are aligned: reqwest is on 0.13 and dirs on 7, so one TLS stack and one copy of each remain. The rest are held by the window toolkit and the engine framework, and the reason is written down | Fixed and tested |

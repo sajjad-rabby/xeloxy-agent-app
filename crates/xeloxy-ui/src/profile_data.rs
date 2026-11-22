@@ -25,6 +25,38 @@ use crate::zip::ZipWriter;
 /// is left in a marker and the shell carries it out at the next start.
 pub const DELETE_MARKER: &str = "profile-delete.pending";
 
+/// Where the marker for one profile is written.
+///
+/// The marker sits beside the profile rather than inside it. A marker
+/// inside the profile is taken away with the profile it asks to remove, and
+/// it travels with an export, so the copy that was imported somewhere else
+/// would ask for its own removal. The profile's own folder name is in the
+/// file name, so two profiles can be waiting at the same time.
+pub fn delete_marker_path(paths: &XeloxyPaths) -> PathBuf {
+    let folder = paths
+        .root()
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| "profile".to_string());
+    let parent = match paths.root().parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+        _ => paths.root().to_path_buf(),
+    };
+    parent.join(format!("{DELETE_MARKER}.{folder}"))
+}
+
+/// Whether the marker names the profile that is being opened.
+///
+/// The marker is a request to remove one profile. If it names another one,
+/// the profile that is open is not the one that was asked for, so nothing
+/// is removed.
+fn marker_names_this_profile(raw: &str, root: &Path) -> bool {
+    let named = PathBuf::from(raw.trim());
+    let named = std::fs::canonicalize(&named).unwrap_or(named);
+    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    named == root
+}
+
 /// The folders of a profile that are never part of an export.
 ///
 /// The logs are transient, the backups are copies of the profile itself,
@@ -350,7 +382,10 @@ fn walk(root: &Path, folder: &Path, found: &mut Vec<(String, PathBuf)>) {
         if !kind.is_file() {
             continue;
         }
-        if relative == DELETE_MARKER {
+        // A pending removal never travels with an export: the copy that was
+        // imported somewhere else must not ask for its own removal.
+        let file_name = relative.rsplit('/').next().unwrap_or("");
+        if file_name.starts_with(DELETE_MARKER) {
             continue;
         }
         found.push((relative, path));
@@ -457,7 +492,7 @@ pub async fn delete_profile(
             .into_response();
     }
 
-    let marker = state.paths.config_dir().join(DELETE_MARKER);
+    let marker = delete_marker_path(&state.paths);
     if let Some(parent) = marker.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -484,16 +519,35 @@ pub async fn delete_profile(
 /// Remove the profile when a removal asked for it.
 ///
 /// The marker is read here, before the app opens the profile, and the
-/// folder is taken away then. The marker is inside the profile, so it goes
-/// with it.
+/// folder is taken away then. The marker has to name this profile: a
+/// marker that names another one is left where it is and nothing is
+/// removed, because the profile that is open is not the one that was asked
+/// for.
 pub fn apply_a_scheduled_delete(paths: &XeloxyPaths) -> bool {
-    let marker = paths.config_dir().join(DELETE_MARKER);
+    let marker = delete_marker_path(paths);
     if !marker.is_file() {
+        return false;
+    }
+    let Ok(raw) = std::fs::read_to_string(&marker) else {
+        tracing::warn!(
+            target: "xeloxy::ui",
+            "the removal marker at {} could not be read, so nothing was removed",
+            marker.display()
+        );
+        return false;
+    };
+    if !marker_names_this_profile(&raw, paths.root()) {
+        tracing::warn!(
+            target: "xeloxy::ui",
+            "the removal marker at {} names another profile, so nothing was removed",
+            marker.display()
+        );
         return false;
     }
     let root = paths.root().to_path_buf();
     match std::fs::remove_dir_all(&root) {
         Ok(()) => {
+            let _ = std::fs::remove_file(&marker);
             tracing::info!(
                 target: "xeloxy::ui",
                 "the profile at {} was removed because a removal asked for it",
@@ -637,15 +691,62 @@ mod tests {
         let root = dir.path().join("profile");
         std::fs::create_dir_all(root.join("config")).unwrap();
         std::fs::write(root.join("config").join("profile.json"), "{}").unwrap();
+        let paths = XeloxyPaths::new(&root);
         std::fs::write(
-            root.join("config").join(DELETE_MARKER),
+            delete_marker_path(&paths),
             root.to_string_lossy().as_bytes(),
         )
         .unwrap();
 
-        let paths = XeloxyPaths::new(&root);
         assert!(apply_a_scheduled_delete(&paths));
         assert!(!root.exists(), "the profile was not removed");
+        assert!(
+            !delete_marker_path(&paths).is_file(),
+            "the marker was taken away with the request"
+        );
+    }
+
+    /// The marker sits beside the profile, not inside it.
+    ///
+    /// A marker inside the profile is taken away with the profile it asks
+    /// to remove, and it travels with an export.
+    #[test]
+    fn the_marker_sits_beside_the_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("profile");
+        std::fs::create_dir_all(root.join("config")).unwrap();
+
+        let paths = XeloxyPaths::new(&root);
+        let marker = delete_marker_path(&paths);
+        assert_eq!(marker.parent(), Some(dir.path()));
+        assert!(!marker.starts_with(&root));
+    }
+
+    /// A marker that names another profile removes nothing.
+    ///
+    /// The marker is a request about one profile. If it names another one,
+    /// the profile that is open is not the one that was asked for.
+    #[test]
+    fn a_marker_that_names_another_profile_removes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("profile");
+        let other = dir.path().join("other");
+        std::fs::create_dir_all(root.join("config")).unwrap();
+        std::fs::create_dir_all(other.join("config")).unwrap();
+
+        let paths = XeloxyPaths::new(&root);
+        std::fs::write(
+            delete_marker_path(&paths),
+            other.to_string_lossy().as_bytes(),
+        )
+        .unwrap();
+
+        assert!(!apply_a_scheduled_delete(&paths));
+        assert!(root.exists(), "the profile was left alone");
+        assert!(
+            delete_marker_path(&paths).is_file(),
+            "the marker was left for the person to look at"
+        );
     }
 
     /// A profile with no removal asked for is left alone.
