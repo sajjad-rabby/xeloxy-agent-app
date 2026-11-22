@@ -392,3 +392,48 @@ async fn a_server_is_replaced_after_a_sign_in_so_the_new_token_is_used() {
         "the new transport must carry the token: {seen:?}"
     );
 }
+
+/// The lifecycle of a server is written down.
+///
+/// A server that starts and stops leaves a record, so a command that was
+/// run on this computer can be traced afterwards.
+#[tokio::test]
+async fn the_lifecycle_of_a_server_is_audited() {
+    use xeloxy_security::audit::AuditLog;
+    use xeloxy_security::redact::Redactor;
+
+    let (url, _seen) = start_guarded_mcp_server().await;
+    let dir = temp_dir("audit");
+
+    let mut registry = McpRegistry::new();
+    let mut config = McpServerConfig::restricted(
+        "guarded",
+        "Guarded",
+        TransportKind::Http { url: url.clone() },
+    );
+    config.network = crate::permissions::NetworkPolicy::AllowPrivate {
+        origins: vec!["127.0.0.1".to_string()],
+    };
+    config.reviewed = true;
+    registry.add(config.clone());
+
+    let supervisor = McpSupervisor::with_credentials(
+        registry,
+        EventBus::new(8),
+        Arc::new(|_config: &McpServerConfig| Some("the-token".to_string())),
+    )
+    .with_audit(AuditLog::new(dir.join("audit.jsonl"), Redactor::new()));
+
+    supervisor
+        .start_server(&config)
+        .await
+        .expect("the server starts");
+    supervisor.stop_all().await.expect("the servers stop");
+
+    let log = std::fs::read_to_string(dir.join("audit.jsonl")).expect("the audit log is there");
+    assert!(log.contains("started"), "the start is in the log: {log}");
+    assert!(log.contains("stopped"), "the stop is in the log: {log}");
+    assert!(log.contains("guarded"), "the server is named: {log}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -153,9 +153,21 @@ pub struct SlackAuthorizeRequest {
     pub extra_scopes: Vec<String>,
 }
 
+/// A Slack sign-in that is waiting for the person to finish it.
+#[derive(Debug, Clone)]
+pub struct PendingSlackSignIn {
+    /// The proof key of the flow. The callback has to send it back.
+    pub state: String,
+    /// When the sign-in was started.
+    pub started_at: std::time::Instant,
+}
+
+/// How long a Slack sign-in may wait for the person before it is forgotten.
+pub const SLACK_SIGN_IN_TTL: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
 /// Build the Slack authorisation URL and the scope explanations.
 pub async fn slack_authorize(
-    State(_state): State<SharedState>,
+    State(state): State<SharedState>,
     Json(request): Json<SlackAuthorizeRequest>,
 ) -> Response {
     let store = slack_store();
@@ -181,15 +193,22 @@ pub async fn slack_authorize(
     }
 
     let config = SlackOAuthConfig::new(&app.client_id, &app.client_secret, &app.redirect_uri);
-    let state = uuid::Uuid::new_v4().to_string();
-    let url = config.authorize_url(&requested, &state);
+    let proof = uuid::Uuid::new_v4().to_string();
+    let url = config.authorize_url(&requested, &proof);
+
+    /* The proof key stays in memory until the code comes back, so a sign-in
+    that is never finished leaves nothing behind. */
+    *state.slack_pending.write().await = Some(PendingSlackSignIn {
+        state: proof.clone(),
+        started_at: std::time::Instant::now(),
+    });
 
     (
         StatusCode::OK,
         Json(json!({
             "ok": true,
             "authorize_url": url,
-            "state": state,
+            "state": proof,
             "requested_scopes": scopes::describe_requested(&requested),
         })),
     )
@@ -199,6 +218,9 @@ pub async fn slack_authorize(
 #[derive(Debug, Deserialize)]
 pub struct SlackCallbackRequest {
     pub code: String,
+    /// The proof key of the sign-in. It has to match the one the app made.
+    #[serde(default)]
+    pub state: String,
 }
 
 /// Complete the installation: exchange the code, store the token in the vault.
@@ -206,6 +228,45 @@ pub async fn slack_callback(
     State(state): State<SharedState>,
     Json(request): Json<SlackCallbackRequest>,
 ) -> Response {
+    /* The proof key has to match the sign-in this app started. A code that
+    comes with another key is not one this app asked for. */
+    {
+        let mut pending = state.slack_pending.write().await;
+        let Some(expected) = pending.as_ref() else {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "ok": false,
+                    "error": "there is no Slack sign-in waiting to be finished",
+                })),
+            )
+                .into_response();
+        };
+        if expected.started_at.elapsed() > SLACK_SIGN_IN_TTL {
+            *pending = None;
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "ok": false,
+                    "error": "the Slack sign-in took too long. Start it again.",
+                })),
+            )
+                .into_response();
+        }
+        if request.state.trim() != expected.state {
+            *pending = None;
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "ok": false,
+                    "error": "the proof of the sign-in did not match. Start it again.",
+                })),
+            )
+                .into_response();
+        }
+        *pending = None;
+    }
+
     let store = slack_store();
     let Ok(app) = store.load_app() else {
         return (

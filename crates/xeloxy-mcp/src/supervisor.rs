@@ -9,7 +9,9 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 use xeloxy_core::{AppEvent, EventBus, Result, XeloxyError};
+use xeloxy_security::audit::{AuditKind, AuditLog};
 
+use crate::permissions::validate_origin_resolved;
 use crate::protocol::{JsonRpcRequest, McpTool};
 use crate::registry::{McpRegistry, McpServerConfig};
 use crate::transport::{parse_tools, HttpTransport, McpTransport, StdioTransport, TransportKind};
@@ -157,6 +159,12 @@ pub struct McpSupervisor {
     statuses: Arc<RwLock<HashMap<String, McpServerStatus>>>,
     /// Where the access token of a server comes from.
     credentials: Option<CredentialResolver>,
+    /// Where the lifecycle of a server is recorded.
+    ///
+    /// The log is optional so the crate can be used without one. When it is
+    /// there, every server that starts or stops is written down with its id
+    /// and its transport.
+    audit: Option<AuditLog>,
 }
 
 impl McpSupervisor {
@@ -167,7 +175,33 @@ impl McpSupervisor {
             actors: Arc::new(Mutex::new(HashMap::new())),
             statuses: Arc::new(RwLock::new(HashMap::new())),
             credentials: None,
+            audit: None,
         }
+    }
+
+    /// A supervisor that records the lifecycle of every server.
+    pub fn with_audit(mut self, audit: AuditLog) -> Self {
+        self.audit = Some(audit);
+        self
+    }
+
+    /// Write one line about a server that started or stopped.
+    fn audit_lifecycle(&self, action: &str, config: &McpServerConfig) {
+        let Some(audit) = &self.audit else {
+            return;
+        };
+        audit.record(
+            AuditKind::Connector,
+            format!("MCP server `{}` {action}", config.id),
+            None,
+            None,
+            Some(action),
+            json!({
+                "server": config.id,
+                "transport": config.transport.label(),
+                "endpoint": config.endpoint(),
+            }),
+        );
     }
 
     /// A supervisor that can ask for the access token of a server.
@@ -226,6 +260,7 @@ impl McpSupervisor {
                 if !keep {
                     if let Some(actor) = actors.remove(&id) {
                         let _ = actor.transport.close().await;
+                        self.audit_lifecycle("stopped", &actor.config);
                     }
                     /* A server that was stopped is not connected any more. */
                     self.set_status(&id, McpServerState::Idle, None, None);
@@ -309,10 +344,39 @@ impl McpSupervisor {
                 StdioTransport::new(command.clone(), args.clone(), env.clone())?,
             ),
             TransportKind::Http { url } => {
-                McpTransport::Http(HttpTransport::with_token(url.clone(), token.clone()))
+                /* The address is checked with the name resolved, so a host
+                that points at a private address is refused before a
+                request goes out. */
+                if let Err(err) = validate_origin_resolved(url, &config.network).await {
+                    let message = format!("MCP server `{}` was refused: {err}", config.id);
+                    self.set_status(
+                        &config.id,
+                        McpServerState::Failed,
+                        Some("the address was refused".to_string()),
+                        Some(message.clone()),
+                    );
+                    return Err(XeloxyError::Mcp(message));
+                }
+                McpTransport::Http(
+                    HttpTransport::with_token(url.clone(), token.clone())
+                        .with_policy(config.network.clone()),
+                )
             }
             TransportKind::Sse { url } => {
-                McpTransport::Http(HttpTransport::with_token(url.clone(), token.clone()))
+                if let Err(err) = validate_origin_resolved(url, &config.network).await {
+                    let message = format!("MCP server `{}` was refused: {err}", config.id);
+                    self.set_status(
+                        &config.id,
+                        McpServerState::Failed,
+                        Some("the address was refused".to_string()),
+                        Some(message.clone()),
+                    );
+                    return Err(XeloxyError::Mcp(message));
+                }
+                McpTransport::Http(
+                    HttpTransport::with_token(url.clone(), token.clone())
+                        .with_policy(config.network.clone()),
+                )
             }
         };
 
@@ -349,6 +413,7 @@ impl McpSupervisor {
             return Err(err);
         }
         self.set_status(&config.id, McpServerState::Connected, None, None);
+        self.audit_lifecycle("started", config);
         self.bus.publish(AppEvent::Status {
             message: format!("MCP server `{}` connected", config.id),
         });
@@ -371,10 +436,28 @@ impl McpSupervisor {
                 StdioTransport::new(command.clone(), args.clone(), env.clone())?,
             ),
             TransportKind::Http { url } => {
-                McpTransport::Http(HttpTransport::with_token(url.clone(), token.clone()))
+                if let Err(err) = validate_origin_resolved(url, &config.network).await {
+                    return Err(XeloxyError::Mcp(format!(
+                        "MCP server `{}` was refused: {err}",
+                        config.id
+                    )));
+                }
+                McpTransport::Http(
+                    HttpTransport::with_token(url.clone(), token.clone())
+                        .with_policy(config.network.clone()),
+                )
             }
             TransportKind::Sse { url } => {
-                McpTransport::Http(HttpTransport::with_token(url.clone(), token.clone()))
+                if let Err(err) = validate_origin_resolved(url, &config.network).await {
+                    return Err(XeloxyError::Mcp(format!(
+                        "MCP server `{}` was refused: {err}",
+                        config.id
+                    )));
+                }
+                McpTransport::Http(
+                    HttpTransport::with_token(url.clone(), token.clone())
+                        .with_policy(config.network.clone()),
+                )
             }
         };
 
@@ -528,6 +611,7 @@ impl McpSupervisor {
             if let Err(err) = actor.transport.close().await {
                 tracing::warn!(target: "xeloxy::mcp", "closing `{id}` failed: {err}");
             }
+            self.audit_lifecycle("stopped", &actor.config);
         }
         actors.clear();
         Ok(())
@@ -562,6 +646,7 @@ impl McpSupervisor {
             let mut actors = self.actors.lock().await;
             if let Some(actor) = actors.remove(server_id) {
                 let _ = actor.transport.close().await;
+                self.audit_lifecycle("stopped", &actor.config);
             }
         }
         self.start_server(&config).await

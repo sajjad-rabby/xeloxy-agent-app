@@ -127,10 +127,10 @@ does not reach a route.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | GET /api/connectors | loader | none | connectors | no | 200 | none | n/a | WIRED |
 | GET /api/mcp/servers | loader | none | servers | registry | 200 | none | both | WIRED |
-| POST /api/mcp/servers | actions | config | server | registry | 400 | vault | both | WIRED |
+| POST /api/mcp/servers | actions | config, confirm_command | server | registry | 400 | vault | both | WIRED |
 | POST /api/mcp/servers/update | actions | config | server | registry | 400 | vault | both | WIRED |
-| POST /api/mcp/servers/remove | actions | id | ok | registry | 200 | none | both | WIRED |
-| POST /api/mcp/servers/test | actions | id | status | no | 400 | none | both | WIRED |
+| POST /api/mcp/servers/remove | actions | id | ok | registry | 200 | vault | both | WIRED |
+| POST /api/mcp/servers/test | actions | id, confirm_command | status | no | 400 | none | both | WIRED |
 | POST /api/mcp/servers/allow-address | none | id, address | ok | registry | 400 | none | both | UNUSED |
 | POST /api/mcp/servers/credentials | none | id, key | ok | vault | 400 | vault | both | UNUSED |
 | POST /api/mcp/servers/credentials/remove | none | id | ok | vault | 200 | vault | both | UNUSED |
@@ -266,7 +266,45 @@ the new state was captured into a new baseline, so the difference is recorded
 rather than concealed.
 
 
-## 12. Method and limits
+## 12. The security findings register
+
+Three read-only reviews were run against the repository on 2026-11-22. Their
+reports are kept outside the repository, in `E:\XeloxyGameFactory\reports\`,
+so the findings can be read in full without being mistaken for work that is
+already done. The register below records the outcome of each finding that has
+been worked on. The audit document, `docs/FINAL_SECURITY_AUDIT.md`, is written
+after the last batch.
+
+| Finding | Severity | What it was | What was done | Outcome |
+| --- | --- | --- | --- | --- |
+| A1 (WebView) | High | The MCP sign-in page put the server's own words into the page without escaping them, so a script in an error message could run in the person's browser | The title and the message are escaped and the page carries its own content security policy | Fixed and tested |
+| A2 (WebView) | Medium | The `Origin` header was compared with the `Host` header by prefix, so a lookalike origin was accepted | The comparison is exact and understands a bracketed IPv6 host | Fixed and tested |
+| A3 (WebView) | Medium | The write routes that carry no body were reachable from another site | The exact origin check covers them, and the page carries a content security policy and the other security headers | Fixed and tested |
+| A5 (WebView) | Medium | Removing the profile password asked for nothing | It asks for the current password and answers 401 when it is wrong | Fixed and tested |
+| AUD-02 | Medium | The skill creator wrote the name and the description into the frontmatter as raw text, so a name with a newline in it could add a key of its own | The values are written as quoted YAML scalars | Fixed and tested |
+| AUD-06 | Medium | The toast and the error line on the sign-in and setup screens put text into the page unescaped | Both go through the escape helper the rest of the page uses | Fixed and tested |
+| A1 (skills) | High | The permission manifest of a skill and its `review:` marker were parsed and then ignored | A skill has to be switched on, reviewed or approved, in scope, and free of a refused permission | Fixed and tested |
+| A2 (skills) | High | The same, for the permissions a skill declares | The same rule decides it | Fixed and tested |
+| A3 (skills) | High | A skill body went into the system prompt as if it were the system's own words | It goes in as reference material inside an untrusted block | Fixed and tested |
+| AUD-01 | Medium | The approval poller watched only the profile root, so a request raised in a workspace was never seen | It watches every configured workspace, and the chat request carries the workspace | Fixed and tested |
+| B1 | High | A local MCP server was started as an arbitrary command on this computer with no confirmation and no record | The command is confirmed first, the server has to declare the shell permission, the registry refuses a local server that does not, and the command is audited | Fixed and tested |
+| B2 | High | The network policy was checked against the address as it was typed, so a name that resolved to a private address passed | The name is resolved first, and the check runs on add, on start, on probe and on every request | Fixed and tested |
+| B3 | Medium | The HTTP transport did not re-check the policy when it sent a request | It re-checks on every request | Fixed and tested |
+| B4 | Medium | An OAuth server could point the sign-in at another site through its own metadata | The endpoints have to share the origin of the issuer | Fixed and tested |
+| B5 | Medium | The proof key of a sign-in stayed in memory for good | A sign-in is forgotten after ten minutes | Fixed and tested |
+| B6 | High | The Slack callback never checked the proof it handed out | It does now, and a callback without the right proof is refused | Fixed and tested |
+| B7 | Medium | The token and the OAuth client details stayed in the vault after a server was removed | They are taken with it | Fixed and tested |
+| B8 | Medium | A tool description could tell the model to ignore what it was told | A tool whose description or input schema tries that is refused | Fixed and tested |
+| B9 | Low | Nothing was written down when a server was added, removed, started, stopped or signed in | All of it is in the audit log, with the server id and the transport | Fixed and tested |
+| B10 | Informational | An action the approval bridge does not recognise falls back to the connector capability, which still asks | The path already fails closed; a test now says so | Accepted with documented reasoning |
+| B11 | Low | The sidecar is not given XELOXY's MCP servers, so the tool set differs between the two engine paths | Not a vulnerability but a parity gap; it is recorded in the audit document and left for the release review | Accepted with documented reasoning |
+| AUD-10 | Medium | The temporary files in the voice and window code have predictable names | Not yet worked | Open |
+| AUD-11 | Medium | The profile password is generated with a non-cryptographic generator | Not yet worked | Open |
+| AUD-12 | Medium | The sidecar's MCP permission rule is not read by the sidecar configuration | Not yet worked | Open |
+| C1 | Medium | No dependency advisory scan is available; `cargo audit` is not installed | Not yet worked | Open |
+| C4 | High | The Kiri isolation switches are saved to the profile and read by nothing | Not yet worked | Open |
+
+## 13. Method and limits
 
 This is a static audit of the route table and the call sites, checked against
 the running app. It does not prove that a wired route behaves correctly under

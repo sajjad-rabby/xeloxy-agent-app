@@ -68,6 +68,11 @@ pub struct SkillDescriptor {
     pub permissions: Vec<McpPermission>,
     /// The network origins the skill declares.
     pub network_origins: Vec<String>,
+    /// Whether the skill's own manifest says it has been reviewed.
+    ///
+    /// A skill that was imported or generated carries `review: pending`, so
+    /// it is not used until the person approves it.
+    pub reviewed: bool,
 }
 
 /// Native implementation of `search_capabilities`, `execute_capability`,
@@ -272,6 +277,7 @@ impl CapabilityHub {
                 source: skill_file.to_string_lossy().to_string(),
                 permissions: manifest.declared,
                 network_origins: manifest.network_origins,
+                reviewed: manifest.reviewed,
             });
         }
         skills.sort_by(|a, b| a.name.cmp(&b.name));

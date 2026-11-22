@@ -47,7 +47,6 @@ use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tower_http::services::ServeDir;
 use xeloxy_core::{AppEvent, EngineChoice, RoutingMode, VoiceMode};
 use xeloxy_engine::Readiness;
 
@@ -401,12 +400,13 @@ pub fn router(state: SharedState) -> Router {
         .route("/api/breakers", get(breaker_list))
         .route("/api/breakers/reset", post(breaker_reset))
         .route("/api/events", get(events))
-        .fallback_service(ServeDir::new("assets"))
+        .fallback(not_found)
         .layer(axum::middleware::from_fn_with_state(
             lock_state,
             refuse_while_locked,
         ))
         .layer(axum::middleware::from_fn(reject_foreign_origin))
+        .layer(axum::middleware::from_fn(add_security_headers))
         .with_state(state)
 }
 
@@ -464,7 +464,7 @@ async fn reject_foreign_origin(
     that arrived over HTTP. Real HTTP/1.1 always carries Host, so a
     missing one is safe to allow. */
     if let Some(host) = host {
-        let host_name = host.split(':').next().unwrap_or("");
+        let (host_name, _) = split_host_port(host);
         if !host_name.eq_ignore_ascii_case("127.0.0.1")
             && !host_name.eq_ignore_ascii_case("localhost")
             && !host_name.eq_ignore_ascii_case("[::1]")
@@ -476,14 +476,107 @@ async fn reject_foreign_origin(
         .get(header::ORIGIN)
         .and_then(|value| value.to_str().ok())
     {
-        let allowed = ["http://127.0.0.1", "http://localhost", "http://[::1]"]
-            .iter()
-            .any(|prefix| origin.starts_with(prefix));
-        if !allowed {
+        if !origin_matches_host(origin, host) {
             return (StatusCode::FORBIDDEN, "local requests only").into_response();
         }
     }
     next.run(request).await
+}
+
+/// Whether an Origin header names the same place the request arrived at.
+///
+/// The two have to agree exactly. A prefix match is not enough, because
+/// `http://127.0.0.1.attacker.example` starts with `http://127.0.0.1` and
+/// would be let through by one.
+fn origin_matches_host(origin: &str, host: Option<&str>) -> bool {
+    let Some(host) = host else {
+        /* There is no Host to compare against. A request over HTTP always
+        carries one, so this is an in-process test request. */
+        return false;
+    };
+    let Some(rest) = origin.strip_prefix("http://") else {
+        return false;
+    };
+    let (origin_host, origin_port) = split_host_port(rest);
+    let (host_name, host_port) = split_host_port(host);
+    if !host_name.eq_ignore_ascii_case(origin_host) {
+        return false;
+    }
+    match (host_port, origin_port) {
+        (Some(a), Some(b)) => a == b,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// Split `host[:port]` into the host and the port.
+///
+/// A bracketed address keeps its brackets, so `[::1]:8080` gives `[::1]`
+/// and the port on its own.
+fn split_host_port(value: &str) -> (&str, Option<u16>) {
+    if let Some(rest) = value.strip_prefix('[') {
+        if let Some(end) = rest.find(']') {
+            let host = &value[..end + 2];
+            let after = &rest[end + 1..];
+            let port = after.strip_prefix(':').and_then(|p| p.parse().ok());
+            return (host, port);
+        }
+    }
+    match value.rsplit_once(':') {
+        Some((host, port)) => match port.parse::<u16>() {
+            Ok(port) => (host, Some(port)),
+            Err(_) => (value, None),
+        },
+        None => (value, None),
+    }
+}
+
+/// The policy the app's own page is served under.
+///
+/// Nothing is fetched from a network, so the policy can be strict: scripts
+/// come from this app and nothing else. Styles are allowed inline because
+/// the interface sets small styles on elements as it draws them.
+const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+
+/// Put the security headers on every response.
+///
+/// A page that carries its own policy keeps it: the page shown after an
+/// OAuth round trip is stricter than the app's own page.
+async fn add_security_headers(request: Request<axum::body::Body>, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    if !headers.contains_key(header::CONTENT_SECURITY_POLICY) {
+        headers.insert(
+            header::CONTENT_SECURITY_POLICY,
+            header::HeaderValue::from_static(CONTENT_SECURITY_POLICY),
+        );
+    }
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        header::HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        header::HeaderValue::from_static("no-referrer"),
+    );
+    headers.insert(
+        header::X_FRAME_OPTIONS,
+        header::HeaderValue::from_static("DENY"),
+    );
+    response
+}
+
+/// The answer for a path the app does not have.
+///
+/// Every asset is served from the binary, so there is no folder to fall
+/// back to. A path that is not one of the app's own is simply not there.
+async fn not_found() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+        "Not found.",
+    )
+        .into_response()
 }
 
 /// Start the UI server on the configured port.
@@ -553,7 +646,14 @@ fn dev_asset(relative: &str) -> Option<String> {
 ///
 /// The frontend uses this to decide whether sample data may be loaded. A
 /// release build never shows sample data, whatever the page asks for.
+///
+/// A release build also never reads the source tree, whatever the
+/// environment says. The switch is for the development loop only, and a
+/// shipped build has no source tree to read from in the first place.
 fn dev_ui_enabled() -> bool {
+    if !cfg!(debug_assertions) {
+        return false;
+    }
     matches!(
         std::env::var("XELOXY_DEV_UI").as_deref(),
         Ok(value) if !value.is_empty() && value != "0"
@@ -2175,10 +2275,42 @@ async fn memory_reindex(State(state): State<SharedState>) -> Response {
     }
 }
 
+/// The skills the profile holds, with the state the person gave them.
+///
+/// The list says whether a skill is on, where it applies and whether it
+/// still needs the person's approval, so the screen can show the truth
+/// rather than a list of folders.
 async fn skills(State(state): State<SharedState>) -> Json<Value> {
     let hub = xeloxy_mcp::CapabilityHub::new((*state.mcp).clone(), state.paths.skills_dir());
+    let saved = crate::skill_state::SkillState::load(&crate::skill_state::state_path(&state.paths))
+        .unwrap_or_default();
     match hub.list_skills() {
-        Ok(list) => Json(json!({ "skills": list })),
+        Ok(list) => {
+            let skills: Vec<Value> = list
+                .into_iter()
+                .map(|skill| {
+                    let entry = saved.skills.get(&skill.name);
+                    let enabled = entry.map(|entry| entry.enabled).unwrap_or(true);
+                    let scope = entry
+                        .map(|entry| entry.scope.clone())
+                        .filter(|scope| !scope.is_empty())
+                        .unwrap_or_else(|| crate::skill_state::ALL_WORKSPACES.to_string());
+                    let approved = entry.map(|entry| entry.reviewed).unwrap_or(false);
+                    let mut value = serde_json::to_value(&skill).unwrap_or_else(|_| json!({}));
+                    if let Some(object) = value.as_object_mut() {
+                        object.insert("enabled".to_string(), json!(enabled));
+                        object.insert("scope".to_string(), json!(scope));
+                        object.insert("approved".to_string(), json!(approved));
+                        object.insert(
+                            "active".to_string(),
+                            json!(enabled && (skill.reviewed || approved)),
+                        );
+                    }
+                    value
+                })
+                .collect();
+            Json(json!({ "skills": skills }))
+        }
         Err(err) => Json(json!({ "skills": [], "error": err.to_string() })),
     }
 }
@@ -2192,6 +2324,29 @@ struct SkillCreateRequest {
     instructions: String,
     #[serde(default)]
     scope: String,
+}
+
+/// Put a value into YAML as a quoted string.
+///
+/// A value that carries a newline or a colon would otherwise change the
+/// shape of the frontmatter. The frontmatter is what says what a skill is
+/// and what it is allowed to do, so a name must not be able to add a key
+/// of its own.
+fn yaml_string(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            _ => out.push(ch),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// Write a new skill into the profile as a real SKILL.md. The name becomes
@@ -2234,9 +2389,10 @@ async fn skill_create(
         request.instructions
     };
     let text = format!(
-        "---\nname: {name}\ndescription: {}\nscope: {}\n---\n\n{body}\n",
-        request.description.trim(),
-        request.scope.trim()
+        "---\nname: {}\ndescription: {}\nscope: {}\n---\n\n{body}\n",
+        yaml_string(name),
+        yaml_string(request.description.trim()),
+        yaml_string(request.scope.trim())
     );
     if let Err(err) = std::fs::create_dir_all(&dir) {
         return (
@@ -2275,6 +2431,13 @@ struct SkillStateRequest {
     scope: Option<String>,
     #[serde(default)]
     used: Option<u64>,
+    /// Whether the person approves this skill.
+    ///
+    /// A skill that was imported or generated is not used until this is
+    /// set. Approving it is the person's decision, so it is never set by
+    /// anything else.
+    #[serde(default)]
+    reviewed: Option<bool>,
 }
 
 /// Change one skill's state. Only the fields present are changed.
@@ -2310,6 +2473,9 @@ async fn skill_state_save(
     }
     if let Some(used) = request.used {
         entry.used = used;
+    }
+    if let Some(reviewed) = request.reviewed {
+        entry.reviewed = reviewed;
     }
     if let Err(err) = saved.save(&path) {
         return (
@@ -2459,6 +2625,11 @@ struct ChatBody {
     /// A frame from the camera, base64 encoded.
     #[serde(default)]
     image: Option<String>,
+    /// The workspace the work is in.
+    ///
+    /// It decides which skills may be used and what an approval covers.
+    #[serde(default)]
+    workspace: Option<String>,
 }
 
 /// A request to stop a message that is in flight.
@@ -2502,6 +2673,7 @@ async fn chat(State(state): State<SharedState>, Json(request): Json<ChatBody>) -
         engine: request.engine,
         run_id: request.run_id,
         image: request.image,
+        workspace: request.workspace,
     };
 
     match crate::chat::handle(&state, request).await {

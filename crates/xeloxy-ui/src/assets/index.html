@@ -6,15 +6,10 @@
     <title>XELOXY</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b0f19'/%3E%3Cpath d='M8 9h16M8 16h16M8 23h10' stroke='%235ad1c8' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E" />
     <link rel="stylesheet" href="/assets/styles.css" />
-    <!-- The three.js build the nano-cube face needs. It is served from this
-         app; nothing is fetched from a network. -->
-    <script type="importmap">
-      {
-        "imports": {
-          "three": "/assets/vendor/three.module.js"
-        }
-      }
-    </script>
+    <!-- The three.js build the nano-cube face needs is served from this
+         app; nothing is fetched from a network. The addons reach it by
+         their own path, so this page carries no inline script and the
+         content security policy can stay strict. -->
   </head>
   <body>
     <!-- The whole interface is drawn into this root by the module in

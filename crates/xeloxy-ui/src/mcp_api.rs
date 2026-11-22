@@ -134,6 +134,13 @@ pub struct AddServerRequest {
     /// Whether the server starts automatically.
     #[serde(default = "default_enabled")]
     pub enabled: bool,
+    /// Whether the person confirmed the command a local server would run.
+    ///
+    /// A local server is a program on this machine. It is not started until
+    /// the person has been shown the exact command and its arguments and
+    /// has said yes.
+    #[serde(default)]
+    pub confirm_command: bool,
 }
 
 fn default_enabled() -> bool {
@@ -380,13 +387,41 @@ pub async fn test(
         }
     };
 
+    /* A local server is a program on this computer. Testing it runs the
+    program, so it needs the same confirmation as adding it. */
+    if let TransportKind::Stdio { command, args, .. } = &transport {
+        if !request.confirm_command {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "error": format!(
+                        "This server runs `{}` on this computer. Confirm the command to test it.",
+                        command
+                    ),
+                    "needs_confirmation": true,
+                    "command": command,
+                    "args": args,
+                })),
+            )
+                .into_response();
+        }
+    }
+
+    /* A local server runs a program, so it holds the shell permission. The
+    confirmation above is what the person granted. A remote server holds
+    only what the person asked for. */
+    let permissions = match &transport {
+        TransportKind::Stdio { .. } => vec![McpPermission::Shell],
+        _ => parse_permissions(&request.permissions),
+    };
+
     /* The id is only used in the messages of a failed test. */
     let config = McpServerConfig {
         id: format!("test-{}", slugify(name)),
         name: name.to_string(),
         transport,
         enabled: request.enabled,
-        permissions: parse_permissions(&request.permissions),
+        permissions,
         network: request.network_policy.build(&request.allowed_origins),
         origin: McpOrigin::UserConfigured,
         reviewed: true,
@@ -470,6 +505,27 @@ pub async fn add(
         }
     };
 
+    /* A local server is a program on this machine, and it runs with the
+    person's own rights. It is not added until the person has been shown
+    the exact command and its arguments and has said yes. */
+    if let TransportKind::Stdio { command, args, .. } = &transport {
+        if !request.confirm_command {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({
+                    "error": format!(
+                        "This server runs `{}` on this computer. Confirm the command to add it.",
+                        command
+                    ),
+                    "needs_confirmation": true,
+                    "command": command,
+                    "args": args,
+                })),
+            )
+                .into_response();
+        }
+    }
+
     let mut registry = state.mcp.registry();
     let mut id = slugify(name);
     // Two servers may share a name. The second one gets a suffix rather than
@@ -481,19 +537,40 @@ pub async fn add(
     }
 
     let policy = safe_policy(&transport);
+    /* A local server runs a program, so it holds the shell permission. The
+    confirmation above is what the person granted. A remote server holds
+    only what the person asked for. */
+    let permissions = match &transport {
+        TransportKind::Stdio { .. } => vec![McpPermission::Shell],
+        _ => parse_permissions(&request.permissions),
+    };
     let config = McpServerConfig {
         id: id.clone(),
         name: name.to_string(),
         transport,
         enabled: request.enabled,
-        /* The safe defaults: no shell, no file writes, no network grants.
-        Every tool call still goes through the approval gate. */
-        permissions: Vec::new(),
+        permissions,
         network: policy,
         // The user typed this in, so they have reviewed it.
         origin: McpOrigin::UserConfigured,
         reviewed: true,
         read_only_tools: Vec::new(),
+    };
+
+    /* The server is recorded in the audit log, and a local server records
+    the command it runs. */
+    let detail = match &config.transport {
+        TransportKind::Stdio { command, args, .. } => json!({
+            "server": id,
+            "transport": "stdio",
+            "command": command,
+            "args": args,
+        }),
+        _ => json!({
+            "server": id,
+            "transport": config.transport.label(),
+            "endpoint": config.endpoint(),
+        }),
     };
 
     /* Only the transport is checked here. A server the network policy
@@ -505,6 +582,20 @@ pub async fn add(
             Json(json!({ "error": format!("This server was refused: {err}") })),
         )
             .into_response();
+    }
+
+    /* The address is checked with the name resolved, so a host that points
+    at a private address is refused before it is stored. */
+    if let Some(url) = config.endpoint() {
+        if let Err(err) =
+            xeloxy_mcp::permissions::validate_origin_resolved(url, &config.network).await
+        {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "error": format!("This server was refused: {err}") })),
+            )
+                .into_response();
+        }
     }
 
     registry.add(config);
@@ -521,6 +612,17 @@ pub async fn add(
     if let Err(err) = state.mcp.reconcile().await {
         tracing::warn!(target: "xeloxy::ui", "MCP reconcile failed: {err}");
     }
+
+    /* The server is recorded in the audit log, and a local server records
+    the command it runs. */
+    state.audit.record(
+        xeloxy_security::AuditKind::Command,
+        format!("MCP server `{name}` was added"),
+        None,
+        Some("shell"),
+        Some("allowed"),
+        detail,
+    );
 
     (
         StatusCode::CREATED,
@@ -816,6 +918,15 @@ pub async fn update(
             .into_response();
     }
 
+    /* A permission change is a grant, so it is recorded with what was
+    granted. */
+    let detail = json!({
+        "server": request.id,
+        "enabled": existing.enabled,
+        "permissions": existing.permissions.iter().map(|p| p.as_str()).collect::<Vec<_>>(),
+        "network": serde_json::to_value(&existing.network).unwrap_or_default(),
+    });
+
     registry.add(existing);
     let path = state.paths.mcp_servers_file();
     if let Err(err) = registry.save(&path) {
@@ -830,6 +941,15 @@ pub async fn update(
     if let Err(err) = state.mcp.reconcile().await {
         tracing::warn!(target: "xeloxy::ui", "MCP reconcile failed: {err}");
     }
+
+    state.audit.record(
+        xeloxy_security::AuditKind::Permission,
+        format!("MCP server `{}` was updated", request.id),
+        None,
+        None,
+        Some("updated"),
+        detail,
+    );
 
     (
         StatusCode::OK,
@@ -865,6 +985,28 @@ pub async fn remove(
     if let Err(err) = state.mcp.reconcile().await {
         tracing::warn!(target: "xeloxy::ui", "MCP reconcile failed: {err}");
     }
+
+    /* The secrets of a removed server go with it. A token left in the vault
+    would still work for whoever holds it. */
+    let mut removed_secrets = 0;
+    for name in [
+        token_name(&request.id),
+        format!("mcp-oauth-client-id:{}", request.id),
+        format!("mcp-oauth-client-secret:{}", request.id),
+    ] {
+        if state.vault.delete(&name).unwrap_or(false) {
+            removed_secrets += 1;
+        }
+    }
+
+    state.audit.record(
+        xeloxy_security::AuditKind::Permission,
+        format!("MCP server `{}` was removed", request.id),
+        None,
+        None,
+        Some("removed"),
+        json!({ "server": request.id, "secrets_removed": removed_secrets }),
+    );
 
     (
         StatusCode::OK,
@@ -911,8 +1053,26 @@ pub fn registry_from_disk(path: &std::path::Path) -> McpRegistry {
 pub struct PendingSignIn {
     /// The server the sign-in is for.
     pub server_id: String,
+    /// How the server is reached.
+    pub transport: String,
     /// The flow itself.
     pub pending: PendingAuthorization,
+    /// When the sign-in was started.
+    ///
+    /// A sign-in that is never finished is forgotten after this long, so the
+    /// proof key does not stay in memory for good.
+    pub started_at: std::time::Instant,
+}
+
+/// How long a sign-in may wait for the person before it is forgotten.
+pub const SIGN_IN_TTL: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// Forget the sign-ins that have waited too long.
+///
+/// The proof key of a sign-in is only useful while the person is signing in.
+/// One that is never finished is dropped, so it cannot be used later.
+fn expire_sign_ins(pending: &mut std::collections::HashMap<String, PendingSignIn>) {
+    pending.retain(|_, sign_in| sign_in.started_at.elapsed() < SIGN_IN_TTL);
 }
 
 /// The vault entry that holds the refresh token of one server.
@@ -1032,11 +1192,16 @@ async fn begin_oauth(
 
     let authorization_url = pending.authorization_url.clone();
     let state_value = pending.state.clone();
-    state.oauth_pending.write().await.insert(
+    let transport = config.transport.label().to_string();
+    let mut sign_ins = state.oauth_pending.write().await;
+    expire_sign_ins(&mut sign_ins);
+    sign_ins.insert(
         state_value,
         PendingSignIn {
             server_id: id.to_string(),
+            transport,
             pending,
+            started_at: std::time::Instant::now(),
         },
     );
 
@@ -1143,7 +1308,10 @@ pub async fn oauth_callback(
         );
     };
 
-    let pending = state.oauth_pending.write().await.remove(&state_value);
+    let mut sign_ins = state.oauth_pending.write().await;
+    expire_sign_ins(&mut sign_ins);
+    let pending = sign_ins.remove(&state_value);
+    drop(sign_ins);
 
     let Some(pending) = pending else {
         return oauth_page(
@@ -1186,6 +1354,21 @@ pub async fn oauth_callback(
         );
     }
 
+    /* The token that was minted is written down, so a server that is
+    removed later still leaves a record that it was signed in. */
+    state.audit.record(
+        xeloxy_security::AuditKind::Credential,
+        format!("MCP server `{}` was signed in", pending.server_id),
+        None,
+        None,
+        Some("allowed"),
+        serde_json::json!({
+            "server": pending.server_id,
+            "transport": pending.transport,
+            "token": "stored in the vault",
+        }),
+    );
+
     /* The server is asked again, so the new token is used right away. The
     server is already running, so it has to be replaced rather than left
     alone: a plain reconcile leaves a running server where it is. */
@@ -1216,7 +1399,14 @@ pub async fn oauth_callback(
 }
 
 /// The small page the browser shows after a sign-in.
+///
+/// The title and the message can carry text that came from a server, so
+/// they are escaped before they are put into the page. A server that
+/// answers with a script in its error message must not be able to run it
+/// in the person's browser.
 fn oauth_page(status: StatusCode, title: &str, message: &str) -> Response {
+    let title = escape_html(title);
+    let message = escape_html(message);
     let body = format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><title>{title}</title>\
          <style>body{{font-family:system-ui,sans-serif;margin:4rem auto;max-width:34rem;line-height:1.5}}\
@@ -1225,10 +1415,35 @@ fn oauth_page(status: StatusCode, title: &str, message: &str) -> Response {
     );
     (
         status,
-        [(axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        [
+            (axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (
+                axum::http::header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
+            ),
+        ],
         body,
     )
         .into_response()
+}
+
+/// Put text into HTML safely.
+///
+/// The five characters that can start markup are replaced with the names
+/// the browser reads back as text.
+fn escape_html(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '&' => out.push_str("\u{26}amp;"),
+            '<' => out.push_str("\u{26}lt;"),
+            '>' => out.push_str("\u{26}gt;"),
+            '"' => out.push_str("\u{26}quot;"),
+            '\'' => out.push_str("\u{26}#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1403,6 +1618,85 @@ mod oauth_tests {
         assert_eq!(sent[0].get("code").map(String::as_str), Some("the-code"));
     }
 
+    /// A sign-in that finished is written to the audit log.
+    ///
+    /// The token itself is never written down, only the fact that one was
+    /// minted and for which server.
+    #[tokio::test]
+    async fn a_sign_in_is_written_to_the_audit_log() {
+        let _guard = xeloxy_security::test_support::vault_guard();
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let state = test_state(dir.path()).await;
+        let (base, _requests) = start_fake_server().await;
+
+        let mut registry = state.mcp.registry();
+        registry.add(McpServerConfig {
+            id: "cloud".to_string(),
+            name: "Cloud".to_string(),
+            transport: TransportKind::Http {
+                url: format!("{base}/mcp"),
+            },
+            enabled: true,
+            permissions: Vec::new(),
+            network: NetworkPolicy::PublicOnly,
+            origin: McpOrigin::UserConfigured,
+            reviewed: true,
+            read_only_tools: Vec::new(),
+        });
+        state.mcp.set_registry(registry);
+
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::HOST,
+            "127.0.0.1:9999".parse().expect("the host"),
+        );
+        let response = start_oauth(
+            State(state.clone()),
+            Path("cloud".to_string()),
+            headers,
+            Json(StartOAuthRequest { scope: None }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let state_value = state
+            .oauth_pending
+            .read()
+            .await
+            .keys()
+            .next()
+            .cloned()
+            .expect("the sign-in is waiting");
+
+        let response = oauth_callback(
+            State(state.clone()),
+            Query(OAuthCallbackQuery {
+                code: Some("the-code".to_string()),
+                state: Some(state_value),
+                error: None,
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let log = std::fs::read_to_string(
+            dir.path()
+                .join("profile")
+                .join("config")
+                .join("audit.jsonl"),
+        )
+        .expect("the audit log is there");
+        let entry = log
+            .lines()
+            .find(|line| line.contains("was signed in"))
+            .expect("the sign-in is in the audit log");
+        assert!(entry.contains("cloud"), "the entry names the server");
+        assert!(
+            !entry.contains("test-access-token"),
+            "the token itself is not written down"
+        );
+    }
+
     #[tokio::test]
     async fn a_callback_without_a_known_proof_is_refused() {
         let dir = tempfile::tempdir().expect("a temporary directory");
@@ -1464,6 +1758,69 @@ mod oauth_tests {
             .expect("the body");
         serde_json::from_slice(&bytes).expect("the body is JSON")
     }
+
+    /// The page shown after a sign-in does not run what a server said.
+    ///
+    /// The error message comes from the server, so it is text the app does
+    /// not control. It has to reach the page as text, not as markup.
+    #[tokio::test]
+    async fn the_sign_in_page_escapes_what_the_server_said() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let state = test_state(dir.path()).await;
+
+        let response = oauth_callback(
+            State(state.clone()),
+            Query(OAuthCallbackQuery {
+                code: None,
+                state: None,
+                error: Some("<script>alert(1)</script>".to_string()),
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+
+        let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .expect("the body");
+        let page = String::from_utf8(bytes.to_vec()).expect("the page is text");
+
+        assert!(
+            !page.contains("<script>alert(1)</script>"),
+            "the script the server sent is not in the page as markup"
+        );
+        assert!(
+            page.contains("\u{26}lt;script\u{26}gt;alert(1)\u{26}lt;/script\u{26}gt;"),
+            "the script the server sent is in the page as text"
+        );
+    }
+
+    /// The page after a sign-in carries a policy of its own.
+    #[tokio::test]
+    async fn the_sign_in_page_carries_its_own_policy() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let state = test_state(dir.path()).await;
+
+        let response = oauth_callback(
+            State(state.clone()),
+            Query(OAuthCallbackQuery {
+                code: None,
+                state: None,
+                error: Some("something went wrong".to_string()),
+            }),
+        )
+        .await;
+
+        let policy = response
+            .headers()
+            .get(axum::http::header::CONTENT_SECURITY_POLICY)
+            .expect("the page carries a policy")
+            .to_str()
+            .expect("the policy is text");
+        assert!(
+            policy.contains("default-src 'none'"),
+            "the page loads nothing at all: {policy}"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1490,6 +1847,7 @@ mod tests {
             network_policy: NetworkChoice::Disabled,
             allowed_origins: Vec::new(),
             enabled: true,
+            confirm_command: false,
         };
         let error = build_transport(&request).unwrap_err();
         assert!(error.contains("command"));
@@ -1507,6 +1865,7 @@ mod tests {
             network_policy: NetworkChoice::PublicOnly,
             allowed_origins: Vec::new(),
             enabled: true,
+            confirm_command: false,
         };
         let error = build_transport(&request).unwrap_err();
         assert!(error.contains("http://"));
@@ -1524,6 +1883,7 @@ mod tests {
             network_policy: NetworkChoice::Disabled,
             allowed_origins: Vec::new(),
             enabled: true,
+            confirm_command: false,
         };
         let transport = build_transport(&request).unwrap();
         match transport {

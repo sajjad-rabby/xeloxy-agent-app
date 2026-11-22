@@ -161,6 +161,10 @@ fn build_window(
     where the window should open, so it is not used. */
     let saved = window_state::load(paths).filter(|state| !state.is_minimized());
 
+    /* The navigation guard needs its own copy of the address, because the
+    permission handler below takes the other one. */
+    let nav_url = url.clone();
+
     let mut builder = WebviewWindowBuilder::new(handle, "main", WebviewUrl::External(url.clone()))
         .title(WINDOW_TITLE)
         .inner_size(DEFAULT_WIDTH as f64, DEFAULT_HEIGHT as f64)
@@ -196,7 +200,12 @@ fn build_window(
             } else {
                 PermissionResponse::Deny
             }
-        });
+        })
+        /* The window shows the app's own page and nothing else. A page
+        that tried to take the window somewhere else is refused, so the
+        app cannot be replaced by a page it does not control. The
+        scheme, the host and the port all have to match. */
+        .on_navigation(move |target| is_app_origin(Some(target), &nav_url));
 
     let mut opened = WindowState::default();
 

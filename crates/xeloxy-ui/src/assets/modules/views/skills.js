@@ -20,11 +20,22 @@ function matchesFilter(skill) {
    operations, so switching the view never hides an action. */
 function skillActions(skill) {
   const remove = skill.src === "Built in" ? "" : `<button class="ol er" data-a="skdel" data-v="${skill.id}">Remove</button>`;
-  return `<button class="tg ${skill.on ? "on" : ""}" data-a="skon" data-v="${skill.id}" role="switch" aria-checked="${!!skill.on}" aria-label="Enable this skill"><i></i></button>${remove}`;
+  /* A skill that has not been reviewed is not used. The person approves it
+     here, and until they do the screen says so. */
+  const approve = skill.needsReview
+    ? `<button class="ol" data-a="skapprove" data-v="${skill.id}">Approve</button>`
+    : "";
+  return `<button class="tg ${skill.on ? "on" : ""}" data-a="skon" data-v="${skill.id}" role="switch" aria-checked="${!!skill.on}" aria-label="Enable this skill"><i></i></button>${approve}${remove}`;
 }
 
 function skillMeta(skill) {
-  return `<div class="mu sm" style="margin:6px 0">${escapeHtml(skill.d)}</div><div class="row" style="gap:6px;flex-wrap:wrap"><span class="chip sm">${escapeHtml(skill.src)}</span><span class="chip sm">${escapeHtml(skill.scope)}</span>${skill.used ? `<span class="chip sm">Used ${skill.used}</span>` : ""}</div>`;
+  const review = skill.needsReview
+    ? `<span class="chip sm" style="color:var(--wn)">Needs review</span>`
+    : "";
+  const perms = skill.perms?.length
+    ? `<span class="chip sm">${escapeHtml(skill.perms.join(", "))}</span>`
+    : "";
+  return `<div class="mu sm" style="margin:6px 0">${escapeHtml(skill.d)}</div><div class="row" style="gap:6px;flex-wrap:wrap"><span class="chip sm">${escapeHtml(skill.src)}</span><span class="chip sm">${escapeHtml(skill.scope)}</span>${review}${perms}${skill.used ? `<span class="chip sm">Used ${skill.used}</span>` : ""}</div>`;
 }
 
 export function skills() {

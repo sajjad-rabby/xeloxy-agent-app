@@ -136,6 +136,18 @@ impl McpServerConfig {
                 id: self.id.clone(),
             });
         }
+        /* A local server runs a program on this machine. The shell
+        permission is what the person granted when they confirmed the
+        command, so a server that runs a program without declaring it is
+        refused before any process is spawned. */
+        if matches!(self.transport, TransportKind::Stdio { .. })
+            && !self.has_permission(McpPermission::Shell)
+        {
+            return Err(McpConfigError::PermissionNotDeclared {
+                permission: McpPermission::Shell,
+                declared: self.permissions.clone(),
+            });
+        }
         Ok(())
     }
 
@@ -282,6 +294,22 @@ mod tests {
 
     #[test]
     fn a_stdio_server_needs_no_network_policy() {
+        let mut server = McpServerConfig::restricted(
+            "local",
+            "Local",
+            TransportKind::Stdio {
+                command: "node".to_string(),
+                args: vec!["server.js".to_string()],
+                env: Vec::new(),
+            },
+        );
+        server.permissions = vec![McpPermission::Shell];
+        assert!(server.validate().is_ok());
+        assert!(server.endpoint().is_none());
+    }
+
+    #[test]
+    fn a_stdio_server_without_the_shell_permission_is_refused() {
         let server = McpServerConfig::restricted(
             "local",
             "Local",
@@ -291,8 +319,15 @@ mod tests {
                 env: Vec::new(),
             },
         );
-        assert!(server.validate().is_ok());
-        assert!(server.endpoint().is_none());
+        let err = server.validate().unwrap_err();
+        assert!(matches!(
+            err,
+            McpConfigError::PermissionNotDeclared {
+                permission: McpPermission::Shell,
+                ..
+            }
+        ));
+        assert!(!server.is_ready());
     }
 
     #[test]

@@ -7,6 +7,7 @@
    person signs in. */
 
 import { api } from "./api.js";
+import { escapeHtml } from "./dom.js";
 
 /* The sign-in screen. */
 export function signInScreen(error) {
@@ -14,7 +15,7 @@ export function signInScreen(error) {
 <div class="row"><span class="logo">X</span><div><b>XELOXY</b><div class="mu sm">This profile is locked</div></div></div>
 <form id="gate-form" style="margin-top:18px">
   <input class="in" id="gate-password" type="password" placeholder="Password" autocomplete="current-password" autofocus />
-  ${error ? `<div class="er sm" style="margin-top:8px">${error}</div>` : ""}
+  ${error ? `<div class="er sm" style="margin-top:8px">${escapeHtml(error)}</div>` : ""}
   <div class="row" style="margin-top:14px;justify-content:flex-end"><button class="pb" type="submit">Sign in</button></div>
 </form>
 <p class="mu sm" style="margin:16px 0 0">The password is checked on this device. Nothing is sent anywhere.</p>
@@ -28,7 +29,7 @@ export function setupScreen(error) {
 <form id="gate-form" style="margin-top:18px">
   <input class="in" id="gate-name" placeholder="Your name" autocomplete="name" autofocus />
   <input class="in" id="gate-password" type="password" placeholder="Password (optional)" autocomplete="new-password" style="margin-top:10px" />
-  ${error ? `<div class="er sm" style="margin-top:8px">${error}</div>` : ""}
+  ${error ? `<div class="er sm" style="margin-top:8px">${escapeHtml(error)}</div>` : ""}
   <div class="row" style="margin-top:14px;justify-content:flex-end"><button class="pb" type="submit">Continue</button></div>
 </form>
 </div></div>`;

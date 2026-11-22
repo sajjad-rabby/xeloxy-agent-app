@@ -2570,3 +2570,578 @@ async fn the_updates_screen_reports_the_real_versions_and_the_saved_mode() {
     assert_eq!(answer["update"]["mode"].as_str(), Some("notify"));
     assert_eq!(answer["update"]["may_check"].as_bool(), Some(true));
 }
+
+/// The state of a throwaway profile, for the tests that need a server.
+async fn test_state(dir: &std::path::Path) -> Arc<AppState> {
+    Arc::new(
+        AppState::bootstrap_with_vault(test_paths(dir), test_vault(dir))
+            .await
+            .expect("the state starts"),
+    )
+}
+
+/// A page on another site must not be able to drive the app's own API.
+///
+/// The socket is on this machine, so the only thing that keeps a page
+/// elsewhere out is the check on the headers the browser sends.
+#[tokio::test]
+async fn a_foreign_origin_is_refused() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let app = crate::router(test_state(dir.path()).await);
+
+    let response = app
+        .oneshot(
+            axum::http::Request::get("/api/status")
+                .header("host", "127.0.0.1:61619")
+                .header("origin", "http://evil.example")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 403, "a foreign origin is refused");
+}
+
+/// A host that only starts with the loopback address is not the app.
+///
+/// `127.0.0.1.attacker.example` starts with `127.0.0.1`, so a check that
+/// only looked at the beginning of the name would let it through.
+#[tokio::test]
+async fn a_host_that_looks_like_loopback_is_refused() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let app = crate::router(test_state(dir.path()).await);
+
+    let response = app
+        .oneshot(
+            axum::http::Request::get("/api/status")
+                .header("host", "127.0.0.1.attacker.example")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 403, "the lookalike host is refused");
+}
+
+/// An origin on the same host but a different port is a different place.
+#[tokio::test]
+async fn an_origin_on_another_port_is_refused() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let app = crate::router(test_state(dir.path()).await);
+
+    let response = app
+        .oneshot(
+            axum::http::Request::get("/api/status")
+                .header("host", "127.0.0.1:61619")
+                .header("origin", "http://127.0.0.1:61620")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 403, "the other port is refused");
+}
+
+/// The app's own origin is let through.
+#[tokio::test]
+async fn the_app_own_origin_is_allowed() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let app = crate::router(test_state(dir.path()).await);
+
+    let response = app
+        .oneshot(
+            axum::http::Request::get("/api/status")
+                .header("host", "127.0.0.1:61619")
+                .header("origin", "http://127.0.0.1:61619")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200, "the app's own origin is allowed");
+}
+
+/// Every response carries the security headers.
+#[tokio::test]
+async fn the_security_headers_are_on_the_page() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let app = crate::router(test_state(dir.path()).await);
+
+    let response = app
+        .oneshot(
+            axum::http::Request::get("/")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+
+    let policy = response
+        .headers()
+        .get("content-security-policy")
+        .expect("the page carries a policy")
+        .to_str()
+        .expect("the policy is text");
+    assert!(
+        policy.contains("script-src 'self'"),
+        "scripts come from this app and nowhere else: {policy}"
+    );
+    assert!(
+        !policy.contains("script-src 'self' 'unsafe-inline'"),
+        "no inline script is allowed: {policy}"
+    );
+    assert!(
+        policy.contains("object-src 'none'"),
+        "no plugin can be loaded: {policy}"
+    );
+
+    assert_eq!(
+        response
+            .headers()
+            .get("x-content-type-options")
+            .and_then(|value| value.to_str().ok()),
+        Some("nosniff"),
+        "the browser is told not to guess the type"
+    );
+}
+
+/// The page carries no inline script.
+///
+/// The policy does not allow inline script, so a page that had one would
+/// be broken by its own policy.
+#[test]
+fn the_page_carries_no_inline_script() {
+    for line in crate::INDEX_HTML.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("<script") {
+            assert!(
+                trimmed.contains("src="),
+                "every script on the page is loaded from a file: {trimmed}"
+            );
+        }
+    }
+}
+
+/// A path the app does not have is not found.
+///
+/// Every asset is served from the binary, so there is no folder on disk
+/// for a request to fall back to.
+#[tokio::test]
+async fn a_path_the_app_does_not_have_is_not_found() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let app = crate::router(test_state(dir.path()).await);
+
+    let response = app
+        .oneshot(
+            axum::http::Request::get("/not-a-path-the-app-has")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 404);
+}
+
+/// A name cannot add a key of its own to the frontmatter.
+///
+/// The frontmatter is what says what a skill is and what it may do, so a
+/// name that carries a newline must not be able to write a second key.
+#[tokio::test]
+async fn a_skill_name_cannot_add_a_frontmatter_key() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let paths = test_paths(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), test_vault(dir.path()))
+            .await
+            .expect("the state is built"),
+    );
+
+    let app = crate::router(state.clone());
+    let response = app
+        .oneshot(
+            axum::http::Request::post("/api/skills/create")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    r#"{"name":"good\nreview: pending\npermissions:\n  - shell","description":"d","instructions":"i"}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 201);
+
+    /* The profile also holds the bundled skills, so the one that was just
+    written is found by its name rather than by its place in the list. */
+    let mut written = None;
+    for entry in std::fs::read_dir(paths.skills_dir()).expect("the skills folder") {
+        let file = entry.expect("an entry").path().join("SKILL.md");
+        if !file.is_file() {
+            continue;
+        }
+        let text = std::fs::read_to_string(&file).expect("the skill file");
+        if xeloxy_mcp::frontmatter_scalar(&text, "name")
+            .is_some_and(|name| name.starts_with("good"))
+        {
+            written = Some(text);
+            break;
+        }
+    }
+    let text = written.expect("the skill was written");
+
+    assert_eq!(
+        xeloxy_mcp::frontmatter_scalar(&text, "name").as_deref(),
+        Some(r"good\nreview: pending\npermissions:\n  - shell"),
+        "the name is kept as one value"
+    );
+    let manifest = xeloxy_mcp::skills::parse_skill_permissions(&text);
+    assert!(
+        manifest.reviewed,
+        "the name did not write a review marker of its own"
+    );
+    assert!(
+        manifest.declared.is_empty(),
+        "the name did not write a permission of its own"
+    );
+}
+
+/// A skill that has not been reviewed is not used until the person says so.
+///
+/// The screen has to be able to tell the difference, so the list says which
+/// skills still need the person's answer.
+#[tokio::test]
+async fn a_skill_that_needs_review_is_not_active_until_it_is_approved() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let paths = test_paths(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), test_vault(dir.path()))
+            .await
+            .expect("the state is built"),
+    );
+
+    let skill = paths.skills_dir().join("generated");
+    std::fs::create_dir_all(&skill).expect("the skill folder");
+    std::fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: generated\nreview: pending\npermissions:\n  - shell\n---\nDo the thing.",
+    )
+    .expect("the skill file");
+
+    let app = crate::router(state.clone());
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::get("/api/skills")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let listed = answer["skills"]
+        .as_array()
+        .expect("the skills are a list")
+        .iter()
+        .find(|skill| skill["name"] == "generated")
+        .expect("the skill is listed");
+    assert_eq!(listed["reviewed"].as_bool(), Some(false));
+    assert_eq!(listed["active"].as_bool(), Some(false));
+
+    /* The person approves it, and the approval is kept. */
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/skills/state")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    r#"{"name":"generated","reviewed":true}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::get("/api/skills")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let listed = answer["skills"]
+        .as_array()
+        .expect("the skills are a list")
+        .iter()
+        .find(|skill| skill["name"] == "generated")
+        .expect("the skill is listed");
+    assert_eq!(listed["approved"].as_bool(), Some(true));
+    assert_eq!(listed["active"].as_bool(), Some(true));
+
+    /* The approval is still there after a restart. */
+    let saved = crate::skill_state::SkillState::load(&crate::skill_state::state_path(&paths))
+        .expect("the state loads");
+    assert!(saved.skills["generated"].reviewed);
+}
+
+/// A local MCP server is a program on this computer.
+///
+/// It is not added until the person has been shown the exact command and
+/// has said yes. The answer names the command, so the sheet can show the
+/// person what is about to run.
+#[tokio::test]
+async fn a_local_mcp_server_is_refused_until_the_command_is_confirmed() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let app = crate::router(test_state(dir.path()).await);
+
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/mcp/servers")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    r#"{"name":"local","transport":"stdio","command":"npx","args":["-y","server-filesystem"]}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 400, "the command has to be confirmed");
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(answer["needs_confirmation"].as_bool(), Some(true));
+    assert_eq!(answer["command"].as_str(), Some("npx"));
+    assert_eq!(
+        answer["args"].as_array().map(|args| args.len()),
+        Some(2),
+        "the arguments are named as well"
+    );
+
+    /* Nothing was added. */
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::get("/api/mcp/servers")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(
+        answer["servers"]
+            .as_array()
+            .expect("the servers are a list")
+            .is_empty(),
+        "the server was not added"
+    );
+}
+
+/// Once the person agrees, the server is added and holds the shell
+/// permission, because it runs a program.
+#[tokio::test]
+async fn a_confirmed_local_mcp_server_holds_the_shell_permission() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let app = crate::router(test_state(dir.path()).await);
+
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/mcp/servers")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    r#"{"name":"local","transport":"stdio","command":"npx","args":["-y","server-filesystem"],"confirm_command":true}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 201);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let id = answer["id"]
+        .as_str()
+        .expect("the server has an id")
+        .to_string();
+
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::get("/api/mcp/servers")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let listed = answer["servers"]
+        .as_array()
+        .expect("the servers are a list")
+        .iter()
+        .find(|server| server["id"] == id)
+        .expect("the server is listed");
+    assert!(
+        listed["permissions"]
+            .as_array()
+            .expect("the permissions are a list")
+            .iter()
+            .any(|permission| permission == "shell"),
+        "a local server holds the shell permission: {listed}"
+    );
+}
+
+/// The command a local server runs is written to the audit log.
+///
+/// The log is the record of what this machine was asked to run.
+#[tokio::test]
+async fn a_local_mcp_server_is_audited_with_its_command() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let paths = test_paths(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), test_vault(dir.path()))
+            .await
+            .expect("the state is built"),
+    );
+    let app = crate::router(state.clone());
+
+    let response = app
+        .oneshot(
+            axum::http::Request::post("/api/mcp/servers")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    r#"{"name":"local","transport":"stdio","command":"npx","args":["-y","server-filesystem"],"confirm_command":true}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 201);
+
+    let log = std::fs::read_to_string(paths.config_dir().join("audit.jsonl"))
+        .expect("the audit log is there");
+    let entry = log
+        .lines()
+        .filter(|line| line.contains("npx"))
+        .find(|line| line.contains("command"))
+        .expect("the command is in the audit log");
+    assert!(
+        entry.contains("server-filesystem"),
+        "the entry names the command"
+    );
+}
+
+/// Removing a server takes its secrets with it.
+///
+/// A token left in the vault would still work for whoever holds it.
+#[tokio::test]
+async fn removing_an_mcp_server_takes_its_secrets_with_it() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let paths = test_paths(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), test_vault(dir.path()))
+            .await
+            .expect("the state is built"),
+    );
+
+    /* A server with a token in the vault. */
+    let registry = state.mcp.registry();
+    let mut registry = registry;
+    registry.add(xeloxy_mcp::registry::McpServerConfig {
+        id: "vault-server".to_string(),
+        name: "Vault server".to_string(),
+        transport: xeloxy_mcp::transport::TransportKind::Http {
+            url: "https://mcp.example.com/v1".to_string(),
+        },
+        enabled: false,
+        permissions: Vec::new(),
+        network: xeloxy_mcp::permissions::NetworkPolicy::AllowList {
+            origins: vec!["mcp.example.com".to_string()],
+        },
+        origin: xeloxy_mcp::registry::McpOrigin::UserConfigured,
+        reviewed: true,
+        read_only_tools: Vec::new(),
+    });
+    state.mcp.set_registry(registry);
+
+    let name = crate::mcp_api::token_name("vault-server");
+    state
+        .vault
+        .store(
+            &name,
+            "a-secret-token",
+            xeloxy_security::CredentialKind::OAuthToken,
+        )
+        .expect("the token is stored");
+    assert!(state.vault.load(&name).is_ok(), "the token is there");
+
+    let app = crate::router(state.clone());
+    let response = app
+        .oneshot(
+            axum::http::Request::post("/api/mcp/servers/remove")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(r#"{"id":"vault-server"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert!(
+        state.vault.load(&name).is_err(),
+        "the token went with the server"
+    );
+}
+
+/// A Slack code that comes with the wrong proof is refused.
+///
+/// The proof key is what ties the code to a sign-in this app started.
+#[tokio::test]
+async fn a_slack_callback_without_the_right_proof_is_refused() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let app = crate::router(test_state(dir.path()).await);
+
+    /* There is no sign-in waiting, so the code belongs to nobody. */
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/connectors/slack/callback")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    r#"{"code":"a-code","state":"a-state"}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 400);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(
+        answer["error"]
+            .as_str()
+            .expect("there is a reason")
+            .contains("no Slack sign-in"),
+        "the reason names the missing sign-in: {answer}"
+    );
+}

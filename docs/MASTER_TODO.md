@@ -1175,6 +1175,115 @@ the repository, so the difference can be read rather than taken on trust.
 
 ---
 
+## 27. The security audit, the first four batches (2026-11-22)
+
+The directive asks for a security review of the whole application, a fix for
+every confirmed finding, a regression test for every significant fix, and a
+written audit at the end. Three read-only reviews were run against the
+repository and their reports are kept outside it, in
+`E:\XeloxyGameFactory\reports\`: the Rust core review (AUD-01 to AUD-12), the
+WebView, desktop, sidecar and Rig review (A1 to A11, B1 to B9, C1 to C3), and
+the skills, MCP, connectors, dependencies and code quality review (28
+findings, 9 of them High). The findings are worked in batches, and this
+section records the first four.
+
+### Batch 1: the WebView and the local API
+
+The local server listens on a random port on the loopback address, and the
+page it serves is the only thing that should be able to reach it. The check
+that enforced this compared the `Origin` header with the `Host` header by
+prefix, so an origin such as `http://127.0.0.1:61619.evil.example` was
+accepted. The comparison is now exact, and it understands a bracketed IPv6
+host. The routes that carry no body, which is most of the write routes, are
+covered by that check, so a page on another site cannot drive them.
+
+The sign-in page that the browser shows after an MCP sign-in put the server's
+own words into the page without escaping them, so a server that answered with
+a script in its error message could run it in the person's browser. The title
+and the message are escaped now, and the page carries its own content security
+policy. The main page carries one too, together with `X-Content-Type-Options`,
+`Referrer-Policy` and `X-Frame-Options`, and the inline import map was removed
+so the policy has no inline script to allow. A path the app does not have
+answers with a 404 instead of the asset folder, and the development interface
+is only served by a debug build.
+
+Removing the profile password asked for nothing, so anyone who could reach
+the local server could take the lock off. It asks for the current password
+now and answers 401 when it is wrong.
+
+### Batch 2: the places where text reaches the page
+
+Two places put text into the page without escaping it: the toast and the
+error line on the sign-in and setup screens. Both go through the same escape
+helper the rest of the page uses. The skill creator wrote the name and the
+description of a new skill into the frontmatter of a file, so a name with a
+newline in it could add a key of its own, including the `review:` key that
+decides whether a skill is trusted. The values are written as quoted YAML
+scalars now, and a name cannot become a key.
+
+### Batch 3: the skills are actually enforced
+
+The permission manifest of a skill and its `review:` marker were parsed and
+then ignored. A skill that asked for the shell ran with the shell, and a skill
+that was never reviewed was used. The state of a skill now decides whether it
+is used: it has to be switched on, it has to be reviewed or approved by the
+person, its scope has to cover the workspace, and no permission it declares
+may be one the permission set refuses. The body of a skill enters the system
+prompt as reference material inside an untrusted block, so a skill cannot
+speak as the system. The approval poller watches every configured workspace
+and not only the profile root, so a request raised in a workspace is seen. The
+chat request carries the workspace, so the conversation, the approval and the
+sidecar all work in the folder the person chose.
+
+### Batch 4: MCP servers and connectors
+
+A local MCP server was started as an arbitrary command on this computer with
+no confirmation and no record. The command is now shown to the person and has
+to be confirmed before the server is added or tested, the server has to
+declare the shell permission, and the registry refuses a local server that
+does not. The command and its arguments are written to the audit log.
+
+The network policy was checked against the address as it was typed, so a name
+that resolved to a private address passed. The check now resolves the name
+first, and it runs when the server is added, when it starts, when it is
+probed, and again on every request the HTTP transport makes. The endpoints
+that an OAuth server names in its metadata have to share the origin of the
+issuer, so a server cannot point the sign-in at another site. A sign-in that
+is never finished is forgotten after ten minutes, and the Slack sign-in
+checks the proof it handed out, so a callback that did not come from the
+sign-in the person started is refused. Removing a server takes its token and
+its OAuth client details out of the vault with it. A tool whose description or
+whose input schema tries to steer the model is refused rather than handed to
+it. The lifecycle of a server is written to the audit log: the add, the
+update, the remove, the start, the stop and the sign-in.
+
+| ID | Item | What was found and what was done | Evidence | Status |
+| --- | --- | --- | --- | --- |
+| S-1 | The local API origin | The `Origin` header was compared with the `Host` header by prefix, so a lookalike origin was accepted. The comparison is exact now and understands a bracketed IPv6 host | `a_foreign_origin_is_refused`, `a_host_that_looks_like_loopback_is_refused`, `an_origin_on_another_port_is_refused`, `the_app_own_origin_is_allowed` | COMPLETE |
+| S-2 | The headers and the policy | The page carried no content security policy and no other security header. It carries all four now, the inline import map is gone, and a path the app does not have answers with a 404 | `the_security_headers_are_on_the_page`, `the_page_carries_no_inline_script`, `a_path_the_app_does_not_have_is_not_found` | COMPLETE |
+| S-3 | The sign-in page | The server's own words went into the page unescaped, so a script in an error message could run in the person's browser. The title and the message are escaped and the page carries its own policy | `the_sign_in_page_escapes_what_the_server_said`, `the_sign_in_page_carries_its_own_policy` | COMPLETE |
+| S-4 | The profile lock | Removing the password asked for nothing. It asks for the current password now and answers 401 when it is wrong | `a_profile_with_no_password_cannot_be_locked`, the profile route tests | COMPLETE |
+| S-5 | The text that reaches the page | The toast and the error line on the sign-in and setup screens were not escaped. Both go through the escape helper now | The page tests and the smoke test | COMPLETE |
+| S-6 | The skill frontmatter | A name with a newline in it could add a key of its own to the frontmatter, including the `review:` key. The values are written as quoted YAML scalars now | `a_skill_name_cannot_add_a_frontmatter_key` | COMPLETE |
+| S-7 | The skill permissions | The manifest and the `review:` marker were parsed and ignored. A skill now has to be switched on, reviewed or approved, in scope, and free of a refused permission | `a_skill_that_needs_review_is_not_active_until_it_is_approved`, the twelve skill runtime tests | COMPLETE |
+| S-8 | The skill text in the prompt | A skill body went into the system prompt as if it were the system's own words. It goes in as reference material inside an untrusted block now | `a_skill_body_is_marked_as_reference_material` | COMPLETE |
+| S-9 | The workspace | The approval poller watched only the profile root, so a request raised in a workspace was never seen. It watches every configured workspace now, and the chat request carries the workspace | `a_request_left_over_from_a_previous_run_is_shown_again`, the chat tests | COMPLETE |
+| S-10 | A local MCP server | It was started as an arbitrary command with no confirmation and no record. The command is confirmed first, the server has to declare the shell permission, and the command is audited | `a_local_mcp_server_is_refused_until_the_command_is_confirmed`, `a_confirmed_local_mcp_server_holds_the_shell_permission`, `a_local_mcp_server_is_audited_with_its_command`, `a_stdio_server_without_the_shell_permission_is_refused` | COMPLETE |
+| S-11 | The network policy | The policy was checked against the address as it was typed. The name is resolved first, and the check runs on add, on start, on probe and on every request | `the_default_policy_still_refuses_a_private_address`, `a_new_local_server_may_not_reach_the_network` | COMPLETE |
+| S-12 | The OAuth metadata | A server could point the sign-in at another site through its own metadata. The endpoints have to share the origin of the issuer now | The OAuth tests in `xeloxy-mcp` | COMPLETE |
+| S-13 | The sign-in that is never finished | The proof key stayed in memory for good. A sign-in is forgotten after ten minutes now | The sign-in tests | COMPLETE |
+| S-14 | The Slack sign-in | The callback never checked the proof it handed out. It does now, and a callback without the right proof is refused | `a_slack_callback_without_the_right_proof_is_refused` | COMPLETE |
+| S-15 | The secrets of a removed server | The token and the OAuth client details stayed in the vault after the server was removed. They are taken with it now | `removing_an_mcp_server_takes_its_secrets_with_it` | COMPLETE |
+| S-16 | A tool that steers the model | A tool description could tell the model to ignore what it was told. A tool whose description or schema tries that is refused now | `a_description_that_tries_to_steer_the_model_is_found`, `a_schema_that_tries_to_steer_the_model_is_found`, `an_ordinary_tool_carries_no_attempt` | COMPLETE |
+| S-17 | The server lifecycle | Nothing was written down when a server was added, removed, started, stopped or signed in. All of it is in the audit log now, with the server id and the transport | `the_lifecycle_of_a_server_is_audited`, `a_sign_in_is_written_to_the_audit_log` | COMPLETE |
+| S-18 | The gate | The whole gate passed on the working tree | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 1067 tests and 2 ignored | COMPLETE |
+
+The remaining findings are in batches 5 to 7: the password generator and the
+temporary files, the controls that do nothing, and the dependency advisories
+and the notices. The audit document itself is written after those.
+
+---
+
 ## Carried items from the old roadmap
 
 Nothing from the old plan is dropped. Each old item is merged into the new plan:

@@ -94,6 +94,11 @@ pub struct AppState {
     /// The entry is the proof key of the flow. It is held in memory only, so
     /// a sign-in that is never finished leaves nothing behind.
     pub oauth_pending: RwLock<std::collections::HashMap<String, crate::mcp_api::PendingSignIn>>,
+    /// The Slack sign-in that is waiting for the person.
+    ///
+    /// The proof key of the flow is held in memory only, so a sign-in that
+    /// is never finished leaves nothing behind.
+    pub slack_pending: RwLock<Option<crate::connectors_api::PendingSlackSignIn>>,
     /// The cache job that is running, and the flag that stops it.
     pub cache_jobs: crate::cache_api::CacheJobs,
     /// Whether the profile is locked.
@@ -247,16 +252,22 @@ impl AppState {
         registry file. The supervisor asks for it only when a request is
         about to be made. */
         let mcp_vault = vault.clone();
-        let mcp = Arc::new(McpSupervisor::with_credentials(
-            mcp_registry,
-            bus.clone(),
-            Arc::new(move |config| {
-                mcp_vault
-                    .load(&crate::mcp_api::token_name(&config.id))
-                    .ok()
-                    .map(|secret| secret.into_value())
-            }),
-        ));
+        /* The log is made before the supervisor so the lifecycle of a server
+        is written down from the moment the first one starts. */
+        let audit = AuditLog::new(paths.config_dir().join("audit.jsonl"), Redactor::new());
+        let mcp = Arc::new(
+            McpSupervisor::with_credentials(
+                mcp_registry,
+                bus.clone(),
+                Arc::new(move |config| {
+                    mcp_vault
+                        .load(&crate::mcp_api::token_name(&config.id))
+                        .ok()
+                        .map(|secret| secret.into_value())
+                }),
+            )
+            .with_audit(audit.clone()),
+        );
 
         let memory = MemoryStore::new(&paths);
         let migration = MigrationEngine::discover(paths.clone());
@@ -299,7 +310,6 @@ impl AppState {
             settings.workspaces_migrated = true;
             let _ = crate::settings_api::save_to(&paths, &settings);
         }
-        let audit = AuditLog::new(paths.config_dir().join("audit.jsonl"), Redactor::new());
         /* The pending requests are kept in the profile, so a request that
         was waiting when the app was closed is shown again instead of
         disappearing. */
@@ -346,6 +356,7 @@ impl AppState {
             approval_bridge,
             store,
             oauth_pending: RwLock::new(std::collections::HashMap::new()),
+            slack_pending: RwLock::new(None),
             cache_jobs: crate::cache_api::CacheJobs::default(),
             locked: AtomicBool::new(locked),
             restart: RwLock::new(None),
@@ -404,8 +415,23 @@ impl AppState {
             loop {
                 if let Ok(dispatcher) = xeloxy_engine::dispatcher_for(&state.engine) {
                     let client = dispatcher.client();
-                    let project = state.paths.root().to_string_lossy().to_string();
-                    state.approval_bridge.poll_once(client, &project).await;
+                    /* The sidecar asks about the folder it is working in, so
+                    every folder the person has open is polled. The profile
+                    folder is polled as well, because a run that was
+                    started without a workspace works there. */
+                    let mut projects = vec![state.paths.root().to_string_lossy().to_string()];
+                    {
+                        let settings = crate::settings_api::load_from(&state.paths);
+                        for workspace in &settings.workspaces {
+                            let folder = workspace.folder.trim();
+                            if !folder.is_empty() && !projects.iter().any(|item| item == folder) {
+                                projects.push(folder.to_string());
+                            }
+                        }
+                    }
+                    for project in &projects {
+                        state.approval_bridge.poll_once(client, project).await;
+                    }
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(750)).await;
             }

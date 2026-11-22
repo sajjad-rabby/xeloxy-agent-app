@@ -82,8 +82,9 @@ export const state = {
   kiriInfo: null,
   /* The Slack connector: whether the application is set up, the workspace
      that is connected, and the channels it may post to. "step" is the
-     sheet's own step: the application details, then the code. */
-  slack: { configured: false, workspace: "", channels: [], scopes: [], url: "", redirect: "", step: "" },
+     sheet's own step: the application details, then the code. "state" is
+     the proof key of a sign-in that is waiting to be finished. */
+  slack: { configured: false, workspace: "", channels: [], scopes: [], url: "", redirect: "", step: "", state: "" },
   skF: "All",
   skq: "",
   skView: "list",

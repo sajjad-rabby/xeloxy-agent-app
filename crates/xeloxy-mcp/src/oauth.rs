@@ -222,6 +222,19 @@ impl OAuthClient {
             if metadata.authorization_endpoint.is_empty() || metadata.token_endpoint.is_empty() {
                 continue;
             }
+            /* The endpoints have to belong to the issuer. Metadata that
+            names another origin would send the person to one place to
+            sign in and the code to another, and neither is the place the
+            person agreed to. */
+            if !same_origin(&metadata.authorization_endpoint, &issuer_url)
+                || !same_origin(&metadata.token_endpoint, &issuer_url)
+                || metadata
+                    .registration_endpoint
+                    .as_deref()
+                    .is_some_and(|endpoint| !same_origin(endpoint, &issuer_url))
+            {
+                continue;
+            }
             return Ok(metadata);
         }
 
@@ -426,6 +439,19 @@ impl OAuthClient {
             token_type: token.token_type.unwrap_or_else(default_token_type),
         })
     }
+}
+
+/// Whether an endpoint belongs to the same origin as the issuer.
+///
+/// The metadata of an authorization server names where the person signs in
+/// and where the code is traded. An endpoint on another origin would send
+/// the code and the token somewhere the person never agreed to, so it is
+/// refused.
+fn same_origin(endpoint: &str, issuer: &Url) -> bool {
+    let Ok(url) = Url::parse(endpoint) else {
+        return false;
+    };
+    url.origin() == issuer.origin()
 }
 
 /// A random string of unreserved characters, for the state and the verifier.

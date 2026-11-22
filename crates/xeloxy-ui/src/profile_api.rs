@@ -306,8 +306,41 @@ pub async fn set_password(
         .into_response()
 }
 
+/// The request that removes the local password.
+#[derive(Debug, Deserialize)]
+pub struct RemovePasswordRequest {
+    /// The password that is set now.
+    #[serde(default)]
+    pub current: String,
+}
+
 /// Remove the local password, so the profile opens without one.
-pub async fn remove_password(State(state): State<SharedState>) -> Response {
+///
+/// The password that is set now has to be given first. Without that,
+/// anything that could reach the local API could take the lock off the
+/// profile, which is the one thing the lock is there to stop.
+pub async fn remove_password(
+    State(state): State<SharedState>,
+    Json(request): Json<RemovePasswordRequest>,
+) -> Response {
+    if has_password(&state) {
+        let stored = state.vault.load(PASSWORD_ENTRY);
+        let matches = match stored {
+            Ok(secret) => secret.expose() == request.current,
+            Err(_) => false,
+        };
+        if !matches {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({
+                    "ok": false,
+                    "error": "The password that is set now is not right.",
+                })),
+            )
+                .into_response();
+        }
+    }
+
     let removed = state.vault.delete(PASSWORD_ENTRY).unwrap_or(false);
     /* A profile with no password cannot be locked, so it is open now. */
     state.set_locked(false);

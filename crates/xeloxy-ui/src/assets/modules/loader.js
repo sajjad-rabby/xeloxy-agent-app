@@ -251,6 +251,11 @@ export async function refreshSkills() {
   state.skills = skills.skills.map((skill) => {
     const name = skill.name || skill.id;
     const entry = stateOf[name] || {};
+    /* A skill that was imported or generated says it has not been reviewed.
+       It is not used until the person approves it, so the screen says so
+       rather than showing it as an ordinary skill. */
+    const reviewed = skill.reviewed !== false;
+    const approved = entry.reviewed === true || skill.approved === true;
     return {
       id: skill.id || skill.name,
       n: name,
@@ -261,6 +266,10 @@ export async function refreshSkills() {
       tools: skill.tools || [],
       used: entry.used || skill.used || 0,
       body: skill.body || skill.instructions || "",
+      reviewed,
+      approved,
+      needsReview: !reviewed && !approved,
+      perms: skill.permissions || [],
     };
   });
   return true;

@@ -189,7 +189,7 @@ export function render() {
     popovers() +
     modalHost() +
     alarmBox() +
-    (state.toast ? `<div class="tst">${state.toast}</div>` : "");
+    (state.toast ? `<div class="tst">${escapeHtml(state.toast)}</div>` : "");
 
   const newCanvas = document.querySelector("#av");
   if (oldCanvas && newCanvas && oldCanvas !== newCanvas) {

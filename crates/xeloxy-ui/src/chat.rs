@@ -74,6 +74,13 @@ pub struct ChatRequest {
     /// same turn.
     #[serde(default)]
     pub image: Option<String>,
+    /// The workspace the work is in.
+    ///
+    /// The interface sends the workspace the chat belongs to. It decides
+    /// which skills may be used and what an approval covers, so a message
+    /// without one falls back to the profile folder.
+    #[serde(default)]
+    pub workspace: Option<String>,
 }
 
 /// What the chat path did.
@@ -169,6 +176,16 @@ fn engine_choice_for(requested: Option<&str>, saved: EngineChoice) -> EngineChoi
     }
 }
 
+/// The choices one message carries into a run.
+///
+/// The model and the effort belong to the message, and the workspace says
+/// where the work is. They are decided together, so they travel together.
+struct RunChoice<'a> {
+    model: Option<&'a str>,
+    effort: Option<&'a str>,
+    workspace: &'a str,
+}
+
 /// Run one message.
 pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatReply, ChatError> {
     let prompt = request.message.trim().to_string();
@@ -177,6 +194,17 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
     }
 
     let started = Instant::now();
+
+    // The workspace the work is in. It decides which skills may be used and
+    // what an approval covers, so it is resolved once and carried through
+    // the run. A message without one is treated as the profile folder.
+    let workspace = request
+        .workspace
+        .as_deref()
+        .map(str::trim)
+        .filter(|folder| !folder.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| state.paths.root().to_string_lossy().to_string());
 
     // The message's own choice wins, then the saved manual choice, then
     // automatic routing.
@@ -352,7 +380,6 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
     // chat goes back to when it is reopened. The engine that actually ran
     // is kept with the run.
     let conversation_id = if conversation_id.is_empty() {
-        let workspace = state.paths.root().to_string_lossy().to_string();
         let store = state.sessions.read().await;
         let session = store
             .create(
@@ -389,12 +416,18 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
         cancel: &cancel,
     };
 
+    let choice = RunChoice {
+        model: chosen.as_deref(),
+        effort: effort.as_deref(),
+        workspace: &workspace,
+    };
+
     let outcome = match selection.engine {
         EnginePath::OpenCode => {
             run_on_opencode(
                 state,
                 &prompt,
-                chosen.as_deref(),
+                &choice,
                 &conversation_id,
                 &history,
                 &control,
@@ -402,16 +435,7 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
             .await
         }
         EnginePath::Rig => {
-            run_on_rig(
-                state,
-                &prompt,
-                chosen.as_deref(),
-                effort.as_deref(),
-                frame.as_ref(),
-                &history,
-                &control,
-            )
-            .await
+            run_on_rig(state, &prompt, &choice, frame.as_ref(), &history, &control).await
         }
     };
 
@@ -645,7 +669,7 @@ struct RunControl<'a> {
 async fn run_on_opencode(
     state: &SharedState,
     prompt: &str,
-    chosen_model: Option<&str>,
+    choice: &RunChoice<'_>,
     conversation_id: &str,
     history: &[ConversationMessage],
     control: &RunControl<'_>,
@@ -676,10 +700,12 @@ async fn run_on_opencode(
     // the API serves, and that is what the sidecar is given.
     let model_ref = {
         let router = state.router.read().await;
-        sidecar_model_ref(router.registry(), chosen_model)
+        sidecar_model_ref(router.registry(), choice.model)
     };
 
-    let workdir = state.paths.root().to_string_lossy().to_string();
+    // The sidecar works in the workspace the chat belongs to, so the files it
+    // reads and the approvals it asks for are about that folder.
+    let workdir = choice.workspace.to_string();
 
     // The session this conversation already uses, when one was recorded.
     let recorded = {
@@ -907,9 +933,11 @@ async fn run_on_opencode(
 
 /// The system preamble for a Rig run: the base instruction plus the installed
 /// skills. Rig has no native skill loader, so this is how it sees them.
-fn rig_preamble(paths: &xeloxy_core::XeloxyPaths) -> String {
+///
+/// Only the skills that may be used in this workspace are included.
+fn rig_preamble(paths: &xeloxy_core::XeloxyPaths, workspace: Option<&str>) -> String {
     let base = "You are XELOXY, a precise and friendly personal assistant.";
-    let skills = crate::skill_runtime::preamble(paths);
+    let skills = crate::skill_runtime::preamble(paths, workspace);
     if skills.is_empty() {
         base.to_string()
     } else {
@@ -1012,15 +1040,14 @@ fn restored_context(history: &[&ConversationMessage]) -> Option<String> {
 async fn run_on_rig(
     state: &SharedState,
     prompt: &str,
-    chosen_model: Option<&str>,
-    effort: Option<&str>,
+    choice: &RunChoice<'_>,
     frame: Option<&ImagePart>,
     history: &[ConversationMessage],
     control: &RunControl<'_>,
 ) -> Result<RunOutcome, ChatError> {
     let (definition, model_definition, key) = {
         let router = state.router.read().await;
-        let decision = match chosen_model {
+        let decision = match choice.model {
             Some(model_id) => router.route_to(prompt, model_id),
             None => router.route(prompt),
         };
@@ -1047,17 +1074,17 @@ async fn run_on_rig(
         Arc::new(capabilities),
     )
     .with_gate(Arc::clone(&state.approvals) as Arc<dyn ApprovalGate>)
-    .with_project(state.paths.root().to_string_lossy().to_string());
+    .with_project(choice.workspace.to_string());
 
     let config = RigEngineConfig {
         provider_id: definition.id.clone(),
         model_id: model_definition.id.clone(),
         transport: definition.api_style.as_str().to_string(),
-        preamble: Some(rig_preamble(&state.paths)),
+        preamble: Some(rig_preamble(&state.paths, Some(choice.workspace))),
         task_id: None,
         session_id: None,
         max_turns: xeloxy_rig::DEFAULT_MAX_TURNS,
-        effort: effort.map(str::to_string),
+        effort: choice.effort.map(str::to_string),
     };
 
     let engine = RigEngine::new(model, hook, Vec::new(), config);

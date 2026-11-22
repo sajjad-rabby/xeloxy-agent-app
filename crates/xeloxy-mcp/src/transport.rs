@@ -11,6 +11,7 @@ use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
 use xeloxy_core::{HideConsole, Result, XeloxyError};
 
+use crate::permissions::{validate_origin_resolved, NetworkPolicy};
 use crate::protocol::{JsonRpcRequest, JsonRpcResponse};
 
 /// How to reach an MCP server.
@@ -186,6 +187,11 @@ pub struct HttpTransport {
     /// The token is never written to the registry, never printed and never
     /// part of an error message.
     token: Option<String>,
+    /// The network policy the address is checked against.
+    ///
+    /// The address is checked again before every request, so a server that
+    /// starts pointing somewhere else after it was allowed is refused.
+    policy: NetworkPolicy,
 }
 
 impl HttpTransport {
@@ -203,7 +209,14 @@ impl HttpTransport {
             kind: TransportKind::Http { url },
             http,
             token,
+            policy: NetworkPolicy::PublicOnly,
         }
+    }
+
+    /// The policy the address is checked against before every request.
+    pub fn with_policy(mut self, policy: NetworkPolicy) -> Self {
+        self.policy = policy;
+        self
     }
 }
 
@@ -212,6 +225,13 @@ impl HttpTransport {
         let TransportKind::Http { url } = &self.kind else {
             return Err(XeloxyError::Mcp("not an HTTP transport".into()));
         };
+        /* The address is checked again here, with the name resolved. The
+        check when the server was added only covers that moment. */
+        if let Err(err) = validate_origin_resolved(url, &self.policy).await {
+            return Err(XeloxyError::Mcp(format!(
+                "MCP request to {url} was refused: {err}"
+            )));
+        }
         let mut builder = self
             .http
             .post(url)

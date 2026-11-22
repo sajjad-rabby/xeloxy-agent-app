@@ -56,7 +56,7 @@ async function speakText(text) {
    them call it, and the entries that do not yet have one keep the reference's
    behaviour and say so in the interface. */
 
-import { state, setState, currentEffort } from "./state.js";
+import { state, setState, currentEffort, currentWorkspace } from "./state.js";
 import { api } from "./api.js";
 import { $ } from "./dom.js";
 import { setAvatarState, setAvatarMouth } from "./avatar.js";
@@ -84,6 +84,35 @@ async function callWithReason(path, options, failureMessage) {
     const reason = err?.message || failureMessage || "That did not work.";
     toast(reason, true);
     return { body: null, reason };
+  }
+}
+
+/* Post to the backend, and when it asks for a command confirmation, show the
+   exact command it would run and post again once the person agrees.
+   A local MCP server is a program on this computer, so it is never started
+   without that agreement. */
+async function postWithCommandConfirmation(path, body, failureMessage, question) {
+  try {
+    return await api(path, { method: "POST", body });
+  } catch (err) {
+    if (!err?.body?.needs_confirmation) {
+      toast(err?.message || failureMessage, true);
+      return null;
+    }
+    const command = [err.body.command, ...(err.body.args || [])].join(" ");
+    const agreed = window.confirm(
+      `This server runs a program on this computer:\n\n${command}\n\n${question}`,
+    );
+    if (!agreed) return null;
+    try {
+      return await api(path, {
+        method: "POST",
+        body: { ...body, confirm_command: true },
+      });
+    } catch (err2) {
+      toast(err2?.message || failureMessage, true);
+      return null;
+    }
   }
 }
 
@@ -901,6 +930,11 @@ export const actions = {
       ...(effort && !brain ? { effort } : {}),
     };
 
+    /* The workspace the work is in. The backend uses it to decide which
+       skills may be used and what an approval covers, so the chat's own
+       workspace is sent rather than the one a new session would use. */
+    const workspace = workspaceOf(state.cur) || currentWorkspace();
+
     const attempt = await callWithReason(
       "/api/chat",
       {
@@ -912,6 +946,7 @@ export const actions = {
           ...selection,
           ...(brain ? { model: brain } : {}),
           ...(state.pendingFrame ? { image: state.pendingFrame } : {}),
+          ...(workspace?.path ? { workspace: workspace.path } : {}),
         },
       },
       "The answer could not be fetched.",
@@ -1332,6 +1367,20 @@ export const actions = {
   skview(value) {
     state.skView = value === "list" ? "list" : "grid";
   },
+  async skapprove(value) {
+    const skill = state.skills.find((item) => String(item.id) === String(value));
+    if (!skill) return;
+    const saved = await call(
+      "/api/skills/state",
+      { method: "POST", body: { name: skill.n, reviewed: true } },
+      "The skill could not be approved.",
+    );
+    if (!saved) return;
+    skill.approved = true;
+    skill.needsReview = false;
+    await refreshSkills();
+    render();
+  },
   skf(value) {
     state.skF = value;
     render();
@@ -1461,6 +1510,9 @@ export const actions = {
     );
     if (!started) return;
     state.slack.url = started.authorize_url || "";
+    /* The proof key of the sign-in. The backend keeps its own copy and
+       refuses a code that comes with another key. */
+    state.slack.state = started.state || "";
     state.slack.step = "code";
     state.modal = "slack";
     render();
@@ -1473,11 +1525,12 @@ export const actions = {
     }
     const done = await call(
       "/api/connectors/slack/callback",
-      { method: "POST", body: { code } },
+      { method: "POST", body: { code, state: state.slack.state || "" } },
       "The Slack workspace could not be connected.",
     );
     if (!done) return;
     state.slack.workspace = done.workspace || "";
+    state.slack.state = "";
     state.slack.step = "";
     state.modal = null;
     toast(`Slack connected to ${done.workspace || "the workspace"}.`);
@@ -2065,10 +2118,11 @@ export const actions = {
           command: target.split(/\s+/)[0] || target,
           args: target.split(/\s+/).slice(1).filter(Boolean),
         };
-    const report = await call(
+    const report = await postWithCommandConfirmation(
       "/api/mcp/servers/test",
-      { method: "POST", body },
+      body,
       "The connection could not be tested.",
+      "Run it to test the connection?",
     );
     if (!report) return;
     const detail = report.report || {};
@@ -2093,10 +2147,12 @@ export const actions = {
           command: target.split(/\s+/)[0] || target,
           args: target.split(/\s+/).slice(1).filter(Boolean),
         };
-    const created = await call(
+
+    const created = await postWithCommandConfirmation(
       "/api/mcp/servers",
-      { method: "POST", body },
+      body,
       "The server could not be added.",
+      "Add it?",
     );
     if (created) {
       /* If the person supplied OAuth client credentials, store them in the

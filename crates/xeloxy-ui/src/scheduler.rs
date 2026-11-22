@@ -68,6 +68,7 @@ pub async fn run_now(state: &SharedState, automation: &Automation) -> Automation
         engine: None,
         run_id: Some(run.id.clone()),
         image: None,
+        workspace: Some(automation.workspace.clone()).filter(|folder| !folder.trim().is_empty()),
     };
 
     match crate::chat::handle(state, request).await {
