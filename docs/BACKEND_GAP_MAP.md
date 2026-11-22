@@ -302,7 +302,10 @@ after the last batch.
 | AUD-11 | Medium | The profile password is generated with a non-cryptographic generator | The password is drawn from the operating system's random source, and the generator answers with an error rather than fall back | Fixed and tested |
 | AUD-12 | Medium | The sidecar configuration has no rule for the MCP tool actions, so a sidecar that can reach an MCP server has no prompt for it | The configuration asks before an MCP tool runs, and the one built-in action that is not an MCP tool keeps the answer it had | Fixed and tested |
 | C1 | Medium | No dependency advisory scan is available; `cargo audit` is not installed | Not yet worked | Open |
-| C4 | High | The Kiri isolation switches are saved to the profile and read by nothing | Not yet worked | Open |
+| C4 | High | The Kiri isolation switches are saved to the profile and read by nothing | The switches, the cards that described them and the per-server isolation box are gone, and the page says plainly that nothing runs inside a container in this build | Fixed and tested |
+| C5 | Low | The skills screen offered an import from a folder that no code carried out | The button is gone | Fixed and tested |
+| C8 | Low | The sidecar's output was written to the log as it came, so a key the sidecar printed would be written down in plain text | The output goes through the redactor, which knows the sidecar password and the provider keys | Fixed and tested |
+| R1 | Medium | The first security batch made the development interface a debug-only thing, and that also turned off the sample data the visual comparison captures, so the comparison was measuring the person's own data against a baseline of sample data | The sample data has a switch of its own, separate from the development interface, and a release build shows it only when that switch is deliberately turned on | Fixed and tested |
 
 ## 13. Method and limits
 

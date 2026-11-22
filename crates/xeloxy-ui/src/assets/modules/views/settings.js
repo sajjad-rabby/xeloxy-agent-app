@@ -46,10 +46,6 @@ const TOGGLE_NAMES = {
   showav: "Show the avatar",
   speakout: "Speak the replies out loud",
   camlocal: "Keep camera frames on this device",
-  kiri: "Use Kiri",
-  kiriShell: "Run shell commands in a container",
-  kiriMcp: "Run local MCP servers in a container",
-  skkiri: "Run skill scripts in a container",
   skauto: "Let the agent pick skills automatically",
   skshow: "Show which skills a chat used",
   sktrust: "Ask before running bundled scripts",
@@ -153,7 +149,6 @@ function integrations() {
     running: ["ok", "● Running"],
   };
   const label = labels[status] || labels.missing;
-  const on = state.t.kiri && found;
 
   /* The Slack connector. The backend carries the whole flow, so the screen
      shows what is connected and offers the steps that are left. */
@@ -173,9 +168,8 @@ function integrations() {
       : `<div class="row" style="margin-top:12px"><button class="pb" data-a="slacknew">${slack.configured ? "Change the application" : "Set up the application"}</button>${slack.configured ? '<button class="ol" data-a="slackauth">Connect a workspace</button>' : ""}</div>`
   }</div>`;
 
-  return `<h1 style="margin:0">Integrations</h1><div class="mu" style="margin-bottom:18px">Optional tools on this machine that XELOXY can connect to.</div><div class="cd pad"><div class="row"><div style="flex:1"><b>Kiri</b> <span class="mu sm">container runtime, separate download</span><div class="mu sm">A small Docker-compatible runtime. XELOXY can run risky commands and local MCP servers inside containers.</div></div><button class="tg ${on ? "on" : ""}" ${found ? "" : 'disabled style="opacity:.4"'} data-a="tg" data-v="kiri" role="switch" aria-checked="${!!on}" aria-label="Use Kiri" title="${found ? "" : "Install Kiri first"}"><i></i></button></div>${row("Status", state.kiriInfo?.detail || "Checked by looking for the executable, the Docker context and a health check", `<span class="${label[0]}">${label[1]}</span>`)}${found ? "" : row("Get Kiri", "Download and install it yourself; XELOXY never downloads or installs it", '<button class="pb" data-a="kget">Download Kiri</button>')}<div class="row" style="margin-top:12px"><button class="ol" data-a="kdet">Re-check</button>${found ? '<button class="ol" data-a="kopen">Open Kiri</button>' : ""}</div></div>
-${slackCard}
-${on ? `<div class="cd pad" style="margin-top:14px"><b>How XELOXY uses Kiri</b>${row("Run agent shell commands in a container", "Fresh container with only the folders you authorized", toggle("kiriShell"))}${row("Run local MCP servers in a container", "Chosen per server when you add it", toggle("kiriMcp"))}${row("Run skill scripts in a container", "Scripts bundled with a skill", toggle("skkiri"))}${row("Network inside containers", "Off unless you allow it", '<select class="in" style="width:170px"><option>Off</option><option>Allowed hosts only</option><option>On</option></select>')}${row("Authorized folders", "Read-only unless the workspace allows writing", '<select class="in" style="width:170px"><option>Read-only</option><option>Read and write</option></select>')}${row("Default image", "Used when a task does not name one", '<input class="in" style="width:170px" value="ubuntu:24.04">')}<div class="mu sm" style="margin-top:8px">Every action still goes through the approval gate first. A container isolates an action; it does not permit it. If Kiri stops, tasks that need it fail visibly instead of running on this computer.</div></div><div class="cd pad" style="margin-top:14px"><b>Containers started by XELOXY</b>${status === "running" ? '<div class="mu sm" style="margin-top:8px">Kiri is running. Containers XELOXY starts will be listed here.</div>' : '<div class="mu sm" style="margin-top:8px">Kiri is not running. Start it to run containers.</div>'}</div>` : ""}`;
+  return `<h1 style="margin:0">Integrations</h1><div class="mu" style="margin-bottom:18px">Optional tools on this machine that XELOXY can connect to.</div><div class="cd pad"><div class="row"><div style="flex:1"><b>Kiri</b> <span class="mu sm">container runtime, separate download</span><div class="mu sm">A small Docker-compatible runtime. XELOXY checks whether it is installed and can open it. Nothing runs inside a container in this build.</div></div></div>${row("Status", state.kiriInfo?.detail || "Checked by looking for the executable, the Docker context and a health check", `<span class="${label[0]}">${label[1]}</span>`)}${found ? "" : row("Get Kiri", "Download and install it yourself; XELOXY never downloads or installs it", '<button class="pb" data-a="kget">Download Kiri</button>')}<div class="row" style="margin-top:12px"><button class="ol" data-a="kdet">Re-check</button>${found ? '<button class="ol" data-a="kopen">Open Kiri</button>' : ""}</div></div>
+${slackCard}`;
 }
 
 /* The migration screen: detect sources, preview a plan, then import. */

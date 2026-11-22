@@ -642,22 +642,41 @@ fn dev_asset(relative: &str) -> Option<String> {
     std::fs::read_to_string(root.join(relative)).ok()
 }
 
-/// Whether the development UI is on.
+/// Whether the development interface is on.
 ///
-/// The frontend uses this to decide whether sample data may be loaded. A
-/// release build never shows sample data, whatever the page asks for.
-///
-/// A release build also never reads the source tree, whatever the
-/// environment says. The switch is for the development loop only, and a
+/// The development interface is the set of assets that are read from the
+/// source tree instead of the copy embedded in the binary. A release build
+/// never reads the source tree, whatever the environment says, and a
 /// shipped build has no source tree to read from in the first place.
 fn dev_ui_enabled() -> bool {
     if !cfg!(debug_assertions) {
         return false;
     }
-    matches!(
-        std::env::var("XELOXY_DEV_UI").as_deref(),
-        Ok(value) if !value.is_empty() && value != "0"
-    )
+    switch_on(std::env::var("XELOXY_DEV_UI").ok().as_deref())
+}
+
+/// Whether the sample data may be loaded.
+///
+/// The visual comparison captures the release build against an approved
+/// baseline, and that baseline holds sample data, so the release build has
+/// to be able to show it. The switch is separate from the development
+/// interface on purpose: the sample data is embedded in the binary and
+/// carries nothing of the person's own, while the development interface
+/// reads the source tree and belongs to the development loop.
+///
+/// A release build shows sample data only when this switch is deliberately
+/// turned on. An installed build never turns it on, so it always shows the
+/// person's own data.
+fn fixtures_enabled() -> bool {
+    switch_on(std::env::var("XELOXY_FIXTURES").ok().as_deref())
+}
+
+/// Whether a switch is turned on.
+///
+/// An unset switch, an empty value and the value "0" are all off. Any
+/// other value is on.
+fn switch_on(value: Option<&str>) -> bool {
+    matches!(value, Some(value) if !value.is_empty() && value != "0")
 }
 
 /// The vendored Three.js build used by the nano-cube avatar.
@@ -789,7 +808,7 @@ async fn status_payload(state: &SharedState) -> Value {
         "mcp_servers": state.mcp.running_servers().len(),
         "memory_enabled": config.memory_enabled,
         "python_enabled": config.python_enabled,
-        "dev": dev_ui_enabled(),
+        "fixtures": fixtures_enabled(),
     })
 }
 

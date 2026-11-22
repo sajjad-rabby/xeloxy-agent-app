@@ -1388,13 +1388,6 @@ export const actions = {
   skadd() {
     state.modal = "skill";
   },
-  skdel(value) {
-    if (!window.confirm("Remove this skill?")) return;
-    state.skills = state.skills.filter((item) => String(item.id) !== String(value));
-  },
-  skimp() {
-    toast("Importing a skill folder is not available yet.");
-  },
   async sksave() {
     const name = ($("#sn")?.value || "").trim();
     if (!name) {
@@ -1460,8 +1453,7 @@ export const actions = {
 
   /* ---- integrations ---- */
   async kdet() {
-    const changed = await refreshKiri();
-    if (changed && state.kiriSt === "missing") state.t.kiri = 0;
+    await refreshKiri();
     render();
   },
   kget() {

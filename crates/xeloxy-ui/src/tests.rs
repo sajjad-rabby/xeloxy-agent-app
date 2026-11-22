@@ -3145,3 +3145,49 @@ async fn a_slack_callback_without_the_right_proof_is_refused() {
         "the reason names the missing sign-in: {answer}"
     );
 }
+
+/// A switch is off unless it is deliberately turned on.
+///
+/// An unset switch, an empty value and the value "0" are all off, so a
+/// variable that is present but empty does not turn a build into a
+/// development build by accident.
+#[test]
+fn a_switch_is_off_unless_it_is_turned_on() {
+    assert!(!crate::switch_on(None));
+    assert!(!crate::switch_on(Some("")));
+    assert!(!crate::switch_on(Some("0")));
+    assert!(crate::switch_on(Some("1")));
+    assert!(crate::switch_on(Some("yes")));
+}
+
+/// The status route tells the page whether the sample data may be loaded.
+///
+/// The visual comparison captures the release build against a baseline of
+/// sample data, so the switch has to reach the page in a release build.
+/// The development interface is a different switch and stays off there.
+#[tokio::test]
+async fn the_status_route_reports_the_fixtures_switch() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let app = crate::router(test_state(dir.path()).await);
+
+    let response = app
+        .oneshot(
+            axum::http::Request::get("/api/status")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+        .await
+        .unwrap();
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        answer["fixtures"].as_bool(),
+        Some(crate::switch_on(
+            std::env::var("XELOXY_FIXTURES").ok().as_deref()
+        )),
+        "the status route reports the fixtures switch: {answer}"
+    );
+}

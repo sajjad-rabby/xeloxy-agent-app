@@ -20,7 +20,7 @@ use std::time::Duration;
 use tokio::process::{Child, Command};
 use tokio::sync::{Mutex, RwLock};
 use xeloxy_core::{AppEvent, EventBus, HideConsole, Result, XeloxyError};
-use xeloxy_security::{CredentialKind, CredentialVault};
+use xeloxy_security::{CredentialKind, CredentialVault, Redactor};
 
 use crate::client::{EngineClient, ServerAuth};
 use crate::compat::{PromptDispatcher, PromptTransport};
@@ -402,21 +402,31 @@ impl EngineSupervisor {
         let spawned_pid = child.id();
 
         // Drain the pipes so the child never blocks on a full buffer.
+        // The child holds the provider keys and the server password in its
+        // environment, so its output is redacted before it is written down:
+        // a key that the sidecar prints in an error message must not reach
+        // the log in plain text.
+        let redactor = {
+            let provider_env = self.provider_env.read().await;
+            output_redactor(auth.password(), &provider_env[..])
+        };
         if let Some(stdout) = child.stdout.take() {
+            let redactor = redactor.clone();
             tokio::spawn(async move {
                 use tokio::io::AsyncBufReadExt;
                 let mut lines = tokio::io::BufReader::new(stdout).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
-                    tracing::debug!(target: "xeloxy::engine", "opencode: {line}");
+                    tracing::debug!(target: "xeloxy::engine", "opencode: {}", redactor.redact(&line));
                 }
             });
         }
         if let Some(stderr) = child.stderr.take() {
+            let redactor = redactor.clone();
             tokio::spawn(async move {
                 use tokio::io::AsyncBufReadExt;
                 let mut lines = tokio::io::BufReader::new(stderr).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
-                    tracing::warn!(target: "xeloxy::engine", "opencode: {line}");
+                    tracing::warn!(target: "xeloxy::engine", "opencode: {}", redactor.redact(&line));
                 }
             });
         }
@@ -871,6 +881,21 @@ fn apply_isolated_env(command: &mut Command, config: &EngineConfig, password: &s
     }
 }
 
+/// A redactor that knows the secrets the child process holds.
+///
+/// The child is given the provider keys and the server password in its
+/// environment, so its output is redacted before it is written to the log.
+/// The keys are registered by value, so a key that does not match a known
+/// shape is removed as well.
+fn output_redactor(password: &str, provider_env: &[(String, String)]) -> Redactor {
+    let redactor = Redactor::new();
+    redactor.register(password);
+    for (_, value) in provider_env {
+        redactor.register(value);
+    }
+    redactor
+}
+
 /// Generate a strong random password for the local server.
 ///
 /// The password is the only thing between a page on this machine and the
@@ -938,6 +963,33 @@ mod tests {
         let second = generate_password().expect("the random source is there");
         assert_ne!(first, second);
         assert!(!first.starts_with("xeloxy"));
+    }
+
+    /// The child's output is redacted before it is written to the log.
+    ///
+    /// The child holds the provider keys and the server password in its
+    /// environment, so a line it prints must not carry them into the log.
+    /// The values here have no known shape on purpose: the redactor has to
+    /// take them out because they were registered, not because they look
+    /// like a key.
+    #[test]
+    fn the_child_output_is_redacted_before_it_is_logged() {
+        let key = "fake-key-value";
+        let pass = "fake-pass-1";
+        let redactor = output_redactor(
+            pass,
+            &[("XELOXY_PROVIDER_NVIDIA_NIM".to_string(), key.to_string())],
+        );
+        let line = format!("error: the key {key} was refused for {pass}");
+        let redacted = redactor.redact(&line);
+        assert!(
+            !redacted.contains(key),
+            "the key is still in the line: {redacted}"
+        );
+        assert!(
+            !redacted.contains(pass),
+            "the password is still in the line: {redacted}"
+        );
     }
 
     #[test]

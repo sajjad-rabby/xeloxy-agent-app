@@ -19,13 +19,12 @@ function matchesFilter(skill) {
 /* The controls every skill row or card carries. Both views show the same
    operations, so switching the view never hides an action. */
 function skillActions(skill) {
-  const remove = skill.src === "Built in" ? "" : `<button class="ol er" data-a="skdel" data-v="${skill.id}">Remove</button>`;
   /* A skill that has not been reviewed is not used. The person approves it
      here, and until they do the screen says so. */
   const approve = skill.needsReview
     ? `<button class="ol" data-a="skapprove" data-v="${skill.id}">Approve</button>`
     : "";
-  return `<button class="tg ${skill.on ? "on" : ""}" data-a="skon" data-v="${skill.id}" role="switch" aria-checked="${!!skill.on}" aria-label="Enable this skill"><i></i></button>${approve}${remove}`;
+  return `<button class="tg ${skill.on ? "on" : ""}" data-a="skon" data-v="${skill.id}" role="switch" aria-checked="${!!skill.on}" aria-label="Enable this skill"><i></i></button>${approve}`;
 }
 
 function skillMeta(skill) {
@@ -68,5 +67,5 @@ export function skills() {
 }
 
 export function skillModal() {
-  return `<div class="md" style="width:min(520px,94vw)"><div class="row"><b style="font-size:16px">Add skill</b><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div><div class="mu sm" style="margin-top:10px">Name</div><input class="in" id="sn" placeholder="e.g. Weekly report"><div class="mu sm" style="margin-top:10px">When should the agent use it?</div><input class="in" id="sd" placeholder="One sentence"><div class="mu sm" style="margin-top:10px">Instructions</div><textarea class="in" id="si" style="min-height:90px" placeholder="What the agent should do"></textarea><div class="mu sm" style="margin-top:10px">Available in</div><select class="in" id="ss"><option>All workspaces</option>${state.ws.map((workspace) => `<option>${escapeHtml(workspace.n)}</option>`).join("")}</select><div class="row" style="margin-top:16px"><button class="ol" data-a="skimp">Import from a folder…</button><span class="sp"></span><button class="ol" data-a="mx">Cancel</button><button class="pb" data-a="sksave">Create skill</button></div></div>`;
+  return `<div class="md" style="width:min(520px,94vw)"><div class="row"><b style="font-size:16px">Add skill</b><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div><div class="mu sm" style="margin-top:10px">Name</div><input class="in" id="sn" placeholder="e.g. Weekly report"><div class="mu sm" style="margin-top:10px">When should the agent use it?</div><input class="in" id="sd" placeholder="One sentence"><div class="mu sm" style="margin-top:10px">Instructions</div><textarea class="in" id="si" style="min-height:90px" placeholder="What the agent should do"></textarea><div class="mu sm" style="margin-top:10px">Available in</div><select class="in" id="ss"><option>All workspaces</option>${state.ws.map((workspace) => `<option>${escapeHtml(workspace.n)}</option>`).join("")}</select><div class="row" style="margin-top:16px"><span class="sp"></span><button class="ol" data-a="mx">Cancel</button><button class="pb" data-a="sksave">Create skill</button></div></div>`;
 }

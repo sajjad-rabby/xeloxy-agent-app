@@ -394,13 +394,13 @@ async function start() {
   await loadAll();
 
   /* The development fixtures are loaded only when the backend says the
-     development UI is on and the page asks for them. A release build never
-     shows sample data. */
+     fixtures switch is on and the page asks for them. The switch is off in
+     an installed build, so the app always shows the person's own data. */
   const wantsFixtures = new URLSearchParams(window.location.search).has("fixtures");
   if (wantsFixtures) {
     try {
       const status = await api("/api/status");
-      if (status && status.dev) {
+      if (status && status.fixtures) {
         const { applyFixtures } = await import("./modules/fixtures.js");
         applyFixtures(state);
       }

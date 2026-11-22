@@ -19,12 +19,15 @@
 //
 //   $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9222"
 //   $env:XELOXY_HOME = "E:\XELOXY-Rust\profile-wpc"
+//   $env:XELOXY_FIXTURES = "1"
 //   & "target\release\xeloxy-desktop.exe"
 //
 // The app is captured in fixture mode (?fixtures=1), which the backend
-// only serves when the development UI is on. A release build never shows
-// sample data, so a release capture would compare real data against the
-// reference's sample data and every screen would differ.
+// only serves when the fixtures switch is on. A capture without it would
+// compare the person's own data against the reference's sample data and
+// every screen would differ. The switch is separate from the development
+// interface, so the release build can show the sample data while it still
+// refuses to read the source tree.
 //
 // It exits 0 when every screen is within tolerance and 1 when one is
 // not, so it can be run before every UI commit.

@@ -1346,6 +1346,61 @@ written after those.
 
 ---
 
+## 29. The security audit, the sixth batch (2026-11-22)
+
+The sixth batch covers the findings that were about what the interface promises.
+Three controls were on screen, were saved to the profile and were read by
+nothing, and one of them told the person that work was contained in a container
+when it was not. The batch also covers the sidecar's output, which was written
+to the log as it came, and a regression the first batch caused in the visual
+comparison.
+
+### The controls that did nothing
+
+The settings screen offered isolation for agent shell commands, for MCP servers
+and for skills, and the values were saved to the profile. No code read them, and
+no code path ran a command, a server or a skill script inside a container. The
+switches, the cards that described them and the per-server box in the MCP sheet
+are gone. The page says what is true: XELOXY checks whether Kiri is installed
+and can open it, and nothing runs inside a container in this build.
+
+The skills screen had an import button that reported that the feature was not
+available yet, and a remove button that filtered a list in the browser and
+never asked the backend, because there is no route that removes a skill. Both
+are gone. The migration tool remains the one way a skill set comes in.
+
+### The sidecar's output
+
+The sidecar's standard output and its error output were written to the log as
+they came. The redactor that protects the audit log was not applied to them, so
+a key the sidecar printed in an error message would have been written down in
+plain text. The output goes through the redactor now, and the redactor knows
+the sidecar's own password and the provider keys that were handed to the child.
+
+### The visual comparison
+
+The first batch made the development interface a debug-only thing, because a
+release build should not read the source tree. The same switch also turned off
+the sample data that the visual comparison captures, so the comparison was
+measuring the person's own data against a baseline of sample data, and seven
+of the eight screens were outside the tolerance for that reason alone. The
+sample data has a switch of its own now. A release build shows it only when
+that switch is deliberately turned on, and an installed build never turns it
+on, so the app always shows the person's own data.
+
+| ID | Item | What was found and what was done | Evidence | Status |
+| --- | --- | --- | --- | --- |
+| S-24 | The Kiri isolation controls | The switches were saved to the profile and read by nothing, and the page told the person that work was contained. The switches, the cards and the per-server box are gone, and the page says that nothing runs inside a container in this build | the settings screen carries no Kiri switch, and the crawler finds no control that does nothing | COMPLETE |
+| S-25 | The skill import and remove controls | The import button reported that the feature was missing, and the remove button filtered a list in the browser without asking the backend. Both are gone | the skills screen carries one control, and the crawler finds nothing that does nothing | COMPLETE |
+| S-26 | The sidecar's output | The child's output was written to the log as it came. It goes through the redactor now, which knows the sidecar password and the provider keys | `the_child_output_is_redacted_before_it_is_logged` | COMPLETE |
+| S-27 | The visual comparison | The first batch turned off the sample data along with the development interface, so the comparison measured the person's own data against a baseline of sample data. The sample data has a switch of its own now | the comparison is back to 0% on all eight screens against the approved baseline | COMPLETE |
+| S-28 | The gate | The whole gate passed on the working tree | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 1074 tests and 2 ignored, the smoke test passed 44 of 44, the crawler walked 21 screens and found nothing wrong, and the visual comparison matched the approved baseline on all eight screens | COMPLETE |
+
+The remaining findings are in batch 7: the dependency advisories, the notices
+and the unused dependencies. The audit document itself is written after that.
+
+---
+
 ## Carried items from the old roadmap
 
 Nothing from the old plan is dropped. Each old item is merged into the new plan:
