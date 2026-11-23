@@ -13,7 +13,7 @@
 //! or to the frontend.
 
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU16, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -145,6 +145,16 @@ pub struct EngineSupervisor {
     /// the newest provider set anyway, and restarting once per request is
     /// how twelve clicks became twelve sidecars.
     restart_requests: Arc<AtomicU32>,
+    /// Whether the supervisor has been stopped for good.
+    ///
+    /// The watch loop restarts the engine when it dies unexpectedly, and it
+    /// waits out a backoff delay before it does. A stop that lands during
+    /// that delay used to be undone: the loop woke up, started a fresh
+    /// engine, and the app exited leaving that child behind with the
+    /// provider keys in its environment. The flag is set before the stop
+    /// takes the lifecycle lock, and a start refuses to run once it is
+    /// set, so a stopped supervisor stays stopped.
+    stopped: Arc<AtomicBool>,
 }
 
 impl EngineSupervisor {
@@ -166,6 +176,7 @@ impl EngineSupervisor {
             provider_env: Arc::new(RwLock::new(provider_env)),
             lifecycle: Arc::new(tokio::sync::Mutex::new(())),
             restart_requests: Arc::new(AtomicU32::new(0)),
+            stopped: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -272,6 +283,13 @@ impl EngineSupervisor {
 
     /// Start while the lifecycle lock is held.
     async fn start_locked(&self) -> Result<()> {
+        /* A stop that has already happened is final. The watch loop may
+        wake up after the app asked to stop and try to start the engine
+        again; that child would have no owner left to stop it. */
+        if self.stopped.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+
         /* A previous start may have left a child behind, for example when
         its readiness probe timed out. Reap it before launching another,
         so a failed start cannot leak a sidecar or hold its port. */
@@ -710,6 +728,11 @@ impl EngineSupervisor {
 
     /// Stop the server and reap the child.
     pub async fn stop(&self) -> Result<()> {
+        /* The flag goes up before the lock is taken. A start that is
+        already inside the lock sees it and refuses, and a watch loop that
+        wakes up later sees it and gives up, so no child can appear after
+        this call. */
+        self.stopped.store(true, Ordering::SeqCst);
         let _lifecycle = self.lifecycle.lock().await;
         self.stop_locked().await
     }
@@ -752,6 +775,12 @@ impl EngineSupervisor {
     pub async fn supervise(self: Arc<Self>) {
         let delays = backoff_delays(self.config.max_restarts);
         loop {
+            /* A stopped supervisor does not watch anything. The app is
+            ending and there is nobody left to own a restarted child. */
+            if self.stopped.load(Ordering::SeqCst) {
+                return;
+            }
+
             // Never hold the state lock across an await that can block:
             // try_wait() returns immediately, so readiness()/pid() stay
             // responsive.
@@ -785,6 +814,11 @@ impl EngineSupervisor {
                     )
                     .await;
                     tokio::time::sleep(delays[attempt]).await;
+                    /* The stop may have landed while the backoff was
+                     * running. Starting now would leave a child behind. */
+                    if self.stopped.load(Ordering::SeqCst) {
+                        return;
+                    }
                     if let Err(err) = self.start().await {
                         tracing::warn!(target: "xeloxy::engine", "restart failed: {err}");
                     }

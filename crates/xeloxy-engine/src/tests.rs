@@ -1,5 +1,6 @@
 //! Engine crate tests.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use xeloxy_core::EventBus;
@@ -82,6 +83,55 @@ fn supervisor_starts_stopped() {
     assert_eq!(supervisor.readiness(), Readiness::Stopped);
     assert_eq!(supervisor.base_url(), "http://127.0.0.1:4096");
     assert!(supervisor.pid().is_none());
+}
+
+#[tokio::test]
+async fn a_stopped_supervisor_does_not_start_again() {
+    let supervisor = EngineSupervisor::new(
+        EngineConfig {
+            // The binary does not exist. A start that got as far as
+            // resolving it would fail with an error, so a clean result
+            // proves the stop was honoured before the binary was looked
+            // at.
+            binary: Some("C:/fake/opencode-does-not-exist.exe".into()),
+            ..Default::default()
+        },
+        EventBus::new(16),
+    );
+
+    supervisor.stop().await.expect("the stop succeeds");
+
+    let started = supervisor.start().await;
+    assert!(started.is_ok(), "a stopped supervisor must not start again");
+    assert!(supervisor.pid().is_none(), "no child may be left behind");
+}
+
+#[tokio::test]
+async fn the_watch_loop_gives_up_after_a_stop() {
+    let supervisor = Arc::new(EngineSupervisor::new(
+        EngineConfig {
+            binary: Some("C:/fake/opencode-does-not-exist.exe".into()),
+            heartbeat_ms: 20,
+            ..Default::default()
+        },
+        EventBus::new(16),
+    ));
+
+    let watcher = {
+        let supervisor = Arc::clone(&supervisor);
+        tokio::spawn(async move { supervisor.supervise().await })
+    };
+
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    supervisor.stop().await.expect("the stop succeeds");
+
+    // The watch loop notices the stop and returns. A loop that kept
+    // running would start an engine that nobody would own.
+    tokio::time::timeout(Duration::from_secs(5), watcher)
+        .await
+        .expect("the watch loop returns")
+        .expect("the watch loop did not panic");
+    assert!(supervisor.pid().is_none(), "no child may be left behind");
 }
 
 #[tokio::test]

@@ -321,6 +321,7 @@ sixty-seven findings with their severity and their outcome.
 | D2 | Medium | A provider key written by another tool could not be read, because the credential manager stores it as UTF-16LE and the vault read it as UTF-8, so the engine refused to start | The vault reads a UTF-16LE blob as the text it holds, and the engine refuses a value that holds a NUL byte instead of failing the whole start | Fixed and tested |
 | D3 | Medium | Closing the window left the program running, because the tray icon keeps the event loop alive, and the engine child was left behind | The desktop shell stops the engine before it exits, and the tray's quit entry does the same | Fixed and tested |
 | D4 | Medium | The installer could not be run from the folder it installs into, because Windows will not let a running program be overwritten | The old file is renamed beside the new one, which Windows does allow, and a second copy of the installer removes it once the first has gone | Fixed and tested |
+| D5 | Medium | The engine watch loop could start a fresh engine after the app had already stopped the old one, so closing the window could leave a child behind with the provider keys in its environment | A stopped supervisor stays stopped. The flag goes up before the stop takes the lifecycle lock, a start refuses to run once it is set, and the watch loop gives up instead of waiting out its backoff and starting again | Fixed and tested |
 
 ### 12.1 The dependency graph after the seventh batch
 
@@ -377,10 +378,11 @@ to report its own version. The staged install reported
 `E:\XELOXY-Rust\staging\install\engine\opencode2.exe`, version `2.0.26`, with
 all four readiness rungs true.
 
-Three things were found while the release was being put together, and they
-are in the register above as D2, D3 and D4. The credential blob that another
+Four things were found while the release was being put together, and they
+are in the register above as D2, D3, D4 and D5. The credential blob that another
 tool had written, the engine that was left running when the window was
-closed, and the installer that could not replace itself.
+closed, the installer that could not replace itself, and the watch loop that
+could start a new engine after the shutdown had already begun.
 
 ## 13. Method and limits
 

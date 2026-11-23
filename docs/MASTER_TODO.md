@@ -1633,6 +1633,57 @@ surviving the uninstall.
 | D-7 | The audit document | The last finding is closed, and the totals now say sixty-seven findings, fifty of them fixed and tested and none blocked | `docs/FINAL_SECURITY_AUDIT.md` section 8 and `docs/BACKEND_GAP_MAP.md` section 12.2 | COMPLETE |
 | D-8 | The dependency check | The check looked for the engine on `PATH` only, so it reported the engine as missing on a machine where the package carried one. It looks beside the installer first now | `the_engine_beside_the_installer_is_found`, and the check run from the release folder naming the shipped engine | COMPLETE |
 
+## 34. The final release gate (2026-11-23)
+
+The release was installed and run for real, and the last gate found one more
+fault. The rest of the gate passed.
+
+### The watch loop could undo the shutdown
+
+The supervisor watches the engine and restarts it when it dies unexpectedly,
+and it waits out a backoff delay before it does. A stop that landed during
+that delay was undone: the loop woke up, started a fresh engine, and the app
+exited with that child still running and the provider keys in its
+environment. The first close test passed because the engine was healthy at
+the time. The fault only showed up when the engine had died and the loop was
+waiting out its backoff, which is what the screen crawler caused when it
+walked the settings pages.
+
+A stopped supervisor now stays stopped. The flag goes up before the stop
+takes the lifecycle lock, a start refuses to run once it is set, and the
+watch loop gives up rather than waiting out its backoff and starting again.
+
+### The provider key was rotated
+
+The NVIDIA key in the Windows credential manager was replaced with the
+rotated one. The entry was compared with the new key file by hash, and the
+two match. The engine reached `model_ready` with the rotated key, and a real
+question was answered through the Rig engine in six hundred and nineteen
+milliseconds.
+
+### The dependency advisory that appeared during the gate
+
+`cargo audit` found a new advisory while the final gate was running:
+RUSTSEC-2026-0594, private cookie nonces can repeat in processes that fork,
+in `cookie` 0.18.2. The crate is pulled in by Tauri and Wry. The fixed
+release, 0.18.3, is inside the same version range, so the lock file was
+moved to it. The audit now reports no vulnerability against the build and
+the same eight warnings that were already accepted. The bill of materials
+and both notice files were regenerated from the new lock file and checked.
+
+### The gate
+
+| ID | Item | What was found and what was done | Evidence | Status |
+| --- | --- | --- | --- | --- |
+| E-1 | The watch loop | A stop that landed during the backoff delay was undone, and the app left a new engine behind | `a_stopped_supervisor_does_not_start_again` and `the_watch_loop_gives_up_after_a_stop`, and the close request leaving neither the program nor the engine running | COMPLETE |
+| E-2 | The rotated key | The credential manager entry matches the rotated key file by hash, and the engine answers with it | the hash comparison, `model_ready` with `provider_connected` true, and a real answer through the Rig engine | COMPLETE |
+| E-3 | The screen crawler | Every screen the crawler can reach was walked with a configured profile | twenty screens crawled and nothing wrong | COMPLETE |
+| E-4 | The visual comparison | The app was compared with the approved baseline | eight screens compared and every one within tolerance, with no difference at all | COMPLETE |
+| E-5 | The dependency audit | The lock file was checked against the advisory database | `cargo audit` reporting no advisory against the build | COMPLETE |
+| E-6 | The debug port in an ordinary install | The installed program does not open a debug port unless it is asked to | the production launch with no debug argument, and nothing listening on port 9222 | COMPLETE |
+| E-7 | The release documents | The four documents the directive asks for were written, and the release status was brought up to date | `docs/FINAL_INSTALLER_TEST_REPORT.md`, `docs/FINAL_RELEASE_REPORT.md`, `docs/BUILD_STATUS.md`, `docs/LICENSE_NOTE.md` and `docs/RELEASE_STATUS.md` | COMPLETE |
+| E-8 | The dependency advisory | A new advisory in `cookie` 0.18.2 was fixed by moving to 0.18.3, and the bill of materials and notices were regenerated | `cargo audit` reporting no vulnerability, and `python tools/security/make-sbom.py --check` saying the files match the lock file | COMPLETE |
+
 ---
 
 ## Carried items from the old roadmap

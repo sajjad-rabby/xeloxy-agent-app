@@ -1,10 +1,10 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:3786e440-9603-595d-9115-4bf0e5fb56bc",
+  "serialNumber": "urn:uuid:d0d3bbe0-80d7-51e1-896b-70795e29b471",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-11-23T13:47:53.186Z",
+    "timestamp": "2026-11-23T17:38:39.255Z",
     "tools": [
       {
         "vendor": "XELOXY",
@@ -21,7 +21,7 @@
     "properties": [
       {
         "name": "xeloxy:cargo-lock-sha256",
-        "value": "ae1b70dec51a11ce5b96786281bac3782f23a453557ed3343a6318faea7fd142"
+        "value": "86722b5ef51c7d30a117c0374a1141d9c490d69f01c9fa862139edd2e37a57fd"
       },
       {
         "name": "xeloxy:package-count",
@@ -2510,10 +2510,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:cargo/cookie@0.18.2",
+      "bom-ref": "pkg:cargo/cookie@0.18.3",
       "name": "cookie",
-      "version": "0.18.2",
-      "purl": "pkg:cargo/cookie@0.18.2",
+      "version": "0.18.3",
+      "purl": "pkg:cargo/cookie@0.18.3",
       "licenses": [
         {
           "license": {
