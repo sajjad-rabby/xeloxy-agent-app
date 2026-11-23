@@ -26,7 +26,7 @@ they did not build, test or send a live request, because the release binary
 was locked by a running instance of the app at the time. Every finding
 therefore describes the code as it was written at commit `4416f9b`.
 
-The work that followed was done in nine batches, each one committed with its
+The work that followed was done in ten batches, each one committed with its
 own tests. The gates that were run after each batch are listed in section 9.
 The findings below are classified against the code as it stands now, not
 against the code the reviews read.
@@ -55,7 +55,8 @@ Every finding carries one of four outcomes.
 - **Accepted with documented reasoning.** The behaviour is deliberate. The
   reason it is safe to keep is written down in section 6.
 - **Blocked.** The finding cannot be closed in this repository. What it waits
-  for, and what happens in the meantime, is written down in section 7.
+  for, and what happens in the meantime, is written down in section 7. No
+  finding carries this outcome now.
 
 ## 3. The summary
 
@@ -64,21 +65,20 @@ Every finding carries one of four outcomes.
 | Rust core | 12 | 0 | 0 | 3 | 8 | 1 |
 | Webview, desktop, sidecar, Rig | 23 | 0 | 1 | 6 | 7 | 9 |
 | Skills, MCP, connectors, dependencies | 28 | 0 | 9 | 6 | 10 | 3 |
-| Pre-release cleanup | 1 | 0 | 0 | 0 | 1 | 0 |
-| **Total** | **64** | **0** | **10** | **15** | **26** | **13** |
+| Pre-release cleanup and release work | 4 | 0 | 0 | 3 | 1 | 0 |
+| **Total** | **67** | **0** | **10** | **18** | **26** | **13** |
 
 | Outcome | Count |
 | --- | --- |
-| Fixed and tested | 46 |
+| Fixed and tested | 50 |
 | Mitigated with evidence | 3 |
 | Accepted with documented reasoning | 14 |
-| Blocked | 1 |
+| Blocked | 0 |
 
 **The release gate.** No Critical finding is open. No High finding is open.
 Every High finding in the three reviews was closed and tested. The one
-finding that is still open is a Medium, and it is blocked on the installer
-work described in section 7. The release may go ahead on that basis, and the
-release notes have to carry the item.
+finding that was still open, a Medium, was closed by the Stage D release
+work and is described in section 8. No finding is blocked.
 
 ## 4. The Rust core review
 
@@ -112,7 +112,7 @@ release notes have to carry the item.
 | A9 | Informational | The local API has no authentication and registers 138 routes | Accepted with documented reasoning | See section 6 |
 | A10 | Low | The fallback service served a folder relative to the working directory | Fixed and tested | An unknown path answers 404 instead of serving a file from the working directory |
 | A11 | Informational | The development interface switch stayed in the release build and pointed at an absolute path on the build machine | Fixed and tested | The switch is compiled out of release builds. The sample data switch is separate and is off unless it is deliberately turned on |
-| B1 | Medium | The sidecar binary was taken from `PATH` and executed before it was validated | Blocked | See section 7 |
+| B1 | Medium | The sidecar binary was taken from `PATH` and executed before it was validated | Fixed and tested | The release ships its own OpenCode V2 build and the installer names it in the profile configuration, and an explicit path is the first thing the resolver looks at. See section 8 |
 | B2 | Low | The sidecar password came from a generator that is not cryptographic | Fixed and tested | See AUD-07 |
 | B3 | Low | The sidecar password travels in the child environment and in Basic-auth headers | Accepted with documented reasoning | See section 6 |
 | B4 | Informational | The sidecar binds loopback only and its hostname cannot be changed | Accepted with documented reasoning | Clean as the review found it. The hostname is not reachable from any settings route, and it stays that way |
@@ -167,6 +167,17 @@ is complete.
 | ID | Severity | Finding | Outcome | What was done |
 | --- | --- | --- | --- | --- |
 | D1 | Low | The test suite wrote to the machine-wide Windows credential manager and left every entry behind, so the person's credential store filled up with test entries that meant nothing | Fixed and tested | A test vault now removes every credential it created when the last copy of it is dropped, so the cleanup happens when the test finishes rather than when the test remembers to do it. Every test that touches the real store uses it: the six helpers in the interface crate, the engine supervisor tests, the connector token tests and the migration import test. `a_test_vault_removes_its_credentials_when_it_is_dropped` covers it, and the three hundred and thirty-two entries the old harness had already left on this machine were removed |
+
+### Findings from the release work
+
+These three were found while the release was being put together. They are
+recorded here so that the register is complete.
+
+| ID | Severity | Finding | Outcome | What was done |
+| --- | --- | --- | --- | --- |
+| D2 | Medium | A provider key written by another tool could not be read, because the Windows credential manager stores it as UTF-16LE and the vault read it as UTF-8, so the key reached the child process with NUL bytes in it and the engine refused to start | Fixed and tested | The vault reads a UTF-16LE blob as the text it holds, and refuses a blob that is neither UTF-8 nor UTF-16LE text. The engine refuses a value that holds a NUL byte and says so in the log, rather than failing the whole start. `a_utf16le_blob_is_read_as_the_text_it_holds` and `an_environment_value_with_a_nul_byte_is_refused` cover it |
+| D3 | Medium | Closing the window left the program and the engine running, because the tray icon keeps the event loop alive, and the engine child was left behind | Fixed and tested | The desktop shell stops the engine before it exits, and the tray's quit entry does the same. The gate is a close request to the window leaving neither the program nor the engine running |
+| D4 | Medium | The installer could not replace itself, because Windows will not let a running program be overwritten, so an upgrade run from the folder it installs into failed | Fixed and tested | The old file is renamed beside the new one, which Windows does allow, and a second copy of the installer removes it once the first has gone. The same arrangement lets the uninstaller remove itself |
 
 ## 7. The accepted design, and why it is safe to keep
 
@@ -237,35 +248,76 @@ left as an open finding.
 hold up. They are recorded here so that the register is complete, not because
 anything needs to change.
 
-## 8. The one blocked finding
+## 8. The finding that Stage D closed
 
-**B1, Medium: the sidecar binary is taken from `PATH` and executed before it
+**B1, Medium: the sidecar binary was taken from `PATH` and executed before it
 is validated.**
 
-The search order in `crates/xeloxy-engine/src/config.rs` is an explicit
+The search order in `crates/xeloxy-engine/src/config.rs` was an explicit
 path, then `XELOXY_OPENCODE_BIN`, then `opencode2` on `PATH`, then the
 desktop application's own sidecar. A folder on `PATH` that the person can
 write to, which is common for a downloads folder or a project tool folder,
-can hold an `opencode2.exe` that is executed the first time the engine
-starts.
+could hold an `opencode2.exe` that was executed the first time the engine
+started.
 
-This cannot be closed properly in this repository, because the binary that
-would be preferred is not ours. The sidecar that is installed today belongs
-to another application, and the release has to ship an OpenCode V2 build that
+This could not be closed inside the repository alone, because the binary that
+would be preferred was not ours. The sidecar that was installed belonged to
+another application, and the release had to ship an OpenCode V2 build that
 XELOXY owns.
 
-What closes it is the installer work in Stage D. The installer writes the
-path of the binary it shipped into the profile configuration, and an explicit
-path is the first thing the resolver looks at, ahead of `PATH`. The release
-gate for Stage D therefore has to check that the installed profile names the
-shipped binary and that the shipped binary is the one that runs.
+Stage D closed it. The release now carries its own OpenCode V2 build at
+`engine/opencode2.exe` beside the program, the installer writes the path of
+the binary it shipped into the profile configuration, and the resolver looks
+at an explicit path first, ahead of `PATH`. The order is now:
 
-Until then the finding stands as it is written here. It is a Medium, it
-needs a same-user write to reach, and it is named in the release notes.
+1. the path in the profile configuration,
+2. `XELOXY_OPENCODE_BIN`,
+3. the engine that was shipped beside the program,
+4. `opencode2.exe` on `PATH`,
+5. `opencode2.cmd` on `PATH`,
+6. the desktop application's own sidecar,
+7. `OPENWORK_OPENCODE2_BIN`.
+
+The evidence is in the release gate for Stage D. The installed profile names
+the shipped binary, the running engine reports that same path, the engine
+reports its own version as `2.0.26`, and all four readiness rungs are true.
+The tests are `the_engine_beside_the_program_is_found_before_the_path`,
+`an_explicit_path_still_wins_over_the_bundled_engine`,
+`the_environment_override_still_wins_over_the_bundled_engine` and
+`a_program_folder_without_an_engine_does_not_invent_one`.
+
+Three things came out of the same work and are recorded here because they were
+found while the release was being put together.
+
+**A credential written by another tool could not be read.** The provider key
+in the Windows credential manager had been written by `cmdkey`, which stores
+the value as UTF-16LE. The vault read the blob as UTF-8, which accepts the
+NUL bytes, so the key reached the child process with NUL bytes in it and the
+engine refused to start. The vault now reads a UTF-16LE blob as the text it
+holds, and the engine refuses a value that holds a NUL byte instead of
+failing the whole start. The tests are
+`a_utf16le_blob_is_read_as_the_text_it_holds`,
+`a_blob_that_is_neither_text_form_is_refused` and
+`an_environment_value_with_a_nul_byte_is_refused`.
+
+**Closing the window left the engine running.** The tray icon keeps the event
+loop alive, so closing the window did not end the program, and the engine
+child was left behind. The desktop shell now stops the engine before it
+exits, and the tray's quit entry does the same. The proof is in the release
+gate: a close request to the window leaves neither the program nor the engine
+running.
+
+**The installer could not replace itself.** Windows will not let a running
+program be overwritten, so an upgrade run from the folder it installs into
+failed. The old file is now renamed beside the new one, which Windows does
+allow, and a second copy of the installer removes it once the first has gone.
+The same arrangement lets the uninstaller remove itself. The proof is in the
+release gate: the upgrade run from the staged folder reported that four files
+were upgraded, and the folder held no leftover file afterwards.
 
 ## 9. The evidence
 
-The work was done in nine batches. Each one was committed on its own, with
+The work was done in ten batches. Each one was committed on its own, with
 its own tests, and each one was put through the same gates.
 
 | Batch | What it closed | Commit |
@@ -279,13 +331,14 @@ its own tests, and each one was put through the same gates.
 | 7 | The dependency graph, the bill of materials and the notices: C1, C2, C3, C6, and the URL advisory | `fix(security): close the seventh batch of the audit` |
 | 8 | The remaining open findings: AUD-03, AUD-04, AUD-09, A6, A8, and the skill permission rule | `fix(security): close the eighth batch of the audit` |
 | 9 | The credential store the test suite left behind: D1 | `fix(security): stop the test suite leaving credentials behind` |
+| 10 | The release engine and the installer: B1, the credential blob, and the shutdown path | `fix(release): ship the engine and close the last audit finding` |
 
 The gates that were run after the last batch:
 
 - `cargo fmt --all` and `cargo clippy --workspace --all-targets -- -D warnings`,
   both clean.
-- `cargo test --workspace`, with every test passing and none ignored beyond
-  the two that were already ignored.
+- `cargo test --workspace`, with 1114 tests passing, none failing and the two
+  that were already ignored still ignored.
 - The count of entries in the Windows credential manager, read before and
   after the test suite ran, which was the same both times.
 - A release build of the desktop shell.
@@ -296,6 +349,9 @@ The gates that were run after the last batch:
 - `python tools/security/make-sbom.py --check`, which says that the bill of
   materials and the notices still match the lock file.
 - The secret scan over the staged changes.
+- The Stage D release gate, which installs the release into an isolated
+  folder on the E: drive with a temporary profile, starts it, and checks that
+  the engine that runs is the one that was shipped.
 
 The register in `docs/BACKEND_GAP_MAP.md` holds the same outcomes in a
 shorter form, with the file and the test for each one.

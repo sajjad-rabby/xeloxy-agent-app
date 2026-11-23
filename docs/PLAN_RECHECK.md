@@ -967,7 +967,7 @@ records.
 | The bundled skills are reviewed and can be updated | DONE | They carry the review marker, and an untouched copy is refreshed while a changed copy is left alone | `2d0716e` | 14.3 | None |
 | The skill permission rule lives in one place | DONE | The rule is in the MCP crate and both engines use it | `2d0716e` | 14.3 | None |
 | Every finding is classified | DONE | `docs/FINAL_SECURITY_AUDIT.md` holds every finding with its severity and its outcome | `2d0716e` | 14.3 | None |
-| No Critical or High finding is open | DONE | The document records none, and the one open finding is a Medium that is blocked on the installer | `2d0716e` | 14.3 | None |
+| No Critical or High finding is open | DONE | The document records none, and the one finding that was open, a Medium, was closed by the release work in section 33 | `2d0716e` | 14.3 | None |
 | The gate passes on the security work | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with 1089 tests and 2 ignored, the release build succeeded, the smoke test 44 of 44, the crawler walked 21 screens and found nothing wrong, the visual comparison 0% on all eight screens, `cargo audit` reports no advisory against the build, the bill of materials matches the lock file, and the secret scan is clean with 12 rules | `2d0716e` | 14.3 | Repeat at each commit |
 
 ## 32. The credential store the test suite left behind, 2026-11-22
@@ -992,11 +992,74 @@ fixed name was removed as well. The five entries that belong to the person,
 the connector tokens and the sidecar password, were left alone.
 
 The finding is recorded as D1 in the audit document, so the register now holds
-sixty-four findings, forty-six of them fixed and tested.
+sixty-seven findings, fifty of them fixed and tested.
 
 | Requirement | Status | Evidence | Commit | Owner | Next action |
 |---|---|---|---|---|---|
 | The test suite leaves nothing in the credential store | DONE | A test vault removes what it wrote when the last copy of it is dropped, and every test that touches the real store uses it | `d6d906f` | 14.3 | None |
 | The entries already on the machine are gone | DONE | Three hundred and thirty-two stale test entries were removed, and the five entries that belong to the person were left alone | `d6d906f` | 14.3 | None |
-| The register is complete | DONE | The finding is D1 in the audit document, and the totals say sixty-four findings and forty-six fixed and tested | `d6d906f` | 14.3 | None |
+| The register is complete | DONE | The finding is D1 in the audit document, and the totals say sixty-seven findings and fifty fixed and tested | `d6d906f` | 14.3 | None |
 | The gate passes on the work | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with every test passing, and the count of test entries in the credential manager was the same before and after the suite ran | `d6d906f` | 14.3 | Repeat at each commit |
+
+## 33. The release engine and the installer, 2026-11-23
+
+The last open finding in the audit was a Medium, and it was the one the
+release notes had to carry. The engine binary was taken from `PATH` and
+executed before it was validated, so a folder the person can write to could
+hold the program that was run. It could not be closed inside the repository,
+because the binary that would be preferred was not ours.
+
+Stage D closed it by making the release carry its own OpenCode V2 build. The
+engine sits at `engine/opencode2.exe` beside the program. The installer
+writes the path of the binary it shipped into the profile configuration, and
+the resolver in `crates/xeloxy-engine/src/config.rs` looks at an explicit
+path first, ahead of `PATH`. The order is the explicit path,
+`XELOXY_OPENCODE_BIN`, the engine beside the program, `opencode2.exe` on
+`PATH`, `opencode2.cmd` on `PATH`, the desktop application's own sidecar, and
+`OPENWORK_OPENCODE2_BIN`. The installer refuses a package whose engine is not
+an OpenCode V2 build, so a release cannot be put together with the wrong
+engine in it.
+
+The installer is a window a person can double-click. It asks for the folder
+to install into and the folder to keep the profile in, shows what it found
+and what it is about to do, and reports each of the nine stages as it goes.
+It can be run from the folder it installs into, which is what a person does
+when they download it again and run it in place.
+
+Three faults were found while the release was being put together.
+
+A provider key written by another tool could not be read. The key in the
+Windows credential manager had been written by `cmdkey`, which stores the
+value as UTF-16LE. The vault read the blob as UTF-8, which accepts the NUL
+bytes, so the key reached the child process with NUL bytes in it and the
+engine refused to start. The vault now reads a UTF-16LE blob as the text it
+holds, and the engine refuses a value that holds a NUL byte instead of
+failing the whole start.
+
+Closing the window left the program and the engine running. The tray icon
+keeps the event loop alive, so closing the window did not end the program,
+and the engine child was left behind. The desktop shell now stops the engine
+before it exits, and the tray's quit entry does the same.
+
+The installer could not replace itself. Windows will not let a running
+program be overwritten, so an upgrade run from the folder it installs into
+failed. The old file is now renamed beside the new one, which Windows does
+allow, and a second copy of the installer removes it once the first has gone.
+The same arrangement lets the uninstaller remove itself.
+
+The release gate was an install into an isolated folder on the E: drive with
+a temporary profile, and the whole path was walked: the install, the first
+launch and the setup of the profile, the engine reaching `model_ready` with
+the shipped binary, the smoke test, a real answer from the Rig engine, the
+upgrade, the uninstall, and the profile surviving the uninstall.
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| The release carries its own engine | DONE | The engine sits at `engine/opencode2.exe` beside the program, the installer names it in the profile configuration, and the resolver looks at an explicit path first | `09273e0` | 14.3 | None |
+| The installer is a window a person can double-click | DONE | The window asks for the install folder and the profile folder, reports the nine stages, and can be run from the folder it installs into | `09273e0` | 14.3 | None |
+| A credential written by another tool can be read | DONE | The vault reads a UTF-16LE blob as the text it holds, and the engine refuses a value with a NUL byte rather than failing the whole start | `09273e0` | 14.3 | None |
+| Closing the window ends the program and the engine | DONE | The close request stops the engine before the program exits, and the tray's quit entry does the same | `09273e0` | 14.3 | None |
+| The installer can replace itself | DONE | The old file is renamed beside the new one and a second copy of the installer removes it once the first has gone | `09273e0` | 14.3 | None |
+| The uninstall removes the program and keeps the profile | DONE | The program files go, the profile stays unless it is asked for, and the installer removes itself | `09273e0` | 14.3 | None |
+| The register is complete | DONE | The last finding is closed, and the totals say sixty-seven findings, fifty fixed and tested and none blocked | `09273e0` | 14.3 | None |
+| The gate passes on the work | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with eleven hundred and fourteen tests passing and none failing, the release build clean, the bill of materials regenerated and checked against the lock file, and the secret scan clean | `09273e0` | 14.3 | Repeat at each commit |
