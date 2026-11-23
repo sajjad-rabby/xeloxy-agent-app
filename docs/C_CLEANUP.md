@@ -57,3 +57,35 @@ before the new one is known to work would leave the machine with neither.
 The seven Credential Manager test entries were removed on 2026-11-12, after a
 test run confirmed that the fixed test leaves nothing behind. The three real
 entries were checked and left in place.
+
+## The plan as it stands on 2026-11-23
+
+The plan was reviewed again after the final release gate. It is prepared but
+it has not been executed. The newer directive says the cleanup must not be
+run, so a fresh explicit approval is needed before any item below is touched.
+The approval recorded above is not treated as permission to proceed now.
+
+The scope is unchanged and is limited to these items:
+
+- The temporary harnesses under `C:\Users\Sajjad\AppData\Local\Temp\opencode\`.
+  These are agent build and capture scripts, not application files. They are
+  still in use by the current work and must not be removed while it runs.
+- The seven Credential Manager test entries, which were already removed on
+  2026-11-12. Nothing remains to do for them.
+- The dev fallback profile at `%APPDATA%\xeloxy\`, if one exists. It does not
+  exist now.
+- The WebView2 data at `%LOCALAPPDATA%\<app>\EBWebView`, if one exists. It
+  does not exist now, because the shell points WebView2 at the E: profile.
+
+What is kept is unchanged: the OpenWork sidecar, every credential that does
+not belong to a removed test, and all unrelated applications and tools.
+
+One detail in the table above is now out of date. The entry
+`XELOXY/profile/local-password` was removed during the release work and no
+longer exists. The remaining real entries are the sidecar password, the
+rotated NVIDIA key and the connector tokens. No credential is removed by this
+plan.
+
+The order is unchanged. The replacement install has to pass its smoke tests
+first, then the named items are removed and the before and after counts are
+recorded here. If the smoke tests fail, nothing is removed.
