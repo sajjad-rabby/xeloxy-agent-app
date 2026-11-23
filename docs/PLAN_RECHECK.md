@@ -1070,3 +1070,44 @@ upgrade, the uninstall, and the profile surviving the uninstall.
 | The dependency check reports the engine the release carries | DONE | The check looks for the engine beside the installer first, so a machine with nothing on `PATH` is still reported as ready when the package carries the engine | `b807b4b` | 14.3 | None |
 | The register is complete | DONE | The last finding is closed, and the totals say sixty-seven findings, fifty fixed and tested and none blocked | `b807b4b` | 14.3 | None |
 | The gate passes on the work | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with eleven hundred and fifteen tests passing and none failing, the release build clean, the bill of materials regenerated and checked against the lock file, and the secret scan clean | `b807b4b` | 14.3 | Repeat at each commit |
+
+## 34. The final release gate, 2026-11-23
+
+The release was installed and run for real, and the gate found one more
+fault. The supervisor watches the engine and restarts it when it dies
+unexpectedly, and it waits out a backoff delay before it does. A stop that
+landed during that delay was undone: the loop woke up, started a fresh
+engine, and the app exited with that child still running and the provider
+keys in its environment. The first close test passed because the engine was
+healthy at the time. The fault only showed up when the engine had died and
+the loop was waiting out its backoff, which is what the screen crawler
+caused when it walked the settings pages.
+
+A stopped supervisor now stays stopped. The flag goes up before the stop
+takes the lifecycle lock, a start refuses to run once it is set, and the
+watch loop gives up rather than waiting out its backoff and starting again.
+
+The NVIDIA provider key was rotated. The credential manager entry was
+compared with the new key file by hash and the two match. The production
+engine reached `model_ready` with the rotated key, and a real question was
+answered through the Rig engine in six hundred and nineteen milliseconds.
+The value is not recorded here or anywhere in the repository.
+
+A new dependency advisory appeared while the gate was running:
+RUSTSEC-2026-0594 in `cookie` 0.18.2, which is pulled in by Tauri and Wry.
+The fixed release 0.18.3 is inside the same version range, so the lock file
+was moved to it. The bill of materials and both notice files were
+regenerated from the new lock file and checked.
+
+| Requirement | Status | Evidence | Commit | Owner | Next action |
+|---|---|---|---|---|---|
+| A stopped supervisor stays stopped | DONE | The flag goes up before the stop takes the lifecycle lock, a start refuses to run once it is set, and the watch loop gives up instead of starting a new engine | `96325ac` | 14.3 | None |
+| The rotated NVIDIA key works | DONE | The credential manager entry matches the new key file by hash, the engine reaches `model_ready`, and a real answer comes back through the Rig engine | `96325ac` | 14.3 | None |
+| The screen crawler walks the app | DONE | Twenty screens crawled with a configured profile and nothing wrong found | `96325ac` | 14.3 | None |
+| The visual comparison matches the baseline | DONE | Eight screens compared and every one within tolerance, with no difference at all | `96325ac` | 14.3 | None |
+| The dependency audit is clean | DONE | `cargo audit` reports no vulnerability against the build, with eight warnings that were already accepted | `96325ac` | 14.3 | Repeat at each commit |
+| The new advisory is closed | DONE | The lock file moved from `cookie` 0.18.2 to 0.18.3, and the bill of materials and both notices were regenerated and checked | `96325ac` | 14.3 | None |
+| An ordinary install opens no debug port | DONE | The installed program launched with no development arguments and nothing listened on port 9222 | `96325ac` | 14.3 | None |
+| The register is complete | DONE | The totals say sixty-eight findings, fifty-one fixed and tested and none blocked | `96325ac` | 14.3 | None |
+| The final reports exist | DONE | The four reports the directive asks for were written and the release status was brought up to date | `96325ac` | 14.3 | None |
+| The gate passes on the work | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with eleven hundred and seventeen tests passing and none failing, the release build clean, the bill of materials checked, the secret scan clean, and all four release checksums verified | `96325ac` | 14.3 | Repeat at each commit |

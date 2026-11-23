@@ -26,7 +26,7 @@ they did not build, test or send a live request, because the release binary
 was locked by a running instance of the app at the time. Every finding
 therefore describes the code as it was written at commit `4416f9b`.
 
-The work that followed was done in ten batches, each one committed with its
+The work that followed was done in eleven batches, each one committed with its
 own tests. The gates that were run after each batch are listed in section 9.
 The findings below are classified against the code as it stands now, not
 against the code the reviews read.
@@ -65,12 +65,12 @@ Every finding carries one of four outcomes.
 | Rust core | 12 | 0 | 0 | 3 | 8 | 1 |
 | Webview, desktop, sidecar, Rig | 23 | 0 | 1 | 6 | 7 | 9 |
 | Skills, MCP, connectors, dependencies | 28 | 0 | 9 | 6 | 10 | 3 |
-| Pre-release cleanup and release work | 4 | 0 | 0 | 3 | 1 | 0 |
-| **Total** | **67** | **0** | **10** | **18** | **26** | **13** |
+| Pre-release cleanup and release work | 5 | 0 | 0 | 4 | 1 | 0 |
+| **Total** | **68** | **0** | **10** | **19** | **26** | **13** |
 
 | Outcome | Count |
 | --- | --- |
-| Fixed and tested | 50 |
+| Fixed and tested | 51 |
 | Mitigated with evidence | 3 |
 | Accepted with documented reasoning | 14 |
 | Blocked | 0 |
@@ -170,7 +170,7 @@ is complete.
 
 ### Findings from the release work
 
-These three were found while the release was being put together. They are
+These four were found while the release was being put together. They are
 recorded here so that the register is complete.
 
 | ID | Severity | Finding | Outcome | What was done |
@@ -178,6 +178,7 @@ recorded here so that the register is complete.
 | D2 | Medium | A provider key written by another tool could not be read, because the Windows credential manager stores it as UTF-16LE and the vault read it as UTF-8, so the key reached the child process with NUL bytes in it and the engine refused to start | Fixed and tested | The vault reads a UTF-16LE blob as the text it holds, and refuses a blob that is neither UTF-8 nor UTF-16LE text. The engine refuses a value that holds a NUL byte and says so in the log, rather than failing the whole start. `a_utf16le_blob_is_read_as_the_text_it_holds` and `an_environment_value_with_a_nul_byte_is_refused` cover it |
 | D3 | Medium | Closing the window left the program and the engine running, because the tray icon keeps the event loop alive, and the engine child was left behind | Fixed and tested | The desktop shell stops the engine before it exits, and the tray's quit entry does the same. The gate is a close request to the window leaving neither the program nor the engine running |
 | D4 | Medium | The installer could not replace itself, because Windows will not let a running program be overwritten, so an upgrade run from the folder it installs into failed | Fixed and tested | The old file is renamed beside the new one, which Windows does allow, and a second copy of the installer removes it once the first has gone. The same arrangement lets the uninstaller remove itself |
+| D5 | Medium | The engine watch loop could start a fresh engine after the app had already stopped the old one, so closing the window could leave a child behind with the provider keys in its environment | Fixed and tested | A stopped supervisor stays stopped. The flag goes up before the stop takes the lifecycle lock, a start refuses to run once it is set, and the watch loop gives up instead of waiting out its backoff and starting again. `a_stopped_supervisor_does_not_start_again` and `the_watch_loop_gives_up_after_a_stop` cover it |
 
 ## 7. The accepted design, and why it is safe to keep
 
@@ -286,7 +287,7 @@ The tests are `the_engine_beside_the_program_is_found_before_the_path`,
 `the_environment_override_still_wins_over_the_bundled_engine` and
 `a_program_folder_without_an_engine_does_not_invent_one`.
 
-Three things came out of the same work and are recorded here because they were
+Four things came out of the same work and are recorded here because they were
 found while the release was being put together.
 
 **A credential written by another tool could not be read.** The provider key
@@ -315,9 +316,22 @@ The same arrangement lets the uninstaller remove itself. The proof is in the
 release gate: the upgrade run from the staged folder reported that four files
 were upgraded, and the folder held no leftover file afterwards.
 
+**The engine watch loop could undo the shutdown.** The supervisor watches the
+engine and restarts it when it dies unexpectedly, and it waits out a backoff
+delay before it does. A stop that landed during that delay was undone: the
+loop woke up, started a fresh engine, and the app exited with that child
+still running and the provider keys in its environment. A stopped supervisor
+now stays stopped. The flag goes up before the stop takes the lifecycle lock,
+a start refuses to run once it is set, and the watch loop gives up rather than
+waiting out its backoff and starting again. The tests are
+`a_stopped_supervisor_does_not_start_again` and
+`the_watch_loop_gives_up_after_a_stop`. The proof is in the release gate: a
+close request to the window leaves neither the program nor the engine running,
+and the engine process is gone from the process list afterwards.
+
 ## 9. The evidence
 
-The work was done in ten batches. Each one was committed on its own, with
+The work was done in eleven batches. Each one was committed on its own, with
 its own tests, and each one was put through the same gates.
 
 | Batch | What it closed | Commit |
@@ -332,12 +346,13 @@ its own tests, and each one was put through the same gates.
 | 8 | The remaining open findings: AUD-03, AUD-04, AUD-09, A6, A8, and the skill permission rule | `fix(security): close the eighth batch of the audit` |
 | 9 | The credential store the test suite left behind: D1 | `fix(security): stop the test suite leaving credentials behind` |
 | 10 | The release engine and the installer: B1, the credential blob, and the shutdown path | `fix(release): ship the engine and close the last audit finding` |
+| 11 | The watch loop that could undo the shutdown, and the dependency check that could not see the shipped engine | `fix(release): keep a stopped engine stopped and find the shipped one` |
 
 The gates that were run after the last batch:
 
 - `cargo fmt --all` and `cargo clippy --workspace --all-targets -- -D warnings`,
   both clean.
-- `cargo test --workspace`, with 1115 tests passing, none failing and the two
+- `cargo test --workspace`, with 1117 tests passing, none failing and the two
   that were already ignored still ignored.
 - The count of entries in the Windows credential manager, read before and
   after the test suite ran, which was the same both times.
@@ -345,7 +360,11 @@ The gates that were run after the last batch:
 - The smoke test, the screen crawler and the visual comparison against the
   approved baseline.
 - `cargo audit` against the lock file, which reports no advisory against the
-  build.
+  build. A new advisory, RUSTSEC-2026-0594 in `cookie` 0.18.2, appeared while
+  the final gate was running. The crate is pulled in by Tauri and Wry, and
+  the fixed release 0.18.3 is inside the same version range, so the lock file
+  was moved to it. The eight warnings that were already accepted are still
+  reported and are unchanged.
 - `python tools/security/make-sbom.py --check`, which says that the bill of
   materials and the notices still match the lock file.
 - The secret scan over the staged changes.
