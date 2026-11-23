@@ -5,7 +5,7 @@
 //! is missing is named as missing, with the reason it matters, rather
 //! than being quietly skipped.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// One thing XELOXY needs.
@@ -99,6 +99,37 @@ fn probe_version(program: &PathBuf, args: &[&str]) -> Option<String> {
         return Some(line.chars().take(40).collect());
     }
     None
+}
+
+/// The version an engine binary reports.
+///
+/// The engine prints something like `opencode v2.0.26`. The first token
+/// that carries a version is taken from it.
+pub fn engine_version(binary: &Path) -> Option<String> {
+    probe_version(&binary.to_path_buf(), &["--version"])
+}
+
+/// Whether a binary is an OpenCode V2 build.
+///
+/// XELOXY runs the V2 engine only. The V1 build speaks a different server
+/// contract, so it would start and then fail every call the program
+/// makes. A binary that cannot be asked for its version is not accepted
+/// either: starting it and discovering the mismatch later would leave a
+/// broken engine running.
+pub fn is_v2_engine(binary: &Path) -> bool {
+    let Some(reported) = engine_version(binary) else {
+        return false;
+    };
+    let digits: String = reported
+        .chars()
+        .skip_while(|c| !c.is_ascii_digit())
+        .take_while(|c| c.is_ascii_digit() || *c == '.')
+        .collect();
+    digits
+        .split('.')
+        .next()
+        .and_then(|major| major.parse::<u32>().ok())
+        .is_some_and(|major| major >= 2)
 }
 
 /// Find the WebView2 runtime.

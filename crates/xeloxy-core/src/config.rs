@@ -170,6 +170,13 @@ pub struct AppConfig {
     /// `off` is the default and means the app never reaches for an update.
     #[serde(default)]
     pub engine_update_mode: EngineUpdateMode,
+    /// The OpenCode V2 binary the program runs.
+    ///
+    /// An installed copy names the engine the installer shipped, so the
+    /// program never picks up a different build from the machine's
+    /// `PATH`. It is empty when the program should look for one itself.
+    #[serde(default)]
+    pub engine_binary: Option<String>,
     /// Enable the MCP hub.
     pub mcp_enabled: bool,
     /// Enable the memory engine.
@@ -196,6 +203,7 @@ impl Default for AppConfig {
             engine_enabled: true,
             engine_choice: EngineChoice::default(),
             engine_update_mode: EngineUpdateMode::default(),
+            engine_binary: None,
             mcp_enabled: true,
             memory_enabled: true,
             python_enabled: true,

@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use crate::deps::{find_on_path, find_webview2};
+use crate::deps::{engine_version, find_on_path, find_webview2, is_v2_engine};
 
 /// How a stage ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,22 +170,59 @@ pub fn webview2() -> StageReport {
 
 /// Stage 4: the engine and the tools around it.
 ///
-/// The engine is the one thing XELOXY cannot work without. The others
-/// are reported so the person knows what is and is not available.
-pub fn sidecar_dependencies() -> StageReport {
+/// The engine is the one thing XELOXY cannot work without. When the
+/// package carries one, that is the engine that will be installed, and
+/// it is checked before anything is written: a build that is not V2, or
+/// a build that cannot be asked for its version, stops the install.
+///
+/// The other tools are reported so the person knows what is and is not
+/// available.
+pub fn sidecar_dependencies(bundled_engine: Option<&Path>) -> StageReport {
     let title = "Engine and sidecar dependencies";
-    let engine = find_on_path(&["opencode2"]);
     let node = find_on_path(&["node"]);
     let git = find_on_path(&["git"]);
 
     let mut lines = Vec::new();
-    lines.push(match &engine {
-        Some(path) => format!("OpenCode V2 engine: {}", path.display()),
+    let mut status = Status::Ready;
+
+    match bundled_engine {
+        Some(path) => match engine_version(path) {
+            Some(version) if is_v2_engine(path) => {
+                lines.push(format!(
+                    "OpenCode V2 engine: {} (shipped with this install; {version})",
+                    path.display()
+                ));
+            }
+            Some(version) => {
+                lines.push(format!(
+                    "OpenCode V2 engine: {} is not a V2 build ({version})",
+                    path.display()
+                ));
+                status = Status::Failed;
+            }
+            None => {
+                lines.push(format!(
+                    "OpenCode V2 engine: {} could not be asked for its version",
+                    path.display()
+                ));
+                status = Status::Failed;
+            }
+        },
         None => {
-            "OpenCode V2 engine: not found on PATH (the V1 `opencode` is not the engine this app runs)"
-                .to_string()
+            let engine = find_on_path(&["opencode2"]);
+            lines.push(match &engine {
+                Some(path) => format!("OpenCode V2 engine: {}", path.display()),
+                None => {
+                    "OpenCode V2 engine: not found on PATH and none is shipped with this install"
+                        .to_string()
+                }
+            });
+            if engine.is_none() {
+                status = Status::Warn;
+            }
         }
-    });
+    }
+
     lines.push(match &node {
         Some(path) => format!("Node.js: {}", path.display()),
         None => "Node.js: not found (npm MCP servers will not run)".to_string(),
@@ -195,11 +232,6 @@ pub fn sidecar_dependencies() -> StageReport {
         None => "Git: not found (workspace features are limited)".to_string(),
     });
 
-    let status = if engine.is_some() {
-        Status::Ready
-    } else {
-        Status::Warn
-    };
     StageReport::new(4, title, status, lines.join("; "))
 }
 
@@ -412,6 +444,32 @@ mod tests {
     fn an_empty_package_fails_the_second_stage() {
         let report = package_verification(&[]);
         assert_eq!(report.status, Status::Failed);
+    }
+
+    #[test]
+    fn the_engine_that_is_shipped_is_the_one_that_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine = dir.path().join("opencode2.exe");
+        // A file that prints a V2 version when it is asked.
+        std::fs::write(&engine, b"not really an engine").unwrap();
+
+        // The file cannot be run, so the stage says so rather than
+        // claiming an engine that is not there.
+        let report = sidecar_dependencies(Some(&engine));
+        assert_eq!(report.status, Status::Failed);
+        assert!(report.detail.contains("could not be asked for its version"));
+    }
+
+    #[test]
+    fn a_package_without_an_engine_says_where_one_would_come_from() {
+        let report = sidecar_dependencies(None);
+        // The machine may or may not have one, but the report always
+        // says which of the two it is talking about.
+        assert!(
+            report.detail.contains("OpenCode V2 engine:"),
+            "the engine was not mentioned: {}",
+            report.detail
+        );
     }
 
     #[test]

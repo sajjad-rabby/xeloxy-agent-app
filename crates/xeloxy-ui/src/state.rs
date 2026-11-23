@@ -212,6 +212,11 @@ impl AppState {
         };
         let engine = Arc::new(EngineSupervisor::new(
             EngineConfig {
+                // The engine the installer shipped is named in the
+                // configuration, so an installed copy runs the build it
+                // was given rather than whatever the machine happens to
+                // have on its path.
+                binary: config.engine_binary.clone(),
                 port: config.engine_port,
                 config_path: engine_config_path,
                 // The sidecar keeps its database, its log and its snapshots in
@@ -497,3 +502,18 @@ fn backup_the_session_store(paths: &xeloxy_core::XeloxyPaths) {
 
 /// Convenient alias for the shared state.
 pub type SharedState = Arc<AppState>;
+
+impl AppState {
+    /// Stop the engine before the app goes.
+    ///
+    /// The engine is a child process that holds the provider keys in its
+    /// environment and a port of its own, so it is stopped rather than left
+    /// behind. A failure is logged and not raised: the app is ending either
+    /// way, and a child that cannot be reached is not worth holding the
+    /// window open for.
+    pub async fn shut_down(&self) {
+        if let Err(err) = self.engine.stop().await {
+            tracing::warn!(target: "xeloxy::ui", "the engine did not stop: {err}");
+        }
+    }
+}

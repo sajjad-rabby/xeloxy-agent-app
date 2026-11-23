@@ -85,12 +85,116 @@ pub fn default_profile_dir() -> PathBuf {
 }
 
 /// Copy one file, creating the parent directory when it is missing.
+///
+/// The installer can be run from the folder it installs into, and Windows
+/// will not let a running program be overwritten. The old file is renamed
+/// first, which Windows does allow, and the new one takes its place.
 fn copy_file(source: &Path, destination: &Path) -> std::io::Result<()> {
     if let Some(parent) = destination.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    if is_the_running_program(destination) {
+        return replace_the_running_program(source, destination);
+    }
     std::fs::copy(source, destination)?;
     Ok(())
+}
+
+/// Whether this path is the program that is running now.
+fn is_the_running_program(path: &Path) -> bool {
+    let Ok(current) = std::env::current_exe() else {
+        return false;
+    };
+    // The two paths are compared as the files they are, so a relative path
+    // and an absolute one are recognised as the same program.
+    let current = current.canonicalize().unwrap_or(current);
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    current == path
+}
+
+/// Put a new file in the place of the program that is running now.
+///
+/// Windows will not let a running program be written to, but it does let
+/// it be renamed. The old file is renamed beside the new one, the new one
+/// is copied into its place, and a second copy of the installer is asked
+/// to remove the renamed file once this one has gone. If the copy fails
+/// the old file is renamed back, so the folder is never left without an
+/// installer.
+fn replace_the_running_program(source: &Path, destination: &Path) -> std::io::Result<()> {
+    // The rename has to stay on the same drive, so the old file is renamed
+    // beside the new one rather than moved to the temporary folder.
+    let name = destination
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| "xeloxy-installer.exe".to_string());
+    let old = destination.with_file_name(format!(
+        "{}.old-{}-{}",
+        name,
+        std::process::id(),
+        chrono_now()
+    ));
+    let _ = std::fs::remove_file(&old);
+    std::fs::rename(destination, &old)?;
+    match std::fs::copy(source, destination) {
+        Ok(_) => {
+            let _ = remove_when_unlocked(&old, destination);
+            Ok(())
+        }
+        Err(err) => {
+            let _ = std::fs::rename(&old, destination);
+            Err(err)
+        }
+    }
+}
+
+/// Ask a second copy of the installer to remove a file that is still locked.
+///
+/// The file cannot be removed while this program is running, so the copy
+/// that was just put in place is asked to do it. It waits for the lock to
+/// go, which happens when this program ends.
+fn remove_when_unlocked(old: &Path, helper: &Path) -> std::io::Result<()> {
+    let mut command = std::process::Command::new(helper);
+    command.arg("cleanup").arg("--remove").arg(old);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // The helper is not a window the person should see.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command.spawn().map(|_| ())
+}
+
+/// Ask a copy of the installer to remove the program that is running now.
+///
+/// The file cannot be removed while this program is running, so a copy is
+/// put in the temporary folder and asked to remove the file once this
+/// program has gone. The copy removes itself afterwards, so nothing is
+/// left behind.
+fn remove_the_running_program_after_exit(path: &Path, install_dir: &Path) -> std::io::Result<()> {
+    let helper = std::env::temp_dir().join(format!(
+        "xeloxy-cleanup-{}-{}.exe",
+        std::process::id(),
+        chrono_now()
+    ));
+    let _ = std::fs::remove_file(&helper);
+    std::fs::copy(std::env::current_exe()?, &helper)?;
+    let mut command = std::process::Command::new(&helper);
+    command
+        .arg("cleanup")
+        .arg("--remove")
+        .arg(path)
+        .arg("--remove-self")
+        .arg("--remove-dir")
+        .arg(install_dir);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // The helper is not a window the person should see.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command.spawn().map(|_| ())
 }
 
 /// Prepare the profile.
@@ -98,7 +202,16 @@ fn copy_file(source: &Path, destination: &Path) -> std::io::Result<()> {
 /// The directories are created and a default configuration is written when
 /// there is none. An existing profile is left exactly as it is: the
 /// person's own configuration is never overwritten.
-pub fn prepare_profile(profile_dir: &Path) -> std::io::Result<ProfileReport> {
+///
+/// The one exception is the engine path. The installer owns that key,
+/// because the engine it ships is the build the program was tested with.
+/// It is written when the key is empty, and when it names a file that is
+/// no longer there. A path the person chose and that still exists is left
+/// alone. The configuration is backed up before it is changed.
+pub fn prepare_profile(
+    profile_dir: &Path,
+    engine_binary: Option<&Path>,
+) -> std::io::Result<ProfileReport> {
     let existed = profile_dir.is_dir();
     std::fs::create_dir_all(profile_dir)?;
 
@@ -108,7 +221,13 @@ pub fn prepare_profile(profile_dir: &Path) -> std::io::Result<ProfileReport> {
         if let Some(parent) = config.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        std::fs::write(&config, default_config())?;
+        let mut raw = default_config();
+        if let Some(engine) = engine_binary {
+            raw = with_engine_binary(&raw, engine)?;
+        }
+        std::fs::write(&config, raw)?;
+    } else if let Some(engine) = engine_binary {
+        set_engine_binary(&config, engine)?;
     }
 
     Ok(ProfileReport {
@@ -116,6 +235,70 @@ pub fn prepare_profile(profile_dir: &Path) -> std::io::Result<ProfileReport> {
         created: !existed,
         config_written,
     })
+}
+
+/// Put the engine path into a configuration that has just been created.
+fn with_engine_binary(raw: &str, engine: &Path) -> std::io::Result<String> {
+    let mut value: serde_json::Value = serde_json::from_str(raw).map_err(invalid_data)?;
+    if let Some(object) = value.as_object_mut() {
+        object.insert(
+            "engine_binary".to_string(),
+            serde_json::Value::String(engine.to_string_lossy().to_string()),
+        );
+    }
+    serde_json::to_string_pretty(&value).map_err(invalid_data)
+}
+
+/// Name the engine the installer shipped in an existing configuration.
+///
+/// The key is only changed when it is empty or when it names a file that
+/// is no longer there. A path the person chose and that still exists is
+/// left alone, because it is their choice and it works.
+///
+/// The configuration is copied to a backup file first, so a change can be
+/// undone by hand.
+pub fn set_engine_binary(config: &Path, engine: &Path) -> std::io::Result<bool> {
+    if !config.is_file() {
+        return Ok(false);
+    }
+    let raw = std::fs::read_to_string(config)?;
+    let mut value: serde_json::Value = serde_json::from_str(&raw).map_err(invalid_data)?;
+
+    let wanted = engine.to_string_lossy().to_string();
+    let current = value
+        .get("engine_binary")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string);
+
+    let replace = match current.as_deref() {
+        None | Some("") => true,
+        // A path that names this engine is left alone, even when the file
+        // is not there yet, because the installer is about to put it there.
+        Some(existing) => existing != wanted && !Path::new(existing).is_file(),
+    };
+    if !replace {
+        return Ok(false);
+    }
+
+    if let Some(object) = value.as_object_mut() {
+        object.insert(
+            "engine_binary".to_string(),
+            serde_json::Value::String(wanted),
+        );
+    }
+
+    // The backup is written before the configuration is replaced.
+    let backup = config.with_extension(format!("json.bak-{}", chrono_now()));
+    std::fs::copy(config, &backup)?;
+
+    let updated = serde_json::to_string_pretty(&value).map_err(invalid_data)?;
+    std::fs::write(config, updated)?;
+    Ok(true)
+}
+
+/// Turn a serialisation failure into an input error.
+fn invalid_data(error: serde_json::Error) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidData, error)
 }
 
 /// Install the program files.
@@ -199,6 +382,7 @@ pub fn record_shortcuts(install_dir: &Path, shortcuts: &[PathBuf]) -> std::io::R
 pub fn uninstall(install_dir: &Path, remove_profile: bool) -> std::io::Result<UninstallReport> {
     let manifest_path = install_dir.join(MANIFEST_NAME);
     let mut removed = Vec::new();
+    let mut deferred = Vec::new();
     let mut profile_removed = false;
     let mut profile_dir = None;
 
@@ -210,8 +394,28 @@ pub fn uninstall(install_dir: &Path, remove_profile: bool) -> std::io::Result<Un
 
         for relative in &manifest.files {
             let path = install_dir.join(relative);
-            if path.is_file() && std::fs::remove_file(&path).is_ok() {
-                removed.push(path);
+            if !path.is_file() {
+                continue;
+            }
+            if is_the_running_program(&path) {
+                // The file is locked while this program runs, so a copy of
+                // the installer is asked to remove it once this program has
+                // gone.
+                if remove_the_running_program_after_exit(&path, install_dir).is_ok() {
+                    deferred.push(path.clone());
+                }
+                continue;
+            }
+            if std::fs::remove_file(&path).is_ok() {
+                removed.push(path.clone());
+                // A folder the installer made for the file goes with it,
+                // but only when it is empty. A folder the person put
+                // something else in is left alone.
+                if let Some(parent) = path.parent() {
+                    if parent != install_dir && parent.starts_with(install_dir) {
+                        let _ = std::fs::remove_dir(parent);
+                    }
+                }
             }
         }
         for shortcut in &manifest.shortcuts {
@@ -240,6 +444,7 @@ pub fn uninstall(install_dir: &Path, remove_profile: bool) -> std::io::Result<Un
 
     Ok(UninstallReport {
         removed,
+        deferred,
         profile_removed,
         profile_dir,
     })
@@ -250,6 +455,8 @@ pub fn uninstall(install_dir: &Path, remove_profile: bool) -> std::io::Result<Un
 pub struct UninstallReport {
     /// The files that were removed.
     pub removed: Vec<PathBuf>,
+    /// The files that will be removed once this program has closed.
+    pub deferred: Vec<PathBuf>,
     /// Whether the profile was removed too.
     pub profile_removed: bool,
     /// The profile the install was using, when the manifest knew it.
@@ -271,6 +478,7 @@ pub fn default_config() -> String {
         "avatar_vram_budget_mb": 950,
         "worker_threads": 4,
         "engine_enabled": true,
+        "engine_binary": null,
         "mcp_enabled": true,
         "memory_enabled": true,
         "python_enabled": true
@@ -304,7 +512,7 @@ mod tests {
         profile_dir: &Path,
         version: &str,
     ) -> (InstallReport, ProfileReport) {
-        let profile = prepare_profile(profile_dir).unwrap();
+        let profile = prepare_profile(profile_dir, None).unwrap();
         let report = install(&payload(dir), install_dir, profile_dir, version).unwrap();
         (report, profile)
     }
@@ -316,7 +524,7 @@ mod tests {
         let profile_dir = dir.path().join("profile");
         let files = payload(dir.path());
 
-        let profile = prepare_profile(&profile_dir).unwrap();
+        let profile = prepare_profile(&profile_dir, None).unwrap();
         let report = install(&files, &install_dir, &profile_dir, "0.1.0").unwrap();
         assert!(!report.upgraded);
         assert!(profile.created);
@@ -331,17 +539,193 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let profile_dir = dir.path().join("profile");
 
-        let first = prepare_profile(&profile_dir).unwrap();
+        let first = prepare_profile(&profile_dir, None).unwrap();
         assert!(first.created);
         assert!(first.config_written);
 
         let config = profile_dir.join("config").join("xeloxy.json");
         std::fs::write(&config, "{\"mine\":true}").unwrap();
 
-        let second = prepare_profile(&profile_dir).unwrap();
+        let second = prepare_profile(&profile_dir, None).unwrap();
         assert!(!second.created, "the profile was reported as new");
         assert!(!second.config_written, "the configuration was overwritten");
         assert_eq!(std::fs::read_to_string(&config).unwrap(), "{\"mine\":true}");
+    }
+
+    #[test]
+    fn a_fresh_profile_names_the_engine_the_installer_shipped() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile_dir = dir.path().join("profile");
+        let engine = dir.path().join("app").join("engine").join("opencode2.exe");
+
+        prepare_profile(&profile_dir, Some(&engine)).unwrap();
+
+        let config = profile_dir.join("config").join("xeloxy.json");
+        let parsed: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap();
+        assert_eq!(parsed["engine_binary"], engine.to_string_lossy().as_ref());
+    }
+
+    #[test]
+    fn an_existing_profile_keeps_its_own_settings_and_gains_the_engine() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile_dir = dir.path().join("profile");
+        let config = profile_dir.join("config").join("xeloxy.json");
+        std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+        std::fs::write(&config, "{\"mine\":true}").unwrap();
+
+        let engine = dir.path().join("app").join("engine").join("opencode2.exe");
+        prepare_profile(&profile_dir, Some(&engine)).unwrap();
+
+        let parsed: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap();
+        assert_eq!(parsed["mine"], true, "the person's own setting was lost");
+        assert_eq!(parsed["engine_binary"], engine.to_string_lossy().as_ref());
+    }
+
+    #[test]
+    fn an_engine_path_the_person_chose_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("xeloxy.json");
+        let chosen = dir.path().join("my-engine.exe");
+        std::fs::write(&chosen, b"engine").unwrap();
+        let raw = serde_json::json!({ "engine_binary": chosen.to_string_lossy() });
+        std::fs::write(&config, raw.to_string()).unwrap();
+
+        let shipped = dir.path().join("app").join("engine").join("opencode2.exe");
+        let changed = set_engine_binary(&config, &shipped).unwrap();
+
+        assert!(!changed, "the person's own engine path was replaced");
+        let parsed: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap();
+        assert_eq!(parsed["engine_binary"], chosen.to_string_lossy().as_ref());
+    }
+
+    #[test]
+    fn the_engine_path_that_is_about_to_be_installed_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("xeloxy.json");
+        let shipped = dir.path().join("app").join("engine").join("opencode2.exe");
+        let raw = serde_json::json!({ "engine_binary": shipped.to_string_lossy() });
+        std::fs::write(&config, raw.to_string()).unwrap();
+
+        // The engine is not there yet, because the installer has not put
+        // it there yet. The path is still right, so nothing is changed.
+        let changed = set_engine_binary(&config, &shipped).unwrap();
+
+        assert!(!changed, "the path that was already right was rewritten");
+        let backups = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("xeloxy.json.bak-")
+            })
+            .count();
+        assert_eq!(backups, 0, "a backup was written for nothing");
+    }
+
+    #[test]
+    fn an_engine_path_that_is_no_longer_there_is_replaced_and_backed_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("xeloxy.json");
+        let gone = dir.path().join("old-engine.exe");
+        let raw = serde_json::json!({ "engine_binary": gone.to_string_lossy() });
+        std::fs::write(&config, raw.to_string()).unwrap();
+
+        let shipped = dir.path().join("app").join("engine").join("opencode2.exe");
+        let changed = set_engine_binary(&config, &shipped).unwrap();
+
+        assert!(changed, "the engine path that was not there was kept");
+        let parsed: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&config).unwrap()).unwrap();
+        assert_eq!(parsed["engine_binary"], shipped.to_string_lossy().as_ref());
+
+        // The old configuration is still on disk, so the change can be
+        // undone by hand.
+        let backups: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("xeloxy.json.bak-")
+            })
+            .collect();
+        assert_eq!(backups.len(), 1, "the configuration was not backed up");
+    }
+
+    #[test]
+    fn the_running_program_is_recognised() {
+        let current = std::env::current_exe().expect("current exe");
+        assert!(
+            is_the_running_program(&current),
+            "the program that is running now was not recognised"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        assert!(
+            !is_the_running_program(&dir.path().join("something.exe")),
+            "another file was taken for the running program"
+        );
+    }
+
+    #[test]
+    fn a_file_is_put_in_the_place_of_the_running_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("xeloxy-installer.exe");
+        std::fs::write(&destination, b"old").unwrap();
+        let source = dir.path().join("new.exe");
+        std::fs::write(&source, b"new").unwrap();
+
+        replace_the_running_program(&source, &destination).unwrap();
+
+        assert_eq!(
+            std::fs::read(&destination).unwrap(),
+            b"new",
+            "the new file did not take the place of the old one"
+        );
+        // The old file is renamed beside the new one, because it is still
+        // locked while this program runs. A second copy of the installer
+        // removes it once this program has gone.
+        let renamed: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("xeloxy-installer.exe.old-")
+            })
+            .map(|entry| entry.path())
+            .collect();
+        assert_eq!(
+            renamed.len(),
+            1,
+            "the old file was not renamed beside the new one"
+        );
+        for path in renamed {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    #[test]
+    fn the_old_file_comes_back_when_the_copy_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let destination = dir.path().join("xeloxy-installer.exe");
+        std::fs::write(&destination, b"old").unwrap();
+        let source = dir.path().join("missing.exe");
+
+        let err = replace_the_running_program(&source, &destination).unwrap_err();
+
+        assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(
+            std::fs::read(&destination).unwrap(),
+            b"old",
+            "the old file was not put back"
+        );
     }
 
     #[test]

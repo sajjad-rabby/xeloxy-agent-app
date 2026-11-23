@@ -27,6 +27,51 @@ pub enum VaultError {
 
     #[error("credential payload is not valid utf-8")]
     NotUtf8,
+
+    #[error("credential payload is not a text secret")]
+    NotText,
+}
+
+/// Decode a credential blob into the text it holds.
+///
+/// XELOXY writes UTF-8, but the credential manager stores whatever bytes it
+/// is given. A credential that was added by hand with `cmdkey` arrives as a
+/// UTF-16LE string, so every ASCII character is followed by a NUL byte.
+/// Reading that as UTF-8 succeeds and produces a value with NUL bytes in it,
+/// and the operating system refuses to put such a value in a child process's
+/// environment. The wide form is decoded here instead, so the secret stays
+/// usable.
+fn decode_blob(bytes: &[u8]) -> Result<String, VaultError> {
+    if !bytes.contains(&0) {
+        return String::from_utf8(bytes.to_vec()).map_err(|_| VaultError::NotUtf8);
+    }
+    decode_utf16le_ascii(bytes).ok_or(VaultError::NotText)
+}
+
+/// Decode a UTF-16LE blob whose characters are all ASCII.
+///
+/// The shape is checked strictly: an even number of bytes, a NUL after every
+/// character, and no character outside printable ASCII. A blob that does not
+/// match is left alone rather than guessed at.
+fn decode_utf16le_ascii(bytes: &[u8]) -> Option<String> {
+    if bytes.is_empty() || !bytes.len().is_multiple_of(2) {
+        return None;
+    }
+    let mut value = String::with_capacity(bytes.len() / 2);
+    let mut index = 0;
+    while index < bytes.len() {
+        let low = bytes[index];
+        let high = bytes[index + 1];
+        if high != 0 {
+            return None;
+        }
+        if !matches!(low, 0x09 | 0x0a | 0x0d | 0x20..=0x7e) {
+            return None;
+        }
+        value.push(low as char);
+        index += 2;
+    }
+    Some(value)
 }
 
 /// A secret read back from the vault.
@@ -409,13 +454,13 @@ impl CredentialVault {
                 )
             };
             /* The blob is freed before the value is handed back, and also
-            before an error is returned, so the secret does not stay in the
-            process memory longer than it has to. */
-            let value = match String::from_utf8(slice.to_vec()) {
+             * before an error is returned, so the secret does not stay in the
+             * process memory longer than it has to. */
+            let value = match decode_blob(slice) {
                 Ok(value) => value,
-                Err(_) => {
+                Err(err) => {
                     unsafe { ffi::CredFree(out as *mut c_void) };
-                    return Err(VaultError::NotUtf8);
+                    return Err(err);
                 }
             };
 
@@ -642,6 +687,36 @@ mod tests {
         let rendered = format!("{secret:?}");
         assert!(!rendered.contains("super-secret"));
         assert!(rendered.contains("redacted"));
+    }
+
+    #[test]
+    fn a_utf8_blob_is_read_as_it_is() {
+        let value = decode_blob(b"nvapi-plain-value").expect("utf-8 should decode");
+        assert_eq!(value, "nvapi-plain-value");
+    }
+
+    #[test]
+    fn a_utf16le_blob_is_read_as_the_text_it_holds() {
+        // The shape `cmdkey` writes: every ASCII character followed by a NUL.
+        let wide: Vec<u8> = "nvapi-wide-value"
+            .chars()
+            .flat_map(|character| [character as u8, 0])
+            .collect();
+        let value = decode_blob(&wide).expect("utf-16le should decode");
+        assert_eq!(value, "nvapi-wide-value");
+        assert!(!value.contains('\0'));
+    }
+
+    #[test]
+    fn a_blob_that_is_neither_text_form_is_refused() {
+        let err = decode_blob(&[0x00, 0x01, 0x02, 0x00]).unwrap_err();
+        assert!(matches!(err, VaultError::NotText));
+    }
+
+    #[test]
+    fn an_odd_length_wide_blob_is_refused() {
+        let err = decode_blob(&[0x41, 0x00, 0x42]).unwrap_err();
+        assert!(matches!(err, VaultError::NotText));
     }
 
     #[test]

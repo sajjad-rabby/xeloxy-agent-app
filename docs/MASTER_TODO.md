@@ -1500,10 +1500,10 @@ the person has changed is left alone.
 
 ### The audit document
 
-`docs/FINAL_SECURITY_AUDIT.md` holds all sixty-four findings with their
-severity and their outcome. Forty-six are fixed and tested, three are
+`docs/FINAL_SECURITY_AUDIT.md` holds all sixty-seven findings with their
+severity and their outcome. Fifty are fixed and tested, three are
 mitigated with evidence, fourteen are accepted with the reason written down,
-and one is blocked. No Critical finding is open and no High finding is open.
+and none is blocked. No Critical finding is open and no High finding is open.
 
 | ID | Item | What was found and what was done | Evidence | Status |
 | --- | --- | --- | --- | --- |
@@ -1552,7 +1552,78 @@ the connector tokens and the sidecar password, were left alone.
 | --- | --- | --- | --- | --- |
 | S-41 | The test vault | The test suite wrote to the machine-wide credential manager and left every entry behind. A test vault now removes what it wrote when the last copy of it is dropped | `a_test_vault_removes_its_credentials_when_it_is_dropped` | COMPLETE |
 | S-42 | The entries already on the machine | Three hundred and thirty-two stale test entries were removed, and the five entries that belong to the person were left alone | the count before and after the test suite was run | COMPLETE |
-| S-43 | The audit document | The new finding is recorded as D1, and the totals in the audit document and in the register now say sixty-four findings, forty-six of them fixed and tested | `docs/FINAL_SECURITY_AUDIT.md` and `docs/BACKEND_GAP_MAP.md` section 12 | COMPLETE |
+| S-43 | The audit document | The new finding is recorded as D1, and the totals in the audit document and in the register now say sixty-seven findings, fifty of them fixed and tested | `docs/FINAL_SECURITY_AUDIT.md` and `docs/BACKEND_GAP_MAP.md` section 12 | COMPLETE |
+
+---
+
+## 33. The release engine and the installer (2026-11-23)
+
+The last open finding in the audit was a Medium: the engine binary was taken
+from `PATH` and executed before it was validated. It could not be closed
+inside the repository, because the binary that would be preferred was not
+ours. Stage D closed it by making the release carry its own OpenCode V2
+build.
+
+### The engine the release ships
+
+The engine sits at `engine/opencode2.exe` beside the program. The installer
+writes the path of the binary it shipped into the profile configuration, and
+the resolver in `crates/xeloxy-engine/src/config.rs` looks at an explicit
+path first, ahead of `PATH`. The order is the explicit path,
+`XELOXY_OPENCODE_BIN`, the engine beside the program, `opencode2.exe` on
+`PATH`, `opencode2.cmd` on `PATH`, the desktop application's own sidecar, and
+`OPENWORK_OPENCODE2_BIN`.
+
+The installer refuses a package whose engine is not an OpenCode V2 build, so
+a release cannot be put together with the wrong engine in it.
+
+### The installer a person can double-click
+
+The installer is a window now. It asks for the folder to install into and the
+folder to keep the profile in, shows what it found and what it is about to
+do, and reports each of the nine stages as it goes. It can be run from the
+folder it installs into, which is what a person does when they download it
+again and run it in place.
+
+### Three faults found while the release was being put together
+
+**A credential written by another tool could not be read.** The provider key
+in the Windows credential manager had been written by `cmdkey`, which stores
+the value as UTF-16LE. The vault read the blob as UTF-8, which accepts the
+NUL bytes, so the key reached the child process with NUL bytes in it and the
+engine refused to start. The vault now reads a UTF-16LE blob as the text it
+holds, and the engine refuses a value that holds a NUL byte instead of
+failing the whole start.
+
+**Closing the window left the engine running.** The tray icon keeps the event
+loop alive, so closing the window did not end the program, and the engine
+child was left behind. The desktop shell now stops the engine before it
+exits, and the tray's quit entry does the same.
+
+**The installer could not replace itself.** Windows will not let a running
+program be overwritten, so an upgrade run from the folder it installs into
+failed. The old file is now renamed beside the new one, which Windows does
+allow, and a second copy of the installer removes it once the first has gone.
+The same arrangement lets the uninstaller remove itself.
+
+### The release gate
+
+The release was installed into an isolated folder on the E: drive with a
+temporary profile, and the whole path was walked: the install, the first
+launch and the setup of the profile, the engine reaching `model_ready` with
+the shipped binary, the smoke test at forty-four checks out of forty-four, a
+real answer from the Rig engine, the upgrade, the uninstall, and the profile
+surviving the uninstall.
+
+| ID | Item | What was found and what was done | Evidence | Status |
+| --- | --- | --- | --- | --- |
+| D-1 | The engine the release ships | The release carries its own OpenCode V2 build, the installer names it in the profile configuration, and the resolver looks at an explicit path first | `the_engine_beside_the_program_is_found_before_the_path` and the staged install reporting `E:\XELOXY-Rust\staging\install\engine\opencode2.exe` | COMPLETE |
+| D-2 | The installer window | The installer is a window a person can double-click, and it can be run from the folder it installs into | the nine stages in the window, and the upgrade run from the staged folder | COMPLETE |
+| D-3 | The credential blob | A key written by `cmdkey` is read as the text it holds, and a value with a NUL byte is refused rather than failing the start | `a_utf16le_blob_is_read_as_the_text_it_holds` and `an_environment_value_with_a_nul_byte_is_refused` | COMPLETE |
+| D-4 | The shutdown path | Closing the window stops the engine and ends the program, and the tray's quit entry does the same | the close request leaving neither the program nor the engine running | COMPLETE |
+| D-5 | The installer replacing itself | The old file is renamed beside the new one and a second copy of the installer removes it once the first has gone | `a_file_is_put_in_the_place_of_the_running_program` and the upgrade run from the staged folder | COMPLETE |
+| D-6 | The uninstall | The program files go, the profile stays unless it is asked for, and the installer removes itself | the uninstall run from the staged folder, with the profile at nineteen files and twenty-one million and sixty-two thousand and ninety-nine bytes before and after | COMPLETE |
+| D-7 | The audit document | The last finding is closed, and the totals now say sixty-seven findings, fifty of them fixed and tested and none blocked | `docs/FINAL_SECURITY_AUDIT.md` section 8 and `docs/BACKEND_GAP_MAP.md` section 12.2 | COMPLETE |
 
 ---
 

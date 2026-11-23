@@ -273,7 +273,7 @@ reports are kept outside the repository, in `E:\XeloxyGameFactory\reports\`,
 so the findings can be read in full without being mistaken for work that is
 already done. The register below records the outcome of each finding that has
 been worked on. The audit document, `docs/FINAL_SECURITY_AUDIT.md`, holds all
-sixty-four findings with their severity and their outcome.
+sixty-seven findings with their severity and their outcome.
 
 | Finding | Severity | What it was | What was done | Outcome |
 | --- | --- | --- | --- | --- |
@@ -317,6 +317,10 @@ sixty-four findings with their severity and their outcome.
 | R1 | Medium | The first security batch made the development interface a debug-only thing, and that also turned off the sample data the visual comparison captures, so the comparison was measuring the person's own data against a baseline of sample data | The sample data has a switch of its own, separate from the development interface, and a release build shows it only when that switch is deliberately turned on | Fixed and tested |
 | R2 | High | The URL crate ran out of stack when it read the origin of a nested `blob:` address, and the MCP sign-in reads the origin of an address the server gave it, so one address could end the application | The crate is on the fixed release, and a test reads the origin of an address with ten thousand nested `blob:` prefixes | Fixed and tested |
 | D1 | Low | The test suite wrote to the machine-wide Windows credential manager and left every entry behind, so the person's credential store filled up with test entries that meant nothing | A test vault removes every credential it created when the last copy of it is dropped, so the cleanup happens when the test finishes. Every test that touches the real store uses it, and the three hundred and thirty-two entries the old harness had left on this machine were removed | Fixed and tested |
+| B1 (sidecar) | Medium | The engine binary was taken from `PATH` and executed before it was validated, so a folder the person can write to could hold the program that was run | The release ships its own OpenCode V2 build beside the program, the installer writes the path of the binary it shipped into the profile configuration, and the resolver looks at an explicit path first, ahead of `PATH` | Fixed and tested |
+| D2 | Medium | A provider key written by another tool could not be read, because the credential manager stores it as UTF-16LE and the vault read it as UTF-8, so the engine refused to start | The vault reads a UTF-16LE blob as the text it holds, and the engine refuses a value that holds a NUL byte instead of failing the whole start | Fixed and tested |
+| D3 | Medium | Closing the window left the program running, because the tray icon keeps the event loop alive, and the engine child was left behind | The desktop shell stops the engine before it exits, and the tray's quit entry does the same | Fixed and tested |
+| D4 | Medium | The installer could not be run from the folder it installs into, because Windows will not let a running program be overwritten | The old file is renamed beside the new one, which Windows does allow, and a second copy of the installer removes it once the first has gone | Fixed and tested |
 
 ### 12.1 The dependency graph after the seventh batch
 
@@ -355,6 +359,28 @@ The bill of materials and the two notice files are now written by
 `cargo metadata --locked` and stops when the numbers do not agree. The check
 mode, `python tools/security/make-sbom.py --check`, says whether the files
 still match the lock file and is meant for the release gate.
+
+### 12.2 The release work that closed the last finding
+
+The release ships its own OpenCode V2 build. The engine sits at
+`engine/opencode2.exe` beside the program, the installer writes the path of
+the binary it shipped into the profile configuration, and the resolver in
+`crates/xeloxy-engine/src/config.rs` looks at an explicit path first, ahead
+of `PATH`. The order is the explicit path, `XELOXY_OPENCODE_BIN`, the engine
+beside the program, `opencode2.exe` on `PATH`, `opencode2.cmd` on `PATH`, the
+desktop application's own sidecar, and `OPENWORK_OPENCODE2_BIN`.
+
+The release gate for this is an install into an isolated folder on the E:
+drive with a temporary profile. The installed profile has to name the shipped
+binary, the running engine has to report that same path, and the engine has
+to report its own version. The staged install reported
+`E:\XELOXY-Rust\staging\install\engine\opencode2.exe`, version `2.0.26`, with
+all four readiness rungs true.
+
+Three things were found while the release was being put together, and they
+are in the register above as D2, D3 and D4. The credential blob that another
+tool had written, the engine that was left running when the window was
+closed, and the installer that could not replace itself.
 
 ## 13. Method and limits
 

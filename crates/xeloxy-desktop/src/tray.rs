@@ -5,7 +5,7 @@
 //! executable carries, and a click on it brings the window forward.
 //!
 //! The menu beside it has two entries and no more: open the window, or
-//! quit the app. Closing the window still ends the app, so the icon is
+//! quit the app. Closing the window ends the app as well, so the icon is
 //! never a way for the app to stay running behind the person's back.
 
 use tauri::image::Image;
@@ -41,7 +41,7 @@ pub fn build(handle: &AppHandle) -> anyhow::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id().as_ref() {
             "open" => show_the_window(app),
-            "quit" => app.exit(0),
+            "quit" => crate::shut_down(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {

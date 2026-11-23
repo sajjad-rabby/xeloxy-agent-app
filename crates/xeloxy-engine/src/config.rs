@@ -1,6 +1,6 @@
 //! Engine configuration and binary discovery.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// How the engine is launched and supervised.
 #[derive(Debug, Clone, PartialEq)]
@@ -97,22 +97,50 @@ impl EngineConfig {
     /// then fail every call XELOXY makes.
     ///
     /// The search order is: an explicit path, then `XELOXY_OPENCODE_BIN`,
-    /// then `opencode2` on `PATH`, then the desktop application's own V2
+    /// then **the engine the installer shipped beside the program**, then
+    /// `opencode2` on `PATH`, then the desktop application's own V2
     /// sidecar, then the V2 build the desktop application publishes.
+    ///
+    /// The engine beside the program comes before `PATH` on purpose. An
+    /// installed copy carries the build it was tested with, and a program
+    /// on the machine's `PATH` is somebody else's choice: it may be a
+    /// different version, a different build, or a file that is not an
+    /// engine at all. The owned build wins.
     ///
     /// On Windows a package manager also drops an extensionless shell
     /// script next to the real executable. That file cannot be run by the
     /// operating system, so it is never accepted as the engine binary.
     pub fn resolve_binary(&self) -> Option<String> {
+        let env_binary = std::env::var("XELOXY_OPENCODE_BIN").ok();
+        self.resolve_binary_with(program_dir().as_deref(), env_binary.as_deref())
+    }
+
+    /// Resolve the engine binary, given the folder the program runs from.
+    ///
+    /// The folder is a parameter so the order can be tested without
+    /// changing the machine's `PATH`.
+    pub fn resolve_binary_from(&self, program_dir: Option<&std::path::Path>) -> Option<String> {
+        self.resolve_binary_with(program_dir, None)
+    }
+
+    /// Resolve the engine binary from the three named sources.
+    fn resolve_binary_with(
+        &self,
+        program_dir: Option<&std::path::Path>,
+        env_binary: Option<&str>,
+    ) -> Option<String> {
         if let Some(binary) = &self.binary {
             if !binary.is_empty() {
                 return Some(binary.clone());
             }
         }
-        if let Ok(explicit) = std::env::var("XELOXY_OPENCODE_BIN") {
+        if let Some(explicit) = env_binary {
             if !explicit.trim().is_empty() {
                 return Some(explicit.trim().to_string());
             }
+        }
+        if let Some(bundled) = program_dir.and_then(bundled_engine_path_in) {
+            return Some(bundled.to_string_lossy().to_string());
         }
         if let Some(found) = find_on_path("opencode2.exe") {
             return Some(found);
@@ -151,6 +179,37 @@ impl EngineConfig {
     pub fn base_url(&self) -> String {
         format!("http://{}:{}", self.hostname, self.port)
     }
+}
+
+/// The folder the running program lives in.
+pub fn program_dir() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+}
+
+/// The name of the engine executable on this platform.
+pub fn engine_file_name() -> &'static str {
+    if cfg!(windows) {
+        "opencode2.exe"
+    } else {
+        "opencode2"
+    }
+}
+
+/// The engine the installer shipped, in a given program folder.
+///
+/// The installer places the engine in an `engine` folder beside the
+/// program, so the program and the engine it was tested with travel
+/// together.
+pub fn bundled_engine_path_in(program_dir: &std::path::Path) -> Option<PathBuf> {
+    let candidate = program_dir.join("engine").join(engine_file_name());
+    candidate.is_file().then_some(candidate)
+}
+
+/// The engine the installer shipped, beside the running program.
+pub fn bundled_engine_path() -> Option<PathBuf> {
+    bundled_engine_path_in(&program_dir()?)
 }
 
 /// The major version a binary reports, e.g. `2` for `opencode v2.0.26`.
@@ -228,6 +287,72 @@ mod tests {
         assert_eq!(
             config.resolve_binary().as_deref(),
             Some("C:/somewhere/opencode2.exe")
+        );
+    }
+
+    #[test]
+    fn the_engine_beside_the_program_is_found_before_the_path() {
+        // The installer puts the engine it shipped in an `engine` folder
+        // beside the program. That build is the one the program was tested
+        // with, so it wins over anything the machine happens to have on
+        // its path.
+        let dir = tempfile::tempdir().unwrap();
+        let engine_dir = dir.path().join("engine");
+        std::fs::create_dir_all(&engine_dir).unwrap();
+        let engine = engine_dir.join(engine_file_name());
+        std::fs::write(&engine, b"engine").unwrap();
+
+        let config = EngineConfig::default();
+        assert_eq!(
+            config.resolve_binary_from(Some(dir.path())).as_deref(),
+            Some(engine.to_string_lossy().as_ref())
+        );
+    }
+
+    #[test]
+    fn a_program_folder_without_an_engine_does_not_invent_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = EngineConfig::default();
+        // The folder holds no engine, so the bundled path is not offered.
+        assert!(bundled_engine_path_in(dir.path()).is_none());
+        // The rest of the search may still find something on the machine,
+        // but the bundled path is never invented.
+        let found = config.resolve_binary_from(Some(dir.path()));
+        if let Some(found) = found {
+            assert!(!found.starts_with(&dir.path().to_string_lossy().to_string()));
+        }
+    }
+
+    #[test]
+    fn an_explicit_path_still_wins_over_the_bundled_engine() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine_dir = dir.path().join("engine");
+        std::fs::create_dir_all(&engine_dir).unwrap();
+        std::fs::write(engine_dir.join(engine_file_name()), b"engine").unwrap();
+
+        let config = EngineConfig {
+            binary: Some("C:/chosen/opencode2.exe".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            config.resolve_binary_from(Some(dir.path())).as_deref(),
+            Some("C:/chosen/opencode2.exe")
+        );
+    }
+
+    #[test]
+    fn the_environment_override_still_wins_over_the_bundled_engine() {
+        let dir = tempfile::tempdir().unwrap();
+        let engine_dir = dir.path().join("engine");
+        std::fs::create_dir_all(&engine_dir).unwrap();
+        std::fs::write(engine_dir.join(engine_file_name()), b"engine").unwrap();
+
+        let config = EngineConfig::default();
+        assert_eq!(
+            config
+                .resolve_binary_with(Some(dir.path()), Some("C:/env/opencode2.exe"))
+                .as_deref(),
+            Some("C:/env/opencode2.exe")
         );
     }
 }

@@ -8,7 +8,16 @@ use crate::client::{extract_reply, EngineClient};
 use crate::config::EngineConfig;
 use crate::events::{parse_sse_block, parse_sse_line};
 use crate::readiness::Readiness;
-use crate::supervisor::{backoff_delays, free_port, port_is_taken, EngineSupervisor};
+use crate::supervisor::{
+    backoff_delays, free_port, is_usable_env_value, port_is_taken, EngineSupervisor,
+};
+
+#[test]
+fn an_environment_value_with_a_nul_byte_is_refused() {
+    assert!(is_usable_env_value("nvapi-plain-value"));
+    assert!(!is_usable_env_value("nvapi-wide\u{0}value"));
+    assert!(!is_usable_env_value("\u{0}"));
+}
 
 #[test]
 fn sse_line_parsing_handles_event_and_data() {

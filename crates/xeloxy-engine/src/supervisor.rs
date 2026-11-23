@@ -378,8 +378,17 @@ impl EngineSupervisor {
 
         // The provider keys are handed to the child process. The
         // configuration names the variable, so the secret is never written
-        // to a file.
+        // to a file. A value the operating system would refuse is left out
+        // rather than allowed to stop the engine from starting: one broken
+        // credential must not take the whole application down.
         for (name, value) in self.provider_env.read().await.iter() {
+            if !is_usable_env_value(value) {
+                tracing::warn!(
+                    target: "xeloxy::engine",
+                    "the credential for {name} was not handed to the engine: it holds a NUL byte"
+                );
+                continue;
+            }
             command.env(name, value);
         }
 
@@ -879,6 +888,15 @@ fn apply_isolated_env(command: &mut Command, config: &EngineConfig, password: &s
         command.env("APPDATA", home_dir.join("AppData").join("Roaming"));
         command.env("LOCALAPPDATA", home_dir.join("AppData").join("Local"));
     }
+}
+
+/// Whether the operating system will accept a value in a child environment.
+///
+/// A NUL byte ends the value for the operating system, so a value that holds
+/// one is refused. It is left out of the child's environment instead of
+/// being passed on, because the spawn would fail for the whole engine.
+pub(crate) fn is_usable_env_value(value: &str) -> bool {
+    !value.contains('\0')
 }
 
 /// A redactor that knows the secrets the child process holds.

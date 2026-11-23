@@ -14,17 +14,50 @@ mod identity;
 mod tray;
 mod window_state;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tauri::webview::{PermissionKind, PermissionResponse};
-use tauri::{PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{
+    Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+};
 use xeloxy_core::{AppConfig, XeloxyPaths};
+use xeloxy_ui::state::SharedState;
 
 use window_state::{WindowState, DEFAULT_HEIGHT, DEFAULT_WIDTH};
 
 /// The window title shown in the task bar.
 const WINDOW_TITLE: &str = "XELOXY";
+
+/// What the app needs to end itself cleanly.
+///
+/// The engine is a child process that holds the provider keys in its
+/// environment and a port of its own, so it is stopped before the app goes.
+/// The flag makes the ending happen once: a close of the window and the
+/// tray's Quit can both arrive, and the engine must not be stopped twice.
+struct Shutdown {
+    state: SharedState,
+    once: AtomicBool,
+}
+
+/// Stop the engine and end the app.
+///
+/// The app ends either way. A close of the window and the tray's Quit are
+/// the same ending, so the notification area is never a way for the app to
+/// stay running behind the person's back.
+fn shut_down(app: &tauri::AppHandle) {
+    let shutdown = app.state::<Shutdown>();
+    if shutdown.once.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let state = Arc::clone(&shutdown.state);
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        state.shut_down().await;
+        handle.exit(0);
+    });
+}
 
 /// How long the window waits after the last move before it writes where it
 /// was. A drag sends a move for every pixel, and the file is written once
@@ -115,6 +148,12 @@ fn main() -> anyhow::Result<()> {
                     gate_for_server,
                 ))?;
             let shared = Arc::new(state);
+            /* The ending is shared with the tray and with the window's close
+             * button, so both stop the engine the same way. */
+            app.manage(Shutdown {
+                state: Arc::clone(&shared),
+                once: AtomicBool::new(false),
+            });
             /* The shell knows how to start the app again on another
             profile. The command line has no window to restart, so the
             hook is empty there. */
@@ -133,7 +172,7 @@ fn main() -> anyhow::Result<()> {
             });
 
             let (window, opened) = build_window(&handle, &paths, webview_data, url.parse()?, gate)?;
-            remember_the_window(&window, paths, opened);
+            remember_the_window(&handle, &window, paths, opened);
             give_the_window_to_the_picker(&window, &shared);
             Ok(())
         })
@@ -265,7 +304,16 @@ fn is_app_origin(requested: Option<&tauri::Url>, app: &tauri::Url) -> bool {
 ///
 /// The write waits for the person to stop moving the window, so a drag
 /// does not write a file for every pixel it travels.
-fn remember_the_window(window: &tauri::WebviewWindow, paths: XeloxyPaths, opened: WindowState) {
+///
+/// A close of the window ends the app. The notification area icon is there
+/// to find the app while it is open, not to keep it running after it has
+/// been closed.
+fn remember_the_window(
+    handle: &tauri::AppHandle,
+    window: &tauri::WebviewWindow,
+    paths: XeloxyPaths,
+    opened: WindowState,
+) {
     let remembered: Arc<Mutex<Option<Remembered>>> = Arc::new(Mutex::new(Some(Remembered {
         generation: 0,
         state: opened,
@@ -277,6 +325,7 @@ fn remember_the_window(window: &tauri::WebviewWindow, paths: XeloxyPaths, opened
 
     let for_events = Arc::clone(&remembered);
     let paths_for_events = paths.clone();
+    let handle_for_events = handle.clone();
     window.on_window_event(move |event| match event {
         WindowEvent::Moved(position) => {
             remember(&paths_for_events, &for_events, Some(*position), None);
@@ -284,7 +333,11 @@ fn remember_the_window(window: &tauri::WebviewWindow, paths: XeloxyPaths, opened
         WindowEvent::Resized(size) => {
             remember(&paths_for_events, &for_events, None, Some(*size));
         }
-        WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => {
+        WindowEvent::CloseRequested { .. } => {
+            write_now(&paths_for_events, &for_events);
+            shut_down(&handle_for_events);
+        }
+        WindowEvent::Destroyed => {
             write_now(&paths_for_events, &for_events);
         }
         _ => {}

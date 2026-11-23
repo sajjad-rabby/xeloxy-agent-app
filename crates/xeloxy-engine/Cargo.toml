@@ -25,3 +25,5 @@ getrandom.workspace = true
 # The engine tests touch the real Windows credential store, so they need the
 # shared vault guard and the vault that cleans up after itself.
 xeloxy-security = { workspace = true, features = ["test-support"] }
+# A temporary folder for the binary discovery tests.
+tempfile = "3"
