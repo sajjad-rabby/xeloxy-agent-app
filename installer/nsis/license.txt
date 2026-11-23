@@ -1,0 +1,32 @@
+XELOXY is installed for you by Symcora. This screen is an informational
+notice, not a legal agreement. No end user licence agreement has been approved
+for this release, so no legal terms are presented here and none are implied.
+
+What the setup does:
+
+  Installs the XELOXY desktop application and its OpenCode V2 engine into the
+  folder you choose. The default is a folder in your own user profile, and no
+  administrator rights are needed.
+
+  Keeps your conversations, settings and skills in a separate user data
+  folder. Uninstalling XELOXY leaves that data in place unless you explicitly
+  ask for it to be removed.
+
+  Adds a Start Menu shortcut, and a Desktop shortcut only if you select it.
+
+  Registers XELOXY in Installed Apps so you can remove it from Windows.
+
+What the setup does not do:
+
+  It does not install a background service, a scheduled task or a startup
+  entry. It does not install Ollama, Python, Git, Docker or any other tool.
+  It does not send your files anywhere. Provider keys stay in the Windows
+  credential store.
+
+Windows may show a SmartScreen notice the first time you run this file,
+because the installer is not digitally signed. That is a Windows reputation
+check, not a statement about this application. The signing position is
+explained in the release notes.
+
+By continuing you agree only that the setup may place the files described
+above on this computer. If that is not what you want, cancel now.

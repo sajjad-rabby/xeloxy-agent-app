@@ -1,0 +1,4 @@
+# The payload is copied from the verified release folder at build time.
+installer/nsis/payload/
+# The compiled setup is a build output, published under E:\XELOXY-Rust\release.
+installer/nsis/XELOXY-Setup-*.exe

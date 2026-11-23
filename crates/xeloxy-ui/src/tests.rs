@@ -2308,6 +2308,34 @@ async fn a_profile_with_no_password_cannot_be_locked() {
     assert!(!state.is_locked(), "the profile stayed open");
 }
 
+/// A password left by another profile must not lock a fresh one. The vault
+/// entry is machine-wide, so a new profile would otherwise open straight
+/// onto a gate with no way through it.
+#[tokio::test]
+async fn a_fresh_profile_does_not_inherit_another_profiles_lock() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let paths = test_paths(dir.path());
+    let vault = test_vault(dir.path());
+
+    // A password from an earlier profile is still in the machine-wide vault.
+    vault
+        .store(
+            crate::profile_api::PASSWORD_ENTRY,
+            "a-local-password",
+            CredentialKind::Generic,
+        )
+        .expect("the credential is stored");
+
+    // No profile.json exists yet: this is a fresh install.
+    let state = AppState::bootstrap_with_vault(paths, vault)
+        .await
+        .expect("the state is built");
+    assert!(
+        !state.is_locked(),
+        "a profile that has not been set up must open"
+    );
+}
+
 /// The profile is written to a file that can be opened anywhere.
 #[tokio::test]
 async fn the_profile_is_exported_to_a_file() {

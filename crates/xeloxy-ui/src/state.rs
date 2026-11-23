@@ -327,10 +327,18 @@ impl AppState {
             Arc::clone(&approvals),
         ));
 
-        /* A profile with a password starts locked. The server then refuses
-        everything except the gate itself, so the lock is not only a
-        picture on the screen. */
-        let locked = vault.load(crate::profile_api::PASSWORD_ENTRY).is_ok();
+        /* A profile with a password starts locked, but only once it has
+        been set up. The password lives in a machine-wide vault entry, so
+        a password left by another profile must not lock a fresh one: the
+        person would arrive at a gate with no way through it. An
+        unconfigured profile has no name yet and always opens. */
+        let profile_record: crate::profile_api::LocalProfile =
+            std::fs::read_to_string(paths.config_dir().join("profile.json"))
+                .ok()
+                .and_then(|raw| serde_json::from_str(&raw).ok())
+                .unwrap_or_default();
+        let configured = !profile_record.name.trim().is_empty();
+        let locked = configured && vault.load(crate::profile_api::PASSWORD_ENTRY).is_ok();
 
         Ok(Self {
             paths,
