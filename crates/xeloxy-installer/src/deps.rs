@@ -180,6 +180,23 @@ fn registry_version(key: &str) -> Option<String> {
     None
 }
 
+/// The engine that was shipped beside an installer in `dir`, if there is one.
+///
+/// The release carries its own OpenCode V2 build, so the engine that will
+/// be installed is the one beside the installer. It is preferred over
+/// anything on `PATH`, for the same reason the app prefers it.
+pub fn bundled_engine_in(dir: &Path) -> Option<PathBuf> {
+    let candidate = dir.join("engine").join(crate::ENGINE_FILE_NAME);
+    candidate.is_file().then_some(candidate)
+}
+
+/// The engine that was shipped beside this installer, if there is one.
+pub fn bundled_engine() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let dir = exe.parent()?;
+    bundled_engine_in(dir)
+}
+
 /// Check every dependency XELOXY knows about.
 pub fn check_all() -> Vec<Dependency> {
     let mut checks = Vec::new();
@@ -188,7 +205,12 @@ pub fn check_all() -> Vec<Dependency> {
     // The app runs the OpenCode V2 engine, so the V2 binary is the one
     // that is looked for. The V1 `opencode` is a different program with a
     // different contract, and the app refuses to start on it.
-    let opencode = find_on_path(&["opencode2"]);
+    //
+    // The engine that was shipped beside the installer is the one that
+    // will be installed, so it is the one that is reported. A machine
+    // with nothing on `PATH` is still ready when the package carries
+    // the engine.
+    let opencode = bundled_engine().or_else(|| find_on_path(&["opencode2"]));
     checks.push(Dependency {
         id: "opencode",
         name: "OpenCode V2 engine",
@@ -345,5 +367,18 @@ mod tests {
         for expected in ["opencode", "webview2", "node", "python", "git", "cargo"] {
             assert!(ids.contains(&expected), "{expected} is not checked");
         }
+    }
+
+    #[test]
+    fn the_engine_beside_the_installer_is_found() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(bundled_engine_in(dir.path()).is_none());
+
+        let engine_dir = dir.path().join("engine");
+        std::fs::create_dir_all(&engine_dir).unwrap();
+        let engine = engine_dir.join(crate::ENGINE_FILE_NAME);
+        std::fs::write(&engine, b"x").unwrap();
+
+        assert_eq!(bundled_engine_in(dir.path()), Some(engine));
     }
 }
