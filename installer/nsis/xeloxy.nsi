@@ -248,6 +248,10 @@ Section "Uninstall"
 
   DeleteRegKey HKCU "${UNINST_KEY}"
 
+  ; NSIS runs the uninstaller from a temporary copy, so the file in the
+  ; program folder can be removed here.
+  Delete "$INSTDIR\uninstall.exe"
+
   ; The user data folder is deliberately left alone.
   DetailPrint "Your user data was kept."
 SectionEnd
