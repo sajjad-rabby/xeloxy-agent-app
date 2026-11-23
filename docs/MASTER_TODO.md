@@ -1606,6 +1606,13 @@ failed. The old file is now renamed beside the new one, which Windows does
 allow, and a second copy of the installer removes it once the first has gone.
 The same arrangement lets the uninstaller remove itself.
 
+**The dependency check ignored the engine the release carries.** It looked
+for the engine on `PATH` only, so on a machine with no OpenCode V2 build on
+`PATH` it reported the engine as missing and answered with the exit code that
+says the machine is not ready, even though the package carried the engine
+that would be installed. The check now looks for the engine beside the
+installer first.
+
 ### The release gate
 
 The release was installed into an isolated folder on the E: drive with a
@@ -1624,6 +1631,7 @@ surviving the uninstall.
 | D-5 | The installer replacing itself | The old file is renamed beside the new one and a second copy of the installer removes it once the first has gone | `a_file_is_put_in_the_place_of_the_running_program` and the upgrade run from the staged folder | COMPLETE |
 | D-6 | The uninstall | The program files go, the profile stays unless it is asked for, and the installer removes itself | the uninstall run from the staged folder, with the profile at nineteen files and twenty-one million and sixty-two thousand and ninety-nine bytes before and after | COMPLETE |
 | D-7 | The audit document | The last finding is closed, and the totals now say sixty-seven findings, fifty of them fixed and tested and none blocked | `docs/FINAL_SECURITY_AUDIT.md` section 8 and `docs/BACKEND_GAP_MAP.md` section 12.2 | COMPLETE |
+| D-8 | The dependency check | The check looked for the engine on `PATH` only, so it reported the engine as missing on a machine where the package carried one. It looks beside the installer first now | `the_engine_beside_the_installer_is_found`, and the check run from the release folder naming the shipped engine | COMPLETE |
 
 ---
 

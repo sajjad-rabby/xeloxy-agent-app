@@ -1047,6 +1047,12 @@ failed. The old file is now renamed beside the new one, which Windows does
 allow, and a second copy of the installer removes it once the first has gone.
 The same arrangement lets the uninstaller remove itself.
 
+The dependency check had one more thing wrong. It looked for the engine on
+`PATH` only, so on a machine with no OpenCode V2 build on `PATH` it reported
+the engine as missing and answered with the exit code that says the machine
+is not ready, even though the package carried the engine that would be
+installed. The check now looks for the engine beside the installer first.
+
 The release gate was an install into an isolated folder on the E: drive with
 a temporary profile, and the whole path was walked: the install, the first
 launch and the setup of the profile, the engine reaching `model_ready` with
@@ -1055,11 +1061,12 @@ upgrade, the uninstall, and the profile surviving the uninstall.
 
 | Requirement | Status | Evidence | Commit | Owner | Next action |
 |---|---|---|---|---|---|
-| The release carries its own engine | DONE | The engine sits at `engine/opencode2.exe` beside the program, the installer names it in the profile configuration, and the resolver looks at an explicit path first | `09273e0` | 14.3 | None |
-| The installer is a window a person can double-click | DONE | The window asks for the install folder and the profile folder, reports the nine stages, and can be run from the folder it installs into | `09273e0` | 14.3 | None |
-| A credential written by another tool can be read | DONE | The vault reads a UTF-16LE blob as the text it holds, and the engine refuses a value with a NUL byte rather than failing the whole start | `09273e0` | 14.3 | None |
-| Closing the window ends the program and the engine | DONE | The close request stops the engine before the program exits, and the tray's quit entry does the same | `09273e0` | 14.3 | None |
-| The installer can replace itself | DONE | The old file is renamed beside the new one and a second copy of the installer removes it once the first has gone | `09273e0` | 14.3 | None |
-| The uninstall removes the program and keeps the profile | DONE | The program files go, the profile stays unless it is asked for, and the installer removes itself | `09273e0` | 14.3 | None |
-| The register is complete | DONE | The last finding is closed, and the totals say sixty-seven findings, fifty fixed and tested and none blocked | `09273e0` | 14.3 | None |
-| The gate passes on the work | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with eleven hundred and fourteen tests passing and none failing, the release build clean, the bill of materials regenerated and checked against the lock file, and the secret scan clean | `09273e0` | 14.3 | Repeat at each commit |
+| The release carries its own engine | DONE | The engine sits at `engine/opencode2.exe` beside the program, the installer names it in the profile configuration, and the resolver looks at an explicit path first | `b807b4b` | 14.3 | None |
+| The installer is a window a person can double-click | DONE | The window asks for the install folder and the profile folder, reports the nine stages, and can be run from the folder it installs into | `b807b4b` | 14.3 | None |
+| A credential written by another tool can be read | DONE | The vault reads a UTF-16LE blob as the text it holds, and the engine refuses a value with a NUL byte rather than failing the whole start | `b807b4b` | 14.3 | None |
+| Closing the window ends the program and the engine | DONE | The close request stops the engine before the program exits, and the tray's quit entry does the same | `b807b4b` | 14.3 | None |
+| The installer can replace itself | DONE | The old file is renamed beside the new one and a second copy of the installer removes it once the first has gone | `b807b4b` | 14.3 | None |
+| The uninstall removes the program and keeps the profile | DONE | The program files go, the profile stays unless it is asked for, and the installer removes itself | `b807b4b` | 14.3 | None |
+| The dependency check reports the engine the release carries | DONE | The check looks for the engine beside the installer first, so a machine with nothing on `PATH` is still reported as ready when the package carries the engine | `b807b4b` | 14.3 | None |
+| The register is complete | DONE | The last finding is closed, and the totals say sixty-seven findings, fifty fixed and tested and none blocked | `b807b4b` | 14.3 | None |
+| The gate passes on the work | DONE | fmt clean, clippy clean with `-D warnings`, the workspace suite passed with eleven hundred and fifteen tests passing and none failing, the release build clean, the bill of materials regenerated and checked against the lock file, and the secret scan clean | `b807b4b` | 14.3 | Repeat at each commit |
