@@ -37,7 +37,8 @@ Unicode True
 !define MUI_WELCOMEPAGE_TEXT "This wizard installs ${APP_NAME} ${APP_VERSION} on your computer.$\r$\n$\r$\n${APP_NAME} is a local-first AI agent desktop application. Your conversations and settings stay in a separate user data folder and are kept when you uninstall.$\r$\n$\r$\nClick Next to continue."
 
 !define MUI_LICENSEPAGE_TEXT_TOP "Please read this notice before continuing."
-!define MUI_LICENSEPAGE_BUTTON "I have read this notice"
+!define MUI_LICENSEPAGE_TEXT_BOTTOM "Click Continue to proceed with the installation."
+!define MUI_LICENSEPAGE_BUTTON "Continue"
 
 !define MUI_COMPONENTSPAGE_SMALLDESC
 !define MUI_COMPONENTSPAGE_TEXT_TOP "Choose what the setup should add to Windows."
@@ -60,6 +61,8 @@ Unicode True
 
 ; ------------------------------------------------------------------- pages
 !insertmacro MUI_PAGE_WELCOME
+!define MUI_PAGE_HEADER_TEXT "Before you install"
+!define MUI_PAGE_HEADER_SUBTEXT "An informational notice, not a legal agreement"
 !insertmacro MUI_PAGE_LICENSE "license.txt"
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_DIRECTORY
