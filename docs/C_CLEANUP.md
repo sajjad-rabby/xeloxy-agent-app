@@ -89,3 +89,29 @@ plan.
 The order is unchanged. The replacement install has to pass its smoke tests
 first, then the named items are removed and the before and after counts are
 recorded here. If the smoke tests fail, nothing is removed.
+
+## The cleanup was executed on 2026-11-24
+
+The person gave explicit approval to execute the cleanup after the new setup
+had passed its isolated tests and the old production install had been removed.
+The before and after counts are:
+
+| Item | Before | After |
+| --- | --- | --- |
+| Temporary harnesses under `C:\Users\Sajjad\AppData\Local\Temp\opencode\` | 769 files, 316,534,568 bytes | 0 files, folder gone |
+| Dev fallback profile at `%APPDATA%\xeloxy\` | 16 files | 0 files, folder gone |
+| WebView2 data at `%LOCALAPPDATA%\XELOXY\EBWebView` | not present | not present |
+| Credential Manager test entries | 0 | 0 |
+
+The dev fallback profile turned out to exist after all, despite the earlier
+survey. It held only empty databases, the two bundled skills and a default
+configuration with no engine path. It was a dev-run artifact and was removed
+under the approved item.
+
+What was checked afterwards: the OpenWork sidecar is still present, the six
+real credential entries are untouched, the production profile at
+`E:\XELOXY-Rust\profile` still holds its 22 files, the backup at
+`E:\XELOXY-Rust\backups\profile-20261124-015754` still holds its 23 files, and
+no XELOXY application or engine process is running.
+
+Nothing outside the approved list was removed.

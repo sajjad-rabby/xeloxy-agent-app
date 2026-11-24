@@ -122,9 +122,13 @@ live Gumroad purchase. These are recorded as NOT TESTED, not as passed.
 - **User-dependent tests.** A live Gumroad purchase, a clean Windows machine,
   WebView2 missing, camera and microphone hardware, Arc A380, Slack live
   authentication and a Kiri container test need the person or other hardware.
-- **User decisions.** Background reminder service and startup entry, the
-  historical NVIDIA fixture in git history, and C: cleanup all need explicit
-  approval. C: cleanup was prepared and recorded but not executed.
+- **User decisions.** Background reminder service and startup entry, and the
+  historical NVIDIA fixture in git history still need explicit approval.
+  C: cleanup was approved and executed on 2026-11-24. The temporary harnesses
+  and the dev fallback profile were removed, the OpenWork sidecar and all six
+  real credentials were left alone, and the production profile and its backup
+  were verified intact. The before and after counts are in
+  `docs/C_CLEANUP.md`.
 
 The product is not declared commercially ready while the signing certificate
 and the avatar rights remain unresolved. The engineering work is complete and
