@@ -115,6 +115,14 @@ export const fixtures = {
     { k: "ai", t: "Done. The test now writes to its own temporary index and cleans up afterwards." },
   ],
 
+  /* Child agents shown only by the development fixture. The sample marker
+     keeps them from being mistaken for work started by the person. */
+  subagents: [
+    { id: "sample-child-1", parent_id: "11", agent: "Reviewer (sample)", title: "Check the vault change", status: "working", current_turn: true, can_stop: true, created_at: 0 },
+    { id: "sample-child-2", parent_id: "11", agent: "Test runner (sample)", title: "Run the focused tests", status: "attention", attention: "permission", current_turn: true, can_stop: true, created_at: 0 },
+    { id: "sample-child-3", parent_id: "10", agent: "Explorer (sample)", title: "Find the storage root", status: "done", outcome: "succeeded", current_turn: false, can_stop: false, created_at: 0 },
+  ],
+
   mcp: [
     { id: 1, n: "filesystem", f: "Local process", d: "Running on this computer", s: "ok" },
     { id: 2, n: "github", f: "Remote (URL)", d: "Sign in with your account", s: "auth" },
@@ -122,11 +130,18 @@ export const fixtures = {
   ],
 
   prov: [
-    { id: 1, n: "NVIDIA NIM", d: "Key stored in the vault", on: 1 },
-    { id: 2, n: "OpenRouter", d: "Key stored in the vault", on: 1 },
+    { id: "nvidia-nim", n: "NVIDIA NIM", d: "Key stored in the vault", on: 1, local: false },
+    { id: "openrouter", n: "OpenRouter", d: "Key stored in the vault", on: 1, local: false },
   ],
 
-  allp: ["OpenAI", "Anthropic", "Google", "Mistral", "Groq", "OpenCode Zen"],
+  allp: [
+    { id: "openai", n: "OpenAI" },
+    { id: "anthropic", n: "Anthropic" },
+    { id: "google-gemini", n: "Google Gemini" },
+    { id: "mistral", n: "Mistral" },
+    { id: "groq", n: "Groq" },
+    { id: "opencode-zen", n: "OpenCode Zen" },
+  ],
 
   oll: [
     { id: "phi4-mini:latest", n: "phi4-mini:latest", s: "2.3 GB", f: "Fits 6 GB" },
@@ -170,8 +185,8 @@ export const fixtures = {
 
   /* The engine states the dashboard reports. */
   engines: {
-    opencode: { label: "Connected", ok: true },
-    rig: { label: "Ready", ok: true },
+    opencode: { state: "model_ready", label: "Model ready", ok: true, reason: "" },
+    rig: { state: "ready", label: "Ready", ok: true, reason: "" },
   },
 
   /* The activity line. The reference marks its sample content in brackets,
@@ -192,6 +207,8 @@ export function applyFixtures(state) {
   state.todos = fixtures.todos.map((t) => ({ ...t }));
   state.msgs = fixtures.msgs.map((m) => ({ ...m }));
   state.fixtureMsgs = fixtures.msgs.map((m) => ({ ...m }));
+  state.subagents = fixtures.subagents.map((child) => ({ ...child }));
+  state.subagentsExpanded = true;
   state.mcp = fixtures.mcp.map((m) => ({ ...m }));
   state.prov = fixtures.prov.map((p) => ({ ...p }));
   state.oll = fixtures.oll.map((o) => ({ ...o }));
@@ -213,7 +230,9 @@ export function applyFixtures(state) {
   state.pins = [...fixtures.pins];
   state.mpin = [...fixtures.mpin];
   state.shortcuts = { ...(fixtures.shortcuts || {}) };
-  state.allp = [...fixtures.allp];
+  state.allp = fixtures.allp.map((provider) =>
+    typeof provider === "string" ? { id: provider, n: provider } : { ...provider },
+  );
   state.grants = [...fixtures.grants];
   state.folders = [...fixtures.folders];
   state.engines = { ...fixtures.engines };

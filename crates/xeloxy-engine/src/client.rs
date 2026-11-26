@@ -120,6 +120,56 @@ pub struct Session {
     pub title: Option<String>,
     #[serde(default)]
     pub location: Option<Location>,
+    /// The terminal result of the session, when the server has one.
+    #[serde(default)]
+    pub outcome: Option<String>,
+    /// The session's creation and update times, in server milliseconds.
+    #[serde(default)]
+    pub time: Option<SessionTime>,
+}
+
+/// The times a v2 session reports.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct SessionTime {
+    pub created: f64,
+    pub updated: f64,
+    #[serde(default)]
+    pub idle: Option<f64>,
+    #[serde(default)]
+    pub viewed: Option<f64>,
+    #[serde(default)]
+    pub archived: Option<f64>,
+}
+
+/// The opaque cursor that points at the next page of a v2 list.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct SessionCursor {
+    #[serde(default)]
+    pub previous: Option<String>,
+    #[serde(default)]
+    pub next: Option<String>,
+}
+
+/// One page of sessions.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct SessionPage {
+    #[serde(default)]
+    pub data: Vec<Session>,
+    #[serde(default)]
+    pub cursor: SessionCursor,
+}
+
+/// One page of session messages.
+///
+/// The message union has several deliberately different shapes. The client
+/// keeps the raw values so the UI can render only the kinds it understands
+/// without making the engine contract depend on a presentation choice.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct SessionMessagesPage {
+    #[serde(default)]
+    pub data: Vec<Value>,
+    #[serde(default)]
+    pub cursor: SessionCursor,
 }
 
 /// One item of the context the server would send the model.
@@ -486,8 +536,9 @@ impl EngineClient {
     /// `POST /api/session/{id}/interrupt` — stop the work in a session.
     ///
     /// This is how a person stops a run that is taking too long. The engine
-    /// stops working on it instead of finishing into the void.
-    pub async fn interrupt(&self, session_id: &str) -> Result<()> {
+    /// stops working on it instead of finishing into the void. The server
+    /// says whether it actually interrupted the session.
+    pub async fn interrupt(&self, session_id: &str) -> Result<bool> {
         let path = format!("/api/session/{session_id}/interrupt");
         let response = self
             .request(reqwest::Method::POST, &path)
@@ -500,16 +551,103 @@ impl EngineClient {
                 response.status().as_u16()
             )));
         }
-        Ok(())
+        let value: Value = response
+            .json()
+            .await
+            .map_err(|e| XeloxyError::Engine(format!("POST {path} returned invalid JSON: {e}")))?;
+        Ok(value
+            .get("interrupted")
+            .and_then(Value::as_bool)
+            .unwrap_or(false))
     }
 
-    /// `GET /api/session` â€” list sessions.
+    /// `GET /api/session` — list every session the server knows about.
     pub async fn list_sessions(&self) -> Result<Vec<Session>> {
-        let value = self.get_json("/api/session").await?;
-        let envelope: Envelope<Vec<Session>> = serde_json::from_value(value).map_err(|e| {
-            XeloxyError::Engine(format!("session list did not match contract: {e}"))
-        })?;
+        Ok(self.list_sessions_page(None, None, None).await?.data)
+    }
+
+    /// `GET /api/session` — list one page of sessions.
+    ///
+    /// `parent_id` is the exact child filter documented by V2. The limit
+    /// bounds one page, and the opaque cursor continues from the page the
+    /// server returned before it.
+    pub async fn list_sessions_page(
+        &self,
+        parent_id: Option<&str>,
+        limit: Option<u32>,
+        cursor: Option<&str>,
+    ) -> Result<SessionPage> {
+        let mut query = Vec::new();
+        if let Some(parent_id) = parent_id {
+            query.push(("parentID", parent_id.to_string()));
+        }
+        if let Some(limit) = limit {
+            query.push(("limit", limit.to_string()));
+        }
+        if let Some(cursor) = cursor {
+            query.push(("cursor", cursor.to_string()));
+        }
+        let value = self.get_json_with_query("/api/session", &query).await?;
+        serde_json::from_value(value)
+            .map_err(|e| XeloxyError::Engine(format!("session list did not match contract: {e}")))
+    }
+
+    /// `GET /api/session/active` — the foreground sessions that are running.
+    pub async fn active_sessions(&self) -> Result<Vec<String>> {
+        let value = self.get_json("/api/session/active").await?;
+        let mut sessions = value
+            .get("data")
+            .and_then(Value::as_object)
+            .map(|sessions| sessions.keys().cloned().collect::<Vec<_>>())
+            .unwrap_or_default();
+        sessions.sort();
+        Ok(sessions)
+    }
+
+    /// `GET /api/session/{id}/permission` — pending permissions for one
+    /// session.
+    pub async fn session_permissions(&self, session_id: &str) -> Result<Vec<PermissionRequest>> {
+        let path = format!("/api/session/{session_id}/permission");
+        let value = self.get_json(&path).await?;
+        let envelope: Envelope<Vec<PermissionRequest>> =
+            serde_json::from_value(value).map_err(|e| {
+                XeloxyError::Engine(format!(
+                    "session permission list did not match contract: {e}"
+                ))
+            })?;
         Ok(envelope.data)
+    }
+
+    /// `GET /api/session/{id}/form` — pending forms for one session.
+    pub async fn session_forms(&self, session_id: &str) -> Result<Vec<QuestionRequest>> {
+        let path = format!("/api/session/{session_id}/form");
+        let value = self.get_json(&path).await?;
+        let envelope: Envelope<Vec<QuestionRequest>> =
+            serde_json::from_value(value).map_err(|e| {
+                XeloxyError::Engine(format!("session form list did not match contract: {e}"))
+            })?;
+        Ok(envelope.data)
+    }
+
+    /// `GET /api/session/{id}/message` — one page of a session transcript.
+    pub async fn session_messages(
+        &self,
+        session_id: &str,
+        limit: Option<u32>,
+        cursor: Option<&str>,
+    ) -> Result<SessionMessagesPage> {
+        let mut query = Vec::new();
+        if let Some(limit) = limit {
+            query.push(("limit", limit.to_string()));
+        }
+        if let Some(cursor) = cursor {
+            query.push(("cursor", cursor.to_string()));
+        }
+        let path = format!("/api/session/{session_id}/message");
+        let value = self.get_json_with_query(&path, &query).await?;
+        serde_json::from_value(value).map_err(|e| {
+            XeloxyError::Engine(format!("session message list did not match contract: {e}"))
+        })
     }
 
     /// `POST /api/session/{id}/prompt` â€” submit a prompt.

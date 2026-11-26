@@ -8,6 +8,8 @@
 //! Nothing here is a secret. The provider keys and the local password live
 //! in the OS vault.
 
+use std::path::Path;
+
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -492,13 +494,52 @@ pub struct AddWorkspaceRequest {
     pub folder: String,
 }
 
-/// Add a workspace.
-pub async fn add_workspace(
-    State(state): State<SharedState>,
-    Json(request): Json<AddWorkspaceRequest>,
-) -> Response {
-    let name = request.name.trim().to_string();
-    let folder = request.folder.trim().to_string();
+/// The older path-only request used by the first desktop build.
+#[derive(Debug, Deserialize)]
+pub struct LegacyAddWorkspaceRequest {
+    /// The folder it points at.
+    pub path: String,
+}
+
+/// The canonical path of a folder that exists on this machine.
+fn canonical_folder(folder: &str) -> Option<String> {
+    let canonical = std::fs::canonicalize(folder).ok()?;
+    let canonical = canonical.to_string_lossy();
+    Some(
+        canonical
+            .strip_prefix(r"\\?\")
+            .unwrap_or(&canonical)
+            .to_string(),
+    )
+}
+
+/// Whether two paths name the same folder.
+fn same_folder(left: &str, right: &str) -> bool {
+    match (canonical_folder(left), canonical_folder(right)) {
+        (Some(left), Some(right)) => left.eq_ignore_ascii_case(&right),
+        _ => left.trim().eq_ignore_ascii_case(right.trim()),
+    }
+}
+
+/// A useful name when the older request did not carry one.
+fn default_workspace_name(folder: &str) -> String {
+    Path::new(folder)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or("Workspace")
+        .to_string()
+}
+
+/// Register one real folder in both workspace stores.
+///
+/// The settings registry owns the stable id and display name. The canonical
+/// store owns the path used by conversations and file authorization. Both
+/// are written here so a workspace cannot appear in one place without
+/// appearing in the other.
+async fn register_workspace(state: &SharedState, name: &str, folder: &str) -> Response {
+    let name = name.trim().to_string();
+    let folder = folder.trim().to_string();
     if name.is_empty() || folder.is_empty() {
         return (
             StatusCode::BAD_REQUEST,
@@ -507,11 +548,19 @@ pub async fn add_workspace(
             .into_response();
     }
 
-    let mut settings = load(&state);
+    let Some(canonical) = canonical_folder(&folder) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "That folder is not on this machine." })),
+        )
+            .into_response();
+    };
+
+    let mut settings = load(state);
     if settings
         .workspaces
         .iter()
-        .any(|entry| entry.folder.eq_ignore_ascii_case(&folder))
+        .any(|entry| same_folder(&entry.folder, &canonical))
     {
         return (
             StatusCode::BAD_REQUEST,
@@ -520,13 +569,37 @@ pub async fn add_workspace(
             .into_response();
     }
 
+    /* Add the canonical folder first. If the settings cannot be written, the
+    new canonical entry is removed again so the two stores stay in step. */
+    let (canonical, was_known) = {
+        let store = state.sessions.read().await;
+        let was_known = store
+            .workspace_list()
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(&canonical));
+        match store.add_workspace(&folder) {
+            Ok(path) => (path, was_known),
+            Err(err) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "error": err.to_string() })),
+                )
+                    .into_response()
+            }
+        }
+    };
+
     let entry = WorkspaceEntry {
         id: format!("ws-{}", uuid::Uuid::new_v4()),
         name: name.clone(),
-        folder: folder.clone(),
+        folder: canonical.clone(),
     };
     settings.workspaces.push(entry.clone());
-    if let Err(err) = save(&state, &settings) {
+    if let Err(err) = save(state, &settings) {
+        if !was_known {
+            let store = state.sessions.read().await;
+            let _ = store.remove_workspace(&canonical);
+        }
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "error": format!("The workspace could not be saved: {err}") })),
@@ -534,18 +607,38 @@ pub async fn add_workspace(
             .into_response();
     }
 
-    /* The canonical store keeps the folder as well, so a conversation can
-    be bound to it and the rail can offer it. */
-    {
-        let store = state.sessions.read().await;
-        let _ = store.add_workspace(&folder);
-    }
-
     (
         StatusCode::CREATED,
-        Json(json!({ "ok": true, "workspace": entry, "message": format!("{name} was added.") })),
+        Json(json!({
+            "ok": true,
+            "workspace": entry,
+            "id": entry.id,
+            "name": entry.name,
+            "path": entry.folder,
+            "message": format!("{name} was added."),
+        })),
     )
         .into_response()
+}
+
+/// Add a named workspace.
+pub async fn add_workspace(
+    State(state): State<SharedState>,
+    Json(request): Json<AddWorkspaceRequest>,
+) -> Response {
+    register_workspace(&state, &request.name, &request.folder).await
+}
+
+/// Add a workspace through the older path-only route.
+///
+/// The route remains available for the first desktop build, but it uses the
+/// same registration path as the named workspace route.
+pub async fn add_legacy_workspace(
+    State(state): State<SharedState>,
+    Json(request): Json<LegacyAddWorkspaceRequest>,
+) -> Response {
+    let name = default_workspace_name(&request.path);
+    register_workspace(&state, &name, &request.path).await
 }
 
 /// What the person sends to rename or remove a workspace.

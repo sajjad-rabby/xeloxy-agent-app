@@ -242,6 +242,24 @@ b,strong{font-weight:var(--fw-bold)}
   display:grid;place-items:center;font-weight:var(--fw-bold);font-size:var(--fs-sm);
   box-shadow:var(--sh-accent),var(--glass-highlight);flex:none;
 }
+/* Provider marks sit beside the provider name. They use the same quiet
+   surface as the surrounding list, so a licensed mark reads as a mark and
+   not as another status card. The local-runtime mark uses XELOXY's accent;
+   an unknown remote provider gets its own stable monogram colour. */
+.provider-mark{
+  width:32px;height:32px;border-radius:var(--r-sm);display:grid;place-items:center;flex:none;
+  background:var(--surface-solid-2);color:var(--tx);border:1px solid var(--ln-strong);
+  box-shadow:var(--sh-1),var(--glass-highlight);overflow:hidden;
+}
+.provider-mark svg{width:19px;height:19px;display:block}
+.provider-mark--local{background:var(--ac-soft);color:var(--ac-strong);border-color:var(--ln-strong)}
+.provider-mark--monogram{
+  background:var(--provider-color);color:#fff;border-color:transparent;box-shadow:var(--sh-1);
+  font-weight:var(--fw-bold);letter-spacing:.02em;
+}
+.provider-identity{display:flex;align-items:center;gap:var(--s-3);min-width:0}
+.provider-identity>div{min-width:0}
+.provider-row .provider-identity{flex:1}
 .it{
   display:flex;align-items:center;gap:var(--s-3);width:100%;padding:var(--s-2) var(--s-3);
   text-align:left;border-radius:var(--r-sm);color:var(--tx-2);font-size:var(--fs-sm);
@@ -370,6 +388,146 @@ button.kb:hover{border-color:var(--ac);color:var(--tx)}
   transition:border-color var(--dur-mid) var(--ease),box-shadow var(--dur-mid) var(--ease);
 }
 .cb:focus-within{border-color:var(--ac);box-shadow:var(--sh-2),var(--sh-accent),var(--glass-highlight)}
+/* The child-agent rail is one quiet surface immediately above the composer.
+   It borrows the app's glass material and stays dense enough to read as
+   operational status rather than a collection of cards. */
+.sat,.fu-rail{
+  margin-bottom:var(--s-2);border:1px solid var(--glass-border);border-radius:var(--r-md);
+  background:var(--glass-bg-soft);box-shadow:var(--sh-1),var(--glass-highlight);overflow:hidden;
+}
+.sat-head{
+  width:100%;min-height:var(--ctl-h-md);display:flex;align-items:center;gap:var(--s-2);
+  padding:5px var(--s-3);text-align:left;color:var(--tx-2);
+  transition:background var(--dur-fast) var(--ease),color var(--dur-fast) var(--ease);
+}
+.sat-head:hover{background:var(--hv);color:var(--tx)}
+.sat-head b{font-size:var(--fs-sm)}
+.sat-summary{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mu);font-size:var(--fs-xs)}
+.sat-chevron{color:var(--mu);font-size:var(--fs-lg);line-height:1;transform:rotate(-90deg);transition:transform var(--dur-fast) var(--ease)}
+.sat[data-subagent-tracker-expanded=true] .sat-chevron{transform:rotate(90deg)}
+.sat-list{border-top:1px solid var(--ln)}
+.sat-list[hidden]{display:none}
+.sat-row{
+  display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:var(--s-3);
+  padding:5px var(--s-3);min-height:34px;
+}
+.sat-row+.sat-row{border-top:1px solid var(--ln)}
+.sat-name{display:flex;align-items:baseline;gap:var(--s-2);min-width:0;text-align:left;color:var(--tx-2)}
+.sat-name:hover{color:var(--tx)}
+.sat-name b{flex:none;font-size:var(--fs-xs)}
+.sat-name span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mu);font-size:var(--fs-xs)}
+.sat-status{font-size:var(--fs-2xs);white-space:nowrap;color:var(--mu)}
+.sat-status--working{color:var(--ac-strong)}
+.sat-status--attention{color:var(--wn)}
+.sat-status--error{color:var(--er)}
+.sat-status--done{color:var(--ok)}
+.sat-actions{display:flex;align-items:center;gap:var(--s-1)}
+.sat-action{
+  min-height:24px;padding:2px var(--s-2);border:1px solid transparent;border-radius:var(--r-pill);
+  color:var(--mu);font-size:var(--fs-2xs);white-space:nowrap;
+  transition:background var(--dur-fast) var(--ease),border-color var(--dur-fast) var(--ease),color var(--dur-fast) var(--ease);
+}
+.sat-action:hover{background:var(--hv);border-color:var(--glass-border);color:var(--tx)}
+.sat-action[hidden]{display:none}
+.sat-detail{margin-top:var(--s-4)}
+.sat-detail>.row{align-items:baseline}
+.sat-detail-status{margin-top:var(--s-1);color:var(--mu);font-size:var(--fs-xs)}
+.sat-messages{max-height:55vh;overflow:auto;margin-top:var(--s-3);border-top:1px solid var(--ln)}
+.sat-message{display:grid;grid-template-columns:52px minmax(0,1fr);gap:var(--s-3);padding:var(--s-3) 0;border-bottom:1px solid var(--ln)}
+.sat-message>div{min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--tx-2);font-size:var(--fs-sm)}
+.sat-message--user>div{color:var(--tx)}
+/* The desktop computer controls use the same material as the other rails.
+   The four buttons stay in one row, so the person can see what the
+   computer may be told to do without opening anything. */
+.cmpt{
+  margin-bottom:var(--s-2);border:1px solid var(--glass-border);border-radius:var(--r-md);
+  background:var(--glass-bg-soft);box-shadow:var(--sh-1),var(--glass-highlight);overflow:hidden;
+}
+.cmpt-head{
+  min-height:var(--ctl-h-md);display:flex;align-items:center;gap:var(--s-2);
+  padding:5px var(--s-3);border-bottom:1px solid var(--ln);color:var(--tx-2);
+}
+.cmpt-head b{font-size:var(--fs-sm)}
+.cmpt-state{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mu);font-size:var(--fs-xs)}
+.cmpt-window{color:var(--mu);font-size:var(--fs-2xs);white-space:nowrap}
+.cmpt-crew{list-style:none;margin:0;padding:0}
+.cmpt-member{
+  display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:baseline;gap:var(--s-2);
+  padding:5px var(--s-3);min-height:30px;border-top:1px solid var(--ln);
+}
+.cmpt-member b{font-size:var(--fs-xs);font-weight:var(--fw-medium)}
+.cmpt-member-app{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mu);font-size:var(--fs-xs)}
+.cmpt-member-state{font-size:var(--fs-2xs);white-space:nowrap;color:var(--mu)}
+.cmpt-member-state--working{color:var(--ac-strong)}
+.cmpt-member-state--paused{color:var(--wn)}
+.cmpt-member-state--done{color:var(--ok)}
+.cmpt-actions{display:flex;flex-wrap:wrap;gap:var(--s-1);padding:var(--s-2) var(--s-3);border-top:1px solid var(--ln)}
+.cmpt-btn{
+  min-height:26px;padding:2px var(--s-3);border:1px solid var(--glass-border);border-radius:var(--r-pill);
+  background:transparent;color:var(--tx-2);font-size:var(--fs-2xs);white-space:nowrap;
+  transition:background var(--dur-fast) var(--ease),border-color var(--dur-fast) var(--ease),color var(--dur-fast) var(--ease);
+}
+.cmpt-btn:hover:not([disabled]){background:var(--hv);color:var(--tx)}
+.cmpt-btn[disabled]{opacity:.45;cursor:not-allowed}
+.cmpt-note,.cmpt-error{padding:0 var(--s-3) var(--s-2);font-size:var(--fs-2xs);line-height:1.45}
+.cmpt-note{color:var(--mu)}
+.cmpt-error{color:var(--er)}
+/* The follow-up rail uses the same material and spacing language as the
+   child-agent rail. Rows share one surface; only the text and status change
+   inside it. */
+.fu-head{
+  min-height:var(--ctl-h-md);display:flex;align-items:center;justify-content:space-between;
+  padding:5px var(--s-3);color:var(--tx-2);font-size:var(--fs-sm);font-weight:var(--fw-medium);
+  border-bottom:1px solid var(--ln);
+}
+.fu-count{
+  min-width:20px;height:20px;padding:0 6px;border-radius:var(--r-pill);display:inline-grid;place-items:center;
+  background:var(--hv);color:var(--mu);font-size:var(--fs-2xs);font-weight:var(--fw-semibold);
+}
+.fu-list{
+  max-height:min(30vh,320px);overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;
+}
+.fu-row{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:var(--s-3);
+  min-height:38px;padding:5px var(--s-3);
+}
+.fu-row+.fu-row{border-top:1px solid var(--ln)}
+.fu-copy{
+  min-width:0;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;
+  gap:2px var(--s-3);
+}
+.fu-text{
+  min-width:0;grid-column:1;grid-row:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  color:var(--tx);font-size:var(--fs-sm);
+}
+.fu-meta{
+  grid-column:2;grid-row:1;display:flex;align-items:center;gap:var(--s-2);
+  color:var(--mu);font-size:var(--fs-2xs);white-space:nowrap;
+}
+.fu-reason{
+  grid-column:1/-1;grid-row:2;color:var(--er);font-size:var(--fs-2xs);line-height:1.45;
+  overflow-wrap:anywhere;
+}
+.fu-status--sending,.fu-status--unknown,.fu-status--running,.fu-status--retrying{color:var(--ac-strong)}
+.fu-status--failed{color:var(--er)}
+.fu-status--completed{color:var(--ok)}
+.fu-actions{display:flex;align-items:center;gap:var(--s-1)}
+.fu-act{
+  min-height:24px;padding:2px var(--s-2);border:1px solid transparent;border-radius:var(--r-pill);
+  color:var(--mu);font-size:var(--fs-2xs);white-space:nowrap;
+  transition:background var(--dur-fast) var(--ease),border-color var(--dur-fast) var(--ease),color var(--dur-fast) var(--ease);
+}
+.fu-act:hover{background:var(--hv);border-color:var(--glass-border);color:var(--tx)}
+.fu-remove{width:24px;padding:2px 5px;display:inline-grid;place-items:center}
+.fu-remove svg{width:14px;height:14px;display:block}
+/* Queue and Steer sit in the composer control row. They use the same height
+   as the adjacent icon controls and the same single interaction language. */
+.fu-mode{
+  min-height:var(--ctl-h-sm);padding:2px var(--s-3);border:1px solid var(--glass-border);border-radius:var(--r-pill);
+  background:var(--glass-bg-soft);color:var(--tx-2);font-size:var(--fs-xs);white-space:nowrap;
+  box-shadow:var(--glass-highlight);transition:border-color var(--dur-fast) var(--ease),color var(--dur-fast) var(--ease),background var(--dur-fast) var(--ease);
+}
+.fu-mode:hover{border-color:var(--ac);color:var(--tx);background:var(--hv)}
 textarea{width:100%;background:none;border:0;color:var(--tx);resize:none;outline:0;min-height:44px;font-size:var(--fs-md)}
 .pop{
   position:absolute;z-index:20;background:var(--glass-bg-strong);border:1px solid var(--glass-border-strong);
@@ -433,7 +591,103 @@ input[type="datetime-local"],input[type="date"],input[type="time"]{padding-top:5
 .tb tbody tr:hover{background:var(--hv)}
 
 /* ------------------------------------------------------------------
-   11. Status, utilities, code
+   11. Local disassembler
+   ------------------------------------------------------------------ */
+.sr-only{
+  position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;
+  overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important;
+}
+.tool-tabs{
+  display:flex;align-items:flex-end;gap:var(--s-1);margin-bottom:var(--s-4);
+  border-bottom:1px solid var(--ln);
+}
+.tool-tab{
+  min-height:var(--ctl-h-md);padding:0 var(--s-3);border:0;border-bottom:2px solid transparent;
+  color:var(--mu);font-size:var(--fs-sm);font-weight:var(--fw-medium);
+  transition:color var(--dur-fast) var(--ease),border-color var(--dur-fast) var(--ease),background var(--dur-fast) var(--ease);
+}
+.tool-tab:hover{color:var(--tx);background:var(--hv)}
+.tool-tab.on{color:var(--tx);border-bottom-color:var(--ac)}
+.disasm-intro{
+  display:flex;align-items:flex-start;justify-content:space-between;gap:var(--s-4);margin-bottom:var(--s-4);
+}
+.disasm-intro h1{font-size:var(--fs-xl)}
+.disasm-intro p{margin:5px 0 0;color:var(--mu);font-size:var(--fs-sm);max-width:62ch}
+.disasm-intro>.chip{
+  flex:0 1 auto;max-width:100%;white-space:normal;text-align:left;
+  border-radius:var(--r-sm);line-height:1.45;
+}
+.disasm-picker{display:grid;gap:var(--s-3);margin-bottom:var(--s-4)}
+.disasm-field{display:grid;gap:6px}
+.disasm-field>label{color:var(--mu);font-size:var(--fs-xs);font-weight:var(--fw-medium)}
+.disasm-field>.row{gap:var(--s-2)}
+.disasm-field .row>.in{flex:1 1 280px}
+.disasm-files{
+  max-height:240px;overflow:auto;overscroll-behavior:contain;border-top:1px solid var(--ln);
+}
+.disasm-file{
+  width:100%;display:flex;align-items:center;justify-content:space-between;gap:var(--s-3);
+  min-height:36px;padding:5px var(--s-2);border:0;border-bottom:1px solid var(--ln);
+  background:transparent;color:var(--tx-2);text-align:left;font-size:var(--fs-sm);
+}
+.disasm-file:hover,.disasm-file:focus-visible{background:var(--hv);color:var(--tx)}
+.disasm-file span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.disasm-result{display:grid;gap:var(--s-3);margin-top:var(--s-4)}
+.disasm-result-title{align-items:baseline}
+.disasm-result-title>div{display:flex;align-items:baseline;gap:var(--s-2);min-width:0}
+.disasm-meta{display:grid;gap:var(--s-3)}
+.disasm-facts{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:var(--s-3)}
+.disasm-facts>div{min-width:0}
+.disasm-facts span{display:block;margin-bottom:3px;color:var(--mu);font-size:var(--fs-2xs)}
+.disasm-facts b{display:block;overflow-wrap:anywhere;font-size:var(--fs-sm);font-weight:var(--fw-semibold)}
+.disasm-hash{grid-column:1/-1;padding-top:var(--s-2);border-top:1px solid var(--ln)}
+.disasm-hash b{font-size:var(--fs-xs);font-weight:var(--fw-medium);word-break:break-all}
+.disasm-sections{border-top:1px solid var(--ln);padding-top:var(--s-3)}
+.disasm-sections summary{display:flex;align-items:center;gap:var(--s-2);cursor:pointer}
+.disasm-table-wrap{overflow:auto;overscroll-behavior:contain;border:1px solid var(--ln);border-radius:var(--r-sm)}
+.disasm-sections .disasm-table-wrap{margin-top:var(--s-3)}
+.disasm-table{min-width:720px}
+.disasm-table th{position:sticky;top:0;z-index:1;background:var(--glass-bg-strong)}
+.disasm-instruction-table{min-width:900px}
+.disasm-bytes{white-space:nowrap;color:var(--tx-2)}
+.disasm-mnemonic{color:var(--ac-strong);white-space:nowrap}
+.disasm-operands{color:var(--tx)}
+.disasm-instructions{overflow:hidden}
+.disasm-pagination{
+  display:flex;align-items:center;justify-content:space-between;gap:var(--s-3);flex-wrap:wrap;
+  padding:var(--s-3);border-top:1px solid var(--ln);background:var(--glass-bg-soft);
+}
+.disasm-page{white-space:nowrap;color:var(--tx-2);font-size:var(--fs-xs);font-variant-numeric:tabular-nums}
+.disasm-page-size select{width:82px}
+.disasm-limit{
+  flex:1 1 100%;display:flex;align-items:center;justify-content:space-between;gap:var(--s-3);
+  padding-top:var(--s-2);border-top:1px solid var(--ln);font-size:var(--fs-xs);
+}
+.disasm-limit>span{min-width:0;overflow-wrap:anywhere}
+.disasm-error{
+  display:grid;gap:4px;margin-bottom:var(--s-3);padding:var(--s-3);
+  border:1px solid rgba(244,125,120,.35);border-radius:var(--r-md);background:rgba(244,125,120,.08);color:var(--er);
+}
+.disasm-error b{font-size:var(--fs-sm)}
+.disasm-error div{color:var(--tx-2);font-size:var(--fs-xs);line-height:1.5;overflow-wrap:anywhere}
+.disasm-empty{display:grid;gap:5px}
+.disasm-empty p{margin:0}
+@media(max-width:900px){
+  .disasm-facts{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .disasm-intro{align-items:stretch;flex-direction:column}
+  .disasm-intro>.chip{align-self:flex-start}
+}
+@media(max-width:700px){
+  .disasm-field>.row{align-items:stretch;flex-direction:column}
+  .disasm-field .row>.in{flex:none;width:100%}
+  .disasm-pagination{align-items:flex-start;flex-direction:column}
+  .disasm-page-size{width:100%}
+  .disasm-page-size select{width:100%}
+  .disasm-limit{align-items:flex-start;flex-direction:column}
+}
+
+/* ------------------------------------------------------------------
+   12. Status, utilities, code
    ------------------------------------------------------------------ */
 .row{display:flex;align-items:center;gap:var(--s-2)}.sp{flex:1}
 .ok{color:var(--ok)}.wn{color:var(--wn)}.er{color:var(--er)}.info{color:var(--info)}
@@ -571,6 +825,25 @@ html.hidebar .hd{display:none}
   .app>.sd .wr .it{flex:none;width:32px;height:32px;min-height:32px;padding:0;justify-content:center}
   .app>.sd .wr .it>span:not(.dot){display:none}
   .app>.sd .wr .hv{display:none}
+  /* A narrow composer keeps the child's name and controls on one line and
+     moves its status under the name, so neither control is pushed out of
+     the rail. */
+  .sat-row{grid-template-columns:minmax(0,1fr) auto;gap:2px var(--s-3)}
+  .sat-name{grid-column:1;grid-row:1}
+  .sat-status{grid-column:1;grid-row:2}
+  .sat-actions{grid-column:2;grid-row:1/span 2}
+  /* The follow-up metadata moves below the text on a narrow rail, and a
+     failure reason gets a full row so it is never clipped away. */
+  .fu-copy{grid-template-columns:minmax(0,1fr)}
+  .fu-text{grid-column:1;grid-row:1}
+  .fu-meta{grid-column:1;grid-row:2}
+  .fu-reason{grid-column:1;grid-row:3}
+  /* The composer controls wrap as a group. Queue and Continue keep enough
+     room for their labels while the model and workspace chips move above. */
+  .cmp-controls{flex-wrap:wrap;gap:var(--s-1)}
+  .cmp-controls .sp{display:none}
+  .cmp-controls .chip{max-width:min(46vw,220px)}
+  .cmp-controls .fu-mode{flex:1 1 84px}
 }
 @media(max-height:640px){.body{padding:var(--s-3)}.hd{height:42px}.sr{padding:var(--s-2) 0}}
 

@@ -1,13 +1,14 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "XELOXY",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "identifier": "com.xeloxy.desktop",
   "build": {
     "frontendDist": "dist"
   },
   "app": {
     "windows": [],
+    "withGlobalTauri": true,
     "security": {
       "csp": null
     }

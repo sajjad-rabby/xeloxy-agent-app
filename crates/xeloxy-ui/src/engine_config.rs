@@ -15,11 +15,15 @@
 //!   The V2 name for the agent's prompt is `system`.
 //! * `provider` — the providers XELOXY has connected, so the sidecar can
 //!   serve them without reading another application's configuration.
+//! * `plugin` — the computer plugin XELOXY ships, so the sidecar can reach
+//!   the local bridge that owns the native helper.
 //!
 //! The provider keys are not in the file. The file names the environment
 //! variable the key is handed to the sidecar in with `{env:NAME}`, and the
 //! supervisor gives the child process that variable. The secret is never
-//! written down.
+//! written down. The bridge's bearer token is not in the file either: it
+//! travels in the runtime environment, which is a separate channel from the
+//! provider credentials.
 
 use std::path::{Path, PathBuf};
 
@@ -68,6 +72,96 @@ pub fn config() -> Value {
         },
         "default_agent": AGENT_NAME
     })
+}
+
+/// The name of the folder the computer plugin lives in.
+pub const PLUGIN_DIR_NAME: &str = "xeloxy-computer";
+
+/// The entry point the engine looks for at the root of a plugin folder.
+///
+/// The engine imports the folder itself, not a file inside it, and it only
+/// looks for an entry point at the root. A folder whose root holds none of
+/// these is loaded as an empty plugin.
+const PLUGIN_ENTRY_FILES: [&str; 3] = ["index.ts", "index.js", "server.js"];
+
+/// How far up the tree the source folder is looked for.
+///
+/// The program is built into `target/debug`, so the source tree is three
+/// levels up. The bound keeps a search from wandering to the root of a
+/// drive and finding something that is not XELOXY's.
+const PLUGIN_SEARCH_DEPTH: usize = 6;
+
+/// The computer plugin the sidecar is given.
+///
+/// The engine loads a plugin from a **directory**, and it looks for an
+/// entry point at the root of that directory. The folder is named by an
+/// absolute path with forward slashes, which is the form the engine turns
+/// into a file URL itself. A percent-encoded `file://` URL also works, but
+/// the plain path needs no encoding and therefore cannot be broken by a
+/// folder whose name holds a space or a character outside ASCII.
+///
+/// The folder is looked for in three places, in this order:
+///
+/// 1. beside the program — `plugins/xeloxy-computer` — which is where the
+///    installer puts it, so an installed copy loads the plugin it shipped;
+/// 2. up the tree from the program, which finds the source folder a
+///    development build was made from;
+/// 3. up the tree from the working directory, for the same reason.
+///
+/// `None` means there is no plugin to load. The sidecar then has no
+/// computer tools, which is an honest state rather than a broken one.
+pub fn plugin_directory() -> Option<PathBuf> {
+    plugin_directory_from(
+        xeloxy_engine::config::program_dir().as_deref(),
+        std::env::current_dir().ok().as_deref(),
+    )
+}
+
+/// The plugin folder, given the two places the search starts from.
+///
+/// The two are parameters so the order can be tested without changing the
+/// machine.
+pub fn plugin_directory_from(program: Option<&Path>, current: Option<&Path>) -> Option<PathBuf> {
+    if let Some(dir) = program {
+        // The installed layout: the plugin travels with the program.
+        let beside = dir.join("plugins").join(PLUGIN_DIR_NAME);
+        if has_entry_point(&beside) {
+            return Some(beside);
+        }
+        // The development layout: the program sits in the build folder of
+        // the source tree it was built from.
+        for ancestor in dir.ancestors().skip(1).take(PLUGIN_SEARCH_DEPTH) {
+            let candidate = ancestor.join("plugins").join(PLUGIN_DIR_NAME);
+            if has_entry_point(&candidate) {
+                return Some(candidate);
+            }
+        }
+    }
+    if let Some(dir) = current {
+        for ancestor in dir.ancestors().take(PLUGIN_SEARCH_DEPTH) {
+            let candidate = ancestor.join("plugins").join(PLUGIN_DIR_NAME);
+            if has_entry_point(&candidate) {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// Whether a folder holds an entry point the engine can import.
+fn has_entry_point(directory: &Path) -> bool {
+    PLUGIN_ENTRY_FILES
+        .iter()
+        .any(|name| directory.join(name).is_file())
+}
+
+/// The name the engine knows the plugin folder by.
+///
+/// The path is absolute and uses forward slashes. The engine turns it into
+/// a file URL itself, percent-encoding whatever needs encoding, so a folder
+/// whose name holds a space is loaded the same way as any other.
+pub fn plugin_spec(directory: &Path) -> String {
+    directory.to_string_lossy().replace('\\', "/")
 }
 
 /// The environment variable a provider's key is handed to the sidecar in.
@@ -180,10 +274,12 @@ pub fn config_with_providers(
 /// The environment variables the sidecar is given for the provider keys.
 pub fn provider_env(
     providers: &[ProviderDefinition],
+    connected: &[String],
     keys: &dyn Fn(&str) -> Option<String>,
 ) -> Vec<(String, String)> {
     providers
         .iter()
+        .filter(|provider| connected.iter().any(|id| id == &provider.id))
         .filter_map(|provider| {
             let key = keys(&provider.id)?;
             Some((provider_env_name(&provider.id), key))
@@ -215,6 +311,10 @@ pub fn config_path(paths: &XeloxyPaths) -> PathBuf {
 /// the sidecar without a manual step. It holds no secret: the provider keys
 /// stay in the credential vault and are handed to the sidecar through the
 /// environment.
+///
+/// The computer plugin is named in the file when it is found. The engine
+/// loads it from the folder XELOXY points at, so the sidecar can call the
+/// bridge without XELOXY handing out any credential in the file.
 pub fn write(
     paths: &XeloxyPaths,
     providers: &[ProviderDefinition],
@@ -225,7 +325,11 @@ pub fn write(
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let text = serde_json::to_string_pretty(&config_with_providers(providers, models, connected))
+    let mut value = config_with_providers(providers, models, connected);
+    if let Some(directory) = plugin_directory() {
+        value["plugin"] = json!([plugin_spec(&directory)]);
+    }
+    let text = serde_json::to_string_pretty(&value)
         .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
     std::fs::write(&path, text)?;
     Ok(path)
@@ -324,6 +428,34 @@ mod tests {
         assert!(path.ends_with("engine/config/opencode/opencode.json"));
     }
 
+    /// The bridge's bearer value reaches the sidecar through the runtime
+    /// environment and never through the file on disk.
+    ///
+    /// The file is readable by anything that can read the profile, so a
+    /// credential in it would not be a secret. The runtime environment is a
+    /// separate channel from the provider credentials, and it is redacted
+    /// out of the sidecar's output before it is logged.
+    #[test]
+    fn the_written_configuration_carries_no_bridge_credential() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let paths = XeloxyPaths::new(dir.path().join("profile"));
+        paths.ensure().expect("the profile is created");
+        let path = write(&paths, &[], &[], &[]).expect("the configuration is written");
+        let text = std::fs::read_to_string(&path).expect("the configuration is readable");
+        assert!(
+            !text.contains(crate::computer_bridge::BRIDGE_TOKEN_ENV),
+            "the token variable was written: {text}"
+        );
+        assert!(
+            !text.contains(crate::computer_bridge::BRIDGE_URL_ENV),
+            "the url variable was written: {text}"
+        );
+        assert!(
+            !text.contains("Bearer "),
+            "a bearer value was written: {text}"
+        );
+    }
+
     fn nvidia() -> ProviderDefinition {
         ProviderDefinition {
             id: "nvidia-nim".to_string(),
@@ -401,7 +533,7 @@ mod tests {
 
     #[test]
     fn the_key_is_handed_over_in_the_environment() {
-        let env = provider_env(&[nvidia()], &|id: &str| {
+        let env = provider_env(&[nvidia()], &["nvidia-nim".to_string()], &|id: &str| {
             (id == "nvidia-nim").then(|| "secret-key".to_string())
         });
         assert_eq!(
@@ -414,8 +546,14 @@ mod tests {
     }
 
     #[test]
+    fn a_disconnected_provider_is_not_handed_over() {
+        let env = provider_env(&[nvidia()], &[], &|_| Some("secret-key".to_string()));
+        assert!(env.is_empty());
+    }
+
+    #[test]
     fn a_provider_without_a_key_is_not_handed_over() {
-        let env = provider_env(&[nvidia()], &|_| None);
+        let env = provider_env(&[nvidia()], &["nvidia-nim".to_string()], &|_| None);
         assert!(env.is_empty());
     }
 
@@ -425,5 +563,59 @@ mod tests {
         let path = dir.path().join("opencode.json");
         std::fs::write(&path, r#"{"default_agent":"someone-else"}"#).unwrap();
         assert!(!is_ours(&path));
+    }
+
+    fn plugin_folder(root: &Path) -> PathBuf {
+        let folder = root.join("plugins").join(PLUGIN_DIR_NAME);
+        std::fs::create_dir_all(&folder).expect("the plugin folder is created");
+        std::fs::write(
+            folder.join("index.ts"),
+            "export { default } from \"./src/index.ts\";",
+        )
+        .expect("the entry point is written");
+        folder
+    }
+
+    #[test]
+    fn the_plugin_the_installer_shipped_is_found_beside_the_program() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let folder = plugin_folder(dir.path());
+        let found = plugin_directory_from(Some(dir.path()), None).expect("the plugin is found");
+        assert_eq!(found, folder);
+    }
+
+    #[test]
+    fn the_plugin_in_the_source_tree_is_found_from_a_build_folder() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let folder = plugin_folder(dir.path());
+        let built = dir.path().join("target").join("debug");
+        std::fs::create_dir_all(&built).expect("the build folder is created");
+        let found = plugin_directory_from(Some(&built), None).expect("the plugin is found");
+        assert_eq!(found, folder);
+    }
+
+    #[test]
+    fn a_folder_without_an_entry_point_is_not_a_plugin() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let folder = dir.path().join("plugins").join(PLUGIN_DIR_NAME);
+        std::fs::create_dir_all(&folder).expect("the folder is created");
+        // The engine imports the root entry point and nothing else, so a
+        // folder that holds only the sources is loaded as an empty plugin.
+        std::fs::write(folder.join("src-index.ts"), "// not an entry point").unwrap();
+        assert!(plugin_directory_from(Some(dir.path()), None).is_none());
+    }
+
+    #[test]
+    fn the_plugin_is_named_by_an_absolute_path_with_forward_slashes() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let folder = plugin_folder(dir.path());
+        let spec = plugin_spec(&folder);
+        assert!(Path::new(&spec).is_absolute(), "the path was {spec}");
+        assert!(!spec.contains('\\'), "the path was {spec}");
+        // A space in the folder is left as it is: the engine percent-encodes
+        // the path itself, so a space does not have to be encoded here.
+        assert!(!spec.contains("%20"));
+        // The named folder is the folder that was found.
+        assert_eq!(Path::new(&spec), folder);
     }
 }

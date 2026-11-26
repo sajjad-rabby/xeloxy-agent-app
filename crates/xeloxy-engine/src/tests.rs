@@ -254,14 +254,8 @@ async fn spawn_canned_server(routes: HashMap<String, (u16, String)>) -> u16 {
                 }
             };
             let head = String::from_utf8_lossy(&buf[..head_end]).to_string();
-            let path = head
-                .split_whitespace()
-                .nth(1)
-                .unwrap_or("/")
-                .split('?')
-                .next()
-                .unwrap_or("/")
-                .to_string();
+            let target = head.split_whitespace().nth(1).unwrap_or("/").to_string();
+            let path = target.split('?').next().unwrap_or("/").to_string();
             let content_length = head
                 .to_ascii_lowercase()
                 .lines()
@@ -280,12 +274,16 @@ async fn spawn_canned_server(routes: HashMap<String, (u16, String)>) -> u16 {
                 buf.extend_from_slice(&chunk[..n]);
             }
 
-            let served = routes
-                .iter()
-                .find(|(pattern, _)| match pattern.strip_suffix('*') {
-                    Some(prefix) => path.starts_with(prefix),
-                    None => path == pattern.as_str(),
-                });
+            let served = routes.iter().find(|(pattern, _)| {
+                if pattern.contains('?') {
+                    target == pattern.as_str()
+                } else {
+                    match pattern.strip_suffix('*') {
+                        Some(prefix) => path.starts_with(prefix),
+                        None => path == pattern.as_str(),
+                    }
+                }
+            });
             let (status, body) = served
                 .map(|(_, (status, body))| (*status, body.clone()))
                 .unwrap_or((404, "{\"error\":\"not found\"}".to_string()));
@@ -663,4 +661,193 @@ async fn a_permission_request_is_read_in_the_v2_shape() {
     assert_eq!(requests[0].action, "shell");
     assert_eq!(requests[0].resources, vec!["git push *".to_string()]);
     assert_eq!(requests[0].session_id.as_deref(), Some("ses_1"));
+}
+
+/// Child sessions are listed through the exact `parentID` filter and the
+/// result keeps the page cursor and the terminal session fields.
+#[tokio::test]
+async fn child_sessions_are_listed_by_parent_id() {
+    let mut routes = HashMap::new();
+    routes.insert(
+        "/api/session?parentID=ses_parent&limit=25".to_string(),
+        (
+            200,
+            serde_json::json!({
+                "data": [{
+                    "id": "ses_child",
+                    "parentID": "ses_parent",
+                    "agent": "reviewer",
+                    "title": "Review the change",
+                    "outcome": "succeeded",
+                    "time": { "created": 10, "updated": 20 },
+                }],
+                "cursor": { "next": "next-page" },
+            })
+            .to_string(),
+        ),
+    );
+
+    let port = spawn_canned_server(routes).await;
+    let client = EngineClient::new(format!("http://127.0.0.1:{port}"));
+    let page = client
+        .list_sessions_page(Some("ses_parent"), Some(25), None)
+        .await
+        .expect("the child page is read");
+
+    assert_eq!(page.data.len(), 1);
+    assert_eq!(page.data[0].parent_id.as_deref(), Some("ses_parent"));
+    assert_eq!(page.data[0].outcome.as_deref(), Some("succeeded"));
+    assert_eq!(
+        page.data[0].time.as_ref().map(|time| time.created),
+        Some(10.0)
+    );
+    assert_eq!(page.cursor.next.as_deref(), Some("next-page"));
+}
+
+/// The foreground sessions that are running are listed from the V2 active
+/// map. An empty map means nothing is active.
+#[tokio::test]
+async fn active_sessions_are_read_from_the_v2_map() {
+    let mut routes = HashMap::new();
+    routes.insert(
+        "/api/session/active".to_string(),
+        (
+            200,
+            serde_json::json!({
+                "data": {
+                    "ses_child": { "type": "running" },
+                    "ses_parent": { "type": "running" },
+                }
+            })
+            .to_string(),
+        ),
+    );
+
+    let port = spawn_canned_server(routes).await;
+    let client = EngineClient::new(format!("http://127.0.0.1:{port}"));
+    let active = client
+        .active_sessions()
+        .await
+        .expect("the active map is read");
+    assert_eq!(
+        active,
+        vec!["ses_child".to_string(), "ses_parent".to_string()]
+    );
+}
+
+/// A pending permission is read for one session, not from the global
+/// location queue.
+#[tokio::test]
+async fn a_session_permission_is_read_from_its_own_route() {
+    let mut routes = HashMap::new();
+    routes.insert(
+        "/api/session/ses_child/permission".to_string(),
+        (
+            200,
+            serde_json::json!({
+                "data": [{
+                    "id": "per_child",
+                    "sessionID": "ses_child",
+                    "action": "edit",
+                    "resources": ["src/lib.rs"],
+                }]
+            })
+            .to_string(),
+        ),
+    );
+
+    let port = spawn_canned_server(routes).await;
+    let client = EngineClient::new(format!("http://127.0.0.1:{port}"));
+    let requests = client
+        .session_permissions("ses_child")
+        .await
+        .expect("the session permission is read");
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].session_id.as_deref(), Some("ses_child"));
+    assert_eq!(requests[0].action, "edit");
+}
+
+/// A pending form is read for one session and keeps the fields the person
+/// is expected to answer.
+#[tokio::test]
+async fn a_session_form_is_read_from_its_own_route() {
+    let mut routes = HashMap::new();
+    routes.insert(
+        "/api/session/ses_child/form".to_string(),
+        (
+            200,
+            serde_json::json!({
+                "data": [{
+                    "id": "frm_child",
+                    "sessionID": "ses_child",
+                    "title": "Choose a target",
+                    "metadata": {},
+                    "fields": [{ "name": "target" }],
+                }]
+            })
+            .to_string(),
+        ),
+    );
+
+    let port = spawn_canned_server(routes).await;
+    let client = EngineClient::new(format!("http://127.0.0.1:{port}"));
+    let forms = client
+        .session_forms("ses_child")
+        .await
+        .expect("the session form is read");
+    assert_eq!(forms.len(), 1);
+    assert_eq!(forms[0].session_id.as_deref(), Some("ses_child"));
+    assert_eq!(forms[0].title.as_deref(), Some("Choose a target"));
+}
+
+/// The child transcript is read as a bounded page and keeps the opaque
+/// continuation cursor.
+#[tokio::test]
+async fn session_messages_are_read_as_a_bounded_page() {
+    let mut routes = HashMap::new();
+    routes.insert(
+        "/api/session/ses_child/message?limit=50".to_string(),
+        (
+            200,
+            serde_json::json!({
+                "data": [
+                    { "id": "msg_user", "role": "user", "content": "Review it" },
+                    { "id": "msg_assistant", "role": "assistant", "content": "Reviewed" },
+                ],
+                "cursor": { "next": "more-messages" },
+            })
+            .to_string(),
+        ),
+    );
+
+    let port = spawn_canned_server(routes).await;
+    let client = EngineClient::new(format!("http://127.0.0.1:{port}"));
+    let page = client
+        .session_messages("ses_child", Some(50), None)
+        .await
+        .expect("the message page is read");
+    assert_eq!(page.data.len(), 2);
+    assert_eq!(
+        page.data[0].get("content").and_then(|value| value.as_str()),
+        Some("Review it")
+    );
+    assert_eq!(page.cursor.next.as_deref(), Some("more-messages"));
+}
+
+/// Interrupting a child says whether the server actually stopped it.
+#[tokio::test]
+async fn an_interrupt_reports_whether_the_session_was_stopped() {
+    let mut routes = HashMap::new();
+    routes.insert(
+        "/api/session/ses_child/interrupt".to_string(),
+        (200, serde_json::json!({ "interrupted": true }).to_string()),
+    );
+
+    let port = spawn_canned_server(routes).await;
+    let client = EngineClient::new(format!("http://127.0.0.1:{port}"));
+    let interrupted = client
+        .interrupt("ses_child")
+        .await
+        .expect("the interrupt is accepted");
+    assert!(interrupted);
 }

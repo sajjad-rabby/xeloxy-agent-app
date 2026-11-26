@@ -47,6 +47,23 @@ pub struct WriteOutcome {
     pub created: bool,
 }
 
+/// The bytes of a binary file.
+///
+/// The text reader deliberately returns no content for a binary file. The
+/// local disassembler needs the original bytes, so it uses this separate
+/// read path rather than trying to reconstruct them from text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileBytes {
+    /// Path relative to the project root.
+    pub path: String,
+    /// The exact bytes read from disk.
+    pub bytes: Vec<u8>,
+    /// Size in bytes.
+    pub size: u64,
+    /// Last modification time in epoch milliseconds.
+    pub modified_ms: i64,
+}
+
 /// A file operation that was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileDenied {
@@ -151,6 +168,27 @@ impl FileService {
             is_binary,
             size: bytes.len() as u64,
             modified_ms: modified_ms(&path),
+        })
+    }
+
+    /// Read the exact bytes of a file.
+    ///
+    /// This is the read path for local binary inspection. It applies the same
+    /// workspace and permission checks as [`FileService::read`], but does not
+    /// attempt to decode the bytes as text.
+    pub fn read_bytes(&self, relative: &str) -> FileResult<FileBytes> {
+        self.require(Capability::FsRead)?;
+        let path = self.resolve(relative)?;
+        if !path.exists() {
+            return Err(FileDenied::NotFound(relative.to_string()));
+        }
+        let bytes =
+            std::fs::read(&path).map_err(|e| FileDenied::Io(format!("{}: {e}", path.display())))?;
+        Ok(FileBytes {
+            path: self.guard.display(&path),
+            size: bytes.len() as u64,
+            modified_ms: modified_ms(&path),
+            bytes,
         })
     }
 
@@ -446,5 +484,27 @@ mod tests {
             Err(FileDenied::Binary("blob.bin".to_string()))
         );
         assert!(svc.read("blob.bin").unwrap().is_binary);
+    }
+
+    #[test]
+    fn read_bytes_keeps_the_exact_binary_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let svc = FileService::new(dir.path(), PermissionSet::read_only());
+        let expected = vec![0u8, 1, 2, 255];
+        std::fs::write(dir.path().join("blob.bin"), &expected).unwrap();
+
+        let content = svc.read_bytes("blob.bin").unwrap();
+        assert_eq!(content.bytes, expected);
+        assert_eq!(content.size, 4);
+        assert_eq!(content.path, "blob.bin");
+    }
+
+    #[test]
+    fn read_bytes_refuses_a_path_outside_the_root() {
+        let (_dir, svc) = service();
+        assert_eq!(
+            svc.read_bytes("../secret.bin"),
+            Err(FileDenied::OutsideRoot)
+        );
     }
 }

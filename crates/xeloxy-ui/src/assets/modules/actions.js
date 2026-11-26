@@ -61,7 +61,16 @@ import { api } from "./api.js";
 import { $ } from "./dom.js";
 import { setAvatarState, setAvatarMouth } from "./avatar.js";
 import { render, toast } from "./render.js";
-import { ENGINE_NAMES, loadAll, refreshAutos, refreshBoard, refreshCache, refreshKiri, refreshLocalModels, refreshMcp, refreshProfiles, refreshSkills, stopWatchingLocalModels, watchLocalModels } from "./loader.js";
+import { clearDraft, flushDraft, forgetDraft, hasDirtyDraft, rememberDraft, restoreDraft, restoreFailedDraft, scheduleDraftSave } from "./drafts.js";
+import { classifyChatReply, followUpItemPath, isFollowUpDelivery, resolveDelivery } from "./followups.js";
+import { executableFiles, normalizeDisassembly } from "./disassembler.js";
+import {
+  COMPUTER_COMMANDS,
+  desktopShellAvailable,
+  invokeComputer,
+  normalizeComputer,
+} from "./computer.js";
+import { ENGINE_NAMES, clearComputer, clearFollowUps, loadAll, refreshAutos, refreshBoard, refreshCache, refreshComputer, refreshFollowUps, refreshKiri, refreshLocalModels, refreshMcp, refreshProfiles, refreshSkills, refreshSubagents, stopWatchingLocalModels, watchLocalModels } from "./loader.js";
 import { LABELS } from "./views/board.js";
 
 /* Ask the backend for something, and report a failure honestly. */
@@ -85,6 +94,54 @@ async function callWithReason(path, options, failureMessage) {
     toast(reason, true);
     return { body: null, reason };
   }
+}
+
+/* Read the executable files in a bound workspace. */
+async function loadDisassemblerTree(folder) {
+  const disassembler = state.disasm;
+  disassembler.files = [];
+  disassembler.treeLoaded = false;
+  if (!folder) {
+    render();
+    return;
+  }
+  try {
+    const answer = await api(`/api/workspace/tree?folder=${encodeURIComponent(folder)}`);
+    if (answer?.error) {
+      disassembler.error = answer.error;
+      render();
+      return;
+    }
+    disassembler.files = executableFiles(answer?.tree);
+    disassembler.treeLoaded = true;
+    render();
+  } catch (err) {
+    disassembler.error = err?.message || "The workspace file list could not be read.";
+    render();
+  }
+}
+
+/* Only the newest conversation open may replace the screen. */
+let openingConversation = 0;
+
+/* Pin a conversation in the durable store. The rail changes at once and
+   rolls back if the backend refuses the write. */
+async function persistPinned(conversationId, pinned) {
+  if (!conversationId) return false;
+  const before = state.pins;
+  state.pins = pinned
+    ? [...new Set([...state.pins, conversationId])]
+    : state.pins.filter((item) => item !== conversationId);
+  const saved = await call(
+    `/api/sessions/${encodeURIComponent(conversationId)}`,
+    { method: "PATCH", body: { pinned } },
+    "The pin could not be saved.",
+  );
+  if (!saved) {
+    state.pins = before;
+    return false;
+  }
+  return true;
 }
 
 /* Post to the backend, and when it asks for a command confirmation, show the
@@ -343,7 +400,8 @@ async function transcribe(chunks) {
   const current = (field?.value || state.draft || "").trim();
   const next = current ? `${current} ${text}` : text;
   if (field) field.value = next;
-  state.draft = next;
+  rememberDraft(next, state.cur);
+  scheduleDraftSave();
   render();
 }
 
@@ -509,6 +567,49 @@ const SETTING_NAMES = {
   reason: "show_reasoning",
 };
 
+/* Run one desktop computer command.
+ *
+ * The shell answers in typed shapes, so the answer is read rather than
+ * parsed. The cluster is marked busy while the command is in flight, the
+ * answer is written into the store, and the toast says what happened. The
+ * cluster is read again afterwards, so what is on screen is the shell's own
+ * answer rather than a guess made here. */
+async function runComputerCommand(command) {
+  const conversation = state.cur;
+  if (!conversation) return;
+  if (!desktopShellAvailable()) {
+    toast("The computer controls are only available in the desktop app.", true);
+    return;
+  }
+  state.computer = { ...state.computer, busy: command, error: "" };
+  render();
+  const answer = await invokeComputer(command, conversation);
+  if (state.cur !== conversation) return;
+  if (!answer.ok) {
+    state.computer = { ...state.computer, busy: "", error: answer.message };
+    render();
+    toast(answer.message, true);
+    return;
+  }
+  const model = normalizeComputer(answer.payload);
+  const settled = model.code === "ok";
+  const pending = model.code === "cleanup_pending";
+  state.computer = {
+    ...state.computer,
+    busy: "",
+    error: settled ? "" : model.message,
+    cleanupConfirmed: model.cleanupConfirmed,
+    cleanupPending: model.cleanupPending,
+    endedTurn: model.endedTurn,
+    runStopped: model.runStopped,
+    resumed: model.resumed,
+  };
+  render();
+  toast(model.message, !settled && !pending);
+  await refreshComputer(conversation);
+  render();
+}
+
 export const actions = {
   /* ---- navigation ---- */
   nav(value) {
@@ -539,7 +640,8 @@ export const actions = {
       refreshCache().then(() => render());
     }
   },
-  sub2() {
+  async sub2() {
+    await flushDraft(state.cur, $("#dr")?.value ?? state.draft);
     state.view = "settings";
     state.sub = "home";
     state.pop = null;
@@ -554,10 +656,15 @@ export const actions = {
     const workspace = state.ws.find((item) => item.key === Number(value));
     if (workspace) workspace.open = !workspace.open;
   },
-  wn(value) {
+  async wn(value) {
+    await flushDraft(state.cur, $("#dr")?.value ?? state.draft);
     state.nws = Number(value);
+    state.cur = null;
+    state.msgs = [];
+    clearFollowUps();
     state.view = "new";
     state.pop = null;
+    restoreDraft(state.newDraft, null);
   },
   wsAdd() {
     state.modal = "ws";
@@ -572,7 +679,7 @@ export const actions = {
   async wren() {
     const workspace = state.ws.find((item) => item.key === state.pop?.id);
     state.pop = null;
-    if (!workspace) return;
+    if (!workspace || workspace.unbound) return;
     state.prompt = {
       title: "Rename workspace",
       description: "The name is shown in the sidebar. The folder on disk does not change.",
@@ -587,13 +694,13 @@ export const actions = {
   async wopen() {
     const workspace = state.ws.find((item) => item.key === state.pop?.id);
     state.pop = null;
-    if (!workspace) return;
+    if (!workspace || workspace.unbound) return;
     await call("/api/workspace/reveal", { method: "POST", body: { folder: workspace.path || workspace.n } }, "The folder could not be opened.");
   },
   async wrm() {
     const workspace = state.ws.find((item) => item.key === state.pop?.id);
     state.pop = null;
-    if (!workspace) return;
+    if (!workspace || workspace.unbound) return;
     if (!window.confirm("Remove this workspace from the list? Files are not deleted.")) return;
     state.ws = state.ws.filter((item) => item.key !== workspace.key);
     await call("/api/settings/workspaces/remove", { method: "POST", body: { id: workspace.id } }, "The workspace could not be removed.");
@@ -613,18 +720,25 @@ export const actions = {
   },
   async wcreate() {
     if (!state.folder) return;
-    const created = await call("/api/workspaces", { method: "POST", body: { path: state.folder } }, "The workspace could not be created.");
+    const name = state.folder.split(/[\\/]/).filter(Boolean).pop() || "Workspace";
+    const created = await call(
+      "/api/settings/workspaces",
+      { method: "POST", body: { name, folder: state.folder } },
+      "The workspace could not be created.",
+    );
     if (created) {
+      const entry = created.workspace || created;
+      const path = entry.folder || created.path || state.folder;
       const workspace = {
-        /* The backend names the workspace by its folder until the settings
-           are read again. */
-        id: created.id || state.folder,
+        /* The named registry gives the workspace its stable id and its
+           canonical folder path. */
+        id: entry.id || path,
         key: Date.now(),
-        n: created.name || state.folder.split(/[\\/]/).filter(Boolean).pop(),
+        n: entry.name || name,
         c: created.color || "#e0a050",
         open: true,
         chats: [],
-        path: state.folder,
+        path,
       };
       state.ws.push(workspace);
       state.nws = workspace.key;
@@ -760,9 +874,31 @@ export const actions = {
 
   /* ---- chats ---- */
   async chat(value) {
+    const request = ++openingConversation;
+    const previous = state.cur;
+    const previousText = $("#dr")?.value ?? state.draft;
+    /* The conversation being left keeps what was typed in it. */
+    await flushDraft(previous, previousText);
+    if (request !== openingConversation) return;
+
     state.cur = value;
     state.view = "chat";
     state.msgs = [];
+    state.subagents = [];
+    state.subagentsConversation = "";
+    state.subagentDetail = null;
+    state.subagentStopping = {};
+    /* The durable queue belongs to one conversation. It is cleared before
+       the new queue is read, so a late answer from the conversation that was
+       closed cannot put its rows beside the open one. */
+    clearFollowUps();
+    /* A local edit that has not reached the store yet is newer than the
+       copy the server is about to return. */
+    state.draft = hasDirtyDraft(value) ? state.drafts[value] || "" : "";
+    render();
+    refreshFollowUps(value).then((changed) => {
+      if (changed && state.cur === value) render();
+    });
     /* In fixture mode the sample conversation is the point, so the live
        transcript is not read. */
     if (state.fixtures) {
@@ -770,12 +906,20 @@ export const actions = {
       render();
       return;
     }
-    const session = await call(`/api/sessions/${value}`, {}, "The chat could not be opened.");
+    const session = await call(
+      `/api/sessions/${encodeURIComponent(value)}`,
+      {},
+      "The chat could not be opened.",
+    );
+    if (request !== openingConversation) return;
     const record = session?.session;
     const messages = record?.messages;
     /* The chat keeps the selection it ran with, so reopening it brings the
        same model, effort and engine back. */
     if (record) restoreSelection(record);
+    /* The draft belongs to this conversation, not to whichever conversation
+       happened to be open when the page was drawn. */
+    if (record) restoreDraft(record.draft || "", value);
     /* The conversation is read while the person may already be typing. The
        transcript is only replaced when nothing has been said in it yet, so
        a message that was sent in the meantime is not lost. */
@@ -791,6 +935,28 @@ export const actions = {
       }));
     }
     render();
+    refreshSubagents(value).then((changed) => {
+      if (changed && state.cur === value) render();
+    });
+    /* The desktop computer controls belong to the open conversation, so
+       they are read again when another conversation is opened. */
+    refreshComputer(value).then((changed) => {
+      if (changed && state.cur === value) render();
+    });
+  },
+  async newchat() {
+    await flushDraft(state.cur, $("#dr")?.value ?? state.draft);
+    state.cur = null;
+    state.msgs = [];
+    state.subagents = [];
+    state.subagentsConversation = "";
+    state.subagentDetail = null;
+    state.subagentStopping = {};
+    clearFollowUps();
+    clearComputer();
+    state.view = "new";
+    restoreDraft(state.newDraft, null);
+    render();
   },
   cm(value, element) {
     const box = element.getBoundingClientRect();
@@ -798,19 +964,20 @@ export const actions = {
   },
   /* The pin and delete icons on a session row. They act on the row they
      are on, so they do not need the menu to be open. */
-  chpin(value) {
+  async chpin(value) {
     const id = value;
-    state.pins = state.pins.includes(id) ? state.pins.filter((item) => item !== id) : [...state.pins, id];
+    await persistPinned(id, !state.pins.includes(id));
   },
   chdel(value) {
     state.del = value;
     state.pop = null;
     state.modal = "del";
   },
-  pin() {
+  async pin() {
     const id = state.pop?.id;
-    state.pins = state.pins.includes(id) ? state.pins.filter((item) => item !== id) : [...state.pins, id];
     state.pop = null;
+    if (!id) return;
+    await persistPinned(id, !state.pins.includes(id));
   },
   ren() {
     const id = state.pop?.id;
@@ -857,28 +1024,39 @@ export const actions = {
     }
     const id = target;
     state.pins = state.pins.filter((item) => item !== id);
+    forgetDraft(id);
     for (const workspace of state.ws) {
       workspace.chats = (workspace.chats || []).filter((chat) => chat.id !== id);
     }
-    if (state.cur === id) state.view = "new";
+    if (state.cur === id) {
+      state.cur = null;
+      state.msgs = [];
+      clearFollowUps();
+      state.view = "new";
+      restoreDraft(state.newDraft, null);
+    }
     await call(`/api/sessions/${id}`, { method: "DELETE" }, "The chat could not be deleted.");
   },
 
   /* ---- composer ---- */
-  async send() {
+  async send(mode = "send") {
     const field = $("#dr");
-    const text = (field || { value: "" }).value.trim();
+    const text = (field || { value: state.draft || "" }).value.trim();
+    const wasRunning = !!state.run;
+    const delivery = resolveDelivery(mode, wasRunning);
+    const followUp = isFollowUpDelivery(delivery);
     if (state.view === "new" && !text) {
       toast("Type a task first");
       return;
     }
-    /* The words leave the composer before the request goes out. The field
-       and the store are cleared together, and before the first await, so a
-       redraw that happens while the session is being created cannot put
-       them back: a redraw reads the live field back into the store, and a
-       field that was cleared before the wait still reads empty. */
+
+    /* The words leave the composer before the request goes out, but the
+       durable copy is kept until the engine accepts them. A failed run can
+       therefore put them back without pretending they were sent. */
     if (field) field.value = "";
-    state.draft = "";
+    rememberDraft("", state.cur);
+
+    let conversationId = state.cur;
     if (state.view === "new") {
       const workspace = state.ws.find((item) => item.key === state.nws) || state.ws[0];
       const created = await call(
@@ -886,6 +1064,13 @@ export const actions = {
         { method: "POST", body: { title: text.slice(0, 40), workspace: workspace?.path } },
         "The session could not be created.",
       );
+      if (!created) {
+        await restoreFailedDraft(null, text);
+        if (field) field.value = text;
+        state.draft = text;
+        render();
+        return;
+      }
       /* The backend answers with the session it made. */
       const session = created?.session;
       const chat = { id: session?.id ?? Date.now(), t: session?.title || text.slice(0, 40) };
@@ -893,17 +1078,25 @@ export const actions = {
         workspace.chats = [chat, ...(workspace.chats || [])];
         workspace.open = true;
       }
+      conversationId = chat.id;
       state.cur = chat.id;
       state.msgs = [];
       state.view = "chat";
+      rememberDraft("", conversationId);
     }
-    state.msgs.push({ k: "me", t: text || "Continue" });
-    state.run = 1;
-    /* The run carries an id, so the pieces of the answer that arrive on the
-       event stream belong to this message and to no other. */
-    const runId = `run_${Date.now()}_${Math.floor(Math.random() * 100000)}`;
-    state.runId = runId;
-    state.streamText = "";
+    /* A queued or steered message may appear as a pending user turn. It is
+       not an answer from the parent run, and it never takes the parent's
+       run id or live text away from it. */
+    state.msgs.push({ k: "me", t: text || "Continue", ...(followUp ? { pending: 1 } : {}) });
+    let runId = "";
+    if (!followUp) {
+      state.run = 1;
+      /* The run carries an id, so the pieces of the answer that arrive on
+         the event stream belong to this message and to no other. */
+      runId = `run_${Date.now()}_${Math.floor(Math.random() * 100000)}`;
+      state.runId = runId;
+      state.streamText = "";
+    }
     render();
 
     /* When the replies are spoken out loud, the model that answers is the
@@ -933,7 +1126,7 @@ export const actions = {
     /* The workspace the work is in. The backend uses it to decide which
        skills may be used and what an approval covers, so the chat's own
        workspace is sent rather than the one a new session would use. */
-    const workspace = workspaceOf(state.cur) || currentWorkspace();
+    const workspace = workspaceOf(conversationId) || currentWorkspace();
 
     const attempt = await callWithReason(
       "/api/chat",
@@ -941,8 +1134,9 @@ export const actions = {
         method: "POST",
         body: {
           message: text,
-          conversation: state.cur,
-          run_id: runId,
+          conversation: conversationId,
+          delivery,
+          ...(runId ? { run_id: runId } : {}),
           ...selection,
           ...(brain ? { model: brain } : {}),
           ...(state.pendingFrame ? { image: state.pendingFrame } : {}),
@@ -952,35 +1146,90 @@ export const actions = {
       "The answer could not be fetched.",
     );
     const reply = attempt.body;
-    state.run = 0;
-    state.runId = "";
     /* The frame belongs to the message just sent, not the next one. */
     state.pendingFrame = "";
-    /* The pieces that arrived live are the same answer as the one that
-       comes back at the end. The finished answer is the truth, so it is
-       what is kept, and the live text is let go. */
-    state.streamText = "";
+    const stillOpen = conversationId === state.cur;
+
     if (reply) {
-      /* The backend wraps the answer: {ok, reply: {reply: "…"}}. */
-      const body = reply.reply && typeof reply.reply === "object" ? reply.reply : reply;
-      const answer = body.reply || body.text || body.message || "";
-      if (answer) {
-        state.msgs.push({ k: "ai", t: String(answer), reasoning: body.reasoning || "" });
-        if (body.cancelled) {
-          state.msgs.push({ k: "ai", t: "The run was stopped.", error: 1 });
+      const result = classifyChatReply(reply, delivery);
+      if (result.followUp) {
+        /* The backend accepted a durable follow-up. That is a success, but
+           it is not an empty answer from the parent run. The parent keeps
+           its run id, engine and live text until its own chat_done. */
+        if (conversationId && !(state.drafts[conversationId] || "")) {
+          await clearDraft(conversationId);
         }
-        if (spoken) speakText(String(answer));
-      } else state.msgs.push({ k: "ai", t: "The engine returned no answer.", error: 1 });
+        if (stillOpen) await refreshFollowUps(conversationId);
+      } else {
+        /* The finished answer is the truth. The live text is let go, and the
+           active run is cleared only when it is still this request's run. */
+        if (state.runId === runId) {
+          state.run = 0;
+          state.runId = "";
+          state.streamText = "";
+          state.activeEngine = "";
+        }
+        if (stillOpen) {
+          const body = result.body;
+          if (result.answer) {
+            state.msgs.push({ k: "ai", t: result.answer, reasoning: body.reasoning || "" });
+            if (body.cancelled) {
+              state.msgs.push({ k: "ai", t: "The run was stopped.", error: 1 });
+            }
+            if (spoken) speakText(result.answer);
+          } else {
+            state.msgs.push({ k: "ai", t: "The engine returned no answer.", error: 1 });
+          }
+        }
+        /* The words were accepted, so the durable draft is gone. A newer
+           edit made while the answer was running is left alone. */
+        if (conversationId && !(state.drafts[conversationId] || "")) {
+          await clearDraft(conversationId);
+        }
+      }
     } else {
+      /* A failed follow-up does not clear the parent run. A failed ordinary
+         request clears only the provisional run it started. */
+      if (!followUp && state.runId === runId) {
+        state.run = 0;
+        state.runId = "";
+        state.streamText = "";
+        state.activeEngine = "";
+      }
       /* The failure belongs in the transcript, not only in a toast that is
          gone by the time it is read. The reason comes with it, because
          "the engine did not answer" says nothing about what to do next. */
-      state.msgs.push({
-        k: "ai",
-        t: `The request failed: ${attempt.reason}`,
-        error: 1,
-      });
+      const recovered = await restoreFailedDraft(conversationId, text);
+      if (stillOpen) {
+        const live = $("#dr");
+        if (live && !live.value.trim()) {
+          live.value = text;
+          state.draft = text;
+        }
+        state.msgs.push({
+          k: "ai",
+          t: `The request failed: ${attempt.reason}`,
+          error: 1,
+          /* When a newer edit already occupies the composer, the failed
+             words stay available instead of overwriting it. */
+          ...(recovered ? {} : { recovery: text }),
+        });
+      }
     }
+    render();
+  },
+  recover(value) {
+    const index = Number(value);
+    const text = state.msgs[index]?.recovery;
+    if (!text) return;
+    const field = $("#dr");
+    if (field && field.value.trim()) {
+      toast("The composer already has newer text.", true);
+      return;
+    }
+    if (field) field.value = text;
+    rememberDraft(text, state.cur);
+    scheduleDraftSave();
     render();
   },
   async stop() {
@@ -995,6 +1244,110 @@ export const actions = {
       "The run could not be stopped.",
     );
   },
+
+  /* ---- durable follow-ups ---- */
+  async qremove(value) {
+    const conversation = state.cur;
+    const id = String(value || "");
+    if (!conversation || !id) return;
+    const answer = await call(
+      followUpItemPath(conversation, id, "remove"),
+      { method: "DELETE" },
+      "The queued follow-up could not be removed.",
+    );
+    if (answer && answer.removed !== false && state.cur === conversation) {
+      state.queueItems = state.queueItems.filter((item) => String(item.id) !== id);
+    }
+    await refreshFollowUps(conversation);
+    render();
+  },
+  async qretry(value) {
+    const conversation = state.cur;
+    const id = String(value || "");
+    if (!conversation || !id) return;
+    const answer = await call(
+      followUpItemPath(conversation, id, "retry"),
+      { method: "POST" },
+      "The queued follow-up could not be retried.",
+    );
+    if (answer?.item && state.cur === conversation) {
+      const item = answer.item;
+      const index = state.queueItems.findIndex((entry) => String(entry.id) === id);
+      if (index >= 0) state.queueItems[index] = item;
+      else state.queueItems.push(item);
+    }
+    await refreshFollowUps(conversation);
+    render();
+  },
+
+  /* ---- child agents ---- */
+  subtoggle() {
+    state.subagentsExpanded = state.subagentsExpanded === false;
+  },
+  async subopen(value) {
+    const conversation = state.cur;
+    const child = (state.subagents || []).find((item) => item.id === value);
+    if (!conversation || !child) {
+      toast("That child agent is no longer in this conversation.", true);
+      return;
+    }
+    state.modal = "subagent";
+    state.subagentDetail = { child: { ...child }, messages: [], loading: true };
+    render();
+    const answer = await call(
+      `/api/sessions/${encodeURIComponent(conversation)}/children/${encodeURIComponent(value)}`,
+      {},
+      "The child transcript could not be opened.",
+    );
+    if (!answer) {
+      state.subagentDetail = {
+        child: { ...child },
+        messages: [],
+        error: "The child transcript could not be opened.",
+      };
+      render();
+      return;
+    }
+    state.subagentDetail = {
+      child: answer.child || { ...child },
+      messages: Array.isArray(answer.messages) ? answer.messages : [],
+    };
+    render();
+  },
+  async substop(value) {
+    const conversation = state.cur;
+    const child = (state.subagents || []).find((item) => item.id === value);
+    if (!conversation || !child || state.subagentStopping?.[value]) return;
+    state.subagentStopping = { ...(state.subagentStopping || {}), [value]: true };
+    render();
+    const answer = await call(
+      `/api/sessions/${encodeURIComponent(conversation)}/children/${encodeURIComponent(value)}/stop`,
+      { method: "POST" },
+      "The child agent could not be stopped.",
+    );
+    const stopping = { ...(state.subagentStopping || {}) };
+    delete stopping[value];
+    state.subagentStopping = stopping;
+    if (answer) {
+      toast(answer.stopped === false ? "The child agent had already finished." : "The child agent was stopped.");
+    }
+    await refreshSubagents(conversation);
+    render();
+  },
+  /* ---- desktop computer controls ---- */
+  async computertakeover() {
+    await runComputerCommand(COMPUTER_COMMANDS.takeover);
+  },
+  async computergiveback() {
+    await runComputerCommand(COMPUTER_COMMANDS.giveBack);
+  },
+  async computerstop() {
+    await runComputerCommand(COMPUTER_COMMANDS.stopSession);
+  },
+  async computerendturn() {
+    await runComputerCommand(COMPUTER_COMMANDS.endTurn);
+  },
+
   starter(value) {
     /* The starter puts its text in the field, so the screen is drawn again
        and the field is focused: the person can carry on typing.
@@ -1009,7 +1362,8 @@ export const actions = {
         field.setSelectionRange(text.length, text.length);
       }
     }
-    state.draft = text;
+    rememberDraft(text, state.cur);
+    scheduleDraftSave();
   },
 
   /* ---- dashboard ---- */
@@ -1738,9 +2092,10 @@ export const actions = {
   pc(value) {
     /* The key is asked for in the app, then handed straight to the backend,
        which puts it in the vault. It is never kept in the page. */
+    const provider = state.allp.find((item) => String(item.id) === String(value));
     state.modal = null;
     state.prompt = {
-      title: `Connect ${value}`,
+      title: `Connect ${provider?.n || value}`,
       description: "The key is stored in the Windows vault on this device. It is never written to a file the app owns.",
       value: "",
       placeholder: "API key",
@@ -1752,15 +2107,16 @@ export const actions = {
     render();
   },
   async pd(value) {
-    /* The provider id is a name, not a number: the backend keys the
-       credential by the provider's id. */
+    /* The backend keys the credential by the provider's stable id. */
     const id = String(value);
     const provider = state.prov.find((item) => String(item.id) === id);
     if (!provider) return;
     const done = await call("/api/providers/disconnect", { method: "POST", body: { id } }, "The provider could not be disconnected.");
     if (!done) return;
-    state.prov = state.prov.filter((item) => String(item.id) !== id);
-    state.allp = state.allp.includes(provider.n) ? state.allp : [...state.allp, provider.n];
+    /* A shared credential can disconnect more than one catalogue entry, so
+       the backend list is read again instead of being guessed here. */
+    await loadAll();
+    render();
   },
 
   /* ---- voice and camera ---- */
@@ -2027,8 +2383,10 @@ export const actions = {
         render();
         return;
       }
-      state.prov = [...state.prov.filter((item) => String(item.id) !== String(id)), { id, n: id, d: "Key stored in the vault", on: 1 }];
-      state.allp = state.allp.filter((item) => item !== id);
+      /* The backend is the source of truth for connection state. A shared
+         credential can connect more than one catalogue entry, so the list is
+         read again instead of being guessed here. */
+      await loadAll();
       render();
       return;
     }
@@ -2071,6 +2429,116 @@ export const actions = {
     state.modal = null;
     state.prompt = null;
     state.mcpEdit = null;
+  },
+
+  /* ---- local disassembler ---- */
+  async disasmsub(value) {
+    const mode = value === "disasm" ? "disasm" : "mcp";
+    state.toolsSub = mode;
+    state.mcpSel = 0;
+    if (mode !== "disasm") {
+      render();
+      return;
+    }
+
+    const disassembler = state.disasm;
+    const workspaces = state.ws.filter((workspace) => !workspace.unbound && workspace.path);
+    if (!disassembler.folder && workspaces.length) {
+      disassembler.folder = workspaces[0].path;
+      disassembler.path = "";
+      disassembler.result = null;
+    }
+
+    const work = [];
+    if (!disassembler.capabilities) {
+      work.push(
+        api("/api/disassemble/capabilities")
+          .then((answer) => {
+            disassembler.capabilities = answer;
+          })
+          .catch(() => {}),
+      );
+    }
+    if (disassembler.folder && !disassembler.treeLoaded) {
+      work.push(loadDisassemblerTree(disassembler.folder));
+    }
+    await Promise.all(work);
+    render();
+  },
+  async disasmws(value) {
+    const disassembler = state.disasm;
+    const folder = String(value || "");
+    disassembler.folder = folder;
+    disassembler.path = "";
+    disassembler.result = null;
+    disassembler.error = "";
+    disassembler.page = 0;
+    disassembler.picker = false;
+    await loadDisassemblerTree(folder);
+  },
+  disasmpick() {
+    state.disasm.picker = !state.disasm.picker;
+  },
+  disasmfile(value) {
+    state.disasm.path = String(value || "");
+    state.disasm.picker = false;
+    state.disasm.page = 0;
+  },
+  async disasmrun() {
+    const disassembler = state.disasm;
+    const folder = disassembler.folder.trim();
+    const path = disassembler.path.trim();
+    if (!folder || !path) {
+      disassembler.error = "Choose a workspace and a PE file first.";
+      render();
+      return;
+    }
+
+    disassembler.loading = true;
+    disassembler.error = "";
+    disassembler.result = null;
+    disassembler.page = 0;
+    render();
+    try {
+      const answer = await api("/api/disassemble", {
+        method: "POST",
+        body: { folder, path },
+      });
+      const result = normalizeDisassembly(answer);
+      if (!result) {
+        disassembler.error = "The local disassembler returned no result.";
+      } else {
+        disassembler.result = result;
+      }
+    } catch (err) {
+      disassembler.error = err?.message || "The file could not be disassembled.";
+    } finally {
+      disassembler.loading = false;
+      render();
+    }
+  },
+  disasmprev() {
+    if (state.disasm.page > 0) state.disasm.page -= 1;
+  },
+  disasmnext() {
+    const disassembler = state.disasm;
+    const total = disassembler.result?.instructions?.length || 0;
+    const pages = Math.max(1, Math.ceil(total / Math.max(1, disassembler.pageSize)));
+    if (disassembler.page + 1 < pages) disassembler.page += 1;
+  },
+  disasmpagesize(value) {
+    const disassembler = state.disasm;
+    const size = Number(value);
+    if (![50, 100, 250, 500].includes(size)) return;
+    disassembler.pageSize = size;
+    disassembler.page = 0;
+  },
+  disasmloadmore() {
+    const disassembler = state.disasm;
+    const total = disassembler.result?.instructions?.length || 0;
+    if (!total) return;
+    disassembler.pageSize = Math.min(total, disassembler.pageSize + 100);
+    disassembler.page = 0;
   },
 
   /* ---- MCP ---- */

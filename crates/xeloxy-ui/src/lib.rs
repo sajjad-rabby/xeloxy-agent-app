@@ -11,10 +11,15 @@ pub mod bundled_skills;
 pub mod cache_api;
 pub mod chat;
 pub mod chat_cancel;
+pub mod computer_bridge;
+pub mod computer_broker;
+pub mod computer_ndjson_adapter;
 pub mod connectors_api;
+pub mod disasm_api;
 pub mod engine_config;
 pub mod engine_router;
 pub mod engines_api;
+pub mod followups;
 pub mod hardware_api;
 pub mod kiri_api;
 pub mod mcp_api;
@@ -23,12 +28,14 @@ pub mod profile_api;
 pub mod profile_data;
 pub mod readiness;
 pub mod reminders;
+pub mod rig_readiness;
 pub mod scheduler;
 pub mod sessions;
 pub mod settings_api;
 pub mod skill_runtime;
 pub mod skill_state;
 pub mod state;
+pub mod subagents;
 pub mod vision_api;
 pub mod voice_api;
 pub mod workspace_api;
@@ -47,7 +54,7 @@ use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use xeloxy_core::{AppEvent, EngineChoice, RoutingMode, VoiceMode};
+use xeloxy_core::{AppEvent, Delivery, EngineChoice, RoutingMode, VoiceMode};
 use xeloxy_engine::Readiness;
 
 use crate::state::SharedState;
@@ -122,12 +129,24 @@ const MODULE_FILES: &[(&str, &str)] = &[
         include_str!("assets/modules/model-marks.js"),
     ),
     (
+        "provider-marks.js",
+        include_str!("assets/modules/provider-marks.js"),
+    ),
+    ("subagents.js", include_str!("assets/modules/subagents.js")),
+    ("followups.js", include_str!("assets/modules/followups.js")),
+    ("computer.js", include_str!("assets/modules/computer.js")),
+    (
+        "disassembler.js",
+        include_str!("assets/modules/disassembler.js"),
+    ),
+    (
         "model-list.js",
         include_str!("assets/modules/model-list.js"),
     ),
     ("fixtures.js", include_str!("assets/modules/fixtures.js")),
     ("avatar.js", include_str!("assets/modules/avatar.js")),
     ("actions.js", include_str!("assets/modules/actions.js")),
+    ("drafts.js", include_str!("assets/modules/drafts.js")),
     ("gate.js", include_str!("assets/modules/gate.js")),
     ("loader.js", include_str!("assets/modules/loader.js")),
     ("render.js", include_str!("assets/modules/render.js")),
@@ -213,7 +232,28 @@ pub fn router(state: SharedState) -> Router {
         .route("/api/sessions/{id}", patch(update_session))
         .route("/api/sessions/{id}", delete(remove_session))
         .route("/api/sessions/{id}/messages", post(append_session_message))
-        .route("/api/workspaces", post(add_workspace))
+        .route(
+            "/api/sessions/{conversation}/children",
+            get(subagents::list),
+        )
+        .route(
+            "/api/sessions/{conversation}/children/{child}",
+            get(subagents::detail),
+        )
+        .route(
+            "/api/sessions/{conversation}/children/{child}/stop",
+            post(subagents::stop),
+        )
+        .route("/api/sessions/{conversation}/queue", get(followups::list))
+        .route(
+            "/api/sessions/{conversation}/queue/{item}",
+            delete(followups::remove),
+        )
+        .route(
+            "/api/sessions/{conversation}/queue/{item}/retry",
+            post(followups::retry),
+        )
+        .route("/api/workspaces", post(settings_api::add_legacy_workspace))
         .route("/api/providers/connect", post(connect_provider))
         .route("/api/providers/disconnect", post(disconnect_provider))
         .route("/api/providers/discover", post(discover_local))
@@ -229,6 +269,11 @@ pub fn router(state: SharedState) -> Router {
             post(workspace_api::pick_folder),
         )
         .route("/api/workspace/reveal", post(workspace_api::reveal))
+        .route(
+            "/api/disassemble/capabilities",
+            get(disasm_api::capabilities),
+        )
+        .route("/api/disassemble", post(disasm_api::disassemble_file))
         .route("/api/vision/models", get(vision_api::models))
         .route("/api/vision/destination", get(vision_api::destination))
         .route("/api/vision/analyze", post(vision_api::analyze_images))
@@ -400,6 +445,13 @@ pub fn router(state: SharedState) -> Router {
         .route("/api/breakers", get(breaker_list))
         .route("/api/breakers/reset", post(breaker_reset))
         .route("/api/events", get(events))
+        /* The computer bridge is not a webview route.  The plugin runs
+         * inside the sidecar and authenticates with a per-launch bearer
+         * token, so the browser origin guard does not apply to it. */
+        .route(
+            crate::computer_bridge::BRIDGE_PATH,
+            post(crate::computer_bridge::handle),
+        )
         .fallback(not_found)
         .layer(axum::middleware::from_fn_with_state(
             lock_state,
@@ -476,7 +528,12 @@ async fn reject_foreign_origin(
         .get(header::ORIGIN)
         .and_then(|value| value.to_str().ok())
     {
-        if !origin_matches_host(origin, host) {
+        /* The computer bridge is called by the sidecar, not by a page in a
+         * browser, so it has no browser origin to match.  Its authority is
+         * the per-launch bearer token, which the browser never sees. */
+        if request.uri().path() != crate::computer_bridge::BRIDGE_PATH
+            && !origin_matches_host(origin, host)
+        {
             return (StatusCode::FORBIDDEN, "local requests only").into_response();
         }
     }
@@ -591,12 +648,41 @@ pub async fn serve(state: SharedState, port: u16) -> anyhow::Result<()> {
 /// The desktop shell uses this: it binds port zero, learns the port the
 /// operating system handed out, and points the window at that address.
 /// Nothing has to guess a port number or race another instance.
+///
+/// The server ends when the person interrupts it. The engine and the native
+/// computer helpers are stopped as part of ending, so an interrupted
+/// command line leaves no child process behind: the engine holds the
+/// provider keys in its environment, and a helper holds a native desktop
+/// session.
 pub async fn serve_on(state: SharedState, listener: tokio::net::TcpListener) -> anyhow::Result<()> {
-    let app = router(state);
+    let app = router(state.clone());
     let addr = listener.local_addr()?;
     tracing::info!(target: "xeloxy::ui", "XELOXY UI listening on http://{addr}");
-    axum::serve(listener, app).await?;
+    let server = axum::serve(listener, app).with_graceful_shutdown(shutdown_signal());
+    server.await?;
+    let report = state.shut_down().await;
+    if report.cleanup_pending > 0 {
+        tracing::warn!(
+            target: "xeloxy::ui",
+            "{} native computer helper(s) did not confirm their cleanup",
+            report.cleanup_pending
+        );
+    }
     Ok(())
+}
+
+/// Wait for the person to interrupt the server.
+///
+/// The desktop shell ends the application through its own window and tray,
+/// so this signal is mostly the command line's way out. Either way the
+/// helpers and the engine are stopped on the way.
+async fn shutdown_signal() {
+    if let Err(err) = tokio::signal::ctrl_c().await {
+        tracing::warn!(target: "xeloxy::ui", "the interrupt signal could not be watched: {err}");
+        // Without a signal to wait for the server would never end, so the
+        // process is ended instead of hanging.
+        std::future::pending::<()>().await;
+    }
 }
 
 // ---------------------------------------------------------------- handlers
@@ -747,24 +833,31 @@ async fn status(State(state): State<SharedState>) -> Json<Value> {
 /// The status screen, the engines screen and the status chip all read this,
 /// so they cannot disagree about what is true.
 async fn status_payload(state: &SharedState) -> Value {
-    let config = state.config.read().await;
-    let router = state.router.read().await;
-    let providers = router.registry().providers();
+    let config = state.config.read().await.clone();
+    let providers = {
+        let router = state.router.read().await;
+        router.registry().providers()
+    };
     let connected = providers.iter().filter(|p| p.connected).count();
 
     // The engine reports four separate facts. They are surfaced separately so
     // the UI never claims more than has been proven.
     let report = state.engine.report().await;
 
-    // The app's own readiness combines the engine ladder with the provider
-    // registry, because the status chip has to answer one question: can a
-    // message be sent right now?
+    // Rig is ready only when a real provider request through Rig succeeded.
+    // The result is cached inside the state, so the status and engines routes
+    // share one check instead of making two provider requests.
     let selected_model = if config.routing_mode == RoutingMode::Manual {
         config.preferred_model.as_deref()
     } else {
         None
     };
-    let app = crate::readiness::assess(&report, connected, selected_model, config.engine_choice);
+    let rig = state.rig_readiness.ensure(state, selected_model).await;
+    let app = crate::readiness::assess(&report, &rig, config.engine_choice);
+    let engines = json!({
+        "opencode": crate::readiness::EngineHealth::opencode(&report),
+        "rig": crate::readiness::EngineHealth::rig(&rig),
+    });
 
     json!({
         "product": xeloxy_core::PRODUCT_NAME,
@@ -779,6 +872,7 @@ async fn status_payload(state: &SharedState) -> Value {
             "ready": app.ready,
             "path": app.path.map(|path| path.as_str()),
         },
+        "engines": engines,
         "engine": {
             "state": report.state.as_str(),
             "label": report.label,
@@ -1171,6 +1265,7 @@ async fn list_sessions(State(state): State<SharedState>) -> Json<Value> {
                 "id": session.id,
                 "title": session.title,
                 "workspace": session.workspace,
+                "unbound": session.unbound,
                 "model": session.model,
                 "effort": session.effort,
                 "engine": session.engine,
@@ -1234,20 +1329,10 @@ async fn create_session(
 ) -> Response {
     let mut workspace = request.workspace.trim().to_string();
     /* Every conversation belongs to a workspace. A conversation started
-    without one is put in General, which is a folder inside the profile
-    and is always there. */
+    without one is put in the profile folder, so nothing is silently
+    filed under a "General" workspace the person did not choose. */
     if workspace.is_empty() {
-        let store = state.sessions.read().await;
-        match store.general_workspace() {
-            Ok(general) => workspace = general,
-            Err(err) => {
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({ "ok": false, "error": err.to_string() })),
-                )
-                    .into_response()
-            }
-        }
+        workspace = state.paths.root().to_string_lossy().to_string();
     }
 
     let session = {
@@ -1429,28 +1514,73 @@ async fn update_session(
         .into_response()
 }
 
-#[derive(Debug, Deserialize)]
-struct WorkspaceRequest {
-    path: String,
+/// The provider state the OpenCode sidecar needs.
+struct SidecarProviderState {
+    providers: Vec<xeloxy_core::ProviderDefinition>,
+    models: Vec<xeloxy_core::ModelDefinition>,
+    connected: Vec<String>,
+    provider_env: Vec<(String, String)>,
+    probe_model: Option<(String, String)>,
 }
 
-/// Add a workspace folder.
-///
-/// The folder has to exist on this machine: a conversation bound to a
-/// folder that is not there would point at nothing.
-async fn add_workspace(
-    State(state): State<SharedState>,
-    Json(request): Json<WorkspaceRequest>,
-) -> Response {
-    let store = state.sessions.read().await;
-    match store.add_workspace(&request.path) {
-        Ok(path) => Json(json!({ "ok": true, "path": path })).into_response(),
-        Err(err) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": err.to_string() })),
-        )
-            .into_response(),
+/// Read the sidecar's provider state from the registry.
+fn sidecar_provider_state(registry: &xeloxy_router::ProviderRegistry) -> SidecarProviderState {
+    let connected: Vec<String> = registry
+        .connected()
+        .into_iter()
+        .map(|provider| provider.definition.id)
+        .collect();
+    let provider_env =
+        crate::engine_config::provider_env(registry.catalog(), &connected, &|id: &str| {
+            registry.api_key(id)
+        });
+    let probe_model = registry
+        .connected_models()
+        .first()
+        .map(|model| model.api_model());
+    SidecarProviderState {
+        providers: registry.catalog().to_vec(),
+        models: registry.models().to_vec(),
+        connected,
+        provider_env,
+        probe_model,
     }
+}
+
+/// Give the sidecar the current provider state.
+///
+/// The configuration, the provider environment and the readiness probe are
+/// one state. Changing only one of them leaves the sidecar serving a
+/// provider that XELOXY has disconnected, or probing a model whose key is
+/// gone.
+async fn apply_sidecar_provider_state(
+    state: &SharedState,
+    providers: &SidecarProviderState,
+) -> Result<(), String> {
+    // Rig uses the same provider state as the sidecar. A request proved
+    // against the old credential or model list is no longer evidence.
+    state.rig_readiness.invalidate().await;
+    crate::engine_config::write(
+        &state.paths,
+        &providers.providers,
+        &providers.models,
+        &providers.connected,
+    )
+    .map_err(|err| format!("the sidecar configuration could not be written: {err}"))?;
+    state
+        .engine
+        .set_provider_env(providers.provider_env.clone())
+        .await;
+    match &providers.probe_model {
+        Some((provider_id, model_id)) => {
+            state
+                .engine
+                .set_probe_model(provider_id.clone(), model_id.clone())
+                .await;
+        }
+        None => state.engine.clear_probe_model().await,
+    }
+    Ok(())
 }
 
 #[derive(Debug, Deserialize)]
@@ -1463,176 +1593,174 @@ async fn connect_provider(
     State(state): State<SharedState>,
     Json(request): Json<ConnectRequest>,
 ) -> Response {
+    // The id is resolved before a credential is touched. A display name is
+    // not an id, and a failed lookup must not leave a secret behind.
+    let definition = {
+        let router = state.router.read().await;
+        router.registry().provider(&request.id).cloned()
+    };
+    let Some(definition) = definition else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": format!("unknown provider `{}`", request.id) })),
+        )
+            .into_response();
+    };
+
     // The key is written to the vault first, so it survives a restart and is
     // never held in the browser or in the config file.
     let mut stored = false;
     if let Some(key) = request.key.as_ref().filter(|key| !key.trim().is_empty()) {
-        let entry = {
-            let router = state.router.read().await;
-            router.registry().credential_name(&request.id)
-        };
-        match entry {
-            Some(entry) => {
-                match state.vault.store(
-                    &entry,
-                    key,
-                    xeloxy_security::CredentialKind::ProviderApiKey,
-                ) {
-                    Ok(info) => {
-                        stored = true;
-                        state.audit.record(
-                            xeloxy_security::AuditKind::Credential,
-                            format!("credential stored for `{}`", request.id),
-                            None,
-                            None,
-                            Some("stored"),
-                            serde_json::json!({
-                                "provider": request.id,
-                                "entry": info.name,
-                            }),
-                        );
-                    }
-                    Err(err) => {
-                        tracing::warn!(
-                            target: "xeloxy::ui",
-                            "storing the credential for `{}` failed: {err}",
-                            request.id
-                        );
-                        return (
-                            StatusCode::BAD_REQUEST,
-                            Json(json!({
-                                "ok": false,
-                                "error": "the credential could not be stored, so the provider was not connected",
-                            })),
-                        )
-                            .into_response();
-                    }
+        if let Some(entry) = definition
+            .env_key
+            .as_deref()
+            .map(xeloxy_router::registry::credential_name)
+        {
+            match state
+                .vault
+                .store(&entry, key, xeloxy_security::CredentialKind::ProviderApiKey)
+            {
+                Ok(info) => {
+                    stored = true;
+                    state.audit.record(
+                        xeloxy_security::AuditKind::Credential,
+                        format!("credential stored for `{}`", request.id),
+                        None,
+                        None,
+                        Some("stored"),
+                        serde_json::json!({
+                            "provider": request.id,
+                            "entry": info.name,
+                        }),
+                    );
                 }
-            }
-            None => {
-                // A provider without an API key (a local runtime) needs no
-                // credential.
+                Err(err) => {
+                    tracing::warn!(
+                        target: "xeloxy::ui",
+                        "storing the credential for `{}` failed: {err}",
+                        request.id
+                    );
+                    return (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({
+                            "ok": false,
+                            "error": "the credential could not be stored, so the provider was not connected",
+                        })),
+                    )
+                        .into_response();
+                }
             }
         }
     }
 
     let mut router = state.router.write().await;
-    match router.registry_mut().connect(&request.id, request.key) {
-        Ok(provider) => {
-            // A fresh credential deserves a fresh start: an open circuit from
-            // the old credential must not keep blocking the provider.
-            router.breakers_mut().reset(&request.id);
-            state.bus.publish(AppEvent::Status {
-                message: format!("Provider `{}` connected", provider.definition.name),
-            });
-
-            // A local runtime knows which models it really has, so the
-            // catalogue is refreshed from the runtime instead of offering
-            // model names that were never installed.
-            let discovered = if provider.definition.is_local() {
-                discover_local_models(&mut router, &provider.definition).await
-            } else {
-                Vec::new()
-            };
-
-            // A provider that is not in the curated catalogue is asked which
-            // models it serves, so the manual picker can offer them.
-            let gateway_models = if !provider.definition.is_local()
-                && !router
-                    .registry()
-                    .models()
-                    .iter()
-                    .any(|model| model.provider_id == provider.definition.id)
-            {
-                let key = router.registry().api_key(&provider.definition.id);
-                let client = xeloxy_router::ProviderClient::new(&provider.definition, key.clone());
-                match client.list_model_details().await {
-                    Ok(models) => xeloxy_router::register_gateway_models(
-                        router.registry_mut(),
-                        &provider.definition.id,
-                        &models,
-                    ),
-                    Err(err) => {
-                        tracing::info!(
-                            target: "xeloxy",
-                            "model discovery for `{}` did not work: {err}",
-                            provider.definition.id
-                        );
-                        0
-                    }
-                }
-            } else {
-                0
-            };
-
-            // The sidecar is given the provider keys through the environment,
-            // so a provider that is connected now needs the sidecar to start
-            // again with the key in hand. The configuration is rewritten
-            // first, so the sidecar reads the provider the moment it starts.
-            let (providers, models, connected, provider_env) = {
-                let registry = router.registry();
-                let connected: Vec<String> = registry
-                    .connected()
-                    .into_iter()
-                    .map(|provider| provider.definition.id)
-                    .collect();
-                let provider_env =
-                    crate::engine_config::provider_env(registry.catalog(), &|id: &str| {
-                        registry.api_key(id)
-                    });
-                (
-                    registry.catalog().to_vec(),
-                    registry.models().to_vec(),
-                    connected,
-                    provider_env,
-                )
-            };
-            if let Err(err) =
-                crate::engine_config::write(&state.paths, &providers, &models, &connected)
-            {
-                tracing::warn!(
-                    target: "xeloxy::ui",
-                    "the engine configuration could not be rewritten: {err}"
-                );
-            }
-            state.engine.set_provider_env(provider_env).await;
-            // The readiness probe asks for a model the user can actually use.
-            // A provider connected after startup changes that model, so the
-            // probe is pointed at it before the engine starts again. Without
-            // this the probe asks the sidecar for its own default, which may
-            // be a model the user has no key for.
-            if let Some(model) = router.registry().connected_models().first() {
-                let (provider_id, model_id) = model.api_model();
-                state.engine.set_probe_model(provider_id, model_id).await;
-            }
-            let engine = state.engine.clone();
-            tokio::spawn(async move {
-                if let Err(err) = engine.restart().await {
-                    tracing::warn!(
-                        target: "xeloxy::ui",
-                        "the sidecar did not start again after the provider was connected: {err}"
-                    );
-                }
-            });
-
-            (
-                StatusCode::OK,
-                Json(json!({
-                    "ok": true,
-                    "provider": provider,
-                    "discovered_models": discovered,
-                    "gateway_models": gateway_models,
-                    "credential_stored": stored,
-                })),
+    let connected = match router
+        .registry_mut()
+        .connect_family(&request.id, request.key)
+    {
+        Ok(providers) => providers,
+        Err(err) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": err.to_string() })),
             )
-                .into_response()
+                .into_response();
         }
-        Err(err) => (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": err.to_string() })),
-        )
-            .into_response(),
+    };
+    let provider = connected
+        .iter()
+        .find(|provider| provider.definition.id == request.id)
+        .cloned()
+        .expect("the requested provider is in its credential family");
+
+    // A fresh credential deserves a fresh start: an open circuit from the
+    // old credential must not keep blocking the provider.
+    for connected in &connected {
+        router.breakers_mut().reset(&connected.definition.id);
     }
+    state.bus.publish(AppEvent::Status {
+        message: format!("Provider `{}` connected", provider.definition.name),
+    });
+
+    // A local runtime knows which models it really has, so the catalogue is
+    // refreshed from the runtime instead of offering model names that were
+    // never installed.
+    let discovered = if provider.definition.is_local() {
+        discover_local_models(&mut router, &provider.definition).await
+    } else {
+        Vec::new()
+    };
+
+    // A provider that is not in the curated catalogue is asked which models
+    // it serves, so the manual picker can offer them.
+    let gateway_models = if !provider.definition.is_local()
+        && !router
+            .registry()
+            .models()
+            .iter()
+            .any(|model| model.provider_id == provider.definition.id)
+    {
+        let key = router.registry().api_key(&provider.definition.id);
+        let client = xeloxy_router::ProviderClient::new(&provider.definition, key.clone());
+        match client.list_model_details().await {
+            Ok(models) => xeloxy_router::register_gateway_models(
+                router.registry_mut(),
+                &provider.definition.id,
+                &models,
+            ),
+            Err(err) => {
+                tracing::info!(
+                    target: "xeloxy",
+                    "model discovery for `{}` did not work: {err}",
+                    provider.definition.id
+                );
+                0
+            }
+        }
+    } else {
+        0
+    };
+
+    // The sidecar is given the provider keys through the environment, so a
+    // provider that is connected now needs the sidecar to start again with
+    // the key in hand. The configuration, environment and readiness probe
+    // are changed together.
+    let sidecar = sidecar_provider_state(router.registry());
+    drop(router);
+    if let Err(err) = apply_sidecar_provider_state(&state, &sidecar).await {
+        tracing::warn!(target: "xeloxy::ui", "{err}");
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({
+                "ok": false,
+                "error": err,
+                "provider_connected": true,
+            })),
+        )
+            .into_response();
+    }
+    let engine = state.engine.clone();
+    tokio::spawn(async move {
+        if let Err(err) = engine.restart().await {
+            tracing::warn!(
+                target: "xeloxy::ui",
+                "the sidecar did not start again after the provider was connected: {err}"
+            );
+        }
+    });
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "provider": provider,
+            "connected_providers": connected,
+            "discovered_models": discovered,
+            "gateway_models": gateway_models,
+            "credential_stored": stored,
+        })),
+    )
+        .into_response()
 }
 
 /// Ask a local runtime for its models and register them.
@@ -1799,12 +1927,56 @@ async fn disconnect_provider(
     State(state): State<SharedState>,
     Json(request): Json<DisconnectRequest>,
 ) -> Response {
-    // The stored credential goes with the connection, so a disconnected
-    // provider does not come back on the next start.
-    let entry = {
+    let (definition, family) = {
         let router = state.router.read().await;
-        router.registry().credential_name(&request.id)
+        let definition = router.registry().provider(&request.id).cloned();
+        let family = router.registry().credential_family(&request.id);
+        (definition, family)
     };
+    let Some(definition) = definition else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": format!("unknown provider `{}`", request.id) })),
+        )
+            .into_response();
+    };
+    if family.is_empty() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": format!("unknown provider `{}`", request.id) })),
+        )
+            .into_response();
+    }
+
+    // An environment credential belongs to the process, not to this
+    // profile. The app cannot remove it, so saying it disconnected would be
+    // a promise that the next start would break.
+    if definition
+        .env_key
+        .as_deref()
+        .is_some_and(xeloxy_core::has_env)
+    {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "ok": false,
+                "error": format!(
+                    "`{}` is managed by the `{}` environment variable. Remove or change that environment variable before disconnecting it here.",
+                    definition.name,
+                    definition.env_key.as_deref().unwrap_or_default(),
+                ),
+            })),
+        )
+            .into_response();
+    }
+
+    // The stored credential goes with the connection, so a disconnected
+    // provider does not come back on the next start. One shared entry is
+    // removed once for the whole family.
+    let entry = definition
+        .env_key
+        .as_deref()
+        .map(xeloxy_router::registry::credential_name);
     let mut credential_removed = false;
     if let Some(entry) = entry {
         match state.vault.delete(&entry) {
@@ -1827,19 +1999,70 @@ async fn disconnect_provider(
                     "removing the credential for `{}` failed: {err}",
                     request.id
                 );
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({
+                        "ok": false,
+                        "error": "the stored credential could not be removed, so the provider was left connected",
+                    })),
+                )
+                    .into_response();
             }
         }
     }
 
     let mut router = state.router.write().await;
-    router.registry_mut().disconnect(&request.id);
-    router.breakers_mut().reset(&request.id);
+    let disconnected = match router.registry_mut().disconnect_family(&request.id) {
+        Ok(providers) => providers,
+        Err(err) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": err.to_string() })),
+            )
+                .into_response();
+        }
+    };
+    for provider_id in &disconnected {
+        router.breakers_mut().reset(provider_id);
+    }
     state.bus.publish(AppEvent::Status {
-        message: format!("Provider `{}` disconnected", request.id),
+        message: format!("Provider `{}` disconnected", definition.name),
     });
+
+    // The sidecar's configuration, environment and readiness probe have to
+    // forget the provider as well. Otherwise the old key stays in the child
+    // process and the provider is still offered until the next restart.
+    let sidecar = sidecar_provider_state(router.registry());
+    drop(router);
+    if let Err(err) = apply_sidecar_provider_state(&state, &sidecar).await {
+        tracing::warn!(target: "xeloxy::ui", "{err}");
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({
+                "ok": false,
+                "error": err,
+                "disconnected": true,
+            })),
+        )
+            .into_response();
+    }
+    let engine = state.engine.clone();
+    tokio::spawn(async move {
+        if let Err(err) = engine.restart().await {
+            tracing::warn!(
+                target: "xeloxy::ui",
+                "the sidecar did not start again after the provider was disconnected: {err}"
+            );
+        }
+    });
+
     (
         StatusCode::OK,
-        Json(json!({ "ok": true, "credential_removed": credential_removed })),
+        Json(json!({
+            "ok": true,
+            "credential_removed": credential_removed,
+            "disconnected": disconnected,
+        })),
     )
         .into_response()
 }
@@ -2662,6 +2885,9 @@ struct ChatBody {
     /// It decides which skills may be used and what an approval covers.
     #[serde(default)]
     workspace: Option<String>,
+    /// How the message should enter the conversation.
+    #[serde(default)]
+    delivery: Option<Delivery>,
 }
 
 /// A request to stop a message that is in flight.
@@ -2688,7 +2914,7 @@ async fn chat_cancel(
         )
             .into_response();
     }
-    let stopped = state.chat_cancels.cancel(conversation).await;
+    let stopped = crate::followups::stop_conversation(&state, conversation, None).await;
     Json(json!({ "ok": true, "stopped": stopped })).into_response()
 }
 
@@ -2706,15 +2932,11 @@ async fn chat(State(state): State<SharedState>, Json(request): Json<ChatBody>) -
         run_id: request.run_id,
         image: request.image,
         workspace: request.workspace,
+        delivery: request.delivery.unwrap_or_default(),
     };
 
     match crate::chat::handle(&state, request).await {
-        Ok(reply) => {
-            state.bus.publish(AppEvent::AvatarState {
-                state: xeloxy_core::AvatarState::Success,
-            });
-            (StatusCode::OK, Json(json!({ "ok": true, "reply": reply }))).into_response()
-        }
+        Ok(reply) => (StatusCode::OK, Json(json!({ "ok": true, "reply": reply }))).into_response(),
         Err(err) => {
             let status = match err {
                 crate::chat::ChatError::Empty => StatusCode::BAD_REQUEST,

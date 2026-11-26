@@ -9,6 +9,7 @@
 //! Every mutation happens inside a write transaction, so a crash between two
 //! related writes cannot leave the store half-updated.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -16,7 +17,7 @@ use redb::{Database, ReadableTable, TableDefinition};
 use xeloxy_core::{Result, XeloxyError};
 
 use crate::conversation::{
-    Conversation, ConversationMessage, EngineSession, MessagePart, RunBinding,
+    Conversation, ConversationMessage, EngineSession, MessagePart, QueuedMessage, RunBinding,
 };
 use crate::state::{Checkpoint, Task, TaskEvent, TaskState};
 
@@ -29,6 +30,11 @@ const MESSAGES: TableDefinition<&str, &[u8]> = TableDefinition::new("messages");
 const RUNS: TableDefinition<&str, &[u8]> = TableDefinition::new("runs");
 const WORKSPACES: TableDefinition<&str, &str> = TableDefinition::new("workspaces");
 const ENGINE_SESSIONS: TableDefinition<&str, &[u8]> = TableDefinition::new("engine_sessions");
+const ENGINE_SESSION_BINDINGS: TableDefinition<&str, &str> =
+    TableDefinition::new("engine_session_bindings");
+const QUEUED_MESSAGES: TableDefinition<&str, &[u8]> = TableDefinition::new("queued_messages");
+const QUEUE_GENERATIONS: TableDefinition<&str, u64> =
+    TableDefinition::new("conversation_queue_generations");
 
 /// Key for a checkpoint row: `<task_id>#<seq>`.
 fn checkpoint_key(task_id: &str, seq: u64) -> String {
@@ -48,6 +54,117 @@ fn message_key(conversation_id: &str, seq: u64) -> String {
 /// Key for an engine session row: `<conversation_id>|<engine>`.
 fn engine_session_key(conversation_id: &str, engine: &str) -> String {
     format!("{conversation_id}|{}", engine.trim().to_ascii_lowercase())
+}
+
+/// Key for a reverse engine-session binding: `<engine>|<engine session id>`.
+fn engine_session_binding_key(engine: &str, engine_session_id: &str) -> String {
+    format!(
+        "{}|{}",
+        engine.trim().to_ascii_lowercase(),
+        engine_session_id
+    )
+}
+
+/// The error for an engine session that is already owned by another conversation.
+fn engine_session_binding_conflict(
+    engine: &str,
+    engine_session_id: &str,
+    existing_conversation_id: &str,
+    requested_conversation_id: &str,
+) -> XeloxyError {
+    XeloxyError::Config(format!(
+        "engine session `{engine_session_id}` for engine `{engine}` is already bound to conversation \
+         `{existing_conversation_id}`, not conversation `{requested_conversation_id}`"
+    ))
+}
+
+/// Build the reverse index from the authoritative forward rows.
+///
+/// Existing databases have only the forward table. Conflicting legacy rows
+/// are rejected instead of assigning the engine session to an arbitrary
+/// conversation. An existing reverse row that disagrees with the forward
+/// rows is likewise treated as store corruption, not as permission to
+/// rebind it.
+fn migrate_engine_session_bindings(write: &redb::WriteTransaction) -> Result<()> {
+    let sessions = write.open_table(ENGINE_SESSIONS).map_err(db_error)?;
+    let mut bindings = write
+        .open_table(ENGINE_SESSION_BINDINGS)
+        .map_err(db_error)?;
+
+    let mut records = Vec::new();
+    for entry in sessions.iter().map_err(db_error)? {
+        let (key, value) = entry.map_err(db_error)?;
+        let session: EngineSession = serde_json::from_slice(value.value()).map_err(serde_error)?;
+        let expected_key = engine_session_key(&session.conversation_id, &session.engine);
+        let row_key = key.value();
+        if row_key != expected_key {
+            return Err(XeloxyError::Config(format!(
+                "engine session row `{row_key}` does not match conversation `{}` and engine `{}`",
+                session.conversation_id, session.engine
+            )));
+        }
+        records.push(session);
+    }
+
+    records.sort_by(|left, right| {
+        engine_session_binding_key(&left.engine, &left.session_id)
+            .cmp(&engine_session_binding_key(
+                &right.engine,
+                &right.session_id,
+            ))
+            .then_with(|| left.conversation_id.cmp(&right.conversation_id))
+    });
+
+    let mut expected: BTreeMap<String, String> = BTreeMap::new();
+    for session in records {
+        let key = engine_session_binding_key(&session.engine, &session.session_id);
+        if let Some(existing_conversation_id) = expected.get(&key) {
+            if existing_conversation_id != &session.conversation_id {
+                return Err(engine_session_binding_conflict(
+                    &session.engine,
+                    &session.session_id,
+                    existing_conversation_id,
+                    &session.conversation_id,
+                ));
+            }
+        } else {
+            expected.insert(key, session.conversation_id);
+        }
+    }
+
+    let mut existing: BTreeMap<String, String> = BTreeMap::new();
+    for entry in bindings.iter().map_err(db_error)? {
+        let (key, value) = entry.map_err(db_error)?;
+        existing.insert(key.value().to_string(), value.value().to_string());
+    }
+
+    for (key, owner) in &existing {
+        match expected.get(key) {
+            Some(expected_owner) if expected_owner == owner => {}
+            Some(expected_owner) => {
+                return Err(XeloxyError::Config(format!(
+                    "engine session binding `{key}` names conversation `{owner}`, but its forward \
+                     row names conversation `{expected_owner}`"
+                )));
+            }
+            None => {
+                return Err(XeloxyError::Config(format!(
+                    "engine session binding `{key}` names conversation `{owner}`, but no forward \
+                     row exists"
+                )));
+            }
+        }
+    }
+
+    for (key, conversation_id) in expected {
+        if !existing.contains_key(&key) {
+            bindings
+                .insert(key.as_str(), conversation_id.as_str())
+                .map_err(db_error)?;
+        }
+    }
+
+    Ok(())
 }
 
 /// A durable, transactional task store.
@@ -93,7 +210,13 @@ impl TaskStore {
             write.open_table(RUNS).map_err(db_error)?;
             write.open_table(WORKSPACES).map_err(db_error)?;
             write.open_table(ENGINE_SESSIONS).map_err(db_error)?;
+            write
+                .open_table(ENGINE_SESSION_BINDINGS)
+                .map_err(db_error)?;
+            write.open_table(QUEUED_MESSAGES).map_err(db_error)?;
+            write.open_table(QUEUE_GENERATIONS).map_err(db_error)?;
         }
+        migrate_engine_session_bindings(&write)?;
         write.commit().map_err(db_error)?;
         Ok(Self {
             db: Arc::new(db),
@@ -513,6 +636,23 @@ impl TaskStore {
             for key in engine_keys {
                 engine_sessions.remove(key.as_str()).map_err(db_error)?;
             }
+
+            // The reverse bindings belong to the conversation too. Removing
+            // them in this transaction prevents a deleted conversation from
+            // keeping an engine session out of reach.
+            let mut bindings = write
+                .open_table(ENGINE_SESSION_BINDINGS)
+                .map_err(db_error)?;
+            let binding_keys: Vec<String> = bindings
+                .iter()
+                .map_err(db_error)?
+                .filter_map(|entry| entry.ok())
+                .filter(|(_, value)| value.value() == id)
+                .map(|(key, _)| key.value().to_string())
+                .collect();
+            for key in binding_keys {
+                bindings.remove(key.as_str()).map_err(db_error)?;
+            }
             existed
         };
         write.commit().map_err(db_error)?;
@@ -639,6 +779,205 @@ impl TaskStore {
         Ok(self.messages(conversation_id)?.len())
     }
 
+    // -- queued messages --------------------------------------------------
+
+    /// Insert or replace a queued message.
+    pub fn put_queued_message(&self, message: &QueuedMessage) -> Result<()> {
+        let bytes = serde_json::to_vec(message).map_err(serde_error)?;
+        let write = self.db.begin_write().map_err(db_error)?;
+        {
+            let mut table = write.open_table(QUEUED_MESSAGES).map_err(db_error)?;
+            table
+                .insert(message.id.as_str(), bytes.as_slice())
+                .map_err(db_error)?;
+        }
+        write.commit().map_err(db_error)?;
+        Ok(())
+    }
+
+    /// Read one queued message by its stable id.
+    pub fn queued_message(&self, id: &str) -> Result<Option<QueuedMessage>> {
+        let read = self.db.begin_read().map_err(db_error)?;
+        let table = read.open_table(QUEUED_MESSAGES).map_err(db_error)?;
+        match table.get(id).map_err(db_error)? {
+            Some(guard) => {
+                let message = serde_json::from_slice(guard.value()).map_err(serde_error)?;
+                Ok(Some(message))
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// Every queued message for a conversation.
+    ///
+    /// Steer messages come first. Steer messages follow their own monotonic
+    /// order, and all other messages follow creation time.
+    pub fn queued_messages(&self, conversation_id: &str) -> Result<Vec<QueuedMessage>> {
+        let read = self.db.begin_read().map_err(db_error)?;
+        let table = read.open_table(QUEUED_MESSAGES).map_err(db_error)?;
+        let mut messages = Vec::new();
+        for entry in table.iter().map_err(db_error)? {
+            let (_, value) = entry.map_err(db_error)?;
+            let message: QueuedMessage =
+                serde_json::from_slice(value.value()).map_err(serde_error)?;
+            if message.conversation_id == conversation_id {
+                messages.push(message);
+            }
+        }
+        messages.sort_by(|a, b| {
+            let a_is_steer = a.delivery == "steer";
+            let b_is_steer = b.delivery == "steer";
+            let a_steer_order = if a_is_steer {
+                a.steer_order.unwrap_or(u64::MAX)
+            } else {
+                0
+            };
+            let b_steer_order = if b_is_steer {
+                b.steer_order.unwrap_or(u64::MAX)
+            } else {
+                0
+            };
+            b_is_steer
+                .cmp(&a_is_steer)
+                .then_with(|| a_steer_order.cmp(&b_steer_order))
+                .then_with(|| a.created_at_ms.cmp(&b.created_at_ms))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        Ok(messages)
+    }
+
+    /// Every queued message in the store.
+    ///
+    /// Startup recovery uses this to find ambiguous rows even when their
+    /// conversation is no longer in the normal conversation list.
+    pub fn all_queued_messages(&self) -> Result<Vec<QueuedMessage>> {
+        let read = self.db.begin_read().map_err(db_error)?;
+        let table = read.open_table(QUEUED_MESSAGES).map_err(db_error)?;
+        let mut messages = Vec::new();
+        for entry in table.iter().map_err(db_error)? {
+            let (_, value) = entry.map_err(db_error)?;
+            let message: QueuedMessage =
+                serde_json::from_slice(value.value()).map_err(serde_error)?;
+            messages.push(message);
+        }
+        Ok(messages)
+    }
+
+    /// Remove one queued message.
+    pub fn remove_queued_message(&self, id: &str) -> Result<bool> {
+        let write = self.db.begin_write().map_err(db_error)?;
+        let removed = {
+            let mut table = write.open_table(QUEUED_MESSAGES).map_err(db_error)?;
+            let removed = table.remove(id).map_err(db_error)?.is_some();
+            removed
+        };
+        write.commit().map_err(db_error)?;
+        Ok(removed)
+    }
+
+    /// Replace one queued message and refresh its update stamp.
+    pub fn update_queued_message(&self, message: &QueuedMessage) -> Result<()> {
+        let write = self.db.begin_write().map_err(db_error)?;
+        {
+            let mut table = write.open_table(QUEUED_MESSAGES).map_err(db_error)?;
+            if table.get(message.id.as_str()).map_err(db_error)?.is_none() {
+                return Err(XeloxyError::NotFound(format!(
+                    "queued message {}",
+                    message.id
+                )));
+            }
+            let mut updated = message.clone();
+            updated.updated_at_ms = xeloxy_core::now_ms();
+            let bytes = serde_json::to_vec(&updated).map_err(serde_error)?;
+            table
+                .insert(updated.id.as_str(), bytes.as_slice())
+                .map_err(db_error)?;
+        }
+        write.commit().map_err(db_error)?;
+        Ok(())
+    }
+
+    /// The current delivery generation for a conversation.
+    ///
+    /// A conversation that has never stopped has generation zero.
+    pub fn queue_generation(&self, conversation_id: &str) -> Result<u64> {
+        let read = self.db.begin_read().map_err(db_error)?;
+        let table = read.open_table(QUEUE_GENERATIONS).map_err(db_error)?;
+        let generation = match table.get(conversation_id).map_err(db_error)? {
+            Some(guard) => guard.value(),
+            None => 0,
+        };
+        Ok(generation)
+    }
+
+    /// Advance and return the delivery generation for a conversation.
+    pub fn bump_queue_generation(&self, conversation_id: &str) -> Result<u64> {
+        let write = self.db.begin_write().map_err(db_error)?;
+        let next = {
+            let mut table = write.open_table(QUEUE_GENERATIONS).map_err(db_error)?;
+            let current = match table.get(conversation_id).map_err(db_error)? {
+                Some(guard) => guard.value(),
+                None => 0,
+            };
+            let next = current.checked_add(1).ok_or_else(|| {
+                XeloxyError::Config(format!(
+                    "queue generation overflow for conversation {conversation_id}"
+                ))
+            })?;
+            table.insert(conversation_id, next).map_err(db_error)?;
+            next
+        };
+        write.commit().map_err(db_error)?;
+        Ok(next)
+    }
+
+    /// Claim one queued message for delivery at an expected generation.
+    ///
+    /// The claim succeeds only for a queued item whose conversation still has
+    /// the expected generation. A successful claim changes the status to
+    /// `sending` and increments the attempt count in the same transaction.
+    pub fn claim_queued_message(&self, id: &str, expected_generation: u64) -> Result<bool> {
+        let write = self.db.begin_write().map_err(db_error)?;
+        let claimed = {
+            let mut table = write.open_table(QUEUED_MESSAGES).map_err(db_error)?;
+            let message: QueuedMessage = {
+                let guard = match table.get(id).map_err(db_error)? {
+                    Some(guard) => guard,
+                    None => return Ok(false),
+                };
+                serde_json::from_slice(guard.value()).map_err(serde_error)?
+            };
+            if message.status != "queued" {
+                return Ok(false);
+            }
+
+            let current_generation = {
+                let generations = write.open_table(QUEUE_GENERATIONS).map_err(db_error)?;
+                let current_generation = match generations
+                    .get(message.conversation_id.as_str())
+                    .map_err(db_error)?
+                {
+                    Some(guard) => guard.value(),
+                    None => 0,
+                };
+                current_generation
+            };
+            if current_generation != expected_generation {
+                return Ok(false);
+            }
+
+            let mut claimed = message;
+            claimed.status = "sending".to_string();
+            claimed.attempts = claimed.attempts.saturating_add(1);
+            claimed.updated_at_ms = xeloxy_core::now_ms();
+            let bytes = serde_json::to_vec(&claimed).map_err(serde_error)?;
+            table.insert(id, bytes.as_slice()).map_err(db_error)?;
+            true
+        };
+        write.commit().map_err(db_error)?;
+        Ok(claimed)
+    }
+
     // -- engine sessions --------------------------------------------------
 
     /// The engine session that serves a conversation, when one was recorded.
@@ -659,19 +998,95 @@ impl TaskStore {
         }
     }
 
+    /// The canonical conversation bound to an engine's own session id.
+    ///
+    /// The `(engine, engine session id)` pair is unique. A trusted resolver
+    /// can use this lookup to turn an engine-side scope into XELOXY's
+    /// canonical conversation id without scanning the forward rows.
+    pub fn conversation_for_engine_session(
+        &self,
+        engine: &str,
+        engine_session_id: &str,
+    ) -> Result<Option<String>> {
+        let read = self.db.begin_read().map_err(db_error)?;
+        let table = read.open_table(ENGINE_SESSION_BINDINGS).map_err(db_error)?;
+        let key = engine_session_binding_key(engine, engine_session_id);
+        match table.get(key.as_str()).map_err(db_error)? {
+            Some(guard) => Ok(Some(guard.value().to_string())),
+            None => Ok(None),
+        }
+    }
+
     /// Record the engine session that serves a conversation.
     ///
     /// A conversation has at most one session per engine: a follow-up lands
     /// in the session the previous turn used, which is what keeps the
-    /// engine's own context alive.
+    /// engine's own context alive. The forward and reverse bindings are
+    /// written in one transaction. An engine session already owned by another
+    /// conversation is refused rather than silently rebound.
     pub fn put_engine_session(&self, session: &EngineSession) -> Result<()> {
         let bytes = serde_json::to_vec(session).map_err(serde_error)?;
         let key = engine_session_key(&session.conversation_id, &session.engine);
+        let binding_key = engine_session_binding_key(&session.engine, &session.session_id);
         let write = self.db.begin_write().map_err(db_error)?;
         {
-            let mut table = write.open_table(ENGINE_SESSIONS).map_err(db_error)?;
-            table
+            let mut sessions = write.open_table(ENGINE_SESSIONS).map_err(db_error)?;
+            let mut bindings = write
+                .open_table(ENGINE_SESSION_BINDINGS)
+                .map_err(db_error)?;
+
+            let existing_owner = match bindings.get(binding_key.as_str()).map_err(db_error)? {
+                Some(guard) => Some(guard.value().to_string()),
+                None => None,
+            };
+            if let Some(existing_owner) = existing_owner {
+                if existing_owner != session.conversation_id {
+                    return Err(engine_session_binding_conflict(
+                        &session.engine,
+                        &session.session_id,
+                        &existing_owner,
+                        &session.conversation_id,
+                    ));
+                }
+            }
+
+            let existing_session = match sessions.get(key.as_str()).map_err(db_error)? {
+                Some(guard) => Some(
+                    serde_json::from_slice::<EngineSession>(guard.value()).map_err(serde_error)?,
+                ),
+                None => None,
+            };
+            if let Some(existing_session) = existing_session {
+                if existing_session.session_id != session.session_id {
+                    let old_binding_key = engine_session_binding_key(
+                        &existing_session.engine,
+                        &existing_session.session_id,
+                    );
+                    let old_owner =
+                        match bindings.get(old_binding_key.as_str()).map_err(db_error)? {
+                            Some(guard) => Some(guard.value().to_string()),
+                            None => None,
+                        };
+                    if let Some(old_owner) = old_owner {
+                        if old_owner != session.conversation_id {
+                            return Err(XeloxyError::Config(format!(
+                                "engine session binding `{old_binding_key}` names conversation \
+                                 `{old_owner}`, not conversation `{}`",
+                                session.conversation_id
+                            )));
+                        }
+                        bindings
+                            .remove(old_binding_key.as_str())
+                            .map_err(db_error)?;
+                    }
+                }
+            }
+
+            sessions
                 .insert(key.as_str(), bytes.as_slice())
+                .map_err(db_error)?;
+            bindings
+                .insert(binding_key.as_str(), session.conversation_id.as_str())
                 .map_err(db_error)?;
         }
         write.commit().map_err(db_error)?;
@@ -684,8 +1099,36 @@ impl TaskStore {
         let key = engine_session_key(conversation_id, engine);
         let write = self.db.begin_write().map_err(db_error)?;
         let removed = {
-            let mut table = write.open_table(ENGINE_SESSIONS).map_err(db_error)?;
-            let removed = table.remove(key.as_str()).map_err(db_error)?.is_some();
+            let mut sessions = write.open_table(ENGINE_SESSIONS).map_err(db_error)?;
+            let mut bindings = write
+                .open_table(ENGINE_SESSION_BINDINGS)
+                .map_err(db_error)?;
+            let existing_session = match sessions.get(key.as_str()).map_err(db_error)? {
+                Some(guard) => Some(
+                    serde_json::from_slice::<EngineSession>(guard.value()).map_err(serde_error)?,
+                ),
+                None => None,
+            };
+            if let Some(existing_session) = existing_session {
+                let binding_key = engine_session_binding_key(
+                    &existing_session.engine,
+                    &existing_session.session_id,
+                );
+                let owner = match bindings.get(binding_key.as_str()).map_err(db_error)? {
+                    Some(guard) => Some(guard.value().to_string()),
+                    None => None,
+                };
+                if let Some(owner) = owner {
+                    if owner != conversation_id {
+                        return Err(XeloxyError::Config(format!(
+                            "engine session binding `{binding_key}` names conversation `{owner}`, \
+                             not conversation `{conversation_id}`"
+                        )));
+                    }
+                    bindings.remove(binding_key.as_str()).map_err(db_error)?;
+                }
+            }
+            let removed = sessions.remove(key.as_str()).map_err(db_error)?.is_some();
             removed
         };
         write.commit().map_err(db_error)?;
@@ -830,6 +1273,7 @@ fn serde_error(error: serde_json::Error) -> XeloxyError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::automation::RunStatus;
     use crate::state::TaskState;
 
     fn store() -> (tempfile::TempDir, TaskStore) {
@@ -1210,6 +1654,9 @@ mod tests {
             effort: Some("high".to_string()),
             engine_session: Some("ses_engine_1".to_string()),
             started_at_ms: 42,
+            status: RunStatus::Succeeded,
+            error: None,
+            finished_at_ms: Some(43),
         };
         store.bind_run(&binding).unwrap();
 
@@ -1223,6 +1670,20 @@ mod tests {
         let runs = store.runs_for_conversation(&conversation.id).unwrap();
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].run_id, "run-1");
+        assert_eq!(runs[0].status, RunStatus::Succeeded);
+
+        let mut failed = binding;
+        failed.status = RunStatus::Failed;
+        failed.error = Some("the provider refused the request".to_string());
+        failed.finished_at_ms = Some(44);
+        store.bind_run(&failed).unwrap();
+        let loaded = store.run_binding("run-1").unwrap().expect("the binding");
+        assert_eq!(loaded.status, RunStatus::Failed);
+        assert_eq!(
+            loaded.error.as_deref(),
+            Some("the provider refused the request")
+        );
+        assert_eq!(loaded.finished_at_ms, Some(44));
     }
 
     #[test]

@@ -1,0 +1,23 @@
+{
+  "name": "@xeloxy/opencode-computer-plugin",
+  "version": "0.1.1",
+  "private": true,
+  "description": "XELOXY-owned OpenCode V2 plugin for the seven authenticated local computer tools.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./server": "./src/index.ts"
+  },
+  "files": [
+    "index.ts",
+    "src",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/plugin.test.ts"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "sideEffects": false
+}

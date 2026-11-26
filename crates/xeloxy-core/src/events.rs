@@ -45,6 +45,15 @@ impl AvatarState {
     }
 }
 
+/// The terminal result of a queued or steered follow-up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QueuedOutcome {
+    Completed,
+    Failed,
+    Cancelled,
+}
+
 /// Everything the UI can observe in real time.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
@@ -70,6 +79,15 @@ pub enum AppEvent {
         state: String,
         detail: Option<String>,
     },
+    /// The native computer helpers were stopped when the application ended.
+    ///
+    /// `cleanup_pending` counts the helpers whose native cleanup could not
+    /// be confirmed.  A helper in that count may still be alive, so the
+    /// number is reported rather than rounded away.
+    ComputerCleanup {
+        stopped: usize,
+        cleanup_pending: usize,
+    },
     /// A memory was written or consolidated.
     MemoryWrite { title: String, confidence: f32 },
     /// A skill was synthesised.
@@ -89,8 +107,48 @@ pub enum AppEvent {
     /// The fragments are provisional and are replaced by the finished answer;
     /// a reader shows them live and never treats them as the answer.
     ChatDelta { run_id: String, text: String },
+    /// A run started and the engine that will serve it is known.
+    ChatStarted {
+        run_id: String,
+        conversation_id: String,
+        engine: String,
+    },
     /// An answer finished streaming.
     ChatDone { run_id: String },
+    /// A follow-up was accepted into the durable queue.
+    Queued {
+        conversation_id: String,
+        item_id: String,
+        run_id: String,
+        delivery: String,
+    },
+    /// A queued follow-up was admitted by its engine.
+    Admitted {
+        conversation_id: String,
+        item_id: String,
+        run_id: String,
+        delivery: String,
+    },
+    /// The engine accepted the request but did not confirm admission.
+    ///
+    /// The item is probed rather than sent again, so a prompt is never
+    /// duplicated merely because its receipt was ambiguous.
+    AdmissionUnknown {
+        conversation_id: String,
+        item_id: String,
+        run_id: String,
+        message_id: String,
+    },
+    /// A queued or steered follow-up reached a terminal state.
+    QueuedDone {
+        conversation_id: String,
+        item_id: String,
+        run_id: String,
+        outcome: QueuedOutcome,
+        reason: Option<String>,
+    },
+    /// The visible queue for a conversation changed.
+    QueueChanged { conversation_id: String },
     /// A reminder came due.
     ///
     /// The interface shows the alarm box, and the desktop shell shows a

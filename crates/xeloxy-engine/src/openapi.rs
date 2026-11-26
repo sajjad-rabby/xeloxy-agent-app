@@ -19,7 +19,12 @@ use xeloxy_core::{Result, XeloxyError};
 pub const EXPECTED_ENDPOINTS: &[&str] = &[
     "/api/info",
     "/api/session",
+    "/api/session/active",
     "/api/session/{sessionID}/prompt",
+    "/api/session/{sessionID}/interrupt",
+    "/api/session/{sessionID}/permission",
+    "/api/session/{sessionID}/form",
+    "/api/session/{sessionID}/message",
     "/api/session/{sessionID}/agent",
     "/api/session/{sessionID}/permission/{requestID}/reply",
     "/api/permission/request",

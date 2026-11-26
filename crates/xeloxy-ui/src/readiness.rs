@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 use xeloxy_core::EngineChoice;
 use xeloxy_engine::{Readiness, ReadinessReport};
 
+use crate::rig_readiness::{RigReadinessReport, RigReadinessState};
+
 /// Which engine path will serve a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -30,6 +32,42 @@ impl EnginePath {
         match self {
             EnginePath::OpenCode => "opencode",
             EnginePath::Rig => "rig",
+        }
+    }
+}
+
+/// The health of one engine, with the machine state kept apart from the
+/// words shown to the person.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EngineHealth {
+    /// Stable machine-readable state.
+    pub state: String,
+    /// Whether the engine can serve a request right now.
+    pub ready: bool,
+    /// The short label for the engine card.
+    pub label: String,
+    /// Why the engine is in this state.
+    pub reason: Option<String>,
+}
+
+impl EngineHealth {
+    /// The OpenCode sidecar's own readiness report.
+    pub fn opencode(report: &ReadinessReport) -> Self {
+        Self {
+            state: report.state.as_str().to_string(),
+            ready: report.state.is_usable(),
+            label: report.label.clone(),
+            reason: report.detail.clone(),
+        }
+    }
+
+    /// The request-backed Rig readiness report.
+    pub fn rig(report: &RigReadinessReport) -> Self {
+        Self {
+            state: report.state.as_str().to_string(),
+            ready: report.ready,
+            label: report.label.clone(),
+            reason: report.reason.clone(),
         }
     }
 }
@@ -109,20 +147,17 @@ impl AppStatus {
 /// Work out what the app can do.
 ///
 /// * `engine` is the OpenCode sidecar's report.
-/// * `connected_providers` is how many providers in XELOXY's own registry
-///   have a credential.
-/// * `selected_model` is the model the user chose, when there is one.
+/// * `rig` is the request-backed report from the in-process engine.
 /// * `choice` is the engine the user picked.
 pub fn assess(
     engine: &ReadinessReport,
-    connected_providers: usize,
-    selected_model: Option<&str>,
+    rig: &RigReadinessReport,
     choice: EngineChoice,
 ) -> AppStatus {
     match choice {
         EngineChoice::OpenCode => opencode_status(engine),
-        EngineChoice::Rig => rig_status(connected_providers, selected_model),
-        EngineChoice::Auto => auto_status(engine, connected_providers, selected_model),
+        EngineChoice::Rig => rig_status(rig),
+        EngineChoice::Auto => auto_status(engine, rig),
     }
 }
 
@@ -166,39 +201,47 @@ fn opencode_status(engine: &ReadinessReport) -> AppStatus {
     }
 }
 
-/// The Rig path. It runs in the app, so it needs a provider and a model.
-fn rig_status(connected_providers: usize, selected_model: Option<&str>) -> AppStatus {
-    if connected_providers == 0 {
-        return AppStatus::new(
+/// The Rig path. Its report is based on a real provider request.
+fn rig_status(report: &RigReadinessReport) -> AppStatus {
+    match report.state {
+        RigReadinessState::Ready => {
+            AppStatus::new(AppReadiness::Ready, "Ready", None, None).with_path(EnginePath::Rig)
+        }
+        RigReadinessState::NeedsProvider => AppStatus::new(
             AppReadiness::NeedsProvider,
             "No provider connected",
-            Some("no provider has a credential yet".to_string()),
-            Some("Connect a provider".to_string()),
-        );
-    }
-    if selected_model.is_none() {
-        return AppStatus::new(
+            report.reason.clone(),
+            report.action.clone(),
+        ),
+        RigReadinessState::NeedsModel => AppStatus::new(
             AppReadiness::NeedsModel,
-            "No model chosen",
-            Some("a provider is connected but no model is selected".to_string()),
-            Some("Choose a model".to_string()),
-        );
+            "No model available",
+            report.reason.clone(),
+            report.action.clone(),
+        ),
+        RigReadinessState::Failed => AppStatus::new(
+            AppReadiness::EngineNotReady,
+            "Engine not ready",
+            report.reason.clone(),
+            report.action.clone(),
+        ),
+        RigReadinessState::Unknown => AppStatus::new(
+            AppReadiness::EngineNotReady,
+            "Engine not checked",
+            report.reason.clone(),
+            report.action.clone(),
+        ),
     }
-    AppStatus::new(AppReadiness::Ready, "Ready", None, None).with_path(EnginePath::Rig)
 }
 
 /// The automatic path. OpenCode is primary; the in-process engine takes over
 /// only when the sidecar cannot serve, and the reason is recorded.
-fn auto_status(
-    engine: &ReadinessReport,
-    connected_providers: usize,
-    selected_model: Option<&str>,
-) -> AppStatus {
+fn auto_status(engine: &ReadinessReport, rig: &RigReadinessReport) -> AppStatus {
     let opencode = opencode_status(engine);
     if opencode.ready {
         return opencode;
     }
-    let rig = rig_status(connected_providers, selected_model);
+    let rig = rig_status(rig);
     if rig.ready {
         let mut status = rig;
         status.reason = Some(
@@ -224,12 +267,19 @@ mod tests {
         ReadinessReport::new(state)
     }
 
+    fn rig_ready() -> RigReadinessReport {
+        RigReadinessReport::ready("nvidia-nim".to_string(), "nvidia-nim/nemotron".to_string())
+    }
+
+    fn rig_needs_provider() -> RigReadinessReport {
+        RigReadinessReport::needs_provider()
+    }
+
     #[test]
     fn a_model_ready_engine_is_ready() {
         let status = assess(
             &report(Readiness::ModelReady),
-            0,
-            None,
+            &rig_needs_provider(),
             EngineChoice::OpenCode,
         );
         assert!(status.ready);
@@ -239,7 +289,11 @@ mod tests {
 
     #[test]
     fn a_failed_engine_is_reported_as_failed_with_an_action() {
-        let status = assess(&report(Readiness::Failed), 0, None, EngineChoice::OpenCode);
+        let status = assess(
+            &report(Readiness::Failed),
+            &rig_needs_provider(),
+            EngineChoice::OpenCode,
+        );
         assert!(!status.ready);
         assert_eq!(status.state, AppReadiness::EngineFailed);
         assert_eq!(status.action.as_deref(), Some("Restart the engine"));
@@ -252,7 +306,11 @@ mod tests {
             Readiness::ProcessStarted,
             Readiness::HttpReachable,
         ] {
-            let status = assess(&report(state), 0, None, EngineChoice::OpenCode);
+            let status = assess(
+                &report(state),
+                &rig_needs_provider(),
+                EngineChoice::OpenCode,
+            );
             assert_eq!(status.state, AppReadiness::Starting);
             assert!(!status.ready);
         }
@@ -262,8 +320,7 @@ mod tests {
     fn the_rig_path_needs_a_provider() {
         let status = assess(
             &report(Readiness::ModelReady),
-            0,
-            Some("nvidia/nim/chat"),
+            &rig_needs_provider(),
             EngineChoice::Rig,
         );
         assert_eq!(status.state, AppReadiness::NeedsProvider);
@@ -272,29 +329,42 @@ mod tests {
 
     #[test]
     fn the_rig_path_needs_a_model() {
-        let status = assess(&report(Readiness::ModelReady), 1, None, EngineChoice::Rig);
+        let status = assess(
+            &report(Readiness::ModelReady),
+            &RigReadinessReport::needs_model(),
+            EngineChoice::Rig,
+        );
         assert_eq!(status.state, AppReadiness::NeedsModel);
         assert_eq!(status.action.as_deref(), Some("Choose a model"));
     }
 
     #[test]
-    fn the_rig_path_is_ready_with_a_provider_and_a_model() {
-        let status = assess(
-            &report(Readiness::Stopped),
-            1,
-            Some("nvidia/nim/chat"),
-            EngineChoice::Rig,
-        );
+    fn the_rig_path_is_ready_only_after_its_request_succeeds() {
+        let status = assess(&report(Readiness::Stopped), &rig_ready(), EngineChoice::Rig);
         assert!(status.ready);
         assert_eq!(status.path, Some(EnginePath::Rig));
+    }
+
+    #[test]
+    fn a_failed_rig_request_does_not_make_the_engine_ready() {
+        let failed = RigReadinessReport::failed(
+            "the provider returned HTTP 401".to_string(),
+            "Check the provider connection and try again".to_string(),
+        );
+        let status = assess(&report(Readiness::Stopped), &failed, EngineChoice::Rig);
+        assert!(!status.ready);
+        assert_eq!(status.state, AppReadiness::EngineNotReady);
+        assert_eq!(
+            status.reason.as_deref(),
+            Some("the provider returned HTTP 401")
+        );
     }
 
     #[test]
     fn auto_prefers_opencode_when_it_serves() {
         let status = assess(
             &report(Readiness::ModelReady),
-            1,
-            Some("nvidia/nim/chat"),
+            &rig_ready(),
             EngineChoice::Auto,
         );
         assert_eq!(status.path, Some(EnginePath::OpenCode));
@@ -303,12 +373,7 @@ mod tests {
 
     #[test]
     fn auto_falls_back_to_the_in_process_engine_and_says_so() {
-        let status = assess(
-            &report(Readiness::Failed),
-            1,
-            Some("nvidia/nim/chat"),
-            EngineChoice::Auto,
-        );
+        let status = assess(&report(Readiness::Failed), &rig_ready(), EngineChoice::Auto);
         assert!(status.ready);
         assert_eq!(status.path, Some(EnginePath::Rig));
         assert!(
@@ -323,16 +388,35 @@ mod tests {
 
     #[test]
     fn auto_reports_the_engine_failure_when_neither_path_works() {
-        let status = assess(&report(Readiness::Failed), 0, None, EngineChoice::Auto);
+        let status = assess(
+            &report(Readiness::Failed),
+            &rig_needs_provider(),
+            EngineChoice::Auto,
+        );
         assert_eq!(status.state, AppReadiness::EngineFailed);
         assert!(!status.ready);
     }
 
     #[test]
     fn auto_reports_the_missing_provider_when_the_engine_is_fine() {
-        let status = assess(&report(Readiness::ModelReady), 0, None, EngineChoice::Auto);
+        let status = assess(
+            &report(Readiness::ModelReady),
+            &rig_needs_provider(),
+            EngineChoice::Auto,
+        );
         // OpenCode serves, so the app is ready even without a provider of its
         // own: the sidecar carries its own.
         assert!(status.ready);
+    }
+
+    #[test]
+    fn one_engine_being_ready_never_marks_the_other_ready() {
+        let opencode = EngineHealth::opencode(&report(Readiness::ModelReady));
+        let rig = EngineHealth::rig(&rig_needs_provider());
+
+        assert!(opencode.ready);
+        assert!(!rig.ready);
+        assert_eq!(opencode.state, "model_ready");
+        assert_eq!(rig.state, "needs_provider");
     }
 }

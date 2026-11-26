@@ -45,7 +45,7 @@ export function dash() {
   return `<div class="hd"><b>Dashboard</b></div><div class="body"><div class="wrap" style="max-width:980px"><div class="mu" style="margin-bottom:12px">What is on this machine right now.</div><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px">${tiles
     .map((tile) => `<div class="cd pad"><b style="font-size:20px">${tile[0]}</b><div class="mu">${tile[1]}</div></div>`)
     .join("")}</div>
-<div class="g2" style="margin-top:16px"><div class="cd pad"><b>Engines</b><div class="mu sm" style="margin-top:6px">OpenCode <span class="${opencode.ok ? "ok" : "wn"}">● ${escapeHtml(opencode.label)}</span> · Rig <span class="${rig.ok ? "ok" : "wn"}">● ${escapeHtml(rig.label)}</span></div></div><div class="cd pad"><b>Recent activity</b><div class="mu sm" style="margin-top:6px">Real events only; empty until something happens.${
+<div class="g2" style="margin-top:16px"><div class="cd pad"><b>Engines</b><div class="mu sm" style="margin-top:6px"><div>OpenCode <span class="${opencode.ok ? "ok" : "wn"}">● ${escapeHtml(opencode.label)}</span>${opencode.reason ? ` · ${escapeHtml(opencode.reason)}` : ""}</div><div style="margin-top:4px">Rig <span class="${rig.ok ? "ok" : "wn"}">● ${escapeHtml(rig.label)}</span>${rig.reason ? ` · ${escapeHtml(rig.reason)}` : ""}</div></div></div><div class="cd pad"><b>Recent activity</b><div class="mu sm" style="margin-top:6px">Real events only; empty until something happens.${
     state.recent && state.recent.length
       ? " " + state.recent.map((item) => escapeHtml(item)).join(" ")
       : ""

@@ -1,135 +1,152 @@
 # Final consolidated report
 
-This is the closure report for the XELOXY 0.1.0 release, the private source
-upload, the removal of the old install and the new professional Windows setup.
-It states what was actually done and what remains open.
+This is the closure report for the XELOXY 0.1.0 Gumroad release. It states
+what was built, what was verified, what was published and what remains open.
 
-## 1. Existing release closure
+## 1. Release identity and source
 
 | | |
 | --- | --- |
+| Product | XELOXY 0.1.0 |
+| Publisher | Symcora |
+| Windows identity | `com.xeloxy.desktop` |
 | Branch | `wip/phase0-2026-11-07` |
-| Final commit | `42d4c83061eebf2d6ca5da4f41db445b627b27a1` |
-| Release folder | `E:\XELOXY-Rust\release\0.1.0` |
-| Engine | OpenCode V2 2.0.26, Windows x64 |
+| Commit at release build | `5e09539bffac4aeb3653e29799047833e713e94a` |
+| Release source diff SHA-256 | `0b58711d5777f4c12650692de1660b578c65e8747430bb8206a8ddc829631a41` |
+| Application release folder | `E:\XELOXY-Rust\release\0.1.0` |
+| Customer setup | `E:\XELOXY-Rust\release\XELOXY-Setup-0.1.0-x64.exe` |
+| Distribution | Gumroad product `58qyfyoDxE0RXPGeQQoGaA==` |
+| Landing page | `https://nerdalpha.gumroad.com/l/xeloxy-agent-app` |
+| Publication status | Published as XELOXY at $0 |
 
-The final gates passed: fmt clean, clippy clean with `-D warnings`, 1123 tests
-passing with none failing and two ignored, a clean release build, `cargo audit`
-with no vulnerability and eight accepted warnings, the bill of materials
-checked against the lock file, the staged secret scan clean, the screen crawler
-at 20 screens with nothing wrong, the visual comparison at 8 screens with no
-difference, and all four release checksums verified.
+The release binaries include reviewed working-tree source changes that have not
+been committed. No automatic commit or push was made.
 
-Two defects were found and fixed during closure. The supervisor watch loop
-could start a new engine after the app had stopped the old one, leaving an
-orphaned child with provider keys in its environment. A fresh profile could
-start locked because the local password lives in a machine-wide vault entry.
-Both have regression tests. A new dependency advisory in `cookie` 0.18.2 was
-closed by moving to 0.18.3.
+## 2. Build gates
 
-The four required reports were written: `FINAL_INSTALLER_TEST_REPORT.md`,
-`FINAL_RELEASE_REPORT.md`, `BUILD_STATUS.md` and `LICENSE_NOTE.md`.
-`RELEASE_STATUS.md` was brought up to date. The audit register holds 68
-findings, none blocked.
+The final gates passed: formatting clean, Clippy clean with `-D warnings`,
+1,126 tests passing with none failing and two ignored, a clean release build,
+`cargo audit` with zero vulnerabilities and eight accepted warnings, the bill of
+materials checked against the lock file (900 packages and 34 direct
+dependencies), the secret scan clean with 12 rules, and all release checksums
+verified.
 
-## 2. GitHub
+The final work implemented the authoritative workspace lifecycle. The named
+`/api/settings/workspaces` endpoint is authoritative and `/api/workspaces`
+remains a compatibility delegate. Registration, rename, removal, stable UUIDs
+and canonical paths persist. The one-time workspace migration backs up the
+closed `tasks.redb` before changing it, avoiding the Windows sharing violation
+that occurs when an open Redb file is copied.
 
-| | |
-| --- | --- |
-| Account | `sajjad-rabby` |
-| Repository | `xeloxy-agent-app` |
-| URL | https://github.com/sajjad-rabby/xeloxy-agent-app |
-| Visibility | Private, verified through the API |
-| Branch pushed | `wip/phase0-2026-11-07` |
-| Remote head | `42d4c83061eebf2d6ca5da4f41db445b627b27a1`, matching local |
-
-The token was supplied at `D:\Xeloxy\private`, inspected by name and metadata
-only, and used through standard input and a short-lived helper. It was never
-printed, placed in a URL, a command-line argument, git config, a commit or a
-document. Git Credential Manager stored it in the Windows credential store.
-The token was checked against the tracked files after the push and was not
-found. The four directive files remain untracked and were not pushed. The
-history review found only shapeless test fixtures and redaction patterns.
-
-## 3. Existing installation removal
-
-The production install at `E:\XELOXY-Rust\app` was uninstalled through its own
-uninstaller. All program files were removed. No application or engine process
-remains. The profile at `E:\XELOXY-Rust\profile` was preserved with 22 files.
-
-A complete backup was written to
-`E:\XELOXY-Rust\backups\profile-20261124-015754` with a SHA-256 manifest. All
-22 original files were verified against the backup. The staging test install
-was also removed, along with its registry entry and shortcuts. The machine is
-clean for a manual install. The six real credential entries, including the
-rotated NVIDIA key, were left untouched. The test password was removed.
-
-## 4. New installer
+## 3. Customer installer
 
 | | |
 | --- | --- |
-| Framework | NSIS 3.13 with Modern UI 2, verified against the official SHA-256 |
-| Setup | `E:\XELOXY-Rust\release\XELOXY-Setup-0.1.0-x64.exe` |
-| Size | 95,207,247 bytes |
-| SHA-256 | `47369edfd39bd9bd91f016e9757604c954ef5941e65ff6470b0e2f99dd619c05` |
+| Framework | NSIS 3.13 with Modern UI 2 |
+| Setup size | 95,241,129 bytes |
+| Setup SHA-256 | `1eddcf35ddb888ae521914c94e445cb8d656c03a6863ca6e6471c4e45796d722` |
+| Checksum sidecar | `XELOXY-Setup-0.1.0-x64.exe.sha256` |
 | Identity | XELOXY 0.1.0, Symcora, `com.xeloxy.desktop` |
 
-The wizard has a welcome page, an informational notice, component selection,
-a program folder page, a separate user data folder page, real extraction
-progress and a completion page that can launch the app. NSIS owns the wizard,
-the shortcuts, the Installed Apps entry and the uninstaller. The tested Rust
-installer CLI owns the file work, the manifest, the engine deployment and the
-profile pointer. The install is per user and needs no administrator rights.
+The wizard has a welcome page, an informational notice, component selection, a
+program-folder page, a separate user-data-folder page, extraction progress and
+a completion page. NSIS owns the wizard, shortcuts, Installed Apps entry and
+uninstaller. The tested Rust installer CLI owns the file work, manifest, engine
+deployment and profile pointer. The install is per user and needs no
+administrator rights.
 
 The payload is the four verified release files, including OpenCode V2 2.0.26.
 The build checks every hash before packing. WebView2 is detected and reported;
 it is not downloaded. No unrelated tool is installed. No service, task or
 startup entry is created.
 
+The setup and all three XELOXY executables are unsigned. The bundled OpenCode
+engine retains its upstream Anomaly Innovations Authenticode signature. The
+customer notice explains **Unknown publisher** separately from SmartScreen
+and tells the customer to verify the SHA-256 before proceeding.
+
+## 4. Test evidence
+
+The final setup was installed into a fresh isolated directory with a temporary
+profile. The install exited successfully. All four deployed payload hashes
+matched `checksums.txt`; the profile pointer was correct; the registry held
+`XELOXY / 0.1.0 / Symcora`; and the Start Menu shortcut was present.
+
+The installed desktop application passed 18 of 18 workspace checks: register,
+stable ID, canonical path, persistence, rail entry, file tree, UI rename, UI
+remove, session binding/history, and no uncaught JavaScript exception.
+
+The installed application restored two provider credentials and reached
+`model_ready` with the bundled OpenCode 2.0.26 engine. A real chat through the
+installed WebView returned `SMOKE OK` in 922 ms through the NVIDIA-backed Rig
+engine. The API and the closed `tasks.redb` both showed the persisted user
+message and assistant reply. A normal window close stopped the application and
+its OpenCode sidecar without an orphan or shutdown error.
+
+The migration reproduction backed up the closed pre-migration `tasks.redb` to
+`E:\XELOXY-Rust\profile-migration-repro\config\backups\tasks-1795520300622.redb`
+with SHA-256
+`aa29f1a577362dc64f46cc7db07b8ffd30ee2a68570e59e3198f10b51f0bd09a`,
+then set `workspaces_migrated=true`. The ordinary launch exposed no port 9222
+and logged no shutdown error. The temporary reproduction profile and logs
+were removed after the hash evidence was recorded.
+
+An earlier OpenCode automatic-routing request hit a Gemini free-tier quota
+error and persisted no assistant reply. It is recorded as a failed attempt,
+not as a pass.
+
+## 5. Gumroad delivery
+
 Gumroad is the storefront and delivery channel. The setup is a complete
 installer, not a bootstrapper. The wizard has no licence key prompt, by owner
-approval, because Gumroad already delivers only to purchasers. A separate
-`gumroad-check` helper verifies keys through the official API with
+approval, because Gumroad already delivers only to purchasers. The customer
+receives the setup and its SHA-256 sidecar together.
+
+A separate `gumroad-check` helper verifies keys through the official API with
 `increment_uses_count=false`, refuses refunded, disputed and inactive
 subscriptions, reads the key from standard input and has five passing tests.
 It is a developer tool, not part of the customer setup.
 
-## 5. Test evidence
+The product is published as XELOXY at $0. The live page shows both customer
+files as EXE and SHA256, the unsigned/SmartScreen wording, the avatar-rights
+disclosure and no licence-key prompt. The setup and sidecar were downloaded
+from Gumroad's signed seller URLs: the remote setup matched the local
+95,241,129-byte file and SHA-256 exactly, and the 93-byte remote sidecar
+contained the exact expected hash and filename. This verifies the published
+bytes; it is not a live customer purchase or customer-library download.
 
-The setup was tested in `E:\XELOXY-Rust\installer-staging` with a temporary
-profile. Fresh install, payload integrity, program folder, user data pointer,
-Start Menu shortcut, Installed Apps entry, first launch, unlocked fresh
-profile, engine readiness at version 2.0.26, a real chat answer through the
-Rig engine in 449 ms, clean shutdown with no orphaned engine, upgrade with a
-marker file preserved, uninstall with no program files or registry entry left,
-uninstaller self-removal and profile preservation all passed.
+After the evidence was recorded, the final isolated installation was
+uninstalled with exit code 0, its registry and shortcut residue was removed,
+and the disposable QA profiles, logs, staging copies and scratch downloads
+were deleted. The QA-only local-password credential was removed after no real
+profile referenced it; provider and MCP credentials were preserved.
 
-Not tested: WebView2 missing, dependency download failure, offline install,
-Desktop shortcut, paths with spaces, another drive, a non-administrator
-account, a clean Windows machine, forced upgrade failure and rollback, and a
-live Gumroad purchase. These are recorded as NOT TESTED, not as passed.
+## 6. Disclosures and remaining items
 
-## 6. Remaining blockers
+- **Unsigned installer.** The unsigned state is accepted for this Gumroad
+  release. Windows may show **Unknown publisher** and/or SmartScreen. The
+  customer is told to verify the setup hash before choosing **More info →
+  Run anyway**. No public signature, SmartScreen reputation, Store release or
+  warning-free first download is claimed.
+- **Avatar portrait rights.** The original portrait is included unchanged.
+  Redistribution rights are not verified or cleared by the application
+  licence, dependency licences, SBOM or notices. The Gumroad release notes
+  disclose this; no clearance is claimed. Written confirmation from the rights
+  holder remains outstanding.
+- **User-dependent tests.** A live customer purchase/download, a clean
+  Windows machine, WebView2 missing, camera and microphone hardware, Arc
+  A380, Slack live authentication and a Kiri container test need the person or
+  other hardware.
+- **User decisions.** A background reminder service and startup entry, and
+  removal of the historical NVIDIA fixture in Git history, still need
+  explicit approval.
 
-- **Unsigned installer.** No publicly trusted certificate was available. The
-  only free warning-free route is the Microsoft Store, which does not fit
-  Gumroad delivery. SignPath Foundation is free but needs a public repository
-  and an OSI-approved licence. Self-signed does not help. Windows SmartScreen
-  will warn on a first download, and no reputation is claimed.
-- **Avatar portrait rights.** Commercial redistribution rights are
-  unverified. The portrait and renderer are unchanged and must not ship
-  publicly until the rights are confirmed.
-- **User-dependent tests.** A live Gumroad purchase, a clean Windows machine,
-  WebView2 missing, camera and microphone hardware, Arc A380, Slack live
-  authentication and a Kiri container test need the person or other hardware.
-- **User decisions.** Background reminder service and startup entry, and the
-  historical NVIDIA fixture in git history still need explicit approval.
-  C: cleanup was approved and executed on 2026-11-24. The temporary harnesses
-  and the dev fallback profile were removed, the OpenWork sidecar and all six
-  real credentials were left alone, and the production profile and its backup
-  were verified intact. The before and after counts are in
-  `docs/C_CLEANUP.md`.
+## 7. Gate decision
 
-The product is not declared commercially ready while the signing certificate
-and the avatar rights remain unresolved. The engineering work is complete and
-the machine is ready for the manual install and live test.
+The engineering gates are green, the final customer setup is verified, the
+installed application is working, the Gumroad publication and its two files
+were read back and independently downloaded, and the unsigned-warning and
+avatar-rights disclosures are accurate. XELOXY 0.1.0 is published for Gumroad
+distribution on that basis. This report does not claim a public signature,
+SmartScreen reputation, cleared portrait rights, or completion of the untested
+checks.

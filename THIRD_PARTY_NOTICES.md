@@ -1,7 +1,7 @@
 # Third party notices
 
-Date: 2026-11-23
-Revision: `89a74fd` (branch `wip/phase0-2026-11-07`)
+Date: 2026-11-26
+Revision: `5e09539` (branch `wip/phase0-2026-11-07`)
 Directive: *XELOXY Post-Build Audit, Workspace Expansion & Upgrade Directive* section 23
 
 ## XELOXY
@@ -31,7 +31,10 @@ cache.
 | dirs | 7.0.0 | MIT OR Apache-2.0 |
 | futures-util | 0.3.34 | MIT OR Apache-2.0 |
 | getrandom | 0.3.4 | MIT OR Apache-2.0 |
+| iced-x86 | 1.22.0 | MIT |
+| image | 0.25.10 | MIT OR Apache-2.0 |
 | notify-rust | 4.19.0 | MIT OR Apache-2.0 |
+| object | 0.41.0 | Apache-2.0 OR MIT |
 | once_cell | 1.21.4 | MIT OR Apache-2.0 |
 | raw-window-handle | 0.6.2 | MIT OR Apache-2.0 OR Zlib |
 | redb | 2.6.4 | MIT OR Apache-2.0 |
@@ -58,6 +61,9 @@ cache.
 | windows | 0.57.0 | MIT OR Apache-2.0 |
 | winreg | 0.56.0 | MIT |
 
+The current working-tree lock resolves 37 direct registry crates at the
+versions shown above. `Cargo.lock` pins the complete graph.
+
 Rig is the second engine's framework. It is MIT licensed,
 `Copyright (c) 2024 Playgrounds Analytics Inc.`, from
 `https://github.com/0xPlaygrounds/rig`. The `rig`, `rig-core` and `rig-agent`
@@ -69,10 +75,12 @@ licences. The complete set can be regenerated at any time:
 python tools/security/make-sbom.py
 ```
 
-The licences that appear in that set, beyond MIT and Apache-2.0, are BSD-3-Clause,
-ISC, Zlib, MPL-2.0, Unicode-3.0, Unlicense, CC0-1.0, MIT-0, BSL-1.0, LGPL-2.1-or-later,
-and Apache-2.0 WITH LLVM-exception. Every one of them is permissive or a copyleft
-licence that applies to the library rather than to the work built on it.
+The other individual licences named by expressions in that set are 0BSD,
+Apache-2.0 WITH LLVM-exception, BSD-2-Clause, BSD-3-Clause, BSL-1.0, CC0-1.0,
+CDLA-Permissive-2.0, ISC, LGPL-2.1-or-later, MIT-0, MPL-2.0, NCSA,
+Unicode-3.0, Unlicense and Zlib. They are permissive, public-domain or
+copyleft licences that apply to the library rather than to the work built on
+it.
 
 ## Vendored assets
 
@@ -98,6 +106,19 @@ The same applies to the ten addon files under
 Three.js is vendored rather than loaded from a CDN, so the application works
 offline and no request leaves the machine for a script.
 
+### Simple Icons provider marks
+
+`crates/xeloxy-ui/src/assets/modules/provider-marks.js` vendors the selected
+SVG path bodies for 33 provider marks from Simple Icons icon set 16.34.0. The
+source was the locally available `@iconify-json/simple-icons` package 1.2.99,
+whose package metadata and `info.json` both declare the icon set as CC0-1.0.
+
+The generated module contains only the selected path data. It does not add an
+npm dependency to XELOXY, and the application never loads a provider logo from
+the network. Unknown remote providers use a deterministic local monogram;
+unknown providers that run on the machine use XELOXY's original local-runtime
+mark.
+
 ### The avatar likeness
 
 `crates/xeloxy-ui/src/assets/avatar/portrait.jpg` is the likeness source for
@@ -106,9 +127,11 @@ is not redistributed outside it.
 
 ## External programs
 
-XELOXY calls these programs. It does not bundle them, and it never installs
-them. Each keeps its own licence, and the person is responsible for the copy
-on their machine.
+The OpenCode V2 engine in the table is bundled in the customer setup as a
+verified third-party binary. The other programs listed there are called or
+detected on the machine, but XELOXY does not bundle them and the setup never
+installs them. Each keeps its own licence, and the person is responsible for
+the copy on their machine.
 
 | Program | Role | Licence |
 |---|---|---|

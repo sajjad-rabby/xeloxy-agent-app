@@ -5,7 +5,11 @@
 //! the provider and model the router already selected, takes the key from the
 //! vault, and hands Rig a model that speaks the provider's own wire protocol.
 
+use std::time::Duration;
+
+use rig::completion::CompletionRequest;
 use rig::driver::DynModel;
+use rig::error::ProviderError;
 use rig::operation::Completion;
 use rig::providers::ollama::OllamaConfig;
 use rig::providers::openai::OpenAIConfig;
@@ -13,6 +17,9 @@ use rig::providers::openai::OpenAIConfig;
 use xeloxy_core::{ApiStyle, ModelDefinition, ProviderDefinition};
 
 use crate::error::RigError;
+
+/// How long a provider readiness request may take before it is failed.
+pub const PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Build the Rig model for a provider and model XELOXY already knows about.
 ///
@@ -47,6 +54,39 @@ pub fn build_model(
     }
 }
 
+/// Prove that a Rig model can reach its provider with a real request.
+///
+/// Configuration alone only says which provider Rig would use. This sends
+/// one tiny completion through the same model path a chat run uses, so a
+/// successful result is evidence that the provider can serve the request.
+pub async fn probe_model(model: &DynModel<Completion>) -> Result<(), RigError> {
+    let request = CompletionRequest::new("Reply with the single word OK.");
+    match tokio::time::timeout(PROBE_TIMEOUT, model.call(request)).await {
+        Ok(Ok(_response)) => Ok(()),
+        Ok(Err(error)) => Err(RigError::ProbeFailed {
+            reason: provider_failure_reason(&error),
+        }),
+        Err(_elapsed) => Err(RigError::ProbeTimedOut {
+            seconds: PROBE_TIMEOUT.as_secs(),
+        }),
+    }
+}
+
+/// A short, non-secret reason for a failed provider request.
+///
+/// Provider response bodies are deliberately not copied into the readiness
+/// report. The status code and the normalized error kind are enough to tell
+/// the person whether to check the key, the endpoint, or the provider.
+fn provider_failure_reason(error: &ProviderError) -> String {
+    if matches!(error, ProviderError::InvalidAuthentication(_)) {
+        return "the provider rejected the API key".to_string();
+    }
+    if let Some(status) = error.provider_response_status() {
+        return format!("the provider returned HTTP {status}");
+    }
+    format!("the provider request failed ({})", error.kind().code())
+}
+
 /// Whether the adapter can speak a provider's wire protocol at all.
 pub fn supports(provider: &ProviderDefinition) -> bool {
     matches!(
@@ -58,6 +98,7 @@ pub fn supports(provider: &ProviderDefinition) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rig::test_utils::{MockCompletionModel, MockTurn};
     use xeloxy_core::ProviderKind;
 
     fn provider(style: ApiStyle) -> ProviderDefinition {
@@ -118,5 +159,26 @@ mod tests {
         let err = build_model(&provider(ApiStyle::Anthropic), &model(), Some("key")).unwrap_err();
         assert!(matches!(err, RigError::UnsupportedApiStyle { .. }));
         assert!(!supports(&provider(ApiStyle::Anthropic)));
+    }
+
+    #[tokio::test]
+    async fn a_successful_completion_proves_that_the_provider_can_serve() {
+        let model = MockCompletionModel::from_turns([MockTurn::text("OK")]).erase();
+
+        let result = probe_model(&model).await;
+
+        assert!(result.is_ok(), "the provider request succeeds: {result:?}");
+    }
+
+    #[tokio::test]
+    async fn a_failed_provider_completion_is_reported_as_not_ready() {
+        let model = MockCompletionModel::from_turns([MockTurn::error("boom")]).erase();
+
+        let result = probe_model(&model).await;
+
+        assert!(
+            matches!(result, Err(RigError::ProbeFailed { .. })),
+            "the provider failure is explicit: {result:?}"
+        );
     }
 }

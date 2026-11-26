@@ -33,8 +33,14 @@ pub struct EngineCard {
     pub source: String,
     /// What it connects to, in one line.
     pub connects_to: String,
+    /// The machine-readable state of this engine.
+    pub state: String,
     /// Whether it can serve right now.
-    pub status: String,
+    pub ready: bool,
+    /// The short label shown on the card.
+    pub label: String,
+    /// Why the engine is in this state.
+    pub reason: Option<String>,
     /// The note about how it is updated.
     pub update_note: String,
     /// Whether this engine can be rolled back.
@@ -44,39 +50,7 @@ pub struct EngineCard {
 /// The whole engines screen, as one payload.
 pub async fn show(State(state): State<SharedState>) -> Json<Value> {
     let status = crate::status_payload(&state).await;
-    let engine = status.get("engine").cloned().unwrap_or(Value::Null);
-    let ready = status
-        .get("app")
-        .and_then(|app| app.get("ready"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-
-    let opencode = EngineCard {
-        id: "opencode".to_string(),
-        name: "OpenCode".to_string(),
-        version: engine
-            .get("server_version")
-            .and_then(Value::as_str)
-            .map(|value| value.to_string()),
-        source: opencode_source(engine.get("binary").and_then(Value::as_str)),
-        connects_to: "Your connected providers over HTTPS, through the supervised sidecar."
-            .to_string(),
-        status: if ready { "Running" } else { "Not running" }.to_string(),
-        update_note: opencode_update_note(engine.get("binary").and_then(Value::as_str)),
-        rollback_possible: false,
-    };
-
-    let rig = EngineCard {
-        id: "rig".to_string(),
-        name: "Rig".to_string(),
-        version: Some(xeloxy_core::VERSION.to_string()),
-        source: "Built into XELOXY".to_string(),
-        connects_to: "Your connected providers over HTTPS, in this process.".to_string(),
-        status: if ready { "Ready" } else { "Not ready" }.to_string(),
-        update_note: "Updated with XELOXY releases. It is not a separate program.".to_string(),
-        rollback_possible: false,
-    };
-
+    let [opencode, rig] = engine_cards(&status);
     let mode = state.config.read().await.engine_update_mode;
 
     Json(json!({
@@ -93,6 +67,85 @@ pub async fn show(State(state): State<SharedState>) -> Json<Value> {
             "note": "The updater is built with the installer. Until then XELOXY never reaches for a version, whatever the mode says.",
         },
     }))
+}
+
+/// Build one card for each engine from the shared status payload.
+///
+/// The cards read their own health object. One engine being ready never
+/// changes what the other card says.
+fn engine_cards(status: &Value) -> [EngineCard; 2] {
+    let engine = status.get("engine").cloned().unwrap_or(Value::Null);
+    let engines = status.get("engines").cloned().unwrap_or(Value::Null);
+    let opencode_health = engines.get("opencode").cloned().unwrap_or(Value::Null);
+    let rig_health = engines.get("rig").cloned().unwrap_or(Value::Null);
+
+    let opencode = EngineCard {
+        id: "opencode".to_string(),
+        name: "OpenCode".to_string(),
+        version: engine
+            .get("server_version")
+            .and_then(Value::as_str)
+            .map(|value| value.to_string()),
+        source: opencode_source(engine.get("binary").and_then(Value::as_str)),
+        connects_to: "Your connected providers over HTTPS, through the supervised sidecar."
+            .to_string(),
+        state: health_state(&opencode_health),
+        ready: health_ready(&opencode_health),
+        label: health_label(&opencode_health, "OpenCode"),
+        reason: health_reason(&opencode_health),
+        update_note: opencode_update_note(engine.get("binary").and_then(Value::as_str)),
+        rollback_possible: false,
+    };
+
+    let rig = EngineCard {
+        id: "rig".to_string(),
+        name: "Rig".to_string(),
+        version: Some(xeloxy_core::VERSION.to_string()),
+        source: "Built into XELOXY".to_string(),
+        connects_to: "Your connected providers over HTTPS, in this process.".to_string(),
+        state: health_state(&rig_health),
+        ready: health_ready(&rig_health),
+        label: health_label(&rig_health, "Rig"),
+        reason: health_reason(&rig_health),
+        update_note: "Updated with XELOXY releases. It is not a separate program.".to_string(),
+        rollback_possible: false,
+    };
+
+    [opencode, rig]
+}
+
+/// The machine-readable state from an engine health payload.
+fn health_state(health: &Value) -> String {
+    health
+        .get("state")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown")
+        .to_string()
+}
+
+/// Whether an engine health payload says the engine can serve.
+fn health_ready(health: &Value) -> bool {
+    health
+        .get("ready")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+/// The short label from an engine health payload.
+fn health_label(health: &Value, fallback: &str) -> String {
+    health
+        .get("label")
+        .and_then(Value::as_str)
+        .unwrap_or(fallback)
+        .to_string()
+}
+
+/// The reason from an engine health payload.
+fn health_reason(health: &Value) -> Option<String> {
+    health
+        .get("reason")
+        .and_then(Value::as_str)
+        .map(|value| value.to_string())
 }
 
 /// Where the sidecar binary comes from, in the person's words.
@@ -156,6 +209,73 @@ mod tests {
         ));
         assert!(note.contains("OpenWork"));
         assert!(note.contains("installer"));
+    }
+
+    fn status_with_engine_health(opencode: Value, rig: Value) -> Value {
+        json!({
+            "engine": {
+                "binary": null,
+                "server_version": null,
+            },
+            "engines": {
+                "opencode": opencode,
+                "rig": rig,
+            },
+        })
+    }
+
+    #[test]
+    fn a_ready_opencode_does_not_make_rig_ready() {
+        let status = status_with_engine_health(
+            json!({
+                "state": "model_ready",
+                "ready": true,
+                "label": "Ready",
+                "reason": null,
+            }),
+            json!({
+                "state": "needs_provider",
+                "ready": false,
+                "label": "No provider connected",
+                "reason": "no provider has a credential yet",
+            }),
+        );
+
+        let [opencode, rig] = engine_cards(&status);
+
+        assert!(opencode.ready);
+        assert_eq!(opencode.state, "model_ready");
+        assert!(!rig.ready);
+        assert_eq!(rig.state, "needs_provider");
+        assert_eq!(
+            rig.reason.as_deref(),
+            Some("no provider has a credential yet")
+        );
+    }
+
+    #[test]
+    fn a_ready_rig_does_not_make_opencode_ready() {
+        let status = status_with_engine_health(
+            json!({
+                "state": "stopped",
+                "ready": false,
+                "label": "Not running",
+                "reason": "the sidecar has not started",
+            }),
+            json!({
+                "state": "ready",
+                "ready": true,
+                "label": "Ready",
+                "reason": null,
+            }),
+        );
+
+        let [opencode, rig] = engine_cards(&status);
+
+        assert!(!opencode.ready);
+        assert_eq!(opencode.state, "stopped");
+        assert!(rig.ready);
+        assert_eq!(rig.state, "ready");
     }
 }
 

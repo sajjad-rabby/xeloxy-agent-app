@@ -1,21 +1,66 @@
 # Installer dependency manifest
 
 This lists what the customer setup carries, what it checks for and what it
-never installs. It is the inventory for the 0.1.0 release.
+never installs. It is the dependency and payload manifest for the installer.
+`0.1.0` is the shipped release; `0.1.1` is under preparation from the working
+tree and has not been release-built, installed, tested as a release, signed or
+published. No `0.1.1` hashes appear in this document because the release build
+has not happened; checksums are written to `checksums.txt` at release time.
 
-## Bundled in the setup
+## Bundled in the shipped 0.1.0 setup
 
-| File | Size | SHA-256 |
-| --- | --- | --- |
-| `xeloxy.exe` | 27,147,776 | `d510aff0c6ce372a69049440bf339300ff838cff18389c3f91a219f848219ee1` |
-| `xeloxy-desktop.exe` | 33,857,536 | `b11f7c27033bd1dd2390e89cc575c58df4e4549edf0070c35a5cc4c8068d8835` |
-| `xeloxy-installer.exe` | 1,149,440 | `92573c2697ef2886fbe5aa09e06a44dabd238d3130518d4a673bbea17f1a0056` |
-| `engine/opencode2.exe` | 212,567,080 | `e13e57a7f6b7abddec887e0b2d912d22484077c50dff5bed4f3199bcf63b6088` |
+The shipped `0.1.0` setup carried four payload files:
 
-The build script verifies all four against `checksums.txt` before packing. The
-engine is the Windows x64 build of OpenCode V2 2.0.26 from
+| File | Role |
+| --- | --- |
+| `xeloxy.exe` | XELOXY control plane and UI server |
+| `xeloxy-desktop.exe` | Native desktop shell (WebView2 window) |
+| `xeloxy-installer.exe` | NSIS customer setup |
+| `engine/opencode2.exe` | The OpenCode V2 engine sidecar |
+
+The engine is the Windows x64 build of OpenCode V2 2.0.26 from
 `@opencode/cli-windows-x64@2.0.26`. No OpenCode V1 build and no sidecar from
 another application is shipped.
+
+The hashes below are the last shipped release, `0.1.0`, recorded in
+`checksums.txt`; they are not `0.1.1` hashes.
+
+| File | Size | SHA-256 |
+| --- | ---: | --- |
+| `xeloxy.exe` | 27,346,944 | `b829d4fffb8f624f893fd513da45a5353c8e85dbadba8ba560d9cca705595d61` |
+| `xeloxy-desktop.exe` | 34,070,528 | `626351f915733def7a15f79d2c4bb834adcab05432a20ba781c62d4eb3f7aa2e` |
+| `xeloxy-installer.exe` | 1,150,464 | `70d2980d28b77c4a6dadcddf25388c3e450fcb37b921fdaaa220bae42d8cbe4b` |
+| `engine/opencode2.exe` | 212,567,080 | `e13e57a7f6b7abddec887e0b2d912d22484077c50dff5bed4f3199bcf63b6088` |
+
+## 0.1.1 payload contract under preparation
+
+The current source-tree release and installer scripts define a larger payload
+for `0.1.1`:
+
+| Item | Role and required location |
+| --- | --- |
+| `xeloxy.exe` | XELOXY control plane and UI server; installed beside the desktop shell |
+| `xeloxy-desktop.exe` | Native desktop shell (WebView2 window) |
+| `xeloxy-installer.exe` | Installer helper run by the NSIS setup |
+| `xeloxy-computer.exe` | Native Windows computer helper; installed beside the application executables |
+| `engine/opencode2.exe` | The pinned OpenCode V2 engine sidecar |
+| `plugins/xeloxy-computer/` | The OpenCode computer plugin, copied recursively with its root `index.ts`, `package.json` and `src/` sources |
+
+`packaging/windows/build-release.ps1` builds the helper with the other release
+programs, copies the plugin directory into `plugins/xeloxy-computer/`, and
+writes hashes for the staged files. The Rust installer requires the four
+XELOXY executables and the plugin directory; it installs the engine when the
+payload contains it. The production adapter looks for
+`xeloxy-computer.exe` beside the application executable, while
+`engine_config` searches for the plugin beside the program and then through
+bounded development-tree ancestor paths.
+
+This is a source-tree payload contract, not a built or installed `0.1.1`
+package. The release scripts, installer contract, local computer broker,
+production adapter, authenticated bridge, OpenCode plugin and durable
+engine-session binding are implemented in the working tree. No `0.1.1`
+binary, installer, checksum, installed-layout check or release verification
+is claimed here.
 
 ## Checked on the machine
 
@@ -46,16 +91,29 @@ switch engines or install a different provider.
 
 ## Source of the payload
 
-The payload comes from `E:\XELOXY-Rust\release\0.1.0`, the published release
+The `0.1.0` payload came from `E:\XELOXY-Rust\release\0.1.0`, the release
 folder whose hashes are recorded in `checksums.txt` and `RELEASE.md`. The
-source commit for the application binaries is recorded in `BUILD_STATUS.md`.
-The engine is a verified third-party binary and is not built from this
-repository.
+source state for the `0.1.0` application binaries is recorded in
+`docs/BUILD_STATUS.md`.
+
+The `0.1.1` payload contract in the working tree
+(`E:\Xeloxy Agent APP`, branch `wip/phase0-2026-11-07`) would be staged by
+`packaging/windows/build-release.ps1` and packed by `installer/nsis/build.ps1`.
+The engine remains a verified third-party binary (OpenCode V2 2.0.26, Windows
+x64) and is not built from this repository. Its `0.1.1` checksums are not
+recorded here because the release build has not happened.
 
 ## Integrity
 
-The setup verifies the payload before packing. The Rust installer verifies
-the files again when it reads the payload, and refuses a package whose engine
-is not an OpenCode V2 build. The installed manifest records the files and
-their hashes. The setup itself is not code signed; see
+The setup verifies the payload before packing. The Rust installer verifies the
+files again when it reads the payload, and refuses a package whose engine is
+not an OpenCode V2 build. The installed manifest records the files and their
+hashes. The source-tree `0.1.1` scripts extend the staged checksum list to
+the helper and every plugin file, but that path has not been exercised as a
+release build.
+
+The customer setup is published with a separate
+`XELOXY-Setup-0.1.0-x64.exe.sha256` sidecar. Its SHA-256 is
+`1eddcf35ddb888ae521914c94e445cb8d656c03a6863ca6e6471c4e45796d722`.
+The setup itself is not code signed; see
 `docs/WINDOWS_CODE_SIGNING_OPTIONS.md`.

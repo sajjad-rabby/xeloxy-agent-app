@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 use xeloxy_core::{AppConfig, EventBus, HardwareGate, XeloxyPaths};
 use xeloxy_engine::{EngineConfig, EngineSupervisor};
 use xeloxy_mcp::{McpRegistry, McpSupervisor};
@@ -37,6 +37,8 @@ pub struct AppState {
     pub tts: TtsEngine,
     pub stt: SttEngine,
     pub engine: Arc<EngineSupervisor>,
+    /// The request-backed readiness result for the in-process Rig engine.
+    pub rig_readiness: crate::rig_readiness::RigReadinessCache,
     pub mcp: Arc<McpSupervisor>,
     pub memory: MemoryStore,
     pub migration: MigrationEngine,
@@ -48,6 +50,13 @@ pub struct AppState {
     pub sessions: RwLock<SessionStore>,
     /// The runs that are in flight, so a message can be stopped.
     pub chat_cancels: crate::chat_cancel::ChatCancels,
+    /// Durable follow-up admission and per-conversation queue controls.
+    pub followups: crate::followups::FollowupManager,
+    /// The authenticated loopback bridge the OpenCode computer plugin calls.
+    ///
+    /// The bridge owns the broker, the per-launch bearer token and the
+    /// mapping from a conversation to the lease it may act on.
+    pub computer_bridge: Arc<crate::computer_bridge::ComputerBridge>,
     /// Camera and screen capture sessions. Off until the user starts one.
     pub capture: RwLock<CaptureRegistry>,
     /// What the desktop shell may let the webview open.
@@ -113,6 +122,15 @@ pub struct AppState {
     /// The command line has no window to restart, so the hook is empty
     /// there and the route says the app has to be started again by hand.
     pub restart: RwLock<Option<RestartHook>>,
+    /// The report of the shutdown that happened, if one has happened.
+    ///
+    /// The ending can be asked for more than once: the window's close and
+    /// the tray's Quit are the same ending, and the command line's
+    /// interrupt is another way in. The report is kept so a later asking
+    /// gets the same answer. A second report that counted nothing would
+    /// describe a helper that has already gone as one that was never
+    /// started.
+    pub shutdown_report: Mutex<Option<ShutdownReport>>,
 }
 
 impl AppState {
@@ -148,6 +166,25 @@ impl AppState {
         paths: XeloxyPaths,
         vault: CredentialVault,
         hardware: HardwareGate,
+    ) -> anyhow::Result<Self> {
+        /* The native helper is the production adapter.  It is one process
+         * per native lease, and it is only started when a conversation
+         * actually takes a lease. */
+        let adapter: Arc<dyn crate::computer_broker::ComputerAdapter> =
+            Arc::new(crate::computer_ndjson_adapter::NdjsonComputerAdapter::windows_default());
+        Self::bootstrap_with_vault_and_gate_and_computer(paths, vault, hardware, adapter).await
+    }
+
+    /// Build the state with a specific computer adapter.
+    ///
+    /// Production uses the native Windows adapter.  The integration tests
+    /// pass the deterministic fake adapter, so a test never starts a real
+    /// helper process and never touches the person else's windows.
+    pub async fn bootstrap_with_vault_and_gate_and_computer(
+        paths: XeloxyPaths,
+        vault: CredentialVault,
+        hardware: HardwareGate,
+        computer_adapter: Arc<dyn crate::computer_broker::ComputerAdapter>,
     ) -> anyhow::Result<Self> {
         paths.ensure()?;
         /* The licence-cleared skills are written on first run. A skill the
@@ -191,10 +228,11 @@ impl AppState {
             .into_iter()
             .map(|provider| provider.definition.id)
             .collect();
-        let provider_env =
-            crate::engine_config::provider_env(router.registry().catalog(), &|id: &str| {
-                router.registry().api_key(id)
-            });
+        let provider_env = crate::engine_config::provider_env(
+            router.registry().catalog(),
+            &connected,
+            &|id: &str| router.registry().api_key(id),
+        );
         let engine_config_path = match crate::engine_config::write(
             &paths,
             router.registry().catalog(),
@@ -278,6 +316,16 @@ impl AppState {
         let migration = MigrationEngine::discover(paths.clone());
         let board = BoardStore::open(paths.config_dir().join("board.redb"))?;
         let automations = AutomationStore::open(paths.config_dir().join("automations.redb"))?;
+        /* The one-time workspace migration changes the conversation store, so
+        its backup is made while the file is closed. Redb keeps the file open
+        for as long as the store lives, and Windows refuses to copy an open
+        database with a sharing violation. */
+        let workspace_migration = !crate::settings_api::load_from(&paths).workspaces_migrated;
+        let migration_backup = if workspace_migration {
+            backup_the_session_store(&paths)
+        } else {
+            Ok(None)
+        };
         let store = TaskStore::open(paths.config_dir().join("tasks.redb"))?;
         // The session view reads the canonical store, so the UI and the
         // engines share one transcript.
@@ -296,24 +344,55 @@ impl AppState {
             ),
         }
         /* Every conversation belongs to a workspace. The ones that were
-        started before the rule existed are moved into General, and the
-        store is copied first so the move can be undone. */
-        if !crate::settings_api::load_from(&paths).workspaces_migrated {
-            backup_the_session_store(&paths);
-            match sessions.migrate_to_general() {
-                Ok(0) => {}
-                Ok(count) => tracing::info!(
+        started before the rule existed are moved into General. The copy was
+        made before the store was opened; if it could not be made, the move
+        is left for the next start rather than changing the store without a
+        recovery point. */
+        if workspace_migration {
+            match migration_backup {
+                Ok(_) => {
+                    match sessions.migrate_to_general() {
+                        Ok(0) => {}
+                        Ok(count) => tracing::info!(
+                            target: "xeloxy::ui",
+                            "moved {count} conversation(s) into the General workspace"
+                        ),
+                        Err(err) => tracing::warn!(
+                            target: "xeloxy::ui",
+                            "the conversations could not be moved into General: {err}"
+                        ),
+                    }
+                    let mut settings = crate::settings_api::load_from(&paths);
+                    settings.workspaces_migrated = true;
+                    let _ = crate::settings_api::save_to(&paths, &settings);
+                }
+                Err(err) => tracing::warn!(
                     target: "xeloxy::ui",
-                    "moved {count} conversation(s) into the General workspace"
+                    "the workspace migration was left for the next start because the conversation store could not be copied: {err}"
+                ),
+            }
+        }
+        /* Older builds could make an empty General folder during startup.
+         * It is only synthetic when no conversation uses it and no file was
+         * put inside it. A person who named that folder in the workspace
+         * registry keeps it. */
+        let settings = crate::settings_api::load_from(&paths);
+        let named_general = settings
+            .workspaces
+            .iter()
+            .any(|workspace| sessions.is_general_workspace(&workspace.folder));
+        if !named_general {
+            match sessions.cleanup_empty_general() {
+                Ok(false) => {}
+                Ok(true) => tracing::info!(
+                    target: "xeloxy::ui",
+                    "removed the empty synthetic General workspace"
                 ),
                 Err(err) => tracing::warn!(
                     target: "xeloxy::ui",
-                    "the conversations could not be moved into General: {err}"
+                    "the empty synthetic General workspace could not be removed: {err}"
                 ),
             }
-            let mut settings = crate::settings_api::load_from(&paths);
-            settings.workspaces_migrated = true;
-            let _ = crate::settings_api::save_to(&paths, &settings);
         }
         /* The pending requests are kept in the profile, so a request that
         was waiting when the app was closed is shown again instead of
@@ -340,6 +419,20 @@ impl AppState {
         let configured = !profile_record.name.trim().is_empty();
         let locked = configured && vault.load(crate::profile_api::PASSWORD_ENTRY).is_ok();
 
+        /* The computer broker owns the native leases, the focus queue and the
+         * crew grants.  The bridge in front of it adds the per-launch bearer
+         * token and the conversation-to-lease mapping, so a model never
+         * names a lease. */
+        let computer_broker = Arc::new(
+            crate::computer_broker::ComputerBroker::new(vec![computer_adapter]).map_err(
+                |error| {
+                    anyhow::anyhow!("the computer broker could not be built: {}", error.message)
+                },
+            )?,
+        );
+        let computer_bridge =
+            Arc::new(crate::computer_bridge::ComputerBridge::new(computer_broker));
+
         Ok(Self {
             paths,
             config: RwLock::new(config),
@@ -349,6 +442,7 @@ impl AppState {
             tts: TtsEngine::new(),
             stt: SttEngine::new(),
             engine,
+            rig_readiness: crate::rig_readiness::RigReadinessCache::default(),
             mcp,
             memory,
             migration,
@@ -356,6 +450,8 @@ impl AppState {
             automations,
             sessions: RwLock::new(sessions),
             chat_cancels: crate::chat_cancel::ChatCancels::default(),
+            followups: crate::followups::FollowupManager::default(),
+            computer_bridge: computer_bridge,
             capture: RwLock::new(CaptureRegistry::new()),
             hardware,
             window: RwLock::new(None),
@@ -373,6 +469,7 @@ impl AppState {
             cache_jobs: crate::cache_api::CacheJobs::default(),
             locked: AtomicBool::new(locked),
             restart: RwLock::new(None),
+            shutdown_report: Mutex::new(None),
         })
     }
 
@@ -409,6 +506,15 @@ impl AppState {
     /// Watch the automations and run the ones that come due.
     pub fn spawn_scheduler(self: &Arc<Self>) {
         crate::scheduler::spawn(Arc::clone(self));
+    }
+
+    /// Recover and drain durable follow-ups.
+    pub fn spawn_followups(self: &Arc<Self>) {
+        let state = Arc::clone(self);
+        tokio::spawn(async move {
+            crate::followups::reconcile(&state).await;
+            crate::followups::spawn(Arc::clone(&state));
+        });
     }
 
     /// Watch the reminders and fire the ones that come due.
@@ -458,32 +564,23 @@ impl AppState {
 /// made to the store by a newer version, so a copy is kept. The copy is
 /// written beside the store, in a folder of its own, and the oldest ones
 /// are taken away so the profile does not grow without end.
-fn backup_the_session_store(paths: &xeloxy_core::XeloxyPaths) {
+fn backup_the_session_store(
+    paths: &xeloxy_core::XeloxyPaths,
+) -> std::io::Result<Option<std::path::PathBuf>> {
     let store = paths.config_dir().join("tasks.redb");
     if !store.is_file() {
-        return;
+        return Ok(None);
     }
     let backups = paths.config_dir().join("backups");
-    if let Err(err) = std::fs::create_dir_all(&backups) {
-        tracing::warn!(
-            target: "xeloxy::ui",
-            "the backup folder could not be made: {err}"
-        );
-        return;
-    }
+    std::fs::create_dir_all(&backups)?;
     let stamp = xeloxy_core::now_ms();
     let copy = backups.join(format!("tasks-{stamp}.redb"));
-    match std::fs::copy(&store, &copy) {
-        Ok(_) => tracing::info!(
-            target: "xeloxy::ui",
-            "the conversation store was copied to {} before it was changed",
-            copy.display()
-        ),
-        Err(err) => tracing::warn!(
-            target: "xeloxy::ui",
-            "the conversation store could not be copied: {err}"
-        ),
-    }
+    std::fs::copy(&store, &copy)?;
+    tracing::info!(
+        target: "xeloxy::ui",
+        "the conversation store was copied to {} before it was changed",
+        copy.display()
+    );
     /* Only the last few copies are kept. The oldest are taken away. */
     let mut copies: Vec<std::path::PathBuf> = std::fs::read_dir(&backups)
         .map(|entries| {
@@ -506,22 +603,76 @@ fn backup_the_session_store(paths: &xeloxy_core::XeloxyPaths) {
         }
         copies.remove(0);
     }
+    Ok(Some(copy))
 }
 
 /// Convenient alias for the shared state.
 pub type SharedState = Arc<AppState>;
 
 impl AppState {
-    /// Stop the engine before the app goes.
+    /// Stop the engine and the native computer helpers before the app goes.
     ///
     /// The engine is a child process that holds the provider keys in its
     /// environment and a port of its own, so it is stopped rather than left
     /// behind. A failure is logged and not raised: the app is ending either
     /// way, and a child that cannot be reached is not worth holding the
     /// window open for.
-    pub async fn shut_down(&self) {
+    ///
+    /// The native computer helpers are stopped next. Each one is asked to
+    /// close, its input is closed, and its exit is awaited, so a helper
+    /// process is never left running behind the window. A helper whose
+    /// cleanup could not be confirmed is counted as pending rather than
+    /// described as stopped: a native session that may still be doing
+    /// something is not a finished one.
+    ///
+    /// The report says what happened, so the caller can say it too.
+    ///
+    /// The path can be asked for more than once: the window's close and the
+    /// tray's Quit are the same ending, and the command line's interrupt is
+    /// another way in. The report is kept, so a later asking gets the same
+    /// answer instead of one that counts nothing and would describe a
+    /// helper that has already gone as one that was never started.
+    pub async fn shut_down(&self) -> ShutdownReport {
+        // The lock is held across the stopping, so two callers cannot both
+        // stop the helpers and both publish a report.
+        let mut slot = self.shutdown_report.lock().await;
+        if let Some(report) = *slot {
+            return report;
+        }
         if let Err(err) = self.engine.stop().await {
             tracing::warn!(target: "xeloxy::ui", "the engine did not stop: {err}");
         }
+
+        let helpers = self.computer_bridge.broker().shutdown_all().await;
+        let (stopped, cleanup_pending) = crate::computer_broker::cleanup_counts(&helpers);
+        if cleanup_pending > 0 {
+            tracing::warn!(
+                target: "xeloxy::ui",
+                "{cleanup_pending} native computer helper(s) did not confirm their cleanup"
+            );
+        }
+        self.bus.publish(xeloxy_core::AppEvent::ComputerCleanup {
+            stopped,
+            cleanup_pending,
+        });
+        let report = ShutdownReport {
+            stopped,
+            cleanup_pending,
+        };
+        *slot = Some(report);
+        report
     }
+}
+
+/// What the shutdown path managed to finish.
+///
+/// The counts are the honest ones: `cleanup_pending` counts the native
+/// helpers whose cleanup could not be confirmed, so a caller never has to
+/// guess whether a helper process is still alive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShutdownReport {
+    /// The helpers that confirmed their cleanup.
+    pub stopped: usize,
+    /// The helpers that did not confirm their cleanup.
+    pub cleanup_pending: usize,
 }

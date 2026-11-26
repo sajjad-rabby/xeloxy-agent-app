@@ -1,20 +1,27 @@
 # Windows code signing options
 
 This records what was investigated for the professional installer, what each
-option actually does, and why the free Gumroad path still shows a Windows
-warning. It is written from the current Microsoft guidance and the published
-terms of the signing programs, not from an assumption that a free certificate
-exists.
+option actually does, and why the Gumroad release ships unsigned. It is
+written from the Microsoft guidance and the published terms of the signing
+programs, not from an assumption that a free certificate exists.
 
 ## What Windows checks
 
 Windows marks a file downloaded from the internet with the Mark of the Web and
 checks two things when it runs: whether the file has a valid Authenticode
 signature from a trusted certificate authority, and whether that publisher or
-that exact file has built up reputation with SmartScreen. A file with no
-signature starts with no reputation and gets the "Windows protected your PC"
-screen. A self-signed file is treated the same way for public users, because
-the certificate is not trusted by Windows.
+that exact file has built up reputation with SmartScreen.
+
+Those checks produce distinct messages:
+
+- **Unknown publisher** means there is no Authenticode publisher signature
+  that identifies a trusted signer.
+- **Windows protected your PC** or a SmartScreen message means the downloaded
+  file has no trusted signature or established Windows reputation.
+
+A file with no signature starts with no reputation and can receive the
+SmartScreen screen. A self-signed file is treated the same way for public
+users because the certificate is not trusted by Windows.
 
 A signature alone does not remove every warning. A newly signed file can
 still warn until reputation builds. Reputation carries between releases only
@@ -32,7 +39,7 @@ for that reason is no longer justified.
 | Traditional OV certificate | $150 to $300 per year | Own publisher name, reputation builds over time | No. Paid, and the private key now has to live on an HSM or token |
 | EV certificate | $400 or more per year | No SmartScreen advantage over OV any more | No. Paid with no benefit for this problem |
 | Self-signed certificate | Free | Still blocked for public users unless they manually trust the certificate | No. Testing only |
-| No signature | Free | Strong SmartScreen block | This is the current state |
+| No signature | Free | Unknown publisher and/or SmartScreen warning | This is the accepted state for the Gumroad release |
 
 ## The honest conclusion
 
@@ -40,7 +47,7 @@ There is no completely free way to distribute a Gumroad-downloaded Windows
 installer with no SmartScreen warning while keeping the source private. The
 only free route to a warning-free install is the Microsoft Store, because the
 Store signs the package with its own certificate. That route means Store
-submission and review, and it does not fit a Gumroad-only release.
+submission and review, and it does not fit this Gumroad-only release.
 
 SignPath Foundation is free and would remove the warning once reputation
 builds, but it requires a public repository and an OSI-approved open-source
@@ -54,15 +61,22 @@ presented as trusted anywhere in this project.
 
 ## What the installer does about it
 
-The installer is built as a professional per-user application. A per-user
-install writes to the user's own folders and the HKCU registry, so it does not
-ask for administrator rights and does not show an "unknown publisher"
-elevation prompt. That removes one warning, but it cannot remove the
-SmartScreen check on the downloaded file itself.
+The installer is a professional per-user application. A per-user install
+writes to the user's own folders and the HKCU registry, so it does not ask
+for administrator rights. It cannot, however, remove the trust and
+reputation checks on the downloaded setup itself.
 
-The release notes and the Gumroad product page should tell customers plainly
-that Windows may show a SmartScreen screen on the first download and how to
-proceed through it. Hiding that fact would be worse than explaining it.
+The setup's notice and the Gumroad release notes therefore tell customers
+plainly that:
+
+1. **Unknown publisher** means the file is not Authenticode-signed.
+2. **Windows protected your PC** or SmartScreen means the file has no trusted
+   signature or established reputation.
+3. The setup's SHA-256 must match the separate `.sha256` download before the
+   customer chooses **More info → Run anyway**.
+4. A hash mismatch means the customer must not continue.
+
+Hiding either warning would be worse than explaining it.
 
 ## The signing-ready procedure
 
@@ -86,4 +100,6 @@ option to build. Neither is done in this release.
 
 This release does not claim a publicly trusted signature, an established
 SmartScreen reputation, Store distribution, or a warning-free first download.
-The installer is unsigned and the reason is recorded here.
+The setup and all three XELOXY executables were checked and are `NotSigned`.
+The bundled OpenCode engine retains its upstream Anomaly Innovations
+Authenticode signature.

@@ -30,3 +30,8 @@ probe-profile/
 # A provider key dropped in the repository root for local testing. Keys live
 # in the vault; this file must never be staged.
 /NVIDIA API kEY.txt
+
+# The bytecode Python leaves behind when the local tools run. It is
+# regenerated on every run and is never part of the source.
+/__pycache__/
+**/__pycache__/

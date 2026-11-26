@@ -128,6 +128,13 @@ pub struct EngineSupervisor {
     /// a key can be handed to the sidecar without being written down. The
     /// set changes when a provider is connected, so it is behind a lock.
     provider_env: Arc<RwLock<Vec<(String, String)>>>,
+    /// The runtime values the sidecar is given.
+    ///
+    /// These are not provider credentials.  They carry short-lived values
+    /// that only make sense for one launch, such as the URL and the bearer
+    /// token of the local computer bridge.  The set changes when the UI
+    /// server learns its own port, so it is behind a lock.
+    runtime_env: Arc<RwLock<Vec<(String, String)>>>,
     /// Serialises `start` and `stop`.
     ///
     /// A start resolves the port and then waits for the child to become
@@ -161,6 +168,7 @@ impl EngineSupervisor {
     pub fn new(config: EngineConfig, bus: EventBus) -> Self {
         let port = config.port;
         let provider_env = config.provider_env.clone();
+        let runtime_env = config.runtime_env.clone();
         Self {
             config,
             port: AtomicU16::new(port),
@@ -174,6 +182,7 @@ impl EngineSupervisor {
             vault: CredentialVault::new(),
             probe_model: Arc::new(RwLock::new(None)),
             provider_env: Arc::new(RwLock::new(provider_env)),
+            runtime_env: Arc::new(RwLock::new(runtime_env)),
             lifecycle: Arc::new(tokio::sync::Mutex::new(())),
             restart_requests: Arc::new(AtomicU32::new(0)),
             stopped: Arc::new(AtomicBool::new(false)),
@@ -189,6 +198,45 @@ impl EngineSupervisor {
         *self.provider_env.write().await = env;
     }
 
+    /// The names of the provider variables currently given to the child.
+    ///
+    /// The values are deliberately not returned: this is a diagnostic view
+    /// of the environment, not a way to read a credential back out.
+    pub async fn provider_environment_names(&self) -> Vec<String> {
+        self.provider_env
+            .read()
+            .await
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
+    /// The runtime values the sidecar is given.
+    ///
+    /// These are not provider credentials.  They carry short-lived values
+    /// that only make sense for one launch, such as the URL and the bearer
+    /// token of the local computer bridge.  The caller sets them once the
+    /// UI server knows its own port, which is after the state is built.
+    ///
+    /// The values are redacted in the engine's output, so a token that the
+    /// sidecar prints in an error message never reaches the log in plain
+    /// text.
+    pub async fn set_runtime_env(&self, env: Vec<(String, String)>) {
+        *self.runtime_env.write().await = env;
+    }
+
+    /// The names of the runtime variables currently given to the child.
+    ///
+    /// The values are deliberately not returned.
+    pub async fn runtime_environment_names(&self) -> Vec<String> {
+        self.runtime_env
+            .read()
+            .await
+            .iter()
+            .map(|(name, _)| name.clone())
+            .collect()
+    }
+
     /// The model the readiness probe asks for.
     ///
     /// The provider and model ids are the ones the sidecar serves the model
@@ -199,6 +247,26 @@ impl EngineSupervisor {
         model_id: impl Into<String>,
     ) {
         *self.probe_model.write().await = Some((provider_id.into(), model_id.into()));
+    }
+
+    /// Forget the model the readiness probe asks for.
+    ///
+    /// The last connected provider can be disconnected. Leaving the old
+    /// model in place would make the next start probe a provider that is
+    /// no longer configured and report the engine as broken for the wrong
+    /// reason.
+    pub async fn clear_probe_model(&self) {
+        *self.probe_model.write().await = None;
+    }
+
+    /// The provider and model the readiness probe is pointed at.
+    pub async fn configured_probe_model(&self) -> Option<(String, String)> {
+        self.probe_model.read().await.clone()
+    }
+
+    /// How many restarts have been requested.
+    pub fn restart_request_count(&self) -> u32 {
+        self.restart_requests.load(Ordering::SeqCst)
     }
 
     /// Use a specific credential vault (used by the CLI and the tests).
@@ -410,6 +478,21 @@ impl EngineSupervisor {
             command.env(name, value);
         }
 
+        // Runtime values are handed to the child in the same way, but they
+        // are kept out of the provider registry. A local bridge can put a
+        // short-lived bearer credential here without making that credential
+        // visible through the provider API or in the configuration file.
+        for (name, value) in self.runtime_env.read().await.iter() {
+            if !is_usable_env_value(value) {
+                tracing::warn!(
+                    target: "xeloxy::engine",
+                    "the runtime value for {name} was not handed to the engine: it holds a NUL byte"
+                );
+                continue;
+            }
+            command.env(name, value);
+        }
+
         if let Some(workdir) = &self.config.workdir {
             command.current_dir(workdir);
         }
@@ -435,7 +518,8 @@ impl EngineSupervisor {
         // the log in plain text.
         let redactor = {
             let provider_env = self.provider_env.read().await;
-            output_redactor(auth.password(), &provider_env[..])
+            let runtime_env = self.runtime_env.read().await;
+            output_redactor(auth.password(), &provider_env[..], &runtime_env[..])
         };
         if let Some(stdout) = child.stdout.take() {
             let redactor = redactor.clone();
@@ -663,7 +747,9 @@ impl EngineSupervisor {
                     // The event stream is opened before the message is sent,
                     // so the answer cannot be missed.
                     let stream = client.open_events().await;
-                    let sent = dispatcher.send(&session.id, MINIMAL_PROMPT, probe).await;
+                    let sent = dispatcher
+                        .send(&session.id, MINIMAL_PROMPT, probe, None)
+                        .await;
                     let answered = match (sent, stream) {
                         (Ok(outcome), Ok(stream)) => client
                             .read_reply(stream, &session.id, REPLY_TIMEOUT)
@@ -939,10 +1025,17 @@ pub(crate) fn is_usable_env_value(value: &str) -> bool {
 /// environment, so its output is redacted before it is written to the log.
 /// The keys are registered by value, so a key that does not match a known
 /// shape is removed as well.
-fn output_redactor(password: &str, provider_env: &[(String, String)]) -> Redactor {
+fn output_redactor(
+    password: &str,
+    provider_env: &[(String, String)],
+    runtime_env: &[(String, String)],
+) -> Redactor {
     let redactor = Redactor::new();
     redactor.register(password);
     for (_, value) in provider_env {
+        redactor.register(value);
+    }
+    for (_, value) in runtime_env {
         redactor.register(value);
     }
     redactor
@@ -998,6 +1091,17 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    #[tokio::test]
+    async fn the_readiness_probe_can_be_cleared_when_the_last_provider_leaves() {
+        let supervisor = EngineSupervisor::new(EngineConfig::default(), EventBus::new(8));
+        supervisor
+            .set_probe_model("nvidia", "nemotron-3.5-lightning-30b-a3b")
+            .await;
+        assert!(supervisor.probe_model.read().await.is_some());
+        supervisor.clear_probe_model().await;
+        assert!(supervisor.probe_model.read().await.is_none());
+    }
+
     #[test]
     fn generated_passwords_are_long_and_unique() {
         let a = generate_password().expect("the random source is there");
@@ -1031,6 +1135,10 @@ mod tests {
         let redactor = output_redactor(
             pass,
             &[("XELOXY_PROVIDER_NVIDIA_NIM".to_string(), key.to_string())],
+            &[(
+                "XELOXY_COMPUTER_BRIDGE_TOKEN".to_string(),
+                "fake-runtime-token".to_string(),
+            )],
         );
         let line = format!("error: the key {key} was refused for {pass}");
         let redacted = redactor.redact(&line);

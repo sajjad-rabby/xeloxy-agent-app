@@ -19,20 +19,25 @@ not just compiled executables.
 
 ## Authentication
 
-The developer supplied a credential file at `D:\Xeloxy\private`, which held a
-single fine-grained personal access token. The file was inspected by name and
-metadata only. Its value was never printed, logged or placed in the
-conversation.
+The developer supplied a credential file at `D:\Xeloxy\private`. It contains
+two personal access-token entries: one classic token and one fine-grained
+token. During release verification, both candidates were read in memory with
+whitespace and line endings normalized to a single line, then checked against
+the GitHub user endpoint. Both authenticated as `sajjad-rabby`. Their values
+were never printed, logged or placed in the conversation.
 
-Authentication used the token through a short-lived process environment and
-standard input. It was never placed in a command-line argument, a URL, a git
+Authentication uses the token through a short-lived process environment and
+standard input. It is never placed in a command-line argument, a URL, a git
 configuration file, a commit message or a document. Git Credential Manager
-stored it in the Windows credential store, not in plaintext. No insecure
-plaintext storage was enabled.
+stores it in the Windows credential store, not in plaintext. No insecure
+plaintext storage is enabled.
 
 The account identity was verified through the GitHub API as `sajjad-rabby`.
-The token was checked against the tracked files after the push and was not
-found. The three directive files were left untracked and were not pushed.
+The repository at `sajjad-rabby/xeloxy-agent-app` was verified as private and
+the validated token had push permission. The token was checked against the
+tracked files after the push and was not found. At the time of the first push,
+the three directive files were left untracked and were not pushed; the later
+release directive file is also untracked. No release commit or push was made.
 
 ## Checks before the first push
 

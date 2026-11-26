@@ -10,6 +10,9 @@ export const state = {
   /* navigation */
   view: "new",
   sub: "home",
+  /* The active Tools & MCP section. The disassembler lives inside Tools,
+     rather than taking a new place in the main navigation. */
+  toolsSub: "mcp",
   pop: null,
   modal: null,
   toast: "",
@@ -40,6 +43,12 @@ export const state = {
      while it is being made. */
   runId: "",
   streamText: "",
+  /* The engine that is serving the live run. It decides whether a steer is
+   * native to the active turn or is a stop-and-continue on Rig. */
+  activeEngine: "",
+  /* Durable follow-ups reported by the Rust queue. */
+  queueItems: [],
+  queueLoading: false,
   /* Whether a draw is already booked for the live text. */
   streamPending: false,
   cur: null,
@@ -61,7 +70,13 @@ export const state = {
   /* The sidebar session filter, set by the search prompt. */
   sessionSearch: "",
   q: "",
+  /* The composer text shown for the open conversation. The durable copies
+     live on the conversations themselves; this map keeps the live copy
+     separate so switching chats never leaks one draft into another. */
   draft: "",
+  drafts: {},
+  /* Text typed before a conversation has been created. */
+  newDraft: "",
   /* The width of the left sidebar, in pixels. The separator drags it and
      the profile keeps it. */
   sidebarWidth: 248,
@@ -143,6 +158,51 @@ export const state = {
   ws: [],
   models: [],
   msgs: [],
+  /* Child-agent inventory for the open conversation. The backend decides
+     which children belong to it and in which order they are shown. */
+  subagents: [],
+  subagentsExpanded: true,
+  subagentsConversation: "",
+  /* The child transcript opened from the tracker. */
+  subagentDetail: null,
+  /* Child ids whose stop request is in flight. */
+  subagentStopping: {},
+  /* The desktop computer controls for the open conversation. The backend is
+     the authority on the lease, the crew and the cleanup; this is only
+     what the interface shows while it waits for an answer. */
+  computer: {
+    available: false,
+    code: "",
+    message: "",
+    app: "",
+    paused: false,
+    hasSession: false,
+    window: null,
+    members: [],
+    busy: "",
+    error: "",
+    cleanupConfirmed: false,
+    cleanupPending: false,
+    endedTurn: false,
+    runStopped: false,
+    resumed: false,
+    pausedSessions: 0,
+  },
+  /* The local PE disassembler. The result is kept in memory only; it is
+     never written to the profile. */
+  disasm: {
+    folder: "",
+    path: "",
+    files: [],
+    treeLoaded: false,
+    result: null,
+    error: "",
+    loading: false,
+    page: 0,
+    pageSize: 100,
+    picker: false,
+    capabilities: null,
+  },
   mcp: [],
   connectors: null,
   prov: [],

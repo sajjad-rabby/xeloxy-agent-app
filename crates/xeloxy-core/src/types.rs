@@ -6,6 +6,46 @@
 
 use serde::{Deserialize, Serialize};
 
+/// How a submitted message should enter the active conversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Delivery {
+    /// Run the message now.
+    Send,
+    /// Keep the message durably until the current run has finished.
+    Queue,
+    /// Add the message to an active OpenCode V2 session without waiting for
+    /// the current turn to finish.
+    Steer,
+}
+
+impl Default for Delivery {
+    fn default() -> Self {
+        Self::Send
+    }
+}
+
+impl Delivery {
+    /// Stable identifier used by the API and the durable queue.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Send => "send",
+            Self::Queue => "queue",
+            Self::Steer => "steer",
+        }
+    }
+
+    /// Parse a delivery name from the API.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "send" => Some(Self::Send),
+            "queue" => Some(Self::Queue),
+            "steer" => Some(Self::Steer),
+            _ => None,
+        }
+    }
+}
+
 /// The work classification used by the router to pick a model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum TaskClass {

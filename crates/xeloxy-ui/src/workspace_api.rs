@@ -50,7 +50,7 @@ pub struct FileQuery {
 /// A folder that was never bound is not a workspace, and the explorer does
 /// not walk it. The comparison is on the canonical path, so a folder named
 /// with a different spelling of the same place is still the same folder.
-fn authorised_folder(state: &SharedState, folder: &str) -> Option<PathBuf> {
+pub(crate) fn authorised_folder(state: &SharedState, folder: &str) -> Option<PathBuf> {
     let wanted = std::fs::canonicalize(folder).ok()?;
     let settings = crate::settings_api::load(state);
     settings.workspaces.iter().find_map(|entry| {

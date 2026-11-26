@@ -4,10 +4,14 @@
 ; and cleanup logic.
 
 !define APP_NAME "XELOXY"
-!define APP_VERSION "0.1.0"
+!ifndef APP_VERSION
+  !define APP_VERSION "0.1.0"
+!endif
 !define APP_PUBLISHER "Symcora"
 !define APP_ID "com.xeloxy.desktop"
 !define APP_EXE "xeloxy-desktop.exe"
+!define HELPER_EXE "xeloxy-computer.exe"
+!define PLUGIN_DIR "plugins\xeloxy-computer"
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\XELOXY"
 !define PROFILE_POINTER "profile-path.txt"
 
@@ -179,11 +183,17 @@ Section "XELOXY application" SEC_APP
   ; that can be inspected if an install fails, and it is removed at the end.
   SetOutPath "$INSTDIR\_payload"
   DetailPrint "Unpacking the ${APP_NAME} payload..."
+  ; The Rust installer places the helper beside the application executable
+  ; and the plugin under the application's plugins folder. The staged paths
+  ; match those final paths so verification and installation cannot drift.
   File "payload\xeloxy.exe"
   File "payload\xeloxy-desktop.exe"
   File "payload\xeloxy-installer.exe"
+  File "payload\${HELPER_EXE}"
   SetOutPath "$INSTDIR\_payload\engine"
   File "payload\engine\opencode2.exe"
+  SetOutPath "$INSTDIR\_payload\${PLUGIN_DIR}"
+  File /r "payload\${PLUGIN_DIR}\*.*"
 
   DetailPrint "Installing the program files and the engine..."
   ${IfNot} ${FileExists} "$INSTDIR\_payload\xeloxy-installer.exe"
@@ -248,6 +258,12 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk"
   RMDir "$SMPROGRAMS\${APP_NAME}"
   Delete "$DESKTOP\${APP_NAME}.lnk"
+
+  ; The helper and plugin are part of the application payload. Remove the
+  ; plugin recursively so nested plugin files cannot be left behind.
+  Delete "$INSTDIR\${HELPER_EXE}"
+  RMDir /r "$INSTDIR\${PLUGIN_DIR}"
+  RMDir "$INSTDIR\plugins"
 
   DeleteRegKey HKCU "${UNINST_KEY}"
 

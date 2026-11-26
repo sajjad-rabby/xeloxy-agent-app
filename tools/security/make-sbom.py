@@ -32,8 +32,27 @@ LOCK_PATH = ROOT / "Cargo.lock"
 TOOL_NAME = "cargo-metadata-sbom"
 TOOL_VERSION = "1.1"
 APPLICATION = "XELOXY"
-APPLICATION_VERSION = "0.1.0"
 NAMESPACE = uuid.UUID("6f1a1f2c-0f6a-5a4b-9a1e-2c3d4e5f6a7b")
+WORKSPACE_TOML = ROOT / "Cargo.toml"
+
+
+def application_version() -> str:
+    """The version the workspace names.
+
+    The bill of materials describes the build the lock file pins, so its
+    version is read from the workspace rather than written down twice. A
+    version written down twice is a version that can disagree with the
+    build.
+    """
+    text = WORKSPACE_TOML.read_text(encoding="utf-8")
+    match = re.search(
+        r'(?m)^\[workspace\.package\]\s*(?:(?!^\[).)*?^version\s*=\s*"([^"]+)"',
+        text,
+        flags=re.DOTALL,
+    )
+    if not match:
+        fail("the workspace package version was not found")
+    return match.group(1)
 
 
 def fail(message: str) -> "NoReturn":  # type: ignore[valid-type]
@@ -139,7 +158,7 @@ def generation_time() -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
 
 
-def build_sbom(packages: list[dict], stamp: str) -> dict:
+def build_sbom(packages: list[dict], stamp: str, version: str) -> dict:
     """The bill of materials, in the CycloneDX 1.5 shape."""
     components = [component(package) for package in packages]
     digest = hashlib.sha256(
@@ -157,8 +176,8 @@ def build_sbom(packages: list[dict], stamp: str) -> dict:
             "component": {
                 "type": "application",
                 "name": APPLICATION,
-                "version": APPLICATION_VERSION,
-                "purl": f"pkg:cargo/{APPLICATION.lower()}@{APPLICATION_VERSION}",
+                "version": version,
+                "purl": f"pkg:cargo/{APPLICATION.lower()}@{version}",
             },
             "properties": [
                 {"name": "xeloxy:cargo-lock-sha256", "value": lock_digest},
@@ -298,7 +317,7 @@ def main() -> int:
     direct = direct_packages(metadata)
     stamp = generation_time()
 
-    sbom = build_sbom(packages, stamp)
+    sbom = build_sbom(packages, stamp, application_version())
     notices = build_notices(packages, stamp)
     root_text = patch_root_notices(
         ROOT_NOTICES_PATH.read_text(encoding="utf-8"), direct_table(direct), stamp

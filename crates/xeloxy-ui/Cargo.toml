@@ -8,6 +8,8 @@ description = "Local holographic UI server and JSON API for XELOXY."
 
 [dependencies]
 xeloxy-core.workspace = true
+xeloxy-computer.workspace = true
+xeloxy-disasm.workspace = true
 xeloxy-hal.workspace = true
 xeloxy-router.workspace = true
 xeloxy-voice.workspace = true
@@ -23,6 +25,7 @@ rfd.workspace = true
 raw-window-handle.workspace = true
 xeloxy-security.workspace = true
 xeloxy-rig.workspace = true
+base64.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 axum.workspace = true
@@ -37,6 +40,10 @@ thiserror.workspace = true
 uuid.workspace = true
 chrono.workspace = true
 sha2.workspace = true
+# The broker validates PNG headers and the deterministic fake adapter
+# produces real PNG bytes.  The crate is already pinned for
+# `xeloxy-computer`, so this adds no new dependency to the lockfile.
+image = { version = "=0.25.10", default-features = false, features = ["png"] }
 
 [dev-dependencies]
 tempfile = "3"

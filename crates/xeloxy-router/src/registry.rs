@@ -162,13 +162,64 @@ impl ProviderRegistry {
         Ok(self.connected_view(&def))
     }
 
+    /// The catalogue providers that share one credential.
+    ///
+    /// A credential is named by its environment key, not by the provider
+    /// id. NVIDIA NIM and NVIDIA Riva therefore share one vault entry and
+    /// one connection family. A provider without a key is its own family.
+    pub fn credential_family(&self, provider_id: &str) -> Vec<String> {
+        let Some(definition) = self.provider(provider_id) else {
+            return Vec::new();
+        };
+        let Some(env_key) = definition.env_key.as_deref() else {
+            return vec![provider_id.to_string()];
+        };
+        self.catalog
+            .iter()
+            .filter(|candidate| candidate.env_key.as_deref() == Some(env_key))
+            .map(|candidate| candidate.id.clone())
+            .collect()
+    }
+
+    /// Connect every provider that shares the credential.
+    pub fn connect_family(
+        &mut self,
+        provider_id: &str,
+        key: Option<String>,
+    ) -> Result<Vec<ConnectedProvider>> {
+        let family = self.credential_family(provider_id);
+        if family.is_empty() {
+            return Err(XeloxyError::NotFound(format!("provider `{provider_id}`")));
+        }
+        family
+            .iter()
+            .map(|id| self.connect(id, key.clone()))
+            .collect()
+    }
+
     /// Disconnect a provider and drop its cached key and health report.
-    pub fn disconnect(&mut self, provider_id: &str) {
+    pub fn disconnect(&mut self, provider_id: &str) -> Result<()> {
+        if self.provider(provider_id).is_none() {
+            return Err(XeloxyError::NotFound(format!("provider `{provider_id}`")));
+        }
         if let Some(entry) = self.state.get_mut(provider_id) {
             entry.connected = false;
             entry.api_key = None;
             entry.health = None;
         }
+        Ok(())
+    }
+
+    /// Disconnect every provider that shares the credential.
+    pub fn disconnect_family(&mut self, provider_id: &str) -> Result<Vec<String>> {
+        let family = self.credential_family(provider_id);
+        if family.is_empty() {
+            return Err(XeloxyError::NotFound(format!("provider `{provider_id}`")));
+        }
+        for id in &family {
+            self.disconnect(id)?;
+        }
+        Ok(family)
     }
 
     /// Stored API key: explicit key first, then the environment variable.

@@ -7,6 +7,15 @@
 import { state } from "./state.js";
 import { api } from "./api.js";
 import { render } from "./render.js";
+import { providerBrand } from "./provider-marks.js";
+import { followUpReadCanReuse } from "./followups.js";
+import { normalizeSubagents } from "./subagents.js";
+import {
+  COMPUTER_COMMANDS,
+  desktopShellAvailable,
+  invokeComputer,
+  normalizeComputer,
+} from "./computer.js";
 import { LABELS } from "./views/board.js";
 
 /* The colours the workspaces are marked with. */
@@ -59,7 +68,11 @@ function workspaceKey(path) {
 
 /* Put the conversations into the workspaces.
    The workspaces that are already known keep their identity, their colour
-   and whether they are open, so a refresh does not shuffle the sidebar. */
+   and whether they are open, so a refresh does not shuffle the sidebar.
+
+   A conversation can run in the profile root before the person chooses a
+   folder. The backend marks that state as unbound, so it gets its own
+   group instead of disappearing when the rail is refreshed. */
 function applySessions(sessions, settings) {
   const workspaces = new Map();
   const expanded = settings?.settings?.expanded_workspaces || [];
@@ -68,7 +81,7 @@ function applySessions(sessions, settings) {
      whether they are open, so a refresh does not shuffle the sidebar. */
   const known = new Map(state.ws.map((workspace) => [workspace.path, workspace]));
 
-  const add = (path, name, id, open) => {
+  const add = (path, name, id, open, unbound = false) => {
     const previous = known.get(path);
     workspaces.set(path, {
       /* The id the backend knows the workspace by. It is sent back when the
@@ -80,6 +93,7 @@ function applySessions(sessions, settings) {
       path,
       c: previous?.c || colorFor(path),
       open: previous ? previous.open : open,
+      unbound,
       chats: [],
     });
   };
@@ -90,8 +104,14 @@ function applySessions(sessions, settings) {
   for (const path of sessions?.workspaces || []) {
     if (!workspaces.has(path)) add(path, null, null, false);
   }
+
+  /* The unbound group is not a workspace. It is kept after the real
+     workspaces so a profile with named folders still starts in one of them. */
+  add("", "No workspace", null, true, true);
+
   for (const session of sessions?.sessions || []) {
-    const workspace = workspaces.get(session.workspace);
+    const path = session.unbound || !session.workspace ? "" : session.workspace;
+    const workspace = workspaces.get(path);
     if (!workspace) continue;
     workspace.chats.push({
       id: session.id,
@@ -419,6 +439,196 @@ export function stopWatchingLocalModels() {
   localWatch = null;
 }
 
+/* One child-inventory read at a time. The tracker is polled while a parent
+   run is active, and two overlapping reads would only race to draw the same
+   answer. */
+let subagentFetch = null;
+let subagentFetchConversation = "";
+
+function clearSubagents() {
+  state.subagents = [];
+  state.subagentsConversation = "";
+  state.subagentDetail = null;
+  state.subagentStopping = {};
+}
+
+/* Read the child-agent inventory for one conversation.
+ *
+ * The backend is the authority on ownership and ordering. The interface
+ * only accepts the answer when the conversation is still open, so a late
+ * reply from a chat that was closed cannot replace the current tracker. */
+export async function refreshSubagents(conversation = state.cur) {
+  if (state.fixtures) return false;
+  if (!conversation) {
+    clearSubagents();
+    return false;
+  }
+  if (subagentFetch) {
+    if (subagentFetchConversation === conversation) return subagentFetch;
+    return false;
+  }
+
+  const requested = conversation;
+  subagentFetchConversation = requested;
+  subagentFetch = (async () => {
+    const answer = await api(
+      `/api/sessions/${encodeURIComponent(requested)}/children`,
+    ).catch(() => null);
+    if (!answer || state.cur !== requested) return false;
+    const children = normalizeSubagents(answer);
+    const before = JSON.stringify(state.subagents);
+    const after = JSON.stringify(children);
+    state.subagents = children;
+    state.subagentsConversation = requested;
+    return before !== after;
+  })();
+
+  try {
+    return await subagentFetch;
+  } finally {
+    subagentFetch = null;
+    subagentFetchConversation = "";
+  }
+}
+
+/* Forget the computer controls.
+ *
+ * A browser tab has no desktop shell to ask, and a closed conversation has
+ * no computer session, so both leave the cluster empty rather than stale. */
+export function clearComputer() {
+  state.computer = {
+    available: false,
+    code: "",
+    message: "",
+    app: "",
+    paused: false,
+    hasSession: false,
+    window: null,
+    members: [],
+    busy: "",
+    error: "",
+    cleanupConfirmed: false,
+    cleanupPending: false,
+    endedTurn: false,
+    runStopped: false,
+    resumed: false,
+    pausedSessions: 0,
+  };
+}
+
+/* Read the computer controls for one conversation.
+ *
+ * The desktop shell is the authority: it owns the lease, the crew and the
+ * cleanup, and it answers in typed shapes. The interface only accepts an
+ * answer for the conversation that is still open, so a late reply from a
+ * chat that was closed cannot take over the cluster. */
+export async function refreshComputer(conversation = state.cur) {
+  if (!desktopShellAvailable()) {
+    clearComputer();
+    return false;
+  }
+  if (!conversation) {
+    clearComputer();
+    return false;
+  }
+  const requested = conversation;
+  const snapshot = await invokeComputer(COMPUTER_COMMANDS.snapshot, requested);
+  const crew = await invokeComputer(COMPUTER_COMMANDS.crew, requested);
+  if (state.cur !== requested) return false;
+
+  const before = JSON.stringify(state.computer);
+  if (!snapshot.ok) {
+    state.computer = {
+      ...state.computer,
+      available: false,
+      hasSession: false,
+      busy: "",
+      error: snapshot.message,
+    };
+    return before !== JSON.stringify(state.computer);
+  }
+  const model = normalizeComputer(snapshot.payload);
+  const members = crew.ok ? normalizeComputer(crew.payload).members : [];
+  state.computer = {
+    ...state.computer,
+    available: model.available,
+    code: model.code,
+    message: model.message,
+    app: model.app,
+    paused: model.paused,
+    hasSession: model.hasSession,
+    window: model.window,
+    members,
+    busy: "",
+    error: crew.ok ? "" : crew.message,
+  };
+  return before !== JSON.stringify(state.computer);
+}
+
+/* One follow-up queue read at a time. The backend owns the durable queue;
+   the interface only renders the answer for the conversation still open. */
+let followUpFetch = null;
+let followUpTail = Promise.resolve(false);
+let followUpGeneration = 0;
+
+/* Clear the visible queue. The generation changes as well, so an answer from
+   a conversation that was closed cannot fill the rail when it comes back. */
+export function clearFollowUps() {
+  followUpGeneration += 1;
+  state.queueItems = [];
+  state.queueLoading = false;
+}
+
+async function fetchFollowUps(requested, generation) {
+  if (state.cur === requested && generation === followUpGeneration) {
+    state.queueLoading = true;
+  }
+  const answer = await api(
+    `/api/sessions/${encodeURIComponent(requested)}/queue`,
+  ).catch(() => null);
+  if (!answer || state.cur !== requested || generation !== followUpGeneration) {
+    return false;
+  }
+  const items = Array.isArray(answer.items) ? answer.items : [];
+  const before = JSON.stringify(state.queueItems);
+  const after = JSON.stringify(items);
+  state.queueItems = items;
+  return before !== after;
+}
+
+/* Read the durable queue. Reads are serialized, so two events cannot race
+   two answers into the rail. A read for a newly opened conversation waits
+   for the old read to finish; it never overlaps it. */
+export function refreshFollowUps(conversation = state.cur) {
+  if (state.fixtures) return Promise.resolve(false);
+  if (!conversation) {
+    clearFollowUps();
+    return Promise.resolve(false);
+  }
+
+  const requested = String(conversation);
+  const generation = followUpGeneration;
+  if (followUpReadCanReuse(followUpFetch, requested, generation)) {
+    return followUpFetch.promise;
+  }
+
+  const request = followUpTail
+    .catch(() => false)
+    .then(() => fetchFollowUps(requested, generation));
+  followUpTail = request;
+  const active = { conversation: requested, generation, promise: request };
+  followUpFetch = active;
+  const clear = () => {
+    if (followUpFetch !== active) return;
+    followUpFetch = null;
+    if (state.cur === requested && generation === followUpGeneration) {
+      state.queueLoading = false;
+    }
+  };
+  request.then(clear, clear);
+  return request;
+}
+
 /* Fetch everything the interface shows. A failure in one call does not take
    the others down: the part that failed keeps its empty state. */
 export async function loadAll() {
@@ -514,10 +724,30 @@ export async function loadAll() {
     for (const provider of providers.providers) {
       const definition = provider.definition || {};
       const name = definition.name || definition.id || "Provider";
+      const id = definition.id || name;
+      const kind = definition.kind || "";
+      const local = definition.local === true;
+      /* The stable id decides the mark. The display name and the local
+         flag are kept beside it, so the mark stays the same between runs
+         and a local endpoint never borrows a remote brand by accident. */
+      const base = {
+        id,
+        n: name,
+        kind,
+        local,
+        brand: providerBrand({ id, n: name, kind, local }),
+      };
       if (provider.connected) {
-        connected.push({ id: definition.id || name, n: name, d: "Key stored in the vault", on: 1 });
+        connected.push({
+          ...base,
+          d: local ? "Runs on this device" : "Key stored in the vault",
+          on: 1,
+        });
       } else {
-        open.push(name);
+        /* The backend is keyed by the stable provider id. The display name
+           is kept beside it for the interface, but it is never sent as the
+           id. */
+        open.push(base);
       }
     }
     state.prov = connected;
@@ -570,8 +800,10 @@ export async function loadAll() {
     const map = {};
     for (const engine of engines.engines) {
       map[engine.id] = {
-        label: engine.status,
-        ok: /running|ready|connected/i.test(engine.status || ""),
+        state: engine.state || "unknown",
+        label: engine.label || "Not checked",
+        ok: !!engine.ready,
+        reason: engine.reason || "",
         version: engine.version,
         source: engine.source,
         update_note: engine.update_note,

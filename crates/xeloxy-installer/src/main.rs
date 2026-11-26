@@ -320,7 +320,7 @@ pub fn run_install(
     }
 
     // Stage 2: the package that will be installed.
-    reports.push(stages::package_verification(&files));
+    reports.push(package_verification(&files));
     print_stage(&reports[1], log);
     if reports[1].status == Status::Failed {
         anyhow::bail!("the program package could not be verified");
@@ -540,11 +540,23 @@ pub fn default_payload_dir() -> PathBuf {
     dir
 }
 
+/// The files every install package must carry.
+const REQUIRED_PAYLOAD_FILES: &[&str] = &[
+    "xeloxy.exe",
+    "xeloxy-desktop.exe",
+    "xeloxy-installer.exe",
+    "xeloxy-computer.exe",
+];
+
+/// The directories every install package must carry.
+const REQUIRED_PAYLOAD_DIRECTORIES: &[&str] = &["plugins/xeloxy-computer"];
+
 /// The files to install.
 ///
-/// The program binary and the desktop shell are both installed. The
-/// desktop shell is optional: a machine without a webview runtime can
-/// still run the program and open the UI in a browser.
+/// The application programs, native computer helper and OpenCode computer
+/// plugin are required. The helper is installed beside the application
+/// binaries because that is where the production adapter looks for it. Every
+/// file in the plugin directory is installed recursively.
 ///
 /// The engine is installed too, when the payload carries one. It goes
 /// into an `engine` folder beside the program, so the program and the
@@ -552,21 +564,30 @@ pub fn default_payload_dir() -> PathBuf {
 fn collect_payload(payload_dir: &Path) -> anyhow::Result<Vec<(PathBuf, String)>> {
     let mut files = Vec::new();
 
-    let program = payload_dir.join("xeloxy.exe");
-    if program.is_file() {
-        files.push((program, "xeloxy.exe".to_string()));
+    for relative in REQUIRED_PAYLOAD_FILES {
+        let source = payload_dir.join(relative);
+        if !source.is_file() {
+            anyhow::bail!("required release file is missing: {}", source.display());
+        }
+        files.push((source, (*relative).to_string()));
     }
 
-    let desktop = payload_dir.join("xeloxy-desktop.exe");
-    if desktop.is_file() {
-        // Keep the build name so the installed executable matches the
-        // Windows identity requirement in V2-G1.
-        files.push((desktop, "xeloxy-desktop.exe".to_string()));
-    }
-
-    let uninstaller = payload_dir.join("xeloxy-installer.exe");
-    if uninstaller.is_file() {
-        files.push((uninstaller, "xeloxy-installer.exe".to_string()));
+    for relative in REQUIRED_PAYLOAD_DIRECTORIES {
+        let source = payload_dir.join(relative);
+        if !source.is_dir() {
+            anyhow::bail!(
+                "required release directory is missing: {}",
+                source.display()
+            );
+        }
+        let before = files.len();
+        collect_payload_directory(&source, relative, &mut files)?;
+        if files.len() == before {
+            anyhow::bail!(
+                "required release directory has no files: {}",
+                source.display()
+            );
+        }
     }
 
     let engine = payload_dir.join("engine").join(ENGINE_FILE_NAME);
@@ -575,6 +596,84 @@ fn collect_payload(payload_dir: &Path) -> anyhow::Result<Vec<(PathBuf, String)>>
     }
 
     Ok(files)
+}
+
+/// Add every file below a required directory to the install payload.
+fn collect_payload_directory(
+    source_dir: &Path,
+    relative_dir: &str,
+    files: &mut Vec<(PathBuf, String)>,
+) -> anyhow::Result<()> {
+    let mut entries = std::fs::read_dir(source_dir)?.collect::<std::result::Result<Vec<_>, _>>()?;
+    entries.sort_by_key(|entry| entry.file_name());
+
+    for entry in entries {
+        let source = entry.path();
+        let file_name = entry.file_name();
+        let Some(file_name) = file_name.to_str() else {
+            anyhow::bail!(
+                "release payload file name is not UTF-8: {}",
+                source.display()
+            );
+        };
+        let relative = format!("{relative_dir}/{file_name}");
+        if source.is_dir() {
+            collect_payload_directory(&source, &relative, files)?;
+        } else if source.is_file() {
+            files.push((source, relative));
+        } else {
+            anyhow::bail!(
+                "release payload item is not a regular file: {}",
+                source.display()
+            );
+        }
+    }
+
+    Ok(())
+}
+
+/// Check that a collected payload still carries every required item.
+fn package_verification(payload: &[(PathBuf, String)]) -> StageReport {
+    let mut missing = Vec::new();
+
+    for required in REQUIRED_PAYLOAD_FILES {
+        let present = payload
+            .iter()
+            .any(|(source, name)| name == required && source.is_file());
+        if !present {
+            missing.push((*required).to_string());
+        }
+    }
+
+    for required in REQUIRED_PAYLOAD_DIRECTORIES {
+        let prefix = format!("{required}/");
+        let present = payload
+            .iter()
+            .any(|(source, name)| name.starts_with(&prefix) && source.is_file());
+        if !present {
+            missing.push((*required).to_string());
+        }
+    }
+
+    for (source, name) in payload {
+        if !source.is_file() && !missing.iter().any(|missing_name| missing_name == name) {
+            missing.push(name.clone());
+        }
+    }
+
+    if !missing.is_empty() {
+        return StageReport {
+            number: 2,
+            title: "XELOXY program package",
+            status: Status::Failed,
+            detail: format!(
+                "required release payload is missing: {}",
+                missing.join(", ")
+            ),
+        };
+    }
+
+    stages::package_verification(payload)
 }
 
 /// The name of the engine executable.
@@ -608,34 +707,72 @@ fn payload_engine_source(files: &[(PathBuf, String)]) -> Option<PathBuf> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_payload_is_empty_when_there_is_nothing_to_install() {
-        let dir = tempfile::tempdir().unwrap();
-        let files = collect_payload(dir.path()).unwrap();
-        assert!(files.is_empty());
+    /// Write a payload that has every required item.
+    fn required_payload(dir: &Path) {
+        for relative in REQUIRED_PAYLOAD_FILES {
+            std::fs::write(dir.join(relative), b"x").unwrap();
+        }
+        let plugin = dir.join("plugins").join("xeloxy-computer");
+        std::fs::create_dir_all(plugin.join("src")).unwrap();
+        std::fs::write(plugin.join("package.json"), b"{}").unwrap();
+        std::fs::write(plugin.join("src").join("index.ts"), b"export {};").unwrap();
     }
 
     #[test]
-    fn the_payload_picks_up_the_binaries_that_are_there() {
+    fn the_payload_fails_when_a_required_file_is_missing() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("xeloxy.exe"), b"x").unwrap();
-        std::fs::write(dir.path().join("xeloxy-desktop.exe"), b"x").unwrap();
+        let error = collect_payload(dir.path()).expect_err("an empty payload is refused");
+        assert!(error
+            .to_string()
+            .contains("required release file is missing"));
+    }
+
+    #[test]
+    fn the_payload_picks_up_the_required_files_and_plugin() {
+        let dir = tempfile::tempdir().unwrap();
+        required_payload(dir.path());
+
         let files = collect_payload(dir.path()).unwrap();
-        assert_eq!(files.len(), 2);
-        assert!(files.iter().any(|(_, name)| name == "xeloxy.exe"));
-        assert!(files.iter().any(|(_, name)| name == "xeloxy-desktop.exe"));
+        assert_eq!(files.len(), REQUIRED_PAYLOAD_FILES.len() + 2);
+        for required in REQUIRED_PAYLOAD_FILES {
+            assert!(files.iter().any(|(_, name)| name == required));
+        }
+        assert!(files
+            .iter()
+            .any(|(_, name)| { name.starts_with("plugins/xeloxy-computer/src/") }));
+    }
+
+    #[test]
+    fn the_payload_fails_without_the_native_helper() {
+        let dir = tempfile::tempdir().unwrap();
+        required_payload(dir.path());
+        std::fs::remove_file(dir.path().join("xeloxy-computer.exe")).unwrap();
+
+        let error = collect_payload(dir.path()).expect_err("the helper is required");
+        assert!(error.to_string().contains("xeloxy-computer.exe"));
+    }
+
+    #[test]
+    fn the_payload_fails_without_the_opencode_plugin() {
+        let dir = tempfile::tempdir().unwrap();
+        required_payload(dir.path());
+        std::fs::remove_dir_all(dir.path().join("plugins").join("xeloxy-computer")).unwrap();
+
+        let error = collect_payload(dir.path()).expect_err("the plugin is required");
+        assert!(error.to_string().contains("plugins/xeloxy-computer"));
     }
 
     #[test]
     fn the_payload_carries_the_engine_when_there_is_one() {
         let dir = tempfile::tempdir().unwrap();
+        required_payload(dir.path());
         let engine_dir = dir.path().join("engine");
         std::fs::create_dir_all(&engine_dir).unwrap();
         std::fs::write(engine_dir.join(ENGINE_FILE_NAME), b"x").unwrap();
 
         let files = collect_payload(dir.path()).unwrap();
-        assert_eq!(files.len(), 1);
-        assert_eq!(files[0].1, format!("engine/{ENGINE_FILE_NAME}"));
+        let expected = format!("engine/{ENGINE_FILE_NAME}");
+        assert!(files.iter().any(|(_, name)| name == &expected));
 
         let install_dir = dir.path().join("app");
         let installed = installed_engine_path(&install_dir, &files).expect("the engine path");
@@ -645,7 +782,7 @@ mod tests {
     #[test]
     fn a_payload_without_an_engine_names_no_engine() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("xeloxy.exe"), b"x").unwrap();
+        required_payload(dir.path());
         let files = collect_payload(dir.path()).unwrap();
         assert!(installed_engine_path(&dir.path().join("app"), &files).is_none());
         assert!(payload_engine_source(&files).is_none());
@@ -654,6 +791,7 @@ mod tests {
     #[test]
     fn the_engine_in_the_package_is_found_where_it_is_now() {
         let dir = tempfile::tempdir().unwrap();
+        required_payload(dir.path());
         let engine_dir = dir.path().join("engine");
         std::fs::create_dir_all(&engine_dir).unwrap();
         let engine = engine_dir.join(ENGINE_FILE_NAME);
@@ -662,6 +800,40 @@ mod tests {
         let files = collect_payload(dir.path()).unwrap();
         let source = payload_engine_source(&files).expect("the engine in the package");
         assert_eq!(source, engine);
+    }
+
+    #[test]
+    fn package_verification_fails_without_the_native_helper() {
+        let dir = tempfile::tempdir().unwrap();
+        required_payload(dir.path());
+        let mut files = collect_payload(dir.path()).unwrap();
+        files.retain(|(_, name)| name.as_str() != "xeloxy-computer.exe");
+
+        let report = package_verification(&files);
+        assert_eq!(report.status, Status::Failed);
+        assert!(report.detail.contains("xeloxy-computer.exe"));
+    }
+
+    #[test]
+    fn package_verification_fails_without_the_opencode_plugin() {
+        let dir = tempfile::tempdir().unwrap();
+        required_payload(dir.path());
+        let mut files = collect_payload(dir.path()).unwrap();
+        files.retain(|(_, name)| !name.starts_with("plugins/xeloxy-computer/"));
+
+        let report = package_verification(&files);
+        assert_eq!(report.status, Status::Failed);
+        assert!(report.detail.contains("plugins/xeloxy-computer"));
+    }
+
+    #[test]
+    fn package_verification_accepts_a_complete_payload() {
+        let dir = tempfile::tempdir().unwrap();
+        required_payload(dir.path());
+        let files = collect_payload(dir.path()).unwrap();
+
+        let report = package_verification(&files);
+        assert_eq!(report.status, Status::Ready);
     }
 
     #[test]

@@ -11,8 +11,10 @@ import { $, delegate } from "./modules/dom.js";
 import { render, toast } from "./modules/render.js";
 import { setAvatarState } from "./modules/avatar.js";
 import { actions, playAlarm } from "./modules/actions.js";
+import { rememberDraft, scheduleDraftSave } from "./modules/drafts.js";
+import { applyChatDone, applyChatStarted, queueRefreshTrigger } from "./modules/followups.js";
 import { signIn, setupProfile, readProfile } from "./modules/gate.js";
-import { loadAll, refreshCache, refreshMcp, refreshSessions } from "./modules/loader.js";
+import { loadAll, refreshCache, refreshComputer, refreshFollowUps, refreshMcp, refreshSessions, refreshSubagents } from "./modules/loader.js";
 
 /* The sidebar's width. The narrowest and the widest it may be dragged. */
 const SIDEBAR_MIN = 180;
@@ -119,6 +121,13 @@ function wireEvents() {
 
   document.addEventListener("input", (event) => {
     const name = event.target.dataset.a;
+    /* The composer belongs to the open conversation. Keep that copy live
+       and save it after typing stops. */
+    if (event.target.id === "dr") {
+      rememberDraft(event.target.value, state.cur);
+      scheduleDraftSave();
+      return;
+    }
     /* The prompt field keeps its text in the store, so a redraw does not
        throw away what has been typed. */
     if (name === "pn") {
@@ -152,6 +161,32 @@ function wireEvents() {
     }
   });
 
+  /* The disassembler keeps its target path in the store, so a redraw does
+     not throw it away while it is being typed. */
+  document.addEventListener("input", (event) => {
+    if (event.target.dataset.a !== "disasmpath") return;
+    state.disasm.path = event.target.value;
+    state.disasm.page = 0;
+    const position = event.target.selectionStart;
+    render();
+    const next = document.querySelector("[data-a=disasmpath]");
+    if (next) {
+      next.focus();
+      next.setSelectionRange(position, position);
+    }
+  });
+
+  /* Native selects are changed rather than clicked. */
+  document.addEventListener("change", (event) => {
+    if (event.target.id === "disasm-workspace") {
+      actions.disasmws(event.target.value);
+      return;
+    }
+    if (event.target.id === "disasm-page-size") {
+      actions.disasmpagesize(event.target.value);
+    }
+  });
+
   document.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && event.target.id === "dr") {
       event.preventDefault();
@@ -174,8 +209,7 @@ function wireEvents() {
     }
     if (event.ctrlKey && event.key === "n") {
       event.preventDefault();
-      state.view = "new";
-      render();
+      actions.newchat();
       return;
     }
     if (event.ctrlKey && event.key === "k") {
@@ -339,6 +373,11 @@ function wireLiveEvents() {
         refreshMcp().then(() => render());
       }
     }
+    /* The backend says which run is active and which engine is serving it.
+       A background queued run becomes the active run here. */
+    if (type === "chat_started") {
+      if (applyChatStarted(state, payload)) render();
+    }
     /* The pieces of an answer arrive as the engine makes them, so the
        person reads the answer while it is being written. Only the run that
        is in flight is shown: a piece from an earlier run belongs to a
@@ -355,8 +394,32 @@ function wireLiveEvents() {
         });
       }
     }
-    if (type === "chat_done" && payload.run_id === state.runId) {
-      state.runId = "";
+    if (type === "chat_done") {
+      if (applyChatDone(state, payload)) {
+        const conversation = state.cur;
+        render();
+        if (conversation) {
+          refreshSubagents(conversation).then((changed) => {
+            if (changed && state.cur === conversation) render();
+          });
+          refreshFollowUps(conversation).then((changed) => {
+            if (changed && state.cur === conversation) render();
+          });
+          /* The computer controls are read again when a turn ends, because
+             a turn is when a computer session usually begins or ends. */
+          refreshComputer(conversation).then((changed) => {
+            if (changed && state.cur === conversation) render();
+          });
+        }
+      }
+    }
+    /* Queue events never carry queue rows. They say that the durable queue
+       changed, so the open conversation is read again from its own route. */
+    const queueTrigger = queueRefreshTrigger(payload, state.cur);
+    if (queueTrigger.refresh) {
+      refreshFollowUps(queueTrigger.conversation).then((changed) => {
+        if (changed && state.cur === queueTrigger.conversation) render();
+      });
     }
     /* A reminder came due. The alarm box is shown, and an alarm sounds. */
     if (type === "reminder") {
@@ -421,10 +484,40 @@ async function start() {
     if (changed) render();
   }, 10000);
 
+  /* Child agents are watched more closely while their parent run is active.
+     The read is bounded by the backend and the interface ignores a late
+     answer from a conversation that has already been closed. */
+  setInterval(async () => {
+    if (state.locked || state.needsSetup || !state.cur) return;
+    if (!state.run && !(state.subagents || []).length) return;
+    const changed = await refreshSubagents(state.cur);
+    if (changed && state.cur) render();
+  }, 2500);
+
+  /* The durable follow-up queue is watched while a turn or a queue item is
+     present. Refreshes are serialized by the loader, so a slow answer never
+     overlaps the next poll. */
+  setInterval(async () => {
+    if (state.locked || state.needsSetup || !state.cur) return;
+    if (!state.run && !(state.queueItems || []).length) return;
+    const changed = await refreshFollowUps(state.cur);
+    if (changed && state.cur) render();
+  }, 2000);
+
   window.addEventListener("focus", async () => {
     if (state.locked || state.needsSetup) return;
     const changed = await refreshSessions();
     if (changed) render();
+    if (state.cur) {
+      const conversation = state.cur;
+      const [childChanged, queueChanged] = await Promise.all([
+        refreshSubagents(conversation),
+        refreshFollowUps(conversation),
+      ]);
+      if ((childChanged || queueChanged) && state.cur === conversation) render();
+      const computerChanged = await refreshComputer(conversation);
+      if (computerChanged && state.cur === conversation) render();
+    }
   });
 }
 

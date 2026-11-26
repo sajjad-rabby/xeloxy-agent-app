@@ -17,7 +17,7 @@ pub mod util;
 pub use clock::{Clock, FixedClock, SystemClock};
 pub use config::{AppConfig, EngineChoice, EngineUpdateMode, RoutingMode, VoiceMode};
 pub use error::{Result, XeloxyError};
-pub use events::{AppEvent, AvatarState, EventBus};
+pub use events::{AppEvent, AvatarState, EventBus, QueuedOutcome};
 pub use hardware_gate::HardwareGate;
 pub use paths::{
     default_profile_root, installed_profile_path, profile_pointer_path, profile_source,
@@ -25,9 +25,9 @@ pub use paths::{
 };
 pub use process::HideConsole;
 pub use types::{
-    api_provider_id, ApiStyle, AudioChunk, ChatMessage, ConnectedProvider, CostTier, GpuBackend,
-    HealthReport, HealthState, ImagePart, ModelDefinition, ProviderDefinition, ProviderKind,
-    RouteDecision, TaskClass, Viseme, VisemeFrame, VoiceProfile, VoiceSelection,
+    api_provider_id, ApiStyle, AudioChunk, ChatMessage, ConnectedProvider, CostTier, Delivery,
+    GpuBackend, HealthReport, HealthState, ImagePart, ModelDefinition, ProviderDefinition,
+    ProviderKind, RouteDecision, TaskClass, Viseme, VisemeFrame, VoiceProfile, VoiceSelection,
 };
 pub use util::{clamp01, env_var, format_ms, has_env, mask_key, now_ms, slugify, truncate};
 

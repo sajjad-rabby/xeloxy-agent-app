@@ -5,20 +5,23 @@ import { state, currentModel, effortLabel } from "../state.js";
 import { ic } from "../components/icons.js";
 import { escapeHtml, shortcutLabel, sizeLabel, titleCase } from "../dom.js";
 import { modelListHtml, modelRow } from "../model-list.js";
+import { providerMark } from "../provider-marks.js";
+import { subagentDetailHtml } from "../subagents.js";
 
 /* Connect a provider. */
 export function provModal() {
-  return `<div class="md" style="padding:0"><div class="row" style="padding:20px 20px 8px"><div><b style="font-size:16px">Connect a provider</b><div class="mu sm">Adds a key to this device only.</div></div><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div><div style="padding:0 20px"><input class="in" placeholder="Filter providers by name or ID"></div><div style="padding:8px 20px;max-height:340px;overflow:auto"><div class="grp row" style="padding-left:0">On this device<span class="sp"></span>${state.prov.length}</div>${state.prov
+  const connected = state.prov
     .map(
-      (provider) =>
-        `<div class="sr" style="padding:8px 0"><b>${escapeHtml(provider.n)}</b><span class="mu sm">API key on this device</span></div>`,
+      (provider) => `<div class="sr provider-row" style="padding:8px 0"><div class="provider-identity">${providerMark(provider, 32)}<div><b>${escapeHtml(provider.n)}</b><div class="mu sm">${escapeHtml(provider.d || "Ready to use")}</div></div></div></div>`,
     )
-    .join("")}<div class="grp row" style="padding-left:0">Available to add<span class="sp"></span>${state.allp.length}</div>${state.allp
+    .join("");
+  const available = state.allp
     .map(
-      (provider) =>
-        `<div class="sr" style="padding:8px 0"><div><b>${escapeHtml(provider)}</b><div class="mu sm">Paste an API key</div></div><button class="ol" data-a="pc" data-v="${escapeHtml(provider)}">Connect</button></div>`,
+      (provider) => `<div class="sr provider-row" style="padding:8px 0"><div class="provider-identity">${providerMark(provider, 32)}<div><b>${escapeHtml(provider.n)}</b><div class="mu sm">${provider.local ? "Runs on this device" : "Paste an API key"}</div></div></div><button class="ol" data-a="pc" data-v="${escapeHtml(provider.id)}">Connect</button></div>`,
     )
-    .join("")}</div><div class="mu sm" style="padding:12px 20px;border-top:1px solid var(--ln)">Keys stay on this device, stored in the vault and shown masked.</div></div>`;
+    .join("");
+
+  return `<div class="md" style="padding:0"><div class="row" style="padding:20px 20px 8px"><div><b style="font-size:16px">Connect a provider</b><div class="mu sm">Adds a key to this device only.</div></div><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div><div style="padding:0 20px"><input class="in" placeholder="Filter providers by name or ID"></div><div style="padding:8px 20px;max-height:340px;overflow:auto"><div class="grp row" style="padding-left:0">On this device<span class="sp"></span>${state.prov.length}</div>${connected}<div class="grp row" style="padding-left:0">Available to add<span class="sp"></span>${state.allp.length}</div>${available}</div><div class="mu sm" style="padding:12px 20px;border-top:1px solid var(--ln)">Keys stay on this device, stored in the vault and shown masked.</div></div>`;
 }
 
 /* The models window. */
@@ -55,6 +58,13 @@ export function delModal() {
     return `<div class="md"><b style="font-size:16px">Delete this list?</b><p class="mu">This removes the list and the cards in it.</p><div class="row"><span class="sp"></span><button class="ol" data-a="mx">Cancel</button><button class="pb" data-a="dok">Delete</button></div></div>`;
   }
   return `<div class="md"><b style="font-size:16px">Delete this chat?</b><p class="mu">This removes the conversation from this device.</p><div class="row"><span class="sp"></span><button class="ol" data-a="mx">Cancel</button><button class="pb" data-a="dok">Delete</button></div></div>`;
+}
+
+/* The transcript of one child agent. */
+export function subagentModal() {
+  const detail = state.subagentDetail || {};
+  const child = detail.child || {};
+  return `<div class="md" style="width:min(680px,94vw)"><div class="row"><b style="font-size:16px">${escapeHtml(child.agent || "Agent")}</b><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div><div class="mu sm" style="margin-top:4px">${escapeHtml(child.title || "Sub-agent task")}</div>${subagentDetailHtml(detail)}</div>`;
 }
 
 /* Turn the camera on. */

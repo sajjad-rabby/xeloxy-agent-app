@@ -4,6 +4,7 @@ import { state } from "../state.js";
 import { ic } from "../components/icons.js";
 import { escapeHtml, shortcutLabel, sizeLabel } from "../dom.js";
 import { modelListHtml } from "../model-list.js";
+import { providerMark } from "../provider-marks.js";
 
 const GROUPS = [
   [
@@ -327,7 +328,7 @@ export function settings() {
     content = `<div class="row"><div><h1 style="margin:0">AI Providers</h1><div class="mu">Keys stay on this device.</div></div><span class="sp"></span><button class="pb" data-a="pa">Connect a provider</button></div><div class="cd" style="margin-top:18px">${state.prov
       .map(
         (provider) =>
-          `<div class="row sr" style="padding:14px 16px"><div><b>${escapeHtml(provider.n)}</b> <span class="ok sm">● Ready to use</span><div class="mu sm">${escapeHtml(provider.d)}</div></div><span class="sp"></span><button class="ol" data-a="pd" data-v="${provider.id}">Disconnect</button></div>`,
+          `<div class="row sr provider-row" style="padding:14px 16px"><div class="provider-identity">${providerMark(provider, 36)}<div><b>${escapeHtml(provider.n)}</b> <span class="ok sm">● Ready to use</span><div class="mu sm">${escapeHtml(provider.d || "Ready to use")}</div></div></div><span class="sp"></span><button class="ol" data-a="pd" data-v="${escapeHtml(provider.id)}">Disconnect</button></div>`,
       )
       .join("")}</div>`;
   }
@@ -418,7 +419,7 @@ export function settings() {
         : "XELOXY may look for a new engine version once the updater is built.";
     content =
       heading("Updates", "App and engine versions. XELOXY never reaches for a version on its own.") +
-      `<div class="cd pad"><b>XELOXY app</b>${row("Current version", 0, `<span class="mu">${escapeHtml(state.appVersion || "Not reported")}</span>`)}${row("How updates arrive", "XELOXY has no in-app updater yet. A new version comes with a new installer.", '<span class="mu sm">Installer</span>')}<div class="row"><button class="ol" disabled title="There is no in-app updater yet, so there is nothing to check">Check now</button><button class="ol" disabled title="There is no in-app updater yet, so there is nothing to download">Download</button></div></div><div class="cd pad" style="margin-top:14px"><b>OpenCode engine</b> <span class="mu sm">${escapeHtml(opencode.source || "")}</span>${row("Installed version", 0, `<span class="mu">${escapeHtml(opencode.version || "Not reported")}</span>`)}${row("Update mode", modeNote, `<select class="in" style="width:170px" data-a="updatemode">${modeOptions}</select>`)}<div class="row"><button class="ol" disabled title="The updater is built with the installer, so there is nothing to check yet">Check now</button><button class="ol" disabled title="No update has been installed, so there is no earlier version to go back to">Roll back</button></div><div class="mu sm" style="margin-top:10px">${escapeHtml(opencode.update_note || "")}</div></div><div class="cd pad" style="margin-top:14px"><b>Rig engine</b>${row("Built-in version", 0, `<span class="mu">${escapeHtml(rig.version || "Not reported")}</span>`)}<div class="mu sm">Rig is updated together with XELOXY releases.</div></div>`;
+      `<div class="cd pad"><b>XELOXY app</b>${row("Current version", 0, `<span class="mu">${escapeHtml(state.appVersion || "Not reported")}</span>`)}${row("How updates arrive", "XELOXY has no in-app updater yet. A new version comes with a new installer.", '<span class="mu sm">Installer</span>')}<div class="row"><button class="ol" disabled title="There is no in-app updater yet, so there is nothing to check">Check now</button><button class="ol" disabled title="There is no in-app updater yet, so there is nothing to download">Download</button></div></div><div class="cd pad" style="margin-top:14px"><b>OpenCode engine</b> <span class="mu sm">${escapeHtml(opencode.source || "")}</span>${row("Readiness", 0, `<span class="mu">${escapeHtml(opencode.label || "Not checked")}${opencode.reason ? ` · ${escapeHtml(opencode.reason)}` : ""}</span>`)}${row("Installed version", 0, `<span class="mu">${escapeHtml(opencode.version || "Not reported")}</span>`)}${row("Update mode", modeNote, `<select class="in" style="width:170px" data-a="updatemode">${modeOptions}</select>`)}<div class="row"><button class="ol" disabled title="The updater is built with the installer, so there is nothing to check yet">Check now</button><button class="ol" disabled title="No update has been installed, so there is no earlier version to go back to">Roll back</button></div><div class="mu sm" style="margin-top:10px">${escapeHtml(opencode.update_note || "")}</div></div><div class="cd pad" style="margin-top:14px"><b>Rig engine</b>${row("Readiness", 0, `<span class="mu">${escapeHtml(rig.label || "Not checked")}${rig.reason ? ` · ${escapeHtml(rig.reason)}` : ""}</span>`)}${row("Built-in version", 0, `<span class="mu">${escapeHtml(rig.version || "Not reported")}</span>`)}<div class="mu sm">Rig is updated together with XELOXY releases.</div></div>`;
   }
 
   if (state.sub === "account") {

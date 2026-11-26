@@ -23,10 +23,15 @@ What the setup does not do:
   It does not send your files anywhere. Provider keys stay in the Windows
   credential store.
 
-Windows may show a SmartScreen notice the first time you run this file,
-because the installer is not digitally signed. That is a Windows reputation
-check, not a statement about this application. The signing position is
-explained in the release notes.
+Windows may show two separate warnings because this setup is not digitally
+signed:
+
+  "Unknown publisher" means the file has no Authenticode publisher signature.
+  "Windows protected your PC" or a SmartScreen message means the downloaded
+  file has no trusted signature or established Windows reputation.
+
+Before choosing More info and Run anyway, compare the setup's SHA-256 with
+the separate .sha256 download. Do not continue if the hashes differ.
 
 By continuing you agree only that the setup may place the files described
 above on this computer. If that is not what you want, cancel now.

@@ -64,7 +64,7 @@ Rules that apply to every item:
 
 ### S-5 E:-only working rule — VERIFIED
 - **Description:** all project work, backups and scratch files stay on `E:`.
-- **Dependencies:** none · **Deliverables:** scratch at `E:\XELOXY-Rust\work\`.
+- **Dependencies:** none · **Deliverables:** temporary scratch at `E:\XELOXY-Rust\work\` (removed during release QA cleanup).
 - **Acceptance:** no new file on `C:`; `D:\Xeloxy` and `E:\Xeloxy` untouched.
 - **Tests:** directory audit before each commit · **Blockers:** none · **Size:** small.
 
@@ -118,7 +118,7 @@ Rules that apply to every item:
 - **Description:** prove the backup is usable on its own.
 - **Dependencies:** A-2 · **Deliverables:** verification output.
 - **Acceptance:** all 12 modules parse as ESM; all 16 import edges resolve inside the backup tree alone (relative imports against their own importer, bare `three` through the importmap).
-- **Tests:** `node --check` per module; import-graph resolver (`E:\XELOXY-Rust\work\verify-avatar-backup.mjs`) · **Blockers:** none · **Size:** small.
+- **Tests:** `node --check` per module; import-graph resolver (temporary `E:\XELOXY-Rust\work\verify-avatar-backup.mjs`, removed during release QA cleanup) · **Blockers:** none · **Size:** small.
 
 ### A-4 Write the Avatar integration contract — COMPLETE
 - **Description:** specify how the new UI mounts, drives and falls back from the Avatar, and what must not be carried over.

@@ -145,6 +145,142 @@ async fn a_conversation_survives_a_restart_in_the_canonical_store() {
     assert_eq!(state.store.message_count(&conversation_id).unwrap(), 1);
 }
 
+/// Windows refuses to copy a Redb file while the database is open.
+///
+/// The workspace migration must therefore make its recovery copy before it
+/// opens the store. This test keeps the real profile shape and proves that
+/// the copy is a readable Redb database with the pre-migration record.
+#[cfg(windows)]
+#[tokio::test]
+async fn the_workspace_migration_backup_is_made_before_the_store_is_opened() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let vault = test_vault(dir.path());
+    let paths = test_paths(dir.path());
+    let store_path = paths.config_dir().join("tasks.redb");
+    let conversation = xeloxy_tasks::Conversation::new(
+        "before migration",
+        "",
+        None,
+        None,
+        xeloxy_core::EngineChoice::Auto,
+    );
+
+    {
+        let store = xeloxy_tasks::store::TaskStore::open(&store_path)
+            .expect("the old conversation store opens");
+        store
+            .put_conversation(&conversation)
+            .expect("the old conversation is stored");
+    }
+
+    let state = AppState::bootstrap_with_vault(paths.clone(), vault)
+        .await
+        .expect("the state starts");
+    let migrated = state
+        .store
+        .get_conversation(&conversation.id)
+        .expect("the migrated store is readable")
+        .expect("the conversation is still there");
+    assert!(
+        !migrated.workspace.trim().is_empty(),
+        "the live store was migrated into General"
+    );
+    drop(state);
+
+    let backups = paths.config_dir().join("backups");
+    let backup = std::fs::read_dir(backups)
+        .expect("the backup folder is readable")
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .map(|name| name.starts_with("tasks-") && name.ends_with(".redb"))
+                .unwrap_or(false)
+        })
+        .expect("the closed store was copied before it was opened");
+    assert!(backup.is_file(), "the migration backup is a file");
+
+    let backup_store = xeloxy_tasks::store::TaskStore::open(&backup)
+        .expect("the migration backup is a readable Redb database");
+    let backed_up = backup_store
+        .get_conversation(&conversation.id)
+        .expect("the backup is readable")
+        .expect("the old conversation is in the backup");
+    assert_eq!(backed_up.title, "before migration");
+    assert!(
+        backed_up.workspace.trim().is_empty(),
+        "the backup holds the pre-migration record"
+    );
+}
+
+#[tokio::test]
+async fn an_empty_synthetic_general_workspace_is_removed_at_startup() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let vault = test_vault(dir.path());
+    let paths = test_paths(dir.path());
+    paths.ensure().expect("the profile paths are ready");
+    let general = paths.root().join("workspaces").join("general");
+    std::fs::create_dir_all(&general).expect("the old General folder is made");
+
+    {
+        let store = xeloxy_tasks::store::TaskStore::open(paths.config_dir().join("tasks.redb"))
+            .expect("the old conversation store opens");
+        store
+            .add_workspace(&general.to_string_lossy())
+            .expect("the old General workspace is registered");
+    }
+
+    let state = AppState::bootstrap_with_vault(paths.clone(), vault)
+        .await
+        .expect("the state starts");
+    assert!(
+        !general.exists(),
+        "the empty synthetic General folder was removed"
+    );
+    assert!(
+        !state
+            .store
+            .workspaces()
+            .expect("the workspaces are readable")
+            .iter()
+            .any(|workspace| workspace.to_lowercase().contains("general")),
+        "the empty synthetic General registry entry was removed"
+    );
+}
+
+#[tokio::test]
+async fn a_general_workspace_with_a_file_is_kept_at_startup() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let vault = test_vault(dir.path());
+    let paths = test_paths(dir.path());
+    paths.ensure().expect("the profile paths are ready");
+    let general = paths.root().join("workspaces").join("general");
+    std::fs::create_dir_all(&general).expect("the General folder is made");
+    std::fs::write(general.join("keep.txt"), "mine").expect("the file is written");
+    {
+        let store = xeloxy_tasks::store::TaskStore::open(paths.config_dir().join("tasks.redb"))
+            .expect("the old conversation store opens");
+        store
+            .add_workspace(&general.to_string_lossy())
+            .expect("the General workspace is registered");
+    }
+
+    let state = AppState::bootstrap_with_vault(paths.clone(), vault)
+        .await
+        .expect("the state starts");
+    assert!(general.join("keep.txt").is_file());
+    assert!(
+        state
+            .store
+            .workspaces()
+            .expect("the workspaces are readable")
+            .iter()
+            .any(|workspace| workspace.to_lowercase().contains("general")),
+        "a General folder with content stays registered"
+    );
+}
+
 #[test]
 fn a_new_remote_server_gets_the_safe_defaults() {
     use xeloxy_mcp::permissions::NetworkPolicy;
@@ -1293,6 +1429,93 @@ async fn closing_the_folder_picker_is_not_an_error() {
 }
 
 #[tokio::test]
+async fn a_session_patch_persists_the_draft_and_the_pin() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let vault = test_vault(dir.path());
+    let paths = test_paths(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), vault.clone())
+            .await
+            .expect("the state starts"),
+    );
+
+    let app = crate::router(state);
+    let created = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/sessions")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(r#"{"title":"Draft chat"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(created.status(), 200);
+    let body = axum::body::to_bytes(created.into_body(), usize::MAX)
+        .await
+        .expect("the body is read");
+    let body: serde_json::Value = serde_json::from_slice(&body).expect("the body is json");
+    let id = body["session"]["id"]
+        .as_str()
+        .expect("the session has an id")
+        .to_string();
+
+    let patched = app
+        .clone()
+        .oneshot(
+            axum::http::Request::patch(format!("/api/sessions/{id}"))
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    serde_json::json!({
+                        "draft": "half a thought",
+                        "pinned": true,
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(patched.status(), 200);
+
+    let opened = app
+        .clone()
+        .oneshot(
+            axum::http::Request::get(format!("/api/sessions/{id}"))
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(opened.into_body(), usize::MAX)
+        .await
+        .expect("the body is read");
+    let body: serde_json::Value = serde_json::from_slice(&body).expect("the body is json");
+    assert_eq!(body["session"]["draft"], "half a thought");
+    assert_eq!(body["session"]["pinned"], true);
+
+    let listed = app
+        .oneshot(
+            axum::http::Request::get("/api/sessions")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(listed.into_body(), usize::MAX)
+        .await
+        .expect("the body is read");
+    let body: serde_json::Value = serde_json::from_slice(&body).expect("the body is json");
+    let session = body["sessions"]
+        .as_array()
+        .expect("the sessions are a list")
+        .iter()
+        .find(|session| session["id"] == id)
+        .expect("the session is listed");
+    assert_eq!(session["pinned"], true);
+}
+
+#[tokio::test]
 async fn a_conversation_can_be_started_before_a_workspace_is_chosen() {
     let dir = tempfile::tempdir().expect("a temporary directory");
     let vault = test_vault(dir.path());
@@ -1305,6 +1528,7 @@ async fn a_conversation_can_be_started_before_a_workspace_is_chosen() {
 
     let app = crate::router(state);
     let response = app
+        .clone()
         .oneshot(
             axum::http::Request::post("/api/sessions")
                 .header("content-type", "application/json")
@@ -1319,12 +1543,42 @@ async fn a_conversation_can_be_started_before_a_workspace_is_chosen() {
         .expect("the body is read");
     let body: serde_json::Value = serde_json::from_slice(&body).expect("the body is json");
     assert_eq!(body["ok"], true);
-    /* Every conversation belongs to a workspace, so one started without a
-    choice lands in General rather than in nowhere. */
+    /* A conversation can start before a folder is chosen. It runs in the
+    profile root, but it is not filed under a synthetic General workspace. */
     let workspace = body["session"]["workspace"].as_str().unwrap_or_default();
+    assert_eq!(workspace, paths.root().to_string_lossy().as_ref());
+    assert_eq!(body["session"]["unbound"], true);
     assert!(
-        workspace.ends_with("general"),
-        "the conversation landed in `{workspace}`"
+        !paths.root().join("workspaces").join("general").exists(),
+        "starting a conversation did not create a General workspace"
+    );
+
+    let listed = app
+        .oneshot(
+            axum::http::Request::get("/api/sessions")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(listed.status(), 200);
+    let body = axum::body::to_bytes(listed.into_body(), usize::MAX)
+        .await
+        .expect("the body is read");
+    let body: serde_json::Value = serde_json::from_slice(&body).expect("the body is json");
+    let session = body["sessions"]
+        .as_array()
+        .expect("the sessions are a list")
+        .first()
+        .expect("the conversation is listed");
+    assert_eq!(session["unbound"], true);
+    assert!(
+        !body["workspaces"]
+            .as_array()
+            .expect("the workspaces are a list")
+            .iter()
+            .any(|workspace| workspace.as_str().unwrap_or_default().ends_with("general")),
+        "the profile-root conversation did not add a General workspace"
     );
 }
 
@@ -1493,6 +1747,269 @@ async fn a_bound_workspace_is_offered_in_the_rail() {
             .any(|known| known == &folder.to_string_lossy()),
         "the folder is offered: {folders:?}"
     );
+}
+
+#[tokio::test]
+async fn a_named_workspace_is_usable_in_the_rail_and_the_file_tree() {
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let vault = test_vault(dir.path());
+    let paths = test_paths(dir.path());
+    let state = Arc::new(
+        AppState::bootstrap_with_vault(paths.clone(), vault.clone())
+            .await
+            .expect("the state starts"),
+    );
+    let folder = dir.path().join("work");
+    std::fs::create_dir_all(&folder).expect("the folder is made");
+
+    let app = crate::router(state.clone());
+    let added = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/settings/workspaces")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    serde_json::json!({
+                        "name": "Work",
+                        "folder": folder.to_string_lossy(),
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(added.status(), 201);
+    let body = axum::body::to_bytes(added.into_body(), usize::MAX)
+        .await
+        .expect("the body is read");
+    let body: serde_json::Value = serde_json::from_slice(&body).expect("the body is json");
+    let id = body["workspace"]["id"]
+        .as_str()
+        .expect("the workspace has a stable id");
+    let canonical = body["workspace"]["folder"]
+        .as_str()
+        .expect("the workspace has its canonical folder");
+    assert_eq!(body["workspace"]["name"], "Work");
+    assert!(!canonical.is_empty());
+
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::get("/api/sessions")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("the body is read");
+    let body: serde_json::Value = serde_json::from_slice(&body).expect("the body is json");
+    assert!(
+        body["workspaces"]
+            .as_array()
+            .expect("the workspaces are a list")
+            .iter()
+            .any(|known| known.as_str() == Some(canonical)),
+        "the registered folder is offered in the rail"
+    );
+
+    let response = crate::workspace_api::tree(
+        axum::extract::State(state.clone()),
+        axum::extract::Query(crate::workspace_api::TreeQuery {
+            folder: canonical.to_string(),
+        }),
+    )
+    .await;
+    assert_eq!(
+        response.0["ok"], true,
+        "the registered folder can be walked"
+    );
+
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/settings/workspaces/rename")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    serde_json::json!({ "id": id, "name": "Project" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::get("/api/settings")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("the body is read");
+    let body: serde_json::Value = serde_json::from_slice(&body).expect("the body is json");
+    let renamed = body["settings"]["workspaces"]
+        .as_array()
+        .expect("the workspaces are a list")
+        .iter()
+        .find(|entry| entry["id"] == id)
+        .expect("the workspace is in the registry");
+    assert_eq!(renamed["name"], "Project");
+
+    let response = app
+        .clone()
+        .oneshot(
+            axum::http::Request::post("/api/settings/workspaces/remove")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(
+                    serde_json::json!({ "id": id }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+
+    let response = crate::workspace_api::tree(
+        axum::extract::State(state),
+        axum::extract::Query(crate::workspace_api::TreeQuery {
+            folder: canonical.to_string(),
+        }),
+    )
+    .await;
+    assert!(
+        response.0["error"].is_string(),
+        "the removed folder is no longer authorized"
+    );
+}
+
+/// The desktop button must use the same named registry as rename and remove.
+#[test]
+fn the_workspace_button_does_not_bypass_the_named_registry() {
+    let actions = include_str!("assets/modules/actions.js");
+    assert!(actions.contains("\"/api/settings/workspaces\""));
+    assert!(!actions.contains("\"/api/workspaces\""));
+}
+
+#[test]
+fn the_rail_keeps_profile_root_conversations_visible() {
+    let loader = include_str!("assets/modules/loader.js");
+    let shell = include_str!("assets/modules/views/shell.js");
+    assert!(loader.contains("session.unbound"));
+    assert!(shell.contains("workspace.unbound"));
+    assert!(shell.contains("No workspace"));
+}
+
+/// Provider marks are part of the release, and every mark is local.
+///
+/// The resolver is embedded in the binary, so an installed build needs no
+/// source tree or icon package beside it. The source is also checked for
+/// remote URLs and fetches: a provider mark must never become a request
+/// that leaves the machine.
+#[test]
+fn the_provider_marks_are_embedded_and_never_fetched_remotely() {
+    let marks = include_str!("assets/modules/provider-marks.js");
+    assert!(
+        crate::MODULE_FILES
+            .iter()
+            .any(|(name, content)| *name == "provider-marks.js" && *content == marks),
+        "the provider-mark module is served from the compiled binary"
+    );
+    assert!(marks.contains("simple-icons:openai"));
+    assert!(marks.contains("xeloxy:local-runtime"));
+    assert!(marks.contains("xeloxy:monogram"));
+    assert!(!marks.contains("http://"));
+    assert!(!marks.contains("https://"));
+    assert!(!marks.contains("fetch("));
+}
+
+/// Every relative frontend import must be in the fixed module registry.
+///
+/// The browser loads the interface as one ES-module graph. A module that is
+/// present in the source tree but missing from the registry makes the whole
+/// page stay empty, because one failed import stops the entry point before
+/// it can draw anything. This check reads the source graph and verifies that
+/// every imported module can be served by the compiled binary.
+#[test]
+fn the_frontend_registry_covers_every_relative_module_import() {
+    fn collect_javascript(directory: &std::path::Path, files: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(directory) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                collect_javascript(&path, files);
+            } else if path.extension().is_some_and(|extension| extension == "js") {
+                files.push(path);
+            }
+        }
+    }
+
+    fn relative_imports(source: &str) -> Vec<&str> {
+        let mut imports = Vec::new();
+        for marker in ["from \"", "from '", "import(\"", "import('"] {
+            let quote = marker.chars().last().expect("an import marker has a quote");
+            let mut offset = 0;
+            while let Some(position) = source[offset..].find(marker) {
+                let start = offset + position + marker.len();
+                let Some(end) = source[start..].find(quote) else {
+                    break;
+                };
+                let specifier = &source[start..start + end];
+                if specifier.starts_with('.') {
+                    imports.push(specifier);
+                }
+                offset = start + end + 1;
+            }
+        }
+        imports
+    }
+
+    let assets =
+        std::fs::canonicalize(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/assets"))
+            .expect("frontend assets have a canonical path");
+    let mut sources = vec![assets.join("app.js")];
+    collect_javascript(&assets.join("modules"), &mut sources);
+
+    for source in sources {
+        let text = std::fs::read_to_string(&source).expect("frontend source is readable");
+        for specifier in relative_imports(&text) {
+            let resolved = std::fs::canonicalize(
+                source
+                    .parent()
+                    .expect("a source file has a parent")
+                    .join(specifier),
+            )
+            .expect("a relative import names an existing frontend file");
+            let relative = resolved
+                .strip_prefix(&assets)
+                .expect("a relative import stays inside the frontend assets")
+                .to_string_lossy()
+                .replace('\\', "/");
+            let Some(module) = relative.strip_prefix("modules/") else {
+                continue;
+            };
+            let registered = crate::MODULE_FILES
+                .iter()
+                .map(|(name, _)| *name)
+                .collect::<Vec<_>>();
+            assert!(
+                registered.contains(&module),
+                "{} imports {} ({:?}), but that module is absent from the release registry: {:?}",
+                source.display(),
+                module,
+                module.as_bytes(),
+                registered
+            );
+        }
+    }
 }
 
 /// A fake Ollama runtime that answers with a fixed list of models.
@@ -1793,7 +2310,12 @@ async fn stopping_a_run_reaches_the_run_in_flight() {
     );
 
     /* A run is in flight for this conversation. */
-    let token = state.chat_cancels.register("conversation-1").await;
+    let permit = state
+        .chat_cancels
+        .try_register("conversation-1", "run-1", "rig", 0)
+        .await
+        .expect("the first run is admitted");
+    let token = permit.token().clone();
     assert!(!token.is_cancelled());
 
     let app = crate::router(state.clone());

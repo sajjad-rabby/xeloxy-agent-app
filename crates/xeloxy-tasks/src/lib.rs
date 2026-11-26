@@ -20,7 +20,9 @@ pub use automation::{
     RETRY_DELAY_MS,
 };
 pub use board::{BoardCard, BoardColumn, BoardEvent, BoardStore, Priority};
-pub use conversation::{Conversation, ConversationMessage, EngineSession, MessagePart, RunBinding};
+pub use conversation::{
+    Conversation, ConversationMessage, EngineSession, MessagePart, QueuedMessage, RunBinding,
+};
 pub use orchestrator::{retry_delay, Directive, Orchestrator, OrchestratorConfig};
 pub use state::{ChangedFile, Checkpoint, PlanStep, StepStatus, Task, TaskEvent, TaskState};
 pub use store::TaskStore;

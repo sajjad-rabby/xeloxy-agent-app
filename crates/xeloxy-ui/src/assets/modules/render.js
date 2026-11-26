@@ -4,6 +4,7 @@
    point all agree on what is on screen. */
 
 import { state } from "./state.js";
+import { rememberDraft } from "./drafts.js";
 import { $, escapeHtml } from "./dom.js";
 import { shell } from "./views/shell.js";
 import { newView } from "./views/new-session.js";
@@ -14,7 +15,7 @@ import { boardView, cardModal } from "./views/board.js";
 import { skills, skillModal } from "./views/skills.js";
 import { tools, mcpModal } from "./views/tools.js";
 import { settings, voiceBrainPopover } from "./views/settings.js";
-import { provModal, modelsModal, wsModal, delModal, camModal, micModal, promptModal, mcpPermModal, slackModal, cacheModal, shortcutModal, passwordModal, profilesModal, deleteProfileModal, exportModal } from "./views/modals.js";
+import { provModal, modelsModal, wsModal, delModal, camModal, micModal, promptModal, mcpPermModal, slackModal, cacheModal, shortcutModal, passwordModal, profilesModal, deleteProfileModal, exportModal, subagentModal } from "./views/modals.js";
 import { accountMenu, sessionMenu, workspaceMenu } from "./components/menus.js";
 import { avatarPanel, avatarVisible } from "./components/avatar-panel.js";
 import { ensureAvatar } from "./avatar.js";
@@ -92,6 +93,7 @@ function modalHost() {
     profiles: profilesModal,
     deleteprofile: deleteProfileModal,
     exportprofile: exportModal,
+    subagent: subagentModal,
   };
   const body = (modals[state.modal] || delModal)();
   /* The overlay carries no action of its own. A click on the backdrop is
@@ -157,7 +159,12 @@ function placeVoiceBrainPopover() {
 /* Draw everything. */
 export function render() {
   const draft = $("#dr");
-  if (draft) state.draft = draft.value;
+  /* Read back only the field that belongs to the conversation now on
+     screen. A field from the previous chat must not overwrite the draft
+     that was just restored for this one. */
+  if (draft && draft.dataset.conversation === (state.cur || "__new__")) {
+    rememberDraft(draft.value, state.cur);
+  }
 
   /* The field the person is typing in keeps the focus and the caret when
      the screen is drawn again. */

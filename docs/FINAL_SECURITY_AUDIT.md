@@ -353,7 +353,9 @@ The gates that were run after the last batch:
 - `cargo fmt --all` and `cargo clippy --workspace --all-targets -- -D warnings`,
   both clean.
 - `cargo test --workspace`, with 1117 tests passing, none failing and the two
-  that were already ignored still ignored.
+  that were already ignored still ignored. This was the audit-gate count at
+  the time; the later release gate reports 1,126 passed and is recorded in
+  `docs/BUILD_STATUS.md`.
 - The count of entries in the Windows credential manager, read before and
   after the test suite ran, which was the same both times.
 - A release build of the desktop shell.

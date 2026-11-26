@@ -19,7 +19,10 @@ function block(message, index) {
         ? `<div style="margin-bottom:6px"><button class="mu" data-a="to" data-v="${index}">Thought <span style="display:inline-block;transform:rotate(${message.o ? -90 : 90}deg)">${ic("ch")}</span></button>${message.o ? `<div class="mu" style="padding:4px 0 0 8px;white-space:pre-wrap">${escapeHtml(message.reasoning)}</div>` : ""}</div>`
         : "";
     if (message.error) {
-      return `${reasoning}<div class="er" style="line-height:1.6">${escapeHtml(message.t)}</div>`;
+      const recovery = message.recovery
+        ? `<div style="margin-top:8px"><button class="ol" data-a="recover" data-v="${index}">Restore unsent text</button></div>`
+        : "";
+      return `${reasoning}<div class="er" style="line-height:1.6">${escapeHtml(message.t)}${recovery}</div>`;
     }
     return `${reasoning}<div style="line-height:1.6">${escapeHtml(message.t)}</div>`;
   }

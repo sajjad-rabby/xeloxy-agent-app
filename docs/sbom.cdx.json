@@ -1,10 +1,10 @@
 {
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:d0d3bbe0-80d7-51e1-896b-70795e29b471",
+  "serialNumber": "urn:uuid:9a3f7685-a2c2-57ef-a839-ea5449ba8171",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-11-23T17:38:39.255Z",
+    "timestamp": "2026-11-26T19:47:14.842Z",
     "tools": [
       {
         "vendor": "XELOXY",
@@ -15,17 +15,17 @@
     "component": {
       "type": "application",
       "name": "XELOXY",
-      "version": "0.1.0",
-      "purl": "pkg:cargo/xeloxy@0.1.0"
+      "version": "0.1.1",
+      "purl": "pkg:cargo/xeloxy@0.1.1"
     },
     "properties": [
       {
         "name": "xeloxy:cargo-lock-sha256",
-        "value": "86722b5ef51c7d30a117c0374a1141d9c490d69f01c9fa862139edd2e37a57fd"
+        "value": "b27d331c7e019723a04b4fec385fb72af8051d81c991266f74f4d5d44a94beb1"
       },
       {
         "name": "xeloxy:package-count",
-        "value": "900"
+        "value": "902"
       }
     ]
   },
@@ -6521,6 +6521,27 @@
     },
     {
       "type": "library",
+      "bom-ref": "pkg:cargo/iced-x86@1.22.0",
+      "name": "iced-x86",
+      "version": "1.22.0",
+      "purl": "pkg:cargo/iced-x86@1.22.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "description": "iced-x86 is a blazing fast and correct x86/x64 disassembler, assembler and instruction decoder written in Rust",
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/icedland/iced"
+        }
+      ]
+    },
+    {
+      "type": "library",
       "bom-ref": "pkg:cargo/ico@0.6.0",
       "name": "ico",
       "version": "0.6.0",
@@ -9939,6 +9960,27 @@
         {
           "type": "vcs",
           "url": "https://github.com/madsmtm/objc2"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:cargo/object@0.41.0",
+      "name": "object",
+      "version": "0.41.0",
+      "purl": "pkg:cargo/object@0.41.0",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0 OR MIT"
+          }
+        }
+      ],
+      "description": "A unified interface for reading and writing object file formats.",
+      "externalReferences": [
+        {
+          "type": "vcs",
+          "url": "https://github.com/gimli-rs/object"
         }
       ]
     },

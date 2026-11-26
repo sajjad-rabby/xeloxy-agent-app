@@ -303,7 +303,7 @@ fn registry_connect_disconnect_and_health() {
         Some(HealthState::Healthy)
     );
 
-    registry.disconnect("x");
+    registry.disconnect("x").expect("disconnect");
     assert!(!registry.is_connected("x"));
     assert!(registry.health_or_unknown("x").state == HealthState::Unknown);
 }
@@ -348,6 +348,26 @@ fn a_provider_key_is_resolved_from_its_vault_entry() {
         .expect("the provider view");
     let masked = view.masked_key.expect("a masked key");
     assert!(!masked.contains("nvapi-secret-value"), "got {masked}");
+}
+
+#[test]
+fn providers_that_share_a_credential_are_connected_and_disconnected_as_one_family() {
+    let mut registry = ProviderRegistry::new();
+    let family = registry.credential_family("nvidia-nim");
+    assert!(family.contains(&"nvidia-nim".to_string()));
+    assert!(family.contains(&"nvidia-riva".to_string()));
+
+    registry
+        .connect_family("nvidia-nim", Some("shared-nvidia-key".to_string()))
+        .expect("the family connects");
+    assert!(registry.is_connected("nvidia-nim"));
+    assert!(registry.is_connected("nvidia-riva"));
+
+    registry
+        .disconnect_family("nvidia-nim")
+        .expect("the family disconnects");
+    assert!(!registry.is_connected("nvidia-nim"));
+    assert!(!registry.is_connected("nvidia-riva"));
 }
 
 #[test]

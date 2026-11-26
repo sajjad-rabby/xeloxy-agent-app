@@ -155,7 +155,7 @@ sits behind this table is `docs/CONTINUATION_AUDIT.md`.
 | Requirement | Status | Evidence | Commit | Owner | Next action |
 |---|---|---|---|---|---|
 | OpenCode V2 and Rig only, no V1 | DONE | The sidecar reports `opencode v2.0.26`; the live OpenAPI contract is 3.1.0 | `df8539b` | 5 | None |
-| The live API contract is verified, not assumed | DONE | `E:\XELOXY-Rust\work\probe-openapi.mjs` read the live `/doc`; the status route reports `api_compat` | `df8539b` | 5.1 | None |
+| The live API contract is verified, not assumed | DONE | Temporary `E:\XELOXY-Rust\work\probe-openapi.mjs` read the live `/doc`; the status route reports `api_compat` (the scratch file was removed during release QA cleanup) | `df8539b` | 5.1 | None |
 | Readiness reflects the real backend state | DONE | The status route reports `model_ready` with the active model | `df8539b` | 5.1 | None |
 | Sidecar credentials stay out of the browser and the repository | DONE | The password comes from the vault; the secret scan is clean | `df8539b` | 5.1 | None |
 | The 300 second answer delay is fixed at the cause | DONE | The run ends on `session.execution.succeeded`; a live reply takes 2 seconds | `df8539b` | 5.2 | None |

@@ -10,8 +10,12 @@ of the setup wizard was approved by the product owner.
 | --- | --- |
 | Platform | Gumroad |
 | Product id | `58qyfyoDxE0RXPGeQQoGaA==` |
+| Display name | XELOXY |
+| Status | Published at $0 |
+| Landing page | `https://nerdalpha.gumroad.com/l/xeloxy-agent-app` |
 | Verification endpoint | `https://api.gumroad.com/v2/licenses/verify` |
 | Use count | `increment_uses_count=false` for routine checks |
+| Price | $0 |
 
 The product id is a public identifier, not a credential. No Gumroad seller
 credentials are stored in the repository, the installer or the application.
@@ -19,19 +23,46 @@ credentials are stored in the repository, the installer or the application.
 ## The chosen architecture
 
 Gumroad is the storefront and the delivery channel. A customer buys the
-product on Gumroad and receives the setup executable from their Gumroad
-library. Only purchasers can download it, so the download itself is the
-access control.
+product on Gumroad and receives the setup executable and checksum sidecar
+from their Gumroad library. Only purchasers can download them, so the
+download itself is the access control.
 
 The setup is therefore a **complete installer**, not a small bootstrapper. It
 contains the application, the engine and the runtime files it needs. It does
 not download the application payload after a licence check, and it is not
 described as doing so. Claiming otherwise would be false.
 
-Because Gumroad has already verified the purchase before the file is
+Because Gumroad has already verified the purchase before the files are
 delivered, the setup wizard does not ask for a licence key. Adding a second
 gate would ask the customer to type something they have already proved, and
 it would need a network connection at install time for no benefit.
+
+## The published files
+
+| File | Purpose |
+| --- | --- |
+| `XELOXY-Setup-0.1.0-x64.exe` | Complete Windows x64 setup |
+| `XELOXY-Setup-0.1.0-x64.exe.sha256` | Checksum sidecar for the setup |
+
+The setup SHA-256 is
+`1eddcf35ddb888ae521914c94e445cb8d656c03a6863ca6e6471c4e45796d722`.
+The sidecar contains that value and the setup filename. The customer notes
+tell the customer to verify the hash before proceeding through either Windows
+warning.
+
+Both files are attached to the same published product. After publication, the
+files were downloaded from Gumroad's signed seller URLs. The remote setup was
+95,241,129 bytes and matched the recorded SHA-256 exactly. The remote sidecar
+was 93 bytes and contained:
+
+```text
+1eddcf35ddb888ae521914c94e445cb8d656c03a6863ca6e6471c4e45796d722  XELOXY-Setup-0.1.0-x64.exe
+```
+
+The live page shows two files as EXE and SHA256, the unsigned/SmartScreen
+wording and the avatar-rights disclosure. No licence-key prompt is visible.
+This verifies the published bytes; it is not a live customer purchase or a
+customer-library download.
 
 ## The verification helper
 

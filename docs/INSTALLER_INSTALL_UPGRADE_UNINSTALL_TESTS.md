@@ -1,20 +1,23 @@
 # Installer install, upgrade and uninstall tests
 
-These are the tests run against the professional NSIS setup in an isolated
-staging directory on the E: drive. The live profile was never used as a test
-target.
+These are the tests run against an earlier professional NSIS setup revision
+in an isolated staging directory on the E: drive. The live profile was never
+used as a test target. That earlier setup was superseded by the final
+customer-notice rebuild. This file is retained as historical evidence; it is
+not evidence for the final published setup. The final artifact's evidence is
+in `docs/FINAL_INSTALLER_TEST_REPORT.md`.
 
 ## Test environment
 
 | | |
 | --- | --- |
-| Setup | `E:\XELOXY-Rust\release\XELOXY-Setup-0.1.0-x64.exe` |
+| Setup under test | Earlier NSIS revision; superseded and no longer in the release folder |
 | Setup SHA-256 | `47369edfd39bd9bd91f016e9757604c954ef5941e65ff6470b0e2f99dd619c05` |
-| Staging program folder | `E:\XELOXY-Rust\installer-staging\install` |
-| Staging profile folder | `E:\XELOXY-Rust\installer-staging\profile` |
+| Staging program folder | `E:\XELOXY-Rust\installer-staging\install` (removed after QA cleanup) |
+| Staging profile folder | `E:\XELOXY-Rust\installer-staging\profile` (removed after QA cleanup) |
 | Mode | Unattended, with `/PROFILE=` and `/D=` pointing at the staging folders |
 
-## Results
+## Results for the superseded revision
 
 | Test | Result | Evidence |
 | --- | --- | --- |
@@ -59,7 +62,9 @@ target.
 
 ## Where the evidence lives
 
-The staging directory is kept under `E:\XELOXY-Rust\installer-staging`. The
-setup and its hash are in `E:\XELOXY-Rust\release`. The source script is
-`installer/nsis/xeloxy.nsi` and the build script is
-`installer/nsis/build.ps1`.
+The temporary staging directory was removed after the release QA cleanup.
+The source script is `installer/nsis/xeloxy.nsi` and the build script is
+`installer/nsis/build.ps1`. The final published setup, its sidecar and the
+final isolated-install evidence are recorded in
+`docs/FINAL_INSTALLER_TEST_REPORT.md` and
+`docs/FINAL_RELEASE_REPORT.md`.

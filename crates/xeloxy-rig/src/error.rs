@@ -17,6 +17,12 @@ pub enum RigError {
     /// Rig itself reported a failure.
     #[error("rig run failed: {0}")]
     Run(String),
+    /// The provider rejected the small readiness request.
+    #[error("provider probe failed: {reason}")]
+    ProbeFailed { reason: String },
+    /// The provider did not answer the small readiness request in time.
+    #[error("provider probe timed out after {seconds} seconds")]
+    ProbeTimedOut { seconds: u64 },
     /// A tool call was refused by the permission model.
     #[error("tool `{tool}` was refused: {reason}")]
     PermissionDenied { tool: String, reason: String },

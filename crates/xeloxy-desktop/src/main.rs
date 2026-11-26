@@ -10,6 +10,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod computer;
 mod identity;
 mod tray;
 mod window_state;
@@ -154,6 +155,10 @@ fn main() -> anyhow::Result<()> {
                 state: Arc::clone(&shared),
                 once: AtomicBool::new(false),
             });
+            /* The state is managed on its own as well, so the desktop's own
+             * commands — the computer controls — can reach the same state
+             * the UI server uses. There is one state; it is not a copy. */
+            app.manage(Arc::clone(&shared));
             /* The shell knows how to start the app again on another
             profile. The command line has no window to restart, so the
             hook is empty there. */
@@ -176,6 +181,17 @@ fn main() -> anyhow::Result<()> {
             give_the_window_to_the_picker(&window, &shared);
             Ok(())
         })
+        /* The computer controls are desktop commands rather than HTTP
+         * routes: they act on the native helper, and only the main window
+         * is allowed to ask. */
+        .invoke_handler(tauri::generate_handler![
+            computer::computer_snapshot,
+            computer::computer_crew,
+            computer::computer_takeover,
+            computer::computer_continue,
+            computer::computer_stop,
+            computer::computer_end_turn,
+        ])
         .run(tauri::generate_context!())
         .map_err(|err| anyhow::anyhow!("the desktop shell failed: {err}"))
 }
@@ -505,11 +521,26 @@ async fn run_server(
     // model.
     shared.spawn_reminders();
 
+    // Durable follow-ups are local too. Recovery runs before the drainer so
+    // an interrupted admission is never sent again without proof.
+    shared.spawn_followups();
+
     // The engine is the agent that answers. It is optional, and the
     // configuration decides whether it runs.
     if config.engine_enabled {
         let engine = shared.engine.clone();
         let bus = shared.bus.clone();
+        /* The computer plugin reaches the bridge over loopback, so the
+         * sidecar has to be told where the bridge is and how to prove it is
+         * allowed in.  The token is handed through the runtime environment
+         * and is never written to the configuration file. */
+        let bridge_port = listener
+            .local_addr()
+            .map(|address| address.port())
+            .unwrap_or(config.ui_port);
+        engine
+            .set_runtime_env(shared.computer_bridge.runtime_env(bridge_port))
+            .await;
         // The sidecar's permission queue is carried into the shared gate, so
         // the user sees one kind of approval card whichever engine is running.
         shared.spawn_approval_poller();

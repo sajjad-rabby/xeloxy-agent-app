@@ -203,9 +203,20 @@ async fn serve(paths: XeloxyPaths, port: Option<u16>, with_engine: bool) -> anyh
     // model.
     shared.spawn_reminders();
 
+    // Durable follow-ups are local too. Recovery runs before the drainer so
+    // an interrupted admission is never sent again without proof.
+    shared.spawn_followups();
+
     if with_engine && config.engine_enabled {
         let engine = shared.engine.clone();
         let bus = shared.bus.clone();
+        /* The computer plugin reaches the bridge over loopback, so the
+         * sidecar has to be told where the bridge is and how to prove it is
+         * allowed in.  The token is handed through the runtime environment
+         * and is never written to the configuration file. */
+        engine
+            .set_runtime_env(shared.computer_bridge.runtime_env(ui_port))
+            .await;
         // The sidecar's permission queue is carried into the shared gate, so
         // the user sees one kind of approval card whichever engine is running.
         shared.spawn_approval_poller();

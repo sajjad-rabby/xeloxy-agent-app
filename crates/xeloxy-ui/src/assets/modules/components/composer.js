@@ -11,6 +11,9 @@ import { state, currentModel, currentEffort, effortLabel, currentWorkspace } fro
 import { ic } from "./icons.js";
 import { escapeHtml, titleCase } from "../dom.js";
 import { modelListHtml, modelRow } from "../model-list.js";
+import { subagentTrackerHtml } from "../subagents.js";
+import { followUpRailHtml } from "../followups.js";
+import { computerClusterHtml } from "../computer.js";
 
 export function chipLabel() {
   const model = currentModel();
@@ -75,6 +78,29 @@ export function composer() {
     ? `<div class="cd pad" style="margin-bottom:8px"><div class="row"><b>Camera</b><span class="sp"></span><button class="ol" data-a="attach">Attach frame</button><button class="ol" data-a="cam">Turn off</button></div><video id="cam-preview" autoplay playsinline muted style="width:100%;max-height:200px;background:#000;border-radius:8px;margin-top:8px"></video>${state.pendingFrame ? '<div class="mu sm" style="margin-top:6px">A frame is attached to your next message.</div>' : ""}</div>`
     : "";
 
-  return `<div class="cmp">${modelPop}${workspacePop}${camera}
-<div class="cb"><textarea id="dr" placeholder="Describe your task…">${escapeHtml(state.draft || "")}</textarea><div class="row"><button class="ib" data-a="attach" data-v="Attach a camera frame" aria-label="Attach">${ic("pl")}</button><button class="chip" data-a="mdl">${escapeHtml(chipLabel())} ▾</button>${isNew ? `<button class="chip" data-a="wchip"><span class="dot" style="background:${workspace?.c || "var(--ln)"}"></span>${escapeHtml(workspace?.n || "No workspace")} ▾</button>` : ""}<span class="sp"></span><button class="ib" data-a="${state.listening ? "micstop" : "mic"}" aria-label="${state.listening ? "Stop recording" : "Voice input"}" title="${state.listening ? "Stop recording" : "Voice input"}" style="${state.listening ? "color:var(--ac)" : ""}">${ic(state.listening ? "sq" : "mic")}</button><button class="pb sq" data-a="${state.run ? "stop" : "send"}" aria-label="${state.run ? "Stop" : "Send"}">${ic(state.run ? "sq" : "up")}</button></div></div></div>`;
+  /* The desktop computer controls sit above the other rails: taking the
+     computer over is a bigger decision than watching a child agent, so it
+     is read first. The cluster is empty in a browser tab, where there is
+     no desktop shell to ask. */
+  const computer = computerClusterHtml(state.computer);
+
+  /* Child agents sit in one quiet rail immediately above the composer. It
+     stays out of the transcript and keeps the controls the person needs
+     while a parent run is still working. */
+  const tracker = subagentTrackerHtml(state.subagents || [], {
+    expanded: state.subagentsExpanded !== false,
+    stopping: state.subagentStopping || {},
+  });
+  const followups = followUpRailHtml(state.queueItems || []);
+
+  /* While a turn is working, the composer offers the two safe ways to add
+   * context. OpenCode steers the active turn in place; Rig stops the turn
+   * and continues with the new message. The button says which one it is. */
+  const rigActive = (state.activeEngine || "").toLowerCase() === "rig";
+  const followUpControls = state.run
+    ? `<button type="button" class="fu-mode" data-a="send" data-v="queue" title="Queue this follow-up until the current turn finishes">Queue</button><button type="button" class="fu-mode" data-a="send" data-v="steer" title="${rigActive ? "Stop the current turn and continue with this message" : "Send this into the active OpenCode turn"}">${rigActive ? "Continue" : "Steer"}</button><button type="button" class="pb sq" data-a="stop" aria-label="Stop the current turn">${ic("sq")}</button>`
+    : `<button type="button" class="pb sq" data-a="send" aria-label="Send">${ic("up")}</button>`;
+
+  return `<div class="cmp">${modelPop}${workspacePop}${camera}${computer}${tracker}${followups}
+<div class="cb"><textarea id="dr" data-conversation="${escapeHtml(state.cur || "__new__")}" placeholder="Describe your task…">${escapeHtml(state.draft || "")}</textarea><div class="row cmp-controls"><button type="button" class="ib" data-a="attach" data-v="Attach a camera frame" aria-label="Attach">${ic("pl")}</button><button type="button" class="chip" data-a="mdl">${escapeHtml(chipLabel())} ▾</button>${isNew ? `<button type="button" class="chip" data-a="wchip"><span class="dot" style="background:${workspace?.c || "var(--ln)"}"></span>${escapeHtml(workspace?.n || "No workspace")} ▾</button>` : ""}<span class="sp"></span><button type="button" class="ib" data-a="${state.listening ? "micstop" : "mic"}" aria-label="${state.listening ? "Stop recording" : "Voice input"}" title="${state.listening ? "Stop recording" : "Voice input"}" style="${state.listening ? "color:var(--ac)" : ""}">${ic(state.listening ? "sq" : "mic")}</button>${followUpControls}</div></div></div>`;
 }

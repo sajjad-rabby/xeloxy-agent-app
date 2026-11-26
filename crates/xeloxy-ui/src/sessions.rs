@@ -42,6 +42,14 @@ pub struct ChatSession {
     pub title: String,
     /// The folder this session works in.
     pub workspace: String,
+    /// Whether this conversation has no chosen workspace.
+    ///
+    /// A conversation can run in the profile root before the person chooses
+    /// a folder. The root is a useful execution directory, but it is not a
+    /// workspace the person selected, so the interface keeps it in a
+    /// separate group instead of filing it under a made-up workspace.
+    #[serde(default)]
+    pub unbound: bool,
     /// The model chosen for this session, when one was chosen.
     #[serde(default)]
     pub model: Option<String>,
@@ -73,7 +81,8 @@ pub struct ChatSession {
 #[derive(Debug, Clone)]
 pub struct SessionStore {
     store: TaskStore,
-    /// The profile folder, which holds the General workspace.
+    /// The profile folder. It is the safe execution directory for a
+    /// conversation that has no chosen workspace.
     profile: PathBuf,
 }
 
@@ -86,13 +95,43 @@ impl SessionStore {
         }
     }
 
+    /// The profile root, as a plain path.
+    ///
+    /// This is the directory an unbound conversation runs in. It is not a
+    /// workspace in the registry and no folder is created for it.
+    pub fn profile_root(&self) -> String {
+        let root = self
+            .profile
+            .canonicalize()
+            .unwrap_or_else(|_| self.profile.clone());
+        plain_path(&root.to_string_lossy())
+    }
+
+    /// Whether a folder is the profile root.
+    pub fn is_profile_root(&self, path: &str) -> bool {
+        same_path(path, &self.profile_root())
+    }
+
+    /// The path of the synthetic General workspace.
+    ///
+    /// Reading the path does not create the folder.
+    pub fn general_workspace_path(&self) -> String {
+        let folder = self.profile.join("workspaces").join("general");
+        let folder = folder.canonicalize().unwrap_or_else(|_| folder.clone());
+        plain_path(&folder.to_string_lossy())
+    }
+
+    /// Whether a folder is the synthetic General workspace.
+    pub fn is_general_workspace(&self, path: &str) -> bool {
+        same_path(path, &self.general_workspace_path())
+    }
+
     /// The General workspace.
     ///
-    /// Every conversation belongs to a workspace, so there has to be one
-    /// that is always there. It is a folder inside the profile, which means
-    /// it is on this machine and it travels with the profile.
+    /// This folder is made only for the one-time migration of genuine
+    /// legacy orphans. A fresh profile has no default workspace.
     pub fn general_workspace(&self) -> Result<String> {
-        let folder = self.profile.join("workspaces").join("general");
+        let folder = PathBuf::from(self.general_workspace_path());
         std::fs::create_dir_all(&folder).map_err(|err| {
             XeloxyError::Config(format!("the General workspace could not be made: {err}"))
         })?;
@@ -106,19 +145,25 @@ impl SessionStore {
         Ok(folder)
     }
 
-    /// Move the conversations that have no workspace into General.
+    /// Move genuine legacy orphans into General.
     ///
-    /// A conversation belongs to exactly one workspace. The ones that were
-    /// started before the rule existed are moved rather than left behind,
-    /// and the count is returned so the move can be written down.
+    /// Older records could have an empty workspace. A profile with no such
+    /// record must not make a General folder merely because the app
+    /// started, so the folder is created only after an orphan is found.
+    /// The count is returned so the move can be written down.
     pub fn migrate_to_general(&self) -> Result<usize> {
-        let general = self.general_workspace()?;
         let conversations = self.store.list_conversations()?;
+        let orphans: Vec<_> = conversations
+            .into_iter()
+            .filter(|conversation| conversation.workspace.trim().is_empty())
+            .collect();
+        if orphans.is_empty() {
+            return Ok(0);
+        }
+
+        let general = self.general_workspace()?;
         let mut moved = 0usize;
-        for conversation in conversations {
-            if !conversation.workspace.trim().is_empty() {
-                continue;
-            }
+        for conversation in orphans {
             self.store
                 .update_conversation_meta(&conversation.id, |record| {
                     record.workspace = general.clone();
@@ -126,6 +171,53 @@ impl SessionStore {
             moved += 1;
         }
         Ok(moved)
+    }
+
+    /// Remove an empty, unused synthetic General workspace.
+    ///
+    /// A previous build could make General during every first start. The
+    /// cleanup is deliberately conservative: a conversation still bound to
+    /// it, or a file inside it, keeps the folder. Only an empty or missing
+    /// synthetic entry is removed.
+    pub fn cleanup_empty_general(&self) -> Result<bool> {
+        let general = self.general_workspace_path();
+        let conversations = self.store.list_conversations()?;
+        if conversations
+            .iter()
+            .any(|conversation| same_path(&conversation.workspace, &general))
+        {
+            return Ok(false);
+        }
+
+        let folder = PathBuf::from(&general);
+        let folder_exists = folder.is_dir();
+        if folder_exists {
+            let mut entries = std::fs::read_dir(&folder).map_err(|err| {
+                XeloxyError::Config(format!("the General workspace could not be read: {err}"))
+            })?;
+            if entries.next().transpose()?.is_some() {
+                return Ok(false);
+            }
+        }
+
+        let registered = self
+            .store
+            .workspaces()?
+            .iter()
+            .any(|workspace| same_path(workspace, &general));
+        if registered {
+            self.store.remove_workspace(&general)?;
+        }
+        if folder_exists {
+            std::fs::remove_dir(&folder).map_err(|err| {
+                XeloxyError::Config(format!("the General workspace could not be removed: {err}"))
+            })?;
+            let parent = folder.parent().unwrap_or(&self.profile);
+            if parent.is_dir() {
+                let _ = std::fs::remove_dir(parent);
+            }
+        }
+        Ok(registered || folder_exists)
     }
 
     /// The canonical store behind the view.
@@ -229,6 +321,22 @@ impl SessionStore {
     /// Record the engine session that serves a conversation.
     pub fn put_engine_session(&self, session: &EngineSession) -> Result<()> {
         self.store.put_engine_session(session)
+    }
+
+    /// Resolve the canonical conversation behind an engine session id.
+    ///
+    /// The lookup is exact and durable. It is used only by trusted server
+    /// code that has already authenticated the engine-side caller; model
+    /// arguments never carry either id.
+    pub fn conversation_for_engine_session(
+        &self,
+        engine: &str,
+        engine_session_id: &str,
+    ) -> Option<String> {
+        self.store
+            .conversation_for_engine_session(engine, engine_session_id)
+            .ok()
+            .flatten()
     }
 
     /// Forget an engine session the engine no longer has.
@@ -430,6 +538,8 @@ impl SessionStore {
         ChatSession {
             id: conversation.id,
             title: conversation.title,
+            unbound: conversation.workspace.trim().is_empty()
+                || self.is_profile_root(&conversation.workspace),
             workspace: conversation.workspace,
             model: conversation.model,
             effort: conversation.effort,
@@ -450,6 +560,24 @@ impl SessionStore {
 /// `\\?\`. That prefix is noise in a path shown in a picker.
 fn plain_path(path: &str) -> String {
     path.strip_prefix(r"\\?\").unwrap_or(path).to_string()
+}
+
+/// Compare two Windows paths without treating their spelling as different.
+///
+/// The canonical store removes the extended-length prefix, while a value
+/// written by an older build may still carry it. Drive-letter case and a
+/// trailing separator do not name another folder.
+fn same_path(left: &str, right: &str) -> bool {
+    let normalize = |path: &str| {
+        let path = plain_path(path.trim());
+        let trimmed = path.trim_end_matches(|character| character == '\\' || character == '/');
+        if trimmed.len() > 2 {
+            trimmed.to_string()
+        } else {
+            path
+        }
+    };
+    normalize(left).eq_ignore_ascii_case(&normalize(right))
 }
 
 /// The conversations as the old JSON file held them.
@@ -812,6 +940,68 @@ mod tests {
         let list = store.workspace_list();
 
         assert!(list.is_empty(), "got {list:?}");
+    }
+
+    #[test]
+    fn a_profile_without_orphans_does_not_make_a_general_workspace() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+
+        assert_eq!(store.migrate_to_general().expect("the check works"), 0);
+        assert!(!dir.path().join("workspaces").join("general").exists());
+        assert!(store.workspace_list().is_empty());
+    }
+
+    #[test]
+    fn an_empty_synthetic_general_workspace_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        let general = store.general_workspace().expect("General is made");
+        assert!(Path::new(&general).is_dir());
+
+        assert!(store.cleanup_empty_general().expect("the cleanup works"));
+        assert!(!Path::new(&general).exists());
+        assert!(store.workspace_list().is_empty());
+    }
+
+    #[test]
+    fn a_general_workspace_with_a_file_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        let general = store.general_workspace().expect("General is made");
+        std::fs::write(Path::new(&general).join("keep.txt"), "mine").expect("the file is written");
+
+        assert!(!store.cleanup_empty_general().expect("the cleanup works"));
+        assert!(Path::new(&general).join("keep.txt").is_file());
+        assert!(store
+            .workspace_list()
+            .iter()
+            .any(|workspace| same_path(workspace, &general)));
+    }
+
+    #[test]
+    fn a_general_workspace_with_a_conversation_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        let general = store.general_workspace().expect("General is made");
+        store
+            .create("Kept", &general, None, None, EngineChoice::Auto)
+            .expect("the session is created");
+
+        assert!(!store.cleanup_empty_general().expect("the cleanup works"));
+        assert!(Path::new(&general).is_dir());
+    }
+
+    #[test]
+    fn a_profile_root_conversation_is_marked_unbound() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        let root = dir.path().to_string_lossy().into_owned();
+        let session = store
+            .create("Unbound", &root, None, None, EngineChoice::Auto)
+            .expect("the session is created");
+
+        assert!(session.unbound);
     }
 
     #[test]

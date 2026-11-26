@@ -59,6 +59,13 @@ pub struct EngineConfig {
     /// The keys are handed to the child process and are never written to a
     /// file: the configuration names the variable, not the secret.
     pub provider_env: Vec<(String, String)>,
+    /// Non-credential runtime values the sidecar is given.
+    ///
+    /// These are kept separate from provider credentials so the provider
+    /// surface cannot read or rewrite them. Their values are still
+    /// redacted from the child's output because a runtime value can itself
+    /// be a bearer credential.
+    pub runtime_env: Vec<(String, String)>,
     pub startup_timeout_ms: u64,
     pub max_restarts: u32,
     pub heartbeat_ms: u64,
@@ -78,6 +85,7 @@ impl Default for EngineConfig {
             state_home: None,
             home_dir: None,
             provider_env: Vec::new(),
+            runtime_env: Vec::new(),
             // The last readiness rung sends a real model request, and a
             // cold provider can take the better part of a minute to answer
             // it. The timeout has to cover that request, not just the

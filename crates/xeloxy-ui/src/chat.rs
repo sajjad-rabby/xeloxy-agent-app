@@ -18,14 +18,15 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
-use xeloxy_core::{AppEvent, AvatarState, EngineChoice, ImagePart, RoutingMode};
+use xeloxy_core::{AppEvent, AvatarState, Delivery, EngineChoice, ImagePart, RoutingMode};
 use xeloxy_engine::Readiness;
 use xeloxy_rig::{
     build_model, RigEngine, RigEngineConfig, RigPermissionHook, ToolCapabilities, Turn,
 };
 use xeloxy_security::{ApprovalGate, PermissionSet};
-use xeloxy_tasks::{ConversationMessage, EngineSession, MessagePart, RunBinding};
+use xeloxy_tasks::{ConversationMessage, EngineSession, MessagePart, RunBinding, RunStatus};
 
+use crate::chat_cancel::RunPermit;
 use crate::engine_router::{self, EngineSelection};
 use crate::readiness::EnginePath;
 use crate::state::SharedState;
@@ -81,6 +82,9 @@ pub struct ChatRequest {
     /// without one falls back to the profile folder.
     #[serde(default)]
     pub workspace: Option<String>,
+    /// How the message should enter the conversation.
+    #[serde(default)]
+    pub delivery: Delivery,
 }
 
 /// What the chat path did.
@@ -127,6 +131,14 @@ pub struct ChatReply {
     /// A reasoning trace the model exposed, when one was kept with the run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<String>,
+    /// Whether this reply is a durable follow-up rather than a finished turn.
+    #[serde(default)]
+    pub queued: bool,
+    /// The delivery mode used for this submission.
+    pub delivery: String,
+    /// The durable queue item, when one was created.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub queue_item: Option<String>,
 }
 
 /// Why a message could not be answered.
@@ -160,7 +172,7 @@ pub enum ChatError {
 /// The chat's own choice comes first, so a reopened chat keeps the engine
 /// it had instead of taking the app-wide one. A name that is not an engine
 /// falls back to the saved choice rather than failing the message.
-fn engine_choice_for(requested: Option<&str>, saved: EngineChoice) -> EngineChoice {
+pub(crate) fn engine_choice_for(requested: Option<&str>, saved: EngineChoice) -> EngineChoice {
     let Some(name) = requested.map(str::trim).filter(|name| !name.is_empty()) else {
         return saved;
     };
@@ -186,14 +198,40 @@ struct RunChoice<'a> {
     workspace: &'a str,
 }
 
-/// Run one message.
+/// Run or durably queue one message.
+///
+/// Admission lives in the follow-up manager. This function is the public
+/// chat entry point; admitted runs are executed by [`execute`].
 pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatReply, ChatError> {
+    crate::followups::submit(state, request).await
+}
+
+/// Execute one admitted run.
+///
+/// The permit was registered before this function was called, so the
+/// conversation cannot start a second run while this one is being prepared.
+pub(crate) async fn execute(
+    state: &SharedState,
+    request: ChatRequest,
+    permit: RunPermit,
+    queued_item_id: Option<String>,
+) -> Result<ChatReply, ChatError> {
     let prompt = request.message.trim().to_string();
     if prompt.is_empty() {
-        return Err(ChatError::Empty);
+        return Err(abort_before_dispatch(
+            state,
+            &request,
+            &permit,
+            queued_item_id.as_deref(),
+            ChatError::Empty,
+        )
+        .await);
     }
 
     let started = Instant::now();
+    // The admission permit owns the run id from the durable queue decision
+    // through the final event.
+    let run_id = permit.run_id().to_string();
 
     // The workspace the work is in. It decides which skills may be used and
     // what an approval covers, so it is resolved once and carried through
@@ -227,13 +265,14 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
     // the app-wide one.
     let engine_choice = engine_choice_for(request.engine.as_deref(), saved_engine);
 
-    let chosen = request
+    let mut chosen = request
         .model
         .as_deref()
         .map(str::trim)
         .filter(|model| !model.is_empty() && *model != "auto")
         .map(str::to_string)
         .or(saved_model);
+
     let effort = request
         .effort
         .as_deref()
@@ -241,26 +280,6 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
         .filter(|effort| !effort.is_empty())
         .map(str::to_string)
         .or(saved_effort);
-
-    // The effort belongs to the model. A level the model does not accept is
-    // refused here rather than failing on the provider, and a model without
-    // an effort control never sees one.
-    let effort = match (&chosen, &effort) {
-        (Some(model_id), Some(level)) => {
-            let router = state.router.read().await;
-            match router.registry().model(model_id) {
-                Some(model) if model.accepts_effort(level) => Some(level.clone()),
-                Some(model) => {
-                    return Err(ChatError::Effort(format!(
-                        "`{}` does not accept the effort level `{}`.",
-                        model.display_name, level
-                    )))
-                }
-                None => None,
-            }
-        }
-        _ => None,
-    };
 
     // A frame from the camera rides along with the message.
     //
@@ -276,9 +295,14 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
                 encoded.to_string(),
             )),
             Err(err) => {
-                return Err(ChatError::Vision(format!(
-                    "the camera frame could not be read: {err}"
-                )))
+                return Err(abort_before_dispatch(
+                    state,
+                    &request,
+                    &permit,
+                    queued_item_id.as_deref(),
+                    ChatError::Vision(format!("the camera frame could not be read: {err}")),
+                )
+                .await)
             }
         },
         _ => None,
@@ -300,14 +324,21 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
                 .unwrap_or(false)
         });
         if !allowed {
-            return Err(ChatError::Vision(
-                "the camera frame was not sent: the camera consent has been withdrawn.".to_string(),
-            ));
+            return Err(abort_before_dispatch(
+                state,
+                &request,
+                &permit,
+                queued_item_id.as_deref(),
+                ChatError::Vision(
+                    "the camera frame was not sent: the camera consent has been withdrawn."
+                        .to_string(),
+                ),
+            )
+            .await);
         }
     }
 
     let mut note = None;
-    let mut chosen = chosen;
     if frame.is_some() {
         let router = state.router.read().await;
         /* The "keep the frames on this machine" setting decides whether a
@@ -331,6 +362,45 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
         }
     }
 
+    // Automatic routing uses a connected provider only after a camera frame
+    // has had its say. A frame may need a different model from the first
+    // connected provider, and choosing that provider first would silently
+    // take the frame away from the only model that can see it.
+    if chosen.is_none() {
+        let router = state.router.read().await;
+        if let Some(first) = router.registry().connected_models().first() {
+            chosen = Some(first.id.clone());
+        }
+    }
+
+    // The effort belongs to the model. A level the model does not accept is
+    // refused here rather than failing on the provider, and a model without
+    // an effort control never sees one. This check follows model selection so
+    // a frame-selected model is checked too.
+    let effort = match (&chosen, &effort) {
+        (Some(model_id), Some(level)) => {
+            let router = state.router.read().await;
+            match router.registry().model(model_id) {
+                Some(model) if model.accepts_effort(level) => Some(level.clone()),
+                Some(model) => {
+                    return Err(abort_before_dispatch(
+                        state,
+                        &request,
+                        &permit,
+                        queued_item_id.as_deref(),
+                        ChatError::Effort(format!(
+                            "`{}` does not accept the effort level `{}`.",
+                            model.display_name, level
+                        )),
+                    )
+                    .await)
+                }
+                None => None,
+            }
+        }
+        _ => None,
+    };
+
     // The conversation is XELOXY's own. It is created before the message is
     // sent, so a failed run still leaves the user's words in the history.
     let conversation_id = match request.conversation.as_deref() {
@@ -341,7 +411,8 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
     // The engine is chosen once, before anything runs. Auto asks what the
     // task needs, so the task class is read first.
     let engine_state = state.engine.readiness();
-    let rig_ready = rig_is_ready(state, chosen.as_deref()).await;
+    let rig_report = state.rig_readiness.ensure(state, chosen.as_deref()).await;
+    let rig_ready = rig_report.ready;
     let task = xeloxy_router::classify(&prompt);
     let mut selection = engine_router::select_for_task(
         engine_choice,
@@ -381,20 +452,67 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
     // is kept with the run.
     let conversation_id = if conversation_id.is_empty() {
         let store = state.sessions.read().await;
-        let session = store
-            .create(
-                &prompt,
-                &workspace,
-                chosen.clone(),
-                effort.clone(),
-                engine_choice,
-            )
-            .map_err(|err| ChatError::Store(err.to_string()))?;
+        let session = match store.create(
+            &prompt,
+            &workspace,
+            chosen.clone(),
+            effort.clone(),
+            engine_choice,
+        ) {
+            Ok(session) => session,
+            Err(err) => {
+                return Err(abort_before_dispatch(
+                    state,
+                    &request,
+                    &permit,
+                    queued_item_id.as_deref(),
+                    ChatError::Store(err.to_string()),
+                )
+                .await)
+            }
+        };
         session.id
     } else {
         conversation_id
     };
 
+    // The run is written before the engine is called. A crash or a provider
+    // failure then leaves a durable record of the attempt instead of a user
+    // message with no explanation attached to it.
+    let mut binding = RunBinding {
+        run_id: run_id.clone(),
+        task_id: None,
+        conversation_id: Some(conversation_id.clone()),
+        engine: selection.engine.as_str().to_string(),
+        provider: None,
+        model: chosen.clone(),
+        effort: effort.clone(),
+        engine_session: None,
+        started_at_ms: xeloxy_core::now_ms(),
+        status: RunStatus::Running,
+        error: None,
+        finished_at_ms: None,
+    };
+    if let Err(err) = state.store.bind_run(&binding) {
+        return Err(abort_before_dispatch(
+            state,
+            &request,
+            &permit,
+            queued_item_id.as_deref(),
+            ChatError::Store(err.to_string()),
+        )
+        .await);
+    }
+
+    state.bus.publish(AppEvent::ChatStarted {
+        run_id: run_id.clone(),
+        conversation_id: conversation_id.clone(),
+        engine: selection.engine.as_str().to_string(),
+    });
+    state
+        .chat_cancels
+        .update_engine(&conversation_id, &run_id, selection.engine.as_str())
+        .await;
     state.bus.publish(AppEvent::AvatarState {
         state: AvatarState::Thinking,
     });
@@ -407,12 +525,42 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
         sessions.recent_messages(&conversation_id, HISTORY_MESSAGES)
     };
 
-    // The run can be stopped while it is in flight. The token belongs to the
-    // conversation, so the stop button reaches the run that is actually
-    // working, not only the browser.
-    let cancel = state.chat_cancels.register(&conversation_id).await;
+    // The person's words are durable before the engine is called. A failed
+    // run therefore leaves the submission in the transcript rather than
+    // losing it with the request.
+    {
+        let sessions = state.sessions.read().await;
+        if let Err(err) = sessions.append_message(&conversation_id, "user", &prompt) {
+            let reason = err.to_string();
+            binding.status = RunStatus::Failed;
+            binding.error = Some(reason.clone());
+            binding.finished_at_ms = Some(xeloxy_core::now_ms());
+            let _ = state.store.bind_run(&binding);
+            state.bus.publish(AppEvent::AvatarState {
+                state: AvatarState::Error,
+            });
+            crate::followups::finish_run_items(
+                state,
+                &conversation_id,
+                &run_id,
+                queued_item_id.as_deref(),
+                xeloxy_core::QueuedOutcome::Failed,
+                Some(reason.clone()),
+            )
+            .await;
+            state.bus.publish(AppEvent::ChatDone {
+                run_id: run_id.clone(),
+            });
+            return Err(ChatError::Store(reason));
+        }
+    }
+
+    // The run can be stopped while it is in flight. The admission permit
+    // already owns the conversation's cancellation token, so the stop button
+    // reaches the run that is actually working, not only the browser.
+    let cancel = permit.token().clone();
     let control = RunControl {
-        run_id: request.run_id.as_deref(),
+        run_id: Some(&run_id),
         cancel: &cancel,
     };
 
@@ -434,37 +582,67 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
             )
             .await
         }
+        EnginePath::Rig if !rig_ready => Err(ChatError::Engine(format!(
+            "Rig is not ready: {}",
+            rig_report
+                .reason
+                .as_deref()
+                .unwrap_or("the provider request did not succeed")
+        ))),
         EnginePath::Rig => {
             run_on_rig(state, &prompt, &choice, frame.as_ref(), &history, &control).await
         }
     };
 
-    // The run is over, one way or another, so the token is let go.
-    state.chat_cancels.finish(&conversation_id).await;
-
+    // The run is over, one way or another. The permit releases the
+    // conversation when it is dropped after the terminal events below.
     let outcome = match outcome {
         Ok(outcome) => outcome,
         Err(err) => {
+            let reason = err.to_string();
+            binding.status = RunStatus::Failed;
+            binding.error = Some(reason.clone());
+            binding.finished_at_ms = Some(xeloxy_core::now_ms());
+            if let Err(store_err) = state.store.bind_run(&binding) {
+                tracing::warn!(target: "xeloxy::ui", "the failed run could not be stored: {store_err}");
+            }
+            {
+                let sessions = state.sessions.read().await;
+                let notice = format!("The request failed: {reason}");
+                if let Err(store_err) = sessions.append_parts(
+                    &conversation_id,
+                    "system",
+                    &notice,
+                    vec![MessagePart::Notice {
+                        text: notice.clone(),
+                    }],
+                ) {
+                    tracing::warn!(target: "xeloxy::ui", "the failed run notice could not be stored: {store_err}");
+                }
+            }
             state.bus.publish(AppEvent::AvatarState {
                 state: AvatarState::Error,
+            });
+            crate::followups::finish_run_items(
+                state,
+                &conversation_id,
+                &run_id,
+                queued_item_id.as_deref(),
+                xeloxy_core::QueuedOutcome::Failed,
+                Some(reason.clone()),
+            )
+            .await;
+            state.bus.publish(AppEvent::ChatDone {
+                run_id: run_id.clone(),
             });
             return Err(err);
         }
     };
 
-    // The answer is finished, so the interface is told.
-    if let Some(run_id) = request.run_id.as_deref() {
-        state.bus.publish(AppEvent::ChatDone {
-            run_id: run_id.to_string(),
-        });
-    }
-
-    // The transcript is XELOXY's own.
+    // The transcript is XELOXY's own. The user's message was written before
+    // dispatch; the answer is written now.
     {
         let store = state.sessions.read().await;
-        store
-            .append_message(&conversation_id, "user", &prompt)
-            .map_err(|err| ChatError::Store(err.to_string()))?;
         let parts = match outcome.reasoning.as_deref() {
             Some(trace) if !trace.is_empty() => vec![
                 MessagePart::Reasoning {
@@ -478,9 +656,29 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
                 text: outcome.reply.clone(),
             }],
         };
-        store
-            .append_parts(&conversation_id, "assistant", &outcome.reply, parts)
-            .map_err(|err| ChatError::Store(err.to_string()))?;
+        if let Err(err) = store.append_parts(&conversation_id, "assistant", &outcome.reply, parts) {
+            let reason = err.to_string();
+            binding.status = RunStatus::Failed;
+            binding.error = Some(reason.clone());
+            binding.finished_at_ms = Some(xeloxy_core::now_ms());
+            let _ = state.store.bind_run(&binding);
+            state.bus.publish(AppEvent::AvatarState {
+                state: AvatarState::Error,
+            });
+            crate::followups::finish_run_items(
+                state,
+                &conversation_id,
+                &run_id,
+                queued_item_id.as_deref(),
+                xeloxy_core::QueuedOutcome::Failed,
+                Some(reason.clone()),
+            )
+            .await;
+            state.bus.publish(AppEvent::ChatDone {
+                run_id: run_id.clone(),
+            });
+            return Err(ChatError::Store(reason));
+        }
     }
 
     // The selection the chat ran with is kept on the conversation, so the
@@ -499,26 +697,50 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
         }
     }
 
-    // The run is bound to the conversation, so a run can be found again after
-    // a restart.
-    let run_id = format!("run_{}", uuid::Uuid::new_v4().simple());
-    let binding = RunBinding {
-        run_id: run_id.clone(),
-        task_id: None,
-        conversation_id: Some(conversation_id.clone()),
-        engine: selection.engine.as_str().to_string(),
-        provider: outcome.provider.clone(),
-        model: outcome.model.clone(),
-        effort: effort.clone(),
-        engine_session: outcome.engine_session.clone(),
-        started_at_ms: xeloxy_core::now_ms(),
+    // The same run record is completed under the same id. A caller can use
+    // that id to find the attempt after a restart, and the event stream and
+    // the durable store cannot disagree about which attempt it was.
+    binding.provider = outcome.provider.clone();
+    binding.model = outcome.model.clone();
+    binding.engine_session = outcome.engine_session.clone();
+    binding.status = if outcome.cancelled {
+        RunStatus::Cancelled
+    } else {
+        RunStatus::Succeeded
     };
+    binding.finished_at_ms = Some(xeloxy_core::now_ms());
     if let Err(err) = state.store.bind_run(&binding) {
         tracing::warn!(target: "xeloxy::ui", "the run binding could not be stored: {err}");
     }
 
     state.bus.publish(AppEvent::AvatarState {
         state: AvatarState::Idle,
+    });
+    state.bus.publish(AppEvent::AvatarState {
+        state: AvatarState::Success,
+    });
+
+    // The durable queue reaches its terminal state before ChatDone. A
+    // caller that observes the final event can therefore read the queue and
+    // see the same outcome that closed the run.
+    crate::followups::finish_run_items(
+        state,
+        &conversation_id,
+        &run_id,
+        queued_item_id.as_deref(),
+        if outcome.cancelled {
+            xeloxy_core::QueuedOutcome::Cancelled
+        } else {
+            xeloxy_core::QueuedOutcome::Completed
+        },
+        None,
+    )
+    .await;
+
+    // ChatDone is the last event of the run. Everything the interface needs
+    // to reopen the conversation is durable before it is published.
+    state.bus.publish(AppEvent::ChatDone {
+        run_id: run_id.clone(),
     });
 
     Ok(ChatReply {
@@ -535,7 +757,56 @@ pub async fn handle(state: &SharedState, request: ChatRequest) -> Result<ChatRep
         note,
         cancelled: outcome.cancelled,
         reasoning: outcome.reasoning,
+        queued: false,
+        delivery: Delivery::Send.as_str().to_string(),
+        queue_item: None,
     })
+}
+
+/// Close an admitted run that failed before it reached the engine.
+///
+/// A queued item has already been claimed when this happens. Leaving it in
+/// `sending` would make the queue wait forever, and leaving the run without
+/// a final event would make the interface wait forever too. The queue row is
+/// made terminal first, then `ChatDone` closes the run.
+async fn abort_before_dispatch(
+    state: &SharedState,
+    request: &ChatRequest,
+    permit: &RunPermit,
+    queued_item_id: Option<&str>,
+    error: ChatError,
+) -> ChatError {
+    let reason = error.to_string();
+    let conversation_id = request
+        .conversation
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+        .or_else(|| {
+            queued_item_id
+                .and_then(|item_id| state.store.queued_message(item_id).ok().flatten())
+                .map(|item| item.conversation_id)
+        });
+
+    state.bus.publish(AppEvent::AvatarState {
+        state: AvatarState::Error,
+    });
+    if let Some(conversation_id) = conversation_id.as_deref() {
+        crate::followups::finish_run_items(
+            state,
+            conversation_id,
+            permit.run_id(),
+            queued_item_id,
+            xeloxy_core::QueuedOutcome::Failed,
+            Some(reason.clone()),
+        )
+        .await;
+    }
+    state.bus.publish(AppEvent::ChatDone {
+        run_id: permit.run_id().to_string(),
+    });
+    error
 }
 
 /// The model that can see the camera frame, and why not when none can.
@@ -611,41 +882,25 @@ struct RunOutcome {
     reasoning: Option<String>,
 }
 
-/// Whether the in-process engine can serve.
-async fn rig_is_ready(state: &SharedState, chosen_model: Option<&str>) -> bool {
-    let router = state.router.read().await;
-    let connected = router
-        .registry()
-        .providers()
-        .iter()
-        .filter(|provider| provider.connected)
-        .count();
-    if connected == 0 {
-        return false;
-    }
-    match chosen_model {
-        Some(model_id) => router.registry().model(model_id).is_some(),
-        None => !router.registry().connected_models().is_empty(),
-    }
-}
-
 /// The model reference the OpenCode sidecar expects.
 ///
 /// The sidecar serves models under its own provider ids, which are not the
 /// ids XELOXY uses in its registry. The registry keeps the
 /// provider-qualified model string the API serves, so the reference is
-/// taken from there. A model the registry does not know has no reference
-/// and the sidecar is left to choose its own default.
+/// taken from there. The validated effort travels as the V2 model variant.
+/// A model the registry does not know has no reference and the sidecar is
+/// left to choose its own default.
 fn sidecar_model_ref(
     registry: &xeloxy_router::ProviderRegistry,
     chosen_model: Option<&str>,
+    effort: Option<&str>,
 ) -> Option<xeloxy_engine::client::ModelRef> {
     let definition = registry.model(chosen_model?)?;
     let (provider_id, id) = definition.api_model();
     Some(xeloxy_engine::client::ModelRef {
         id,
         provider_id,
-        variant: None,
+        variant: effort.map(str::to_string),
     })
 }
 
@@ -700,7 +955,7 @@ async fn run_on_opencode(
     // the API serves, and that is what the sidecar is given.
     let model_ref = {
         let router = state.router.read().await;
-        sidecar_model_ref(router.registry(), choice.model)
+        sidecar_model_ref(router.registry(), choice.model, choice.effort)
     };
 
     // The sidecar works in the workspace the chat belongs to, so the files it
@@ -805,6 +1060,29 @@ async fn run_on_opencode(
         }
     }
 
+    // The first turn's engine session is bound to the XELOXY conversation
+    // before the prompt is dispatched. A computer-use tool can run during
+    // that first prompt, and the trusted bridge resolves its OpenCode caller
+    // through this binding. Recording it only after the answer arrives
+    // would leave that tool without an owner.
+    let history_high_water = history_high_water_mark(history);
+    if recorded.is_none() {
+        store_opencode_binding(
+            state,
+            conversation_id,
+            &session_id,
+            None,
+            created,
+            history_high_water,
+        )
+        .await
+        .map_err(|err| {
+            ChatError::Store(format!(
+                "the OpenCode session could not be bound before dispatch: {err}"
+            ))
+        })?;
+    }
+
     // The event stream is opened before the message is sent. The answer
     // arrives on the stream, and a stream opened afterwards has already
     // missed it.
@@ -824,6 +1102,7 @@ async fn run_on_opencode(
             model_ref
                 .as_ref()
                 .map(|model| (model.provider_id.as_str(), model.id.as_str())),
+            None,
         )
         .await
         .map_err(|err| ChatError::Engine(err.to_string()))?;
@@ -858,11 +1137,27 @@ async fn run_on_opencode(
         .await
         .map_err(|err| ChatError::Engine(err.to_string()))?;
 
+    let first_response_ms = timing
+        .first_text_after
+        .map(|after| (accepted_after + after).as_millis() as u64);
+
     // A run that was stopped is not a run that failed. The engine is told to
     // stop working on it, and what was said before the stop is kept.
     if timing.cancelled {
         let _ = dispatcher.client().interrupt(&session_id).await;
         let partial = timing.text.unwrap_or_default();
+        if let Err(err) = store_opencode_binding(
+            state,
+            conversation_id,
+            &session_id,
+            recorded.as_ref(),
+            created,
+            history_high_water + 2,
+        )
+        .await
+        {
+            tracing::warn!(target: "xeloxy::ui", "the engine session could not be stored: {err}");
+        }
         return Ok(RunOutcome {
             reply: partial,
             model: outcome.model.clone(),
@@ -873,9 +1168,7 @@ async fn run_on_opencode(
                 .map(|(provider, _)| provider.to_string()),
             transport: "opencode-v2".to_string(),
             engine_session: Some(session_id),
-            first_response_ms: timing
-                .first_text_after
-                .map(|after| (accepted_after + after).as_millis() as u64),
+            first_response_ms,
             cancelled: true,
             reasoning: timing.reasoning,
         });
@@ -886,33 +1179,20 @@ async fn run_on_opencode(
             "the engine accepted the message but did not return an answer".to_string(),
         )
     })?;
-    let first_response_ms = timing
-        .first_text_after
-        .map(|after| (accepted_after + after).as_millis() as u64);
 
-    // The binding is recorded only once the session has served a message, so
-    // a session that was created and then failed is not remembered.
+    // The session has now seen the transcript as it was, plus the question
+    // and the answer this turn added to it.
+    if let Err(err) = store_opencode_binding(
+        state,
+        conversation_id,
+        &session_id,
+        recorded.as_ref(),
+        created,
+        history_high_water + 2,
+    )
+    .await
     {
-        let sessions = state.sessions.read().await;
-        let now = xeloxy_core::now_ms();
-        let created_at_ms = recorded
-            .as_ref()
-            .map(|binding| binding.created_at_ms)
-            .filter(|_| !created)
-            .unwrap_or(now);
-        // The session has now seen the transcript as it was, plus the
-        // question and the answer this turn added to it.
-        let synced_messages = sessions.message_count(conversation_id) as u64 + 2;
-        if let Err(err) = sessions.put_engine_session(&EngineSession {
-            conversation_id: conversation_id.to_string(),
-            engine: ENGINE_OPENCODE.to_string(),
-            session_id: session_id.clone(),
-            synced_messages,
-            created_at_ms,
-            last_used_ms: now,
-        }) {
-            tracing::warn!(target: "xeloxy::ui", "the engine session could not be stored: {err}");
-        }
+        tracing::warn!(target: "xeloxy::ui", "the engine session could not be stored: {err}");
     }
 
     Ok(RunOutcome {
@@ -929,6 +1209,49 @@ async fn run_on_opencode(
         cancelled: false,
         reasoning: timing.reasoning,
     })
+}
+
+/// Store the durable binding between an OpenCode session and a conversation.
+///
+/// The binding is written before the first prompt is dispatched and updated
+/// after each turn. The reverse index written with it is what lets the
+/// trusted computer bridge resolve an OpenCode caller without accepting a
+/// model-supplied conversation id.
+async fn store_opencode_binding(
+    state: &SharedState,
+    conversation_id: &str,
+    session_id: &str,
+    recorded: Option<&EngineSession>,
+    created: bool,
+    synced_messages: u64,
+) -> xeloxy_core::Result<()> {
+    let now = xeloxy_core::now_ms();
+    let created_at_ms = recorded
+        .filter(|_| !created)
+        .map(|binding| binding.created_at_ms)
+        .unwrap_or(now);
+    let sessions = state.sessions.read().await;
+    sessions.put_engine_session(&EngineSession {
+        conversation_id: conversation_id.to_string(),
+        engine: ENGINE_OPENCODE.to_string(),
+        session_id: session_id.to_string(),
+        synced_messages,
+        created_at_ms,
+        last_used_ms: now,
+    })
+}
+
+/// The first transcript sequence number the engine session has not seen.
+///
+/// Sequence numbers are zero based, so the high-water mark is one past the
+/// last sequence that was restored. It is deliberately derived from the
+/// sequence rather than the window length: a long conversation's history
+/// window can begin at a non-zero sequence.
+fn history_high_water_mark(history: &[ConversationMessage]) -> u64 {
+    history
+        .last()
+        .map(|message| message.seq.saturating_add(1))
+        .unwrap_or(0)
 }
 
 /// The system preamble for a Rig run: the base instruction plus the installed
@@ -1223,19 +1546,24 @@ mod tests {
     use xeloxy_router::ProviderRegistry;
 
     #[test]
-    fn the_sidecar_is_given_the_provider_qualified_model() {
+    fn the_sidecar_is_given_the_provider_qualified_model_and_variant() {
         let registry = ProviderRegistry::new();
-        let reference = sidecar_model_ref(&registry, Some("nvidia-nim/nemotron-3.5-lightning"))
-            .expect("the model is in the registry");
+        let reference = sidecar_model_ref(
+            &registry,
+            Some("nvidia-nim/nemotron-3.5-lightning"),
+            Some("high"),
+        )
+        .expect("the model is in the registry");
         assert_eq!(reference.provider_id, "nvidia");
         assert_eq!(reference.id, "nemotron-3.5-lightning-30b-a3b");
+        assert_eq!(reference.variant.as_deref(), Some("high"));
     }
 
     #[test]
     fn a_model_the_registry_does_not_know_has_no_sidecar_reference() {
         let registry = ProviderRegistry::new();
-        assert!(sidecar_model_ref(&registry, Some("nope/nothing")).is_none());
-        assert!(sidecar_model_ref(&registry, None).is_none());
+        assert!(sidecar_model_ref(&registry, Some("nope/nothing"), Some("high")).is_none());
+        assert!(sidecar_model_ref(&registry, None, Some("high")).is_none());
     }
 
     /// The chat's own engine choice wins over the app-wide one.
@@ -1368,6 +1696,21 @@ mod tests {
         assert_eq!(unseen_messages(&history, 0).len(), 2);
     }
 
+    /// The restored-window high-water mark follows the transcript sequence,
+    /// not the number of messages that happened to fit in the window.
+    #[test]
+    fn the_history_high_water_mark_follows_the_sequence() {
+        assert_eq!(history_high_water_mark(&[]), 0);
+        assert_eq!(history_high_water_mark(&[message_at(8, "user", "nine")]), 9);
+        assert_eq!(
+            history_high_water_mark(&[
+                message_at(8, "user", "nine"),
+                message_at(9, "assistant", "ten"),
+            ]),
+            10
+        );
+    }
+
     /// The window does not hide a turn the session has not seen: the
     /// sequence number says where the session stopped, not the window.
     #[test]
@@ -1396,6 +1739,46 @@ mod tests {
         let restored = messages_to_restore(&history, 2, true);
         assert_eq!(restored.len(), 2);
         assert_eq!(restored[0].content, "one");
+    }
+
+    /// The binding written before dispatch is immediately resolvable by the
+    /// trusted bridge through the reverse index.
+    #[tokio::test]
+    async fn the_opencode_binding_is_resolvable_before_dispatch() {
+        let _vault_guard = xeloxy_security::test_support::vault_guard();
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let paths = xeloxy_core::XeloxyPaths::new(dir.path().join("profile"));
+        let vault = xeloxy_security::test_support::test_vault("ui", dir.path().join("vault"));
+        let state = std::sync::Arc::new(
+            crate::state::AppState::bootstrap_with_vault(paths, vault)
+                .await
+                .expect("the state starts"),
+        );
+        let conversation_id = {
+            let sessions = state.sessions.read().await;
+            sessions
+                .create(
+                    "first turn",
+                    &dir.path().to_string_lossy(),
+                    None,
+                    None,
+                    xeloxy_core::EngineChoice::OpenCode,
+                )
+                .expect("the conversation is created")
+                .id
+        };
+
+        store_opencode_binding(&state, &conversation_id, "ses_first_turn", None, true, 0)
+            .await
+            .expect("the binding is stored");
+
+        let sessions = state.sessions.read().await;
+        assert_eq!(
+            sessions
+                .conversation_for_engine_session(ENGINE_OPENCODE, "ses_first_turn")
+                .as_deref(),
+            Some(conversation_id.as_str())
+        );
     }
 
     /// A registry with one connected model that can see, and one that cannot.

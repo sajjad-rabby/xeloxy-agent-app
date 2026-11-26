@@ -11,6 +11,8 @@
 use serde::{Deserialize, Serialize};
 use xeloxy_core::{now_ms, EngineChoice};
 
+use crate::automation::RunStatus;
+
 /// A conversation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Conversation {
@@ -144,6 +146,86 @@ impl ConversationMessage {
     }
 }
 
+/// A message waiting to be delivered to a conversation.
+///
+/// Queue items live in the task store rather than in the interface so a
+/// queued or steering message survives a restart. The delivery and status
+/// values are stored as stable strings because they are part of the durable
+/// on-disk contract.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QueuedMessage {
+    /// Stable queue-item id, e.g. `qmsg_...`.
+    pub id: String,
+    /// The XELOXY conversation the message belongs to.
+    pub conversation_id: String,
+    /// The message text.
+    pub text: String,
+    /// How the message is delivered: `send`, `queue`, or `steer`.
+    pub delivery: String,
+    /// The run that owns this delivery.
+    pub run_id: String,
+    /// The model selected for the queued delivery.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// The reasoning effort selected for the queued delivery.
+    #[serde(default)]
+    pub effort: Option<String>,
+    /// The engine selected for the queued delivery.
+    #[serde(default)]
+    pub engine: Option<String>,
+    /// The workspace selected for the queued delivery.
+    #[serde(default)]
+    pub workspace: Option<String>,
+    /// The run that owns a steer request, when the request belongs to one.
+    #[serde(default)]
+    pub owner_run_id: Option<String>,
+    /// Monotonic priority among steer items in the same conversation.
+    #[serde(default)]
+    pub steer_order: Option<u64>,
+    /// When the item was created.
+    pub created_at_ms: u64,
+    /// Delivery state: `queued`, `sending`, `admitted`, `running`, `unknown`,
+    /// `completed`, `failed`, or `cancelled`.
+    pub status: String,
+    /// Why the item failed or was cancelled.
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// The engine message id observed for the admission.
+    #[serde(default)]
+    pub admission_message_id: Option<String>,
+    /// How many delivery attempts have been made.
+    #[serde(default)]
+    pub attempts: u64,
+    /// When the item was last changed.
+    pub updated_at_ms: u64,
+}
+
+impl QueuedMessage {
+    /// Start a queued message with a stable id and initial delivery state.
+    pub fn new(conversation_id: &str, text: &str, delivery: &str, run_id: &str) -> Self {
+        let now = now_ms();
+        Self {
+            id: format!("qmsg_{}", uuid::Uuid::new_v4().simple()),
+            conversation_id: conversation_id.to_string(),
+            text: text.to_string(),
+            delivery: delivery.to_string(),
+            run_id: run_id.to_string(),
+            model: None,
+            effort: None,
+            engine: None,
+            workspace: None,
+            owner_run_id: None,
+            steer_order: None,
+            created_at_ms: now,
+            status: "queued".to_string(),
+            reason: None,
+            admission_message_id: None,
+            attempts: 0,
+            updated_at_ms: now,
+        }
+    }
+}
+
 /// One part of a message.
 ///
 /// A transcript holds more than prose: a tool call, its result and an
@@ -246,6 +328,23 @@ pub struct RunBinding {
     #[serde(default)]
     pub engine_session: Option<String>,
     pub started_at_ms: u64,
+    /// How the run ended.
+    ///
+    /// Older records were only written after a successful answer, so they
+    /// read as succeeded when this field is absent.
+    #[serde(default = "legacy_run_status")]
+    pub status: RunStatus,
+    /// Why a failed run stopped, when it stopped because of an error.
+    #[serde(default)]
+    pub error: Option<String>,
+    /// When the run stopped, when it is no longer running.
+    #[serde(default)]
+    pub finished_at_ms: Option<u64>,
+}
+
+/// The status assumed for a run record written before statuses existed.
+fn legacy_run_status() -> RunStatus {
+    RunStatus::Succeeded
 }
 
 /// The name of a folder, used as a title when the user gave none.

@@ -20,7 +20,7 @@
 //!   UI.
 
 use serde::{Deserialize, Serialize};
-use xeloxy_core::Result;
+use xeloxy_core::{Delivery, Result};
 
 use crate::client::EngineClient;
 
@@ -63,6 +63,8 @@ pub struct PromptOutcome {
     /// reports one.
     #[serde(default)]
     pub model: Option<String>,
+    /// The delivery mode the transport used.
+    pub delivery: Delivery,
 }
 
 /// Sends prompts over the V2 contract.
@@ -112,16 +114,41 @@ impl PromptDispatcher {
         session_id: &str,
         text: &str,
         model: Option<(&str, &str)>,
+        delivery: Option<Delivery>,
     ) -> Result<PromptOutcome> {
+        let delivery = delivery.unwrap_or_default();
         // The receipt proves the message was admitted into the inbox. The
         // answer itself arrives on the event stream.
-        self.client.prompt_v2(session_id, text, None).await?;
+        let engine_delivery = engine_delivery(delivery)?;
+        let receipt = self
+            .client
+            .prompt_v2(session_id, text, engine_delivery)
+            .await?;
         Ok(PromptOutcome {
             reply: None,
             transport: self.transport,
             session_id: session_id.to_string(),
             model: model.map(|(provider, model)| format!("{provider}/{model}")),
+            delivery: if receipt.delivery.eq_ignore_ascii_case("steer") {
+                Delivery::Steer
+            } else {
+                delivery
+            },
         })
+    }
+}
+
+/// The V2 delivery value for one XELOXY delivery mode.
+///
+/// A queue item is admitted by XELOXY itself, so it never reaches this
+/// transport. Only an active-session steer is carried by the engine.
+fn engine_delivery(delivery: Delivery) -> Result<Option<&'static str>> {
+    match delivery {
+        Delivery::Send => Ok(None),
+        Delivery::Steer => Ok(Some("steer")),
+        Delivery::Queue => Err(xeloxy_core::XeloxyError::Engine(
+            "a queued prompt is admitted by XELOXY, not by the engine transport".to_string(),
+        )),
     }
 }
 
@@ -139,5 +166,12 @@ mod tests {
     fn the_transport_serialises_with_a_stable_name() {
         let json = serde_json::to_string(&PromptTransport::V2).unwrap();
         assert_eq!(json, "\"v2\"");
+    }
+
+    #[test]
+    fn only_steer_reaches_the_engine_as_a_delivery_value() {
+        assert_eq!(engine_delivery(Delivery::Send).unwrap(), None);
+        assert_eq!(engine_delivery(Delivery::Steer).unwrap(), Some("steer"));
+        assert!(engine_delivery(Delivery::Queue).is_err());
     }
 }
