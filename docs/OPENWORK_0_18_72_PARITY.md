@@ -193,8 +193,10 @@ Remaining work:
 
 9. Run focused tests, the full workspace gate, the frontend smoke/visual gates,
    and an installed-build smoke test before any private push.
-10. Release-build `0.1.1`, verify the staged release layout, build and verify
-    the installer, and record the release artifacts.
+10. Drive the desktop takeover controls against a real Windows application on
+    a live desktop. The payload was built and verified and the plugin load was
+    proved against the pinned engine, but the controls themselves have not
+    been exercised against a running window.
 
 ## Verification standard
 

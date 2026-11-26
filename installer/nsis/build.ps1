@@ -43,20 +43,50 @@ Copy-Item -LiteralPath $computerHelper -Destination (Join-Path $payload "xeloxy-
 Copy-Item -LiteralPath $computerPlugin -Destination (Join-Path $payload "plugins") -Recurse
 
 # Verify the copied payload against the versioned checksums before packing.
-$checksums = Get-Content -LiteralPath (Join-Path $release "checksums.txt")
-foreach ($line in $checksums) {
+#
+# Every file in the payload is checked, and every recorded checksum has to
+# belong to a file in the payload. A payload file with no recorded hash
+# would be an unverified file travelling inside the setup, so it is a
+# failure rather than a file to skip.
+$checksums = @{}
+foreach ($line in (Get-Content -LiteralPath (Join-Path $release "checksums.txt"))) {
   if ([string]::IsNullOrWhiteSpace($line)) { continue }
   $parts = $line -split '\s+', 2
-  $hash = (Get-FileHash -LiteralPath (Join-Path $payload $parts[1]) -Algorithm SHA256).Hash.ToLowerInvariant()
-  if ($hash -ne $parts[0]) { throw "payload hash mismatch for $($parts[1])" }
+  $checksums[$parts[1]] = $parts[0]
 }
-"payload verified against checksums.txt"
+
+function Get-PayloadRelativePath([string]$Root, [string]$Path) {
+  $rootFull = [System.IO.Path]::GetFullPath($Root).TrimEnd('\') + '\'
+  $pathFull = [System.IO.Path]::GetFullPath($Path)
+  if ($pathFull.StartsWith($rootFull, [System.StringComparison]::OrdinalIgnoreCase)) {
+    return $pathFull.Substring($rootFull.Length)
+  }
+  return $pathFull
+}
+
+$payloadFiles = @(Get-ChildItem -LiteralPath $payload -Recurse -File)
+foreach ($file in $payloadFiles) {
+  $relative = (Get-PayloadRelativePath $payload $file.FullName).Replace('\', '/')
+  if (-not $checksums.ContainsKey($relative)) {
+    throw "payload file has no recorded checksum: $relative"
+  }
+  $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+  if ($hash -ne $checksums[$relative]) { throw "payload hash mismatch for $relative" }
+}
+"payload verified against checksums.txt ($($payloadFiles.Count) file(s))"
 
 # Build. APP_VERSION is passed to NSIS so the setup name, registry version and
 # displayed version all come from one value.
 Push-Location $source
 try {
-  & $nsis "/DAPP_VERSION=$Version" (Join-Path $source "xeloxy.nsi") 2>&1 | Select-Object -Last 25
+  $previousPreference = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try {
+    & $nsis "/DAPP_VERSION=$Version" (Join-Path $source "xeloxy.nsi") 2>&1 |
+      ForEach-Object { $_.ToString() } | Select-Object -Last 25 | Write-Host
+  } finally {
+    $ErrorActionPreference = $previousPreference
+  }
   if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit $LASTEXITCODE" }
 } finally {
   Pop-Location

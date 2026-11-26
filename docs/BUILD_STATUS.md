@@ -189,8 +189,7 @@ Focused working-tree verification passed:
 | `node --test test/plugin.test.ts` in `plugins/xeloxy-computer` | 9 passed, 0 failed |
 | `node --test tools/ui-smoke/*.test.mjs` | 31 passed, 0 failed |
 
-These 717 focused checks are not the full workspace gate, a release build or
-an installed-build test.
+These 717 focused checks are not the full workspace gate.
 
 Desktop IPC commands (`crates/xeloxy-desktop/src/computer.rs`) and the
 frontend computer controls (`crates/xeloxy-ui/src/assets/modules/computer.js`)
@@ -199,9 +198,19 @@ answer in typed DTOs, and never carry a native identity or a credential; the
 four-button cluster stays hidden in a plain browser tab. A live desktop check
 against a real native helper has not run yet.
 
-None of the above has been release-built as `0.1.1`, and none of the `0.1.1`
-release artifacts (binaries, installer, checksums, SBOM, publication) exists
-yet.
+The `0.1.1` release has since been built and verified locally:
+
+| Artifact | Path | Size | SHA-256 |
+| --- | --- | ---: | --- |
+| Setup | `E:\XELOXY-Rust\release\XELOXY-Setup-0.1.1-x64.exe` | 96,887,920 bytes | `1cb593d87457b22099d725ea75f0b7d7347da9c85e8a2c1dba91a0cec611a229` |
+| Sidecar | `E:\XELOXY-Rust\release\XELOXY-Setup-0.1.1-x64.exe.sha256` | 93 bytes | — |
+| Release folder | `E:\XELOXY-Rust\release\0.1.1\` | 14 files | `checksums.txt` records each one |
+
+`packaging/windows/verify-release-layout.ps1` proved both runtime lookups
+against the pinned OpenCode engine, and `packaging/windows/verify-installer.ps1`
+passed 27 install, upgrade and uninstall checks in an isolated staging
+folder. The setup has not been signed, shipped or published, and the
+published `0.1.0` artifacts are unchanged.
 
 ## Not built here
 

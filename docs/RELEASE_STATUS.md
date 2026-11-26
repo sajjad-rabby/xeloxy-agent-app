@@ -134,16 +134,54 @@ distribution on that basis. The release does not claim a public signature,
 SmartScreen reputation, cleared portrait rights, or completion of the
 user-dependent checks listed above.
 
-## 0.1.1 under preparation
+## 0.1.1 built and verified locally
 
 The workspace package version is `0.1.1` (`Cargo.toml`, `[workspace.package]`),
-on branch `wip/phase0-2026-11-07`. The `0.1.1` release has not been built,
-shipped, signed or published, and the `0.1.1` release gate has not run. This
-section describes work that is implemented and unit-tested in the working tree
-and prepared for `0.1.1`; it does not state that `0.1.1` has been built,
-installed, tested as a release, signed or published.
+on branch `wip/phase0-2026-11-07`. The `0.1.1` release has been built and
+verified locally. It has **not** been shipped, signed or published, and the
+published `0.1.0` artifacts are unchanged.
 
-The local computer-takeover and crew foundation implemented in the tree:
+### 0.1.1 artifacts
+
+| Artifact | Path | Size | SHA-256 |
+| --- | --- | ---: | --- |
+| Setup | `E:\XELOXY-Rust\release\XELOXY-Setup-0.1.1-x64.exe` | 96,887,920 bytes | `1cb593d87457b22099d725ea75f0b7d7347da9c85e8a2c1dba91a0cec611a229` |
+| Sidecar | `E:\XELOXY-Rust\release\XELOXY-Setup-0.1.1-x64.exe.sha256` | 93 bytes | — |
+| Release folder | `E:\XELOXY-Rust\release\0.1.1\` | 14 files | `checksums.txt` records each one |
+
+The release folder holds `xeloxy.exe`, `xeloxy-desktop.exe`,
+`xeloxy-installer.exe`, `xeloxy-computer.exe`, the pinned engine at
+`engine/opencode2.exe`, the OpenCode computer plugin at
+`plugins/xeloxy-computer/`, `checksums.txt` and `RELEASE.md`.
+
+The published `0.1.0` setup is untouched: `XELOXY-Setup-0.1.0-x64.exe` is
+still 95,241,129 bytes with SHA-256
+`1eddcf35ddb888ae521914c92e445cb8d656c03a6863ca6e6471c4e45796d722`.
+
+### 0.1.1 release checks that ran
+
+- `packaging/windows/build-release.ps1` staged the release folder and
+  recorded the checksums.
+- `packaging/windows/verify-release-layout.ps1` confirmed both runtime
+  lookups: the helper sits beside the executable as
+  `default_helper_path()` resolves it, and the plugin sits at
+  `plugins/xeloxy-computer` with `index.ts` as its root entry. The pinned
+  OpenCode engine 2.0.26 loaded that exact folder in an isolated profile,
+  and the engine's own log recorded the load.
+- `installer/nsis/build.ps1` verified all 14 payload files against
+  `checksums.txt` and built the setup with NSIS 3.13.
+- `packaging/windows/verify-installer.ps1` ran 27 checks in an isolated
+  staging folder: fresh install, payload and hash checks, the Apps &
+  Features entry, the Start Menu group, an upgrade that kept the profile,
+  and an uninstall that removed the program files, the plugin folder, the
+  registry entry and the Start Menu group while preserving the profile.
+  All 27 passed.
+
+The live profile was not used as a test target, and XELOXY was not installed
+on this machine before the check.
+
+The work that is implemented and unit-tested in the working tree and prepared
+for `0.1.1`:
 
 - Native helper (`crates/xeloxy-computer/`): newline-delimited JSON over
   stdin/stdout, typed commands, one retained source PNG per observation,
@@ -199,7 +237,7 @@ The 717 focused working-tree checks recorded in `docs/BUILD_STATUS.md` passed.
 They cover the native helper, broker, bridge, NDJSON adapter, engine-session
 binding, plugin, desktop IPC commands, frontend computer controls, the
 disassembler, the queue and subagent slices. They do not replace the full
-workspace gate, a release build or an installed-build test.
+workspace gate.
 
 The desktop IPC commands (`crates/xeloxy-desktop/src/computer.rs`) and the
 frontend computer controls (`crates/xeloxy-ui/src/assets/modules/computer.js`)
@@ -208,7 +246,9 @@ answer in typed DTOs, and never carry a native identity or a credential; the
 four-button cluster stays hidden in a plain browser tab. A live desktop check
 against a real native helper has not run yet.
 
-The `0.1.1` gate still has to exercise the native helper and authenticated
-bridge on a live Windows desktop, verify plugin loading from an installed
-layout, build and verify the complete payload, and record the release
-artifacts. None of those release checks has run for `0.1.1`.
+What the `0.1.1` gate still has to do: exercise the native helper and the
+authenticated bridge on a live Windows desktop with a real window under
+control, and run the application from an installed layout. The payload was
+built and verified and the plugin load was proved against the pinned engine,
+but the takeover controls themselves have not been driven against a running
+Windows application.

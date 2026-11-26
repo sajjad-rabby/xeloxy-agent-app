@@ -60,7 +60,18 @@ if ([string]$tauriConfig.version -ne $Version) {
 Push-Location $RepoRoot
 try {
   Write-Host "[XELOXY] building release $Version..." -ForegroundColor Cyan
-  cargo build --release -p xeloxy -p xeloxy-desktop -p xeloxy-installer -p xeloxy-computer
+  # Cargo writes its progress to stderr. Under `Stop` a native command that
+  # writes to stderr is treated as a terminating error, so the build would
+  # end at the first "Compiling" line. The preference is lowered for the
+  # build and the exit code is what decides whether it worked.
+  $previousPreference = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try {
+    & cargo build --release -p xeloxy -p xeloxy-desktop -p xeloxy-installer -p xeloxy-computer 2>&1 |
+      ForEach-Object { $_.ToString() } | Write-Host
+  } finally {
+    $ErrorActionPreference = $previousPreference
+  }
   if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed" }
 } finally {
   Pop-Location
@@ -79,6 +90,21 @@ foreach ($item in $required) {
   }
 }
 
+# The path of a file inside the release folder, relative to the folder.
+#
+# `[System.IO.Path]::GetRelativePath` is not available in the Windows
+# PowerShell that ships with Windows, so the path is made relative here.
+# The comparison is on the full path, so a file outside the folder is
+# reported by its own name rather than silently given a wrong relative path.
+function Get-ReleaseRelativePath([string]$Root, [string]$Path) {
+  $rootFull = [System.IO.Path]::GetFullPath($Root).TrimEnd('\') + '\'
+  $pathFull = [System.IO.Path]::GetFullPath($Path)
+  if ($pathFull.StartsWith($rootFull, [System.StringComparison]::OrdinalIgnoreCase)) {
+    return $pathFull.Substring($rootFull.Length)
+  }
+  return $pathFull
+}
+
 New-Item -ItemType Directory -Path (Join-Path $Stage "engine") -Force | Out-Null
 foreach ($item in $required) {
   Copy-Item -LiteralPath (Join-Path $RepoRoot $item.Source) -Destination (Join-Path $Stage $item.Name)
@@ -93,7 +119,7 @@ Copy-Item -LiteralPath $PluginSource -Destination (Join-Path $Stage "plugins") -
 
 $files = Get-ChildItem -LiteralPath $Stage -Recurse -File | Sort-Object FullName
 $checksumLines = foreach ($file in $files) {
-  $relative = [System.IO.Path]::GetRelativePath($Stage, $file.FullName).Replace('\', '/')
+  $relative = (Get-ReleaseRelativePath $Stage $file.FullName).Replace('\', '/')
   $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
   "$hash  $relative"
 }
@@ -104,7 +130,7 @@ $checksumLines = foreach ($file in $files) {
 )
 
 $rows = foreach ($file in $files) {
-  $relative = [System.IO.Path]::GetRelativePath($Stage, $file.FullName).Replace('\', '/')
+  $relative = (Get-ReleaseRelativePath $Stage $file.FullName).Replace('\', '/')
   $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
   "| ``$relative`` | $($file.Length) | ``$hash`` |"
 }

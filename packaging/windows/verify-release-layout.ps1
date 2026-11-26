@@ -144,12 +144,31 @@ try {
   # directory, so that is what is compared. The comparison ignores the
   # separator style and any repeated separator, because the same folder is
   # written with both styles in the same log line.
+  #
+  # The log is flushed after the engine has done its first work, so a
+  # session is created before the log is read. Creating a session is also
+  # what makes the plugin's own `setup()` run, which is the functional load
+  # check.
   $logDir = Join-Path $work "data\opencode\log"
+  try {
+    $body = @{ title = "release-layout" } | ConvertTo-Json
+    Invoke-RestMethod -Uri "http://127.0.0.1:$port/api/session" -Method Post -Headers $headers `
+      -ContentType "application/json" -Body $body -TimeoutSec 30 | Out-Null
+  } catch {
+    Fail "the engine would not create a session in the isolated profile: $($_.Exception.Message)"
+  }
+
   $loading = @()
-  if (Test-Path -LiteralPath $logDir) {
-    $loading = Get-ChildItem -LiteralPath $logDir -File |
-      ForEach-Object { Select-String -Path $_.FullName -Pattern "loading plugin" } |
-      ForEach-Object { $_.Line }
+  $logDeadline = (Get-Date).AddSeconds(45)
+  while ((Get-Date) -lt $logDeadline) {
+    Start-Sleep -Milliseconds 700
+    $loading = @()
+    if (Test-Path -LiteralPath $logDir) {
+      $loading = @(Get-ChildItem -LiteralPath $logDir -File |
+        ForEach-Object { Select-String -Path $_.FullName -Pattern "loading plugin" } |
+        ForEach-Object { $_.Line })
+    }
+    if ($loading.Count -gt 0) { break }
   }
   if (-not $loading) {
     Fail "the engine logged no plugin load"

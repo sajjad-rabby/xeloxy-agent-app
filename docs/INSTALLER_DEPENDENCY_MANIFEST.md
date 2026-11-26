@@ -2,10 +2,10 @@
 
 This lists what the customer setup carries, what it checks for and what it
 never installs. It is the dependency and payload manifest for the installer.
-`0.1.0` is the shipped release; `0.1.1` is under preparation from the working
-tree and has not been release-built, installed, tested as a release, signed or
-published. No `0.1.1` hashes appear in this document because the release build
-has not happened; checksums are written to `checksums.txt` at release time.
+`0.1.0` is the published release; `0.1.1` has been built and verified
+locally but has not been signed or published. The `0.1.1` hashes are in
+`E:\XELOXY-Rust\release\0.1.1\checksums.txt`, and the setup's own hash is in
+`E:\XELOXY-Rust\release\XELOXY-Setup-0.1.1-x64.exe.sha256`.
 
 ## Bundled in the shipped 0.1.0 setup
 
@@ -32,10 +32,10 @@ The hashes below are the last shipped release, `0.1.0`, recorded in
 | `xeloxy-installer.exe` | 1,150,464 | `70d2980d28b77c4a6dadcddf25388c3e450fcb37b921fdaaa220bae42d8cbe4b` |
 | `engine/opencode2.exe` | 212,567,080 | `e13e57a7f6b7abddec887e0b2d912d22484077c50dff5bed4f3199bcf63b6088` |
 
-## 0.1.1 payload contract under preparation
+## The 0.1.1 payload
 
-The current source-tree release and installer scripts define a larger payload
-for `0.1.1`:
+The `0.1.1` release and installer scripts define a larger payload, and that
+payload has now been built and verified:
 
 | Item | Role and required location |
 | --- | --- |
@@ -55,12 +55,28 @@ payload contains it. The production adapter looks for
 `engine_config` searches for the plugin beside the program and then through
 bounded development-tree ancestor paths.
 
-This is a source-tree payload contract, not a built or installed `0.1.1`
-package. The release scripts, installer contract, local computer broker,
-production adapter, authenticated bridge, OpenCode plugin and durable
-engine-session binding are implemented in the working tree. No `0.1.1`
-binary, installer, checksum, installed-layout check or release verification
-is claimed here.
+The release was built and verified:
+
+- `packaging/windows/build-release.ps1` staged
+  `E:\XELOXY-Rust\release\0.1.1\` with all 14 payload files and recorded
+  each one's hash in `checksums.txt`.
+- `packaging/windows/verify-release-layout.ps1` confirmed that the helper
+  sits where `default_helper_path()` looks for it and that the plugin sits
+  where `engine_config` names it, and the pinned OpenCode engine loaded that
+  exact plugin folder in an isolated profile.
+- `installer/nsis/build.ps1` checked every payload file against
+  `checksums.txt` before packing, and produced
+  `E:\XELOXY-Rust\release\XELOXY-Setup-0.1.1-x64.exe`
+  (96,887,920 bytes, SHA-256
+  `1cb593d87457b22099d725ea75f0b7d7347da9c85e8a2c1dba91a0cec611a229`).
+- `packaging/windows/verify-installer.ps1` passed 27 checks in an isolated
+  staging folder: fresh install, payload and hash checks, the Apps &
+  Features entry, the Start Menu group, an upgrade that kept the profile,
+  and an uninstall that removed the program files, the plugin folder, the
+  registry entry and the Start Menu group while preserving the profile.
+
+The setup has not been signed or published. The published `0.1.0` artifacts
+are unchanged.
 
 ## Checked on the machine
 

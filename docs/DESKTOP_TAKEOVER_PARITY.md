@@ -18,10 +18,13 @@ commands and the frontend computer controls are implemented and covered by
 focused tests; they are described in this record. Presentation-only features
 are optional; the ownership rules are not.
 
-The `0.1.1` release build and verification have not happened. This document
-describes work that is implemented and unit-tested in the tree, prepared for
-the `0.1.1` release; it does not state that `0.1.1` has been built, installed,
-tested as a release, signed or published.
+The `0.1.1` release has been built and verified locally: the staged release
+folder, the release layout against the pinned OpenCode engine, and the
+install, upgrade and uninstall of the setup. This document describes work
+that is implemented and unit-tested in the tree and prepared for the `0.1.1`
+release; it does not state that `0.1.1` has been signed or published, and it
+does not claim that the takeover controls have been driven against a running
+Windows application.
 
 ## Source-backed reference behaviour
 
