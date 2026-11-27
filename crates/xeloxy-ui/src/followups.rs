@@ -613,6 +613,7 @@ fn request_from_item(item: &QueuedMessage) -> ChatRequest {
         engine: item.engine.clone(),
         run_id: Some(item.run_id.clone()),
         image: None,
+        capture_session: None,
         workspace: item.workspace.clone(),
         delivery: Delivery::Send,
     }

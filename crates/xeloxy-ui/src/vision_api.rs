@@ -346,6 +346,24 @@ pub struct CaptureBody {
 
 /// Control a capture session.
 pub async fn capture(State(state): State<SharedState>, Json(body): Json<CaptureBody>) -> Response {
+    /* A grant says where the frames go. The interface usually does not name
+    a provider, because the capture session already knows: it was started
+    with the model the frames are for and the destination they may reach.
+    The grant therefore takes its destination from the session when the
+    caller does not name one, and the record still says where the frames
+    went.
+
+    The destination is worked out before the capture lock is held, because
+    the provider name comes from the router, which is a separate lock. */
+    let derived = if body.action == "grant" {
+        match derive_consent(&state, &body).await {
+            Ok(consent) => Some(consent),
+            Err(error) => return capture_error(&error),
+        }
+    } else {
+        None
+    };
+
     let mut registry = state.capture.write().await;
     match body.action.as_str() {
         "start" => {
@@ -374,23 +392,12 @@ pub async fn capture(State(state): State<SharedState>, Json(body): Json<CaptureB
             };
             /* The consent is recorded with the grant, so the session's
             record says where the frames go and whether that is this
-            machine. A grant without a destination is still a grant: the
-            frames stay here and nothing is sent. */
-            if let Some(provider_id) = body.provider_id.as_deref().map(str::trim) {
-                if !provider_id.is_empty() {
-                    let consent = CaptureConsent {
-                        provider_id: provider_id.to_string(),
-                        provider: body
-                            .provider
-                            .clone()
-                            .unwrap_or_else(|| provider_id.to_string()),
-                        local: body.local.unwrap_or(false),
-                        granted_at: now_seconds(),
-                        withdrawn_at: None,
-                    };
-                    if let Err(error) = registry.grant_consent(id, consent) {
-                        return capture_error(&error);
-                    }
+            machine. The consent is derived from the session when the
+            caller did not name a destination, so a grant is never a
+            grant without a record of where the frames may go. */
+            if let Some(consent) = derived {
+                if let Err(error) = registry.grant_consent(id, consent) {
+                    return capture_error(&error);
                 }
             }
             match registry.grant(id) {
@@ -474,6 +481,88 @@ pub async fn capture_status(State(state): State<SharedState>) -> Response {
         })),
     )
         .into_response()
+}
+
+/// Work out what a capture grant consents to.
+///
+/// The caller may name the provider. When it does not, the capture session
+/// knows: it was started with the model the frames are for and the
+/// destination they may reach. A session whose frames stay on this machine
+/// consents to nothing leaving it.
+///
+/// The result is the consent the session's record carries, so the record
+/// says where the frames go and whether that is here or somewhere else.
+async fn derive_consent(
+    state: &SharedState,
+    body: &CaptureBody,
+) -> Result<CaptureConsent, CaptureError> {
+    let Some(id) = body.session_id.as_deref() else {
+        return Err(CaptureError::UnknownSession);
+    };
+    let request = {
+        let capture = state.capture.read().await;
+        let session = capture.session(id).ok_or(CaptureError::UnknownSession)?;
+        session.request.clone()
+    };
+
+    // A caller that names the provider has said where the frames go.
+    if let Some(provider_id) = body.provider_id.as_deref().map(str::trim) {
+        if !provider_id.is_empty() {
+            let provider = body
+                .provider
+                .clone()
+                .unwrap_or_else(|| provider_id.to_string());
+            return Ok(CaptureConsent {
+                provider_id: provider_id.to_string(),
+                provider,
+                local: body.local.unwrap_or(false),
+                granted_at: now_seconds(),
+                withdrawn_at: None,
+            });
+        }
+    }
+
+    // Otherwise the destination is the session's own.
+    let (provider_id, provider, model_is_local) = match request.model_id.as_deref() {
+        Some(model_id) => {
+            let router = state.router.read().await;
+            let registry = router.registry();
+            let provider_id = registry
+                .model(model_id)
+                .map(|model| model.provider_id.clone())
+                .unwrap_or_else(|| {
+                    model_id
+                        .split_once('/')
+                        .map(|(provider, _)| provider.to_string())
+                        .unwrap_or_else(|| model_id.to_string())
+                });
+            let provider = registry
+                .provider(&provider_id)
+                .map(|definition| definition.name.clone())
+                .unwrap_or_else(|| provider_id.clone());
+            let local = registry
+                .model(model_id)
+                .map(|model| model.local)
+                .or_else(|| {
+                    registry
+                        .provider(&provider_id)
+                        .map(|definition| definition.is_local())
+                })
+                .unwrap_or(false);
+            (provider_id, provider, local)
+        }
+        None => ("local-only".to_string(), "this machine".to_string(), true),
+    };
+
+    Ok(CaptureConsent {
+        provider_id,
+        provider,
+        // A session that keeps the frames here consents to nothing leaving
+        // it, whatever model it happens to name.
+        local: !request.destination.transmits() || model_is_local,
+        granted_at: now_seconds(),
+        withdrawn_at: None,
+    })
 }
 
 fn capture_ok(body: serde_json::Value) -> Response {
@@ -741,5 +830,186 @@ mod tests {
         )
         .await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    }
+
+    /// Start a camera session and return its id.
+    async fn start_camera(
+        state: &SharedState,
+        destination: FrameDestination,
+        model_id: Option<&str>,
+    ) -> String {
+        devices(
+            State(state.clone()),
+            Json(DevicesBody {
+                devices: vec![DeviceEntry {
+                    id: "cam-0".to_string(),
+                    label: Some("Test camera".to_string()),
+                }],
+            }),
+        )
+        .await;
+
+        let started = capture(
+            State(state.clone()),
+            Json(CaptureBody {
+                action: "start".to_string(),
+                source: Some(CaptureSource::Camera),
+                mode: Some(CaptureMode::Snapshot),
+                device_id: Some("cam-0".to_string()),
+                interval_ms: None,
+                max_duration_s: None,
+                destination: Some(destination),
+                retention: None,
+                model_id: model_id.map(str::to_string),
+                session_id: None,
+                provider_id: None,
+                provider: None,
+                local: None,
+            }),
+        )
+        .await;
+        assert_eq!(started.status(), StatusCode::OK);
+        let body: serde_json::Value = serde_json::from_slice(
+            &axum::body::to_bytes(started.into_body(), usize::MAX)
+                .await
+                .expect("the body is read"),
+        )
+        .expect("the body is json");
+        body["session"]["id"]
+            .as_str()
+            .expect("the session id")
+            .to_string()
+    }
+
+    /// A grant without a provider, which is what the interface sends.
+    async fn grant(state: &SharedState, session_id: &str, provider_id: Option<&str>) {
+        let response = capture(
+            State(state.clone()),
+            Json(CaptureBody {
+                action: "grant".to_string(),
+                source: None,
+                mode: None,
+                device_id: None,
+                interval_ms: None,
+                max_duration_s: None,
+                destination: None,
+                retention: None,
+                model_id: None,
+                session_id: Some(session_id.to_string()),
+                provider_id: provider_id.map(str::to_string),
+                provider: None,
+                local: None,
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    /// A grant that names no provider still records where the frames go.
+    ///
+    /// The interface grants the camera without naming a provider, because
+    /// the capture session already knows the model the frames are for. The
+    /// grant used to be recorded with no destination at all, and the chat
+    /// path then refused the frame: the person allowed the camera and the
+    /// agent still could not see anything.
+    #[tokio::test]
+    async fn a_grant_without_a_provider_records_the_destinations_of_the_session() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let state = test_state(dir.path()).await;
+
+        let session_id = start_camera(
+            &state,
+            FrameDestination::VisionModel,
+            Some("nvidia-nim/nemotron-3.5-super-vl"),
+        )
+        .await;
+        grant(&state, &session_id, None).await;
+
+        let session = state
+            .capture
+            .read()
+            .await
+            .session(&session_id)
+            .cloned()
+            .expect("the session");
+        let consent = session.consent.expect("the consent was recorded");
+        assert_eq!(consent.provider_id, "nvidia-nim");
+        assert!(consent.is_live());
+        assert!(!consent.local, "the frames leave this machine");
+    }
+
+    /// A grant on a session that keeps the frames here consents to nothing
+    /// leaving the machine.
+    #[tokio::test]
+    async fn a_grant_on_a_local_session_consents_to_nothing_leaving_the_machine() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let state = test_state(dir.path()).await;
+
+        let session_id = start_camera(&state, FrameDestination::LocalOnly, None).await;
+        grant(&state, &session_id, None).await;
+
+        let session = state
+            .capture
+            .read()
+            .await
+            .session(&session_id)
+            .cloned()
+            .expect("the session");
+        let consent = session.consent.expect("the consent was recorded");
+        assert_eq!(consent.provider_id, "local-only");
+        assert!(consent.local, "the frames stay on this machine");
+    }
+
+    /// A grant that names a provider keeps that provider.
+    #[tokio::test]
+    async fn a_grant_that_names_a_provider_keeps_it() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let state = test_state(dir.path()).await;
+
+        let session_id = start_camera(
+            &state,
+            FrameDestination::VisionModel,
+            Some("nvidia-nim/nemotron-3.5-super-vl"),
+        )
+        .await;
+        grant(&state, &session_id, Some("openai")).await;
+
+        let session = state
+            .capture
+            .read()
+            .await
+            .session(&session_id)
+            .cloned()
+            .expect("the session");
+        let consent = session.consent.expect("the consent was recorded");
+        assert_eq!(consent.provider_id, "openai");
+    }
+
+    /// A grant for a session that is not there is refused.
+    #[tokio::test]
+    async fn a_grant_for_an_unknown_session_is_refused() {
+        let dir = tempfile::tempdir().expect("a temporary directory");
+        let state = test_state(dir.path()).await;
+
+        let response = capture(
+            State(state.clone()),
+            Json(CaptureBody {
+                action: "grant".to_string(),
+                source: None,
+                mode: None,
+                device_id: None,
+                interval_ms: None,
+                max_duration_s: None,
+                destination: None,
+                retention: None,
+                model_id: None,
+                session_id: Some("capture-does-not-exist".to_string()),
+                provider_id: None,
+                provider: None,
+                local: None,
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
 }

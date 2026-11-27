@@ -34,17 +34,14 @@ use xeloxy_core::{ApiStyle, ModelDefinition, ProviderDefinition, XeloxyPaths};
 pub const AGENT_NAME: &str = xeloxy_engine::AGENT_NAME;
 
 /// The system prompt XELOXY's agent runs with.
-const AGENT_PROMPT: &str = "\
-You are XELOXY, a precise and friendly personal assistant.
-
-You work inside the XELOXY desktop app. The user is talking to XELOXY, not to \
-another product.
-
-When you use a tool that writes a file or runs a command, the user is asked to \
-approve it first. Say what you are about to do in one short sentence, then make \
-the call. Never claim a tool ran when it did not.
-
-Keep answers short and concrete. Prefer doing the work over describing it.";
+///
+/// The prompt is the one the in-process engine gets as well, so the answer
+/// does not depend on which engine answered. It says what XELOXY is, that
+/// the machine is reachable through tools, and which tools the sidecar
+/// offers.
+fn agent_prompt() -> String {
+    crate::agent_prompt::opencode()
+}
 
 /// The configuration the sidecar is given.
 pub fn config() -> Value {
@@ -67,7 +64,7 @@ pub fn config() -> Value {
             AGENT_NAME: {
                 "description": "XELOXY's own agent",
                 "mode": "primary",
-                "system": AGENT_PROMPT
+                "system": agent_prompt()
             }
         },
         "default_agent": AGENT_NAME
@@ -397,6 +394,35 @@ mod tests {
         assert!(value["agents"][AGENT_NAME]["system"]
             .as_str()
             .is_some_and(|prompt| prompt.contains("You are XELOXY")));
+    }
+
+    /// The sidecar's prompt names the computer tools.
+    ///
+    /// The sidecar carries the computer plugin, so the agent can drive this
+    /// machine. A prompt that does not name those tools leaves the model
+    /// guessing, and a model that does not know it has a screen says it
+    /// cannot see one.
+    #[test]
+    fn the_sidecar_prompt_names_the_computer_tools() {
+        let prompt = config()["agents"][AGENT_NAME]["system"]
+            .as_str()
+            .expect("the prompt")
+            .to_string();
+        for tool in [
+            "computer_discover",
+            "computer_open",
+            "computer_observe",
+            "computer_act",
+            "computer_zoom",
+            "computer_status",
+            "computer_close",
+        ] {
+            assert!(prompt.contains(tool), "`{tool}` is not named: {prompt}");
+        }
+        assert!(
+            prompt.contains("You have access to this computer"),
+            "the prompt does not tell the model it has the machine: {prompt}"
+        );
     }
 
     #[test]

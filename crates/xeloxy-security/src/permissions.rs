@@ -41,6 +41,14 @@ pub enum Capability {
     GitWrite,
     /// Change XELOXY settings.
     Settings,
+    /// Read the application's own status.
+    ///
+    /// The engines, the connected providers, the model in use and the
+    /// workspace are facts about this machine, and reading them changes
+    /// nothing. A model that cannot read them answers from memory, and a
+    /// model that answers from memory says the OpenCode engine is not
+    /// running while it is.
+    AppState,
 }
 
 impl Capability {
@@ -62,6 +70,7 @@ impl Capability {
             Capability::Git => "git",
             Capability::GitWrite => "git_write",
             Capability::Settings => "settings",
+            Capability::AppState => "app_state",
         }
     }
 
@@ -83,6 +92,7 @@ impl Capability {
             "git" => Capability::Git,
             "git_write" => Capability::GitWrite,
             "settings" => Capability::Settings,
+            "app_state" => Capability::AppState,
             _ => return None,
         })
     }
@@ -147,7 +157,12 @@ impl PermissionSet {
     /// A minimal set: read-only inside the workspace.
     pub fn read_only() -> Self {
         Self {
-            allow: vec![Capability::FsRead, Capability::Memory, Capability::Git],
+            allow: vec![
+                Capability::FsRead,
+                Capability::Memory,
+                Capability::Git,
+                Capability::AppState,
+            ],
             ask: vec![],
             deny: vec![
                 Capability::FsWrite,
@@ -174,6 +189,7 @@ impl PermissionSet {
                 Capability::FsWrite,
                 Capability::Memory,
                 Capability::Git,
+                Capability::AppState,
             ],
             ask: vec![
                 Capability::FsDelete,
@@ -189,6 +205,21 @@ impl PermissionSet {
             ],
             deny: vec![Capability::Settings],
         }
+    }
+
+    /// The set an assistant runs with.
+    ///
+    /// It is the default agent set with one change: a write is asked about
+    /// rather than granted. The sidecar's configuration asks before an edit
+    /// and before a command, and the two engines have to behave the same way
+    /// — otherwise the answer depends on which engine the person happened to
+    /// pick, and the stricter engine looks broken.
+    pub fn assistant() -> Self {
+        let mut set = Self::default_agent();
+        set.allow
+            .retain(|capability| *capability != Capability::FsWrite);
+        set.ask.push(Capability::FsWrite);
+        set
     }
 
     /// Decide whether a capability may be used.
@@ -329,6 +360,43 @@ mod tests {
             set.decide(Capability::FsWrite).decision,
             Decision::NeedsApproval
         );
+    }
+
+    /// The assistant set asks before a write and before a command.
+    ///
+    /// The sidecar's configuration asks before an edit and before a shell,
+    /// so the in-process engine has to ask as well. Otherwise the answer
+    /// depends on which engine the person happened to pick, and the
+    /// stricter engine looks broken.
+    #[test]
+    fn the_assistant_set_asks_before_a_write_and_before_a_command() {
+        let set = PermissionSet::assistant();
+        assert_eq!(
+            set.decide(Capability::FsWrite).decision,
+            Decision::NeedsApproval
+        );
+        assert_eq!(
+            set.decide(Capability::Shell).decision,
+            Decision::NeedsApproval
+        );
+        assert_eq!(set.decide(Capability::FsRead).decision, Decision::Allow);
+        assert_eq!(set.decide(Capability::AppState).decision, Decision::Allow);
+    }
+
+    /// The app's own status is readable by default.
+    ///
+    /// A model that cannot read it answers from memory, and a model that
+    /// answers from memory says the OpenCode engine is not running while it
+    /// is.
+    #[test]
+    fn the_status_of_the_app_is_readable_by_default() {
+        for set in [
+            PermissionSet::read_only(),
+            PermissionSet::default_agent(),
+            PermissionSet::assistant(),
+        ] {
+            assert_eq!(set.decide(Capability::AppState).decision, Decision::Allow);
+        }
     }
 
     #[test]

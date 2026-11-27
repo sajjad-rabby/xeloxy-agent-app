@@ -1140,6 +1140,12 @@ export const actions = {
           ...selection,
           ...(brain ? { model: brain } : {}),
           ...(state.pendingFrame ? { image: state.pendingFrame } : {}),
+          /* The frame belongs to a camera session, and the consent that
+             covers it belongs to that session. The backend is told which
+             one, so a frame is never sent under somebody else's grant. */
+          ...(state.pendingFrame && state.captureSession
+            ? { capture_session: state.captureSession }
+            : {}),
           ...(workspace?.path ? { workspace: workspace.path } : {}),
         },
       },

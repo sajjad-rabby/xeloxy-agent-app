@@ -56,8 +56,9 @@ pub fn select(choice: EngineChoice, engine_state: Readiness, rig_ready: bool) ->
 /// asks what the task needs and picks the engine that can serve it:
 ///
 /// * a task that needs the agent's tools (files, the shell, MCP servers)
-///   needs the OpenCode engine, because the in-process engine has no tools
-///   registered yet;
+///   needs an engine that has them. Both do now, so the OpenCode engine is
+///   preferred and the in-process engine serves the task when the sidecar
+///   is not serving;
 /// * a task with an effort level needs the in-process engine, because that
 ///   is the engine that applies the effort level;
 /// * anything else goes to the OpenCode engine when it is ready.
@@ -87,8 +88,9 @@ pub fn select_for_task(
             fallback: false,
         },
         EngineChoice::Auto => {
-            // A task that needs tools cannot be served by the in-process
-            // engine, so it never falls back to it.
+            // A task that needs tools cannot be served by an engine that has
+            // none. Both engines have them, so the primary one is preferred
+            // and the other one serves the task when the primary is down.
             if task_needs_tools(task) {
                 if engine_state == Readiness::ModelReady {
                     return EngineSelection {
@@ -100,11 +102,22 @@ pub fn select_for_task(
                         fallback: false,
                     };
                 }
+                if rig_ready {
+                    return EngineSelection {
+                        engine: EnginePath::Rig,
+                        preferred: EnginePath::OpenCode,
+                        reason: format!(
+                            "the task needs the agent's tools; the OpenCode engine is not serving ({}), so the in-process engine is used",
+                            engine_state.as_str()
+                        ),
+                        fallback: true,
+                    };
+                }
                 return EngineSelection {
                     engine: EnginePath::OpenCode,
                     preferred: EnginePath::OpenCode,
                     reason: format!(
-                        "the task needs the agent's tools; the OpenCode engine is not serving ({}), and the in-process engine has no tools yet",
+                        "the task needs the agent's tools; the OpenCode engine is not serving ({}), and the in-process engine has no provider",
                         engine_state.as_str()
                     ),
                     fallback: false,
@@ -157,8 +170,11 @@ pub fn select_for_task(
 
 /// Whether the task needs the agent's tools.
 ///
-/// The in-process engine has no tools registered yet, so a task that needs
-/// them has to go to the OpenCode engine.
+/// Both engines carry tools now, so this does not decide the engine on its
+/// own. It says the task is one the person expects the app to carry out on
+/// this machine, which is why the OpenCode engine is preferred for it and
+/// why the in-process engine is allowed to serve it when the sidecar is
+/// down.
 pub fn task_needs_tools(task: TaskClass) -> bool {
     matches!(
         task,
@@ -236,7 +252,7 @@ mod tests {
     }
 
     #[test]
-    fn a_task_that_needs_tools_never_falls_back_to_the_engine_without_tools() {
+    fn a_task_that_needs_tools_falls_back_to_the_in_process_engine() {
         let selection = select_for_task(
             EngineChoice::Auto,
             Readiness::Failed,
@@ -244,10 +260,34 @@ mod tests {
             TaskClass::FastToolCall,
             false,
         );
+        assert_eq!(selection.engine, EnginePath::Rig);
+        assert_eq!(selection.preferred, EnginePath::OpenCode);
+        assert!(selection.fallback);
+        assert!(
+            selection.reason.contains("tools"),
+            "got {:?}",
+            selection.reason
+        );
+        assert!(
+            selection.reason.contains("not serving"),
+            "got {:?}",
+            selection.reason
+        );
+    }
+
+    #[test]
+    fn a_task_that_needs_tools_names_the_primary_engine_when_nothing_can_serve_it() {
+        let selection = select_for_task(
+            EngineChoice::Auto,
+            Readiness::Failed,
+            false,
+            TaskClass::FastToolCall,
+            false,
+        );
         assert_eq!(selection.engine, EnginePath::OpenCode);
         assert!(!selection.fallback);
         assert!(
-            selection.reason.contains("no tools yet"),
+            selection.reason.contains("no provider"),
             "got {:?}",
             selection.reason
         );

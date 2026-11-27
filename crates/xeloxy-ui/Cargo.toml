@@ -25,6 +25,8 @@ rfd.workspace = true
 raw-window-handle.workspace = true
 xeloxy-security.workspace = true
 xeloxy-rig.workspace = true
+# The in-process engine's tools are built with Rig's own types.
+rig = { workspace = true }
 base64.workspace = true
 serde.workspace = true
 serde_json.workspace = true

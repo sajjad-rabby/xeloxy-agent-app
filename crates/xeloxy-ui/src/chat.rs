@@ -23,7 +23,7 @@ use xeloxy_engine::Readiness;
 use xeloxy_rig::{
     build_model, RigEngine, RigEngineConfig, RigPermissionHook, ToolCapabilities, Turn,
 };
-use xeloxy_security::{ApprovalGate, PermissionSet};
+use xeloxy_security::ApprovalGate;
 use xeloxy_tasks::{ConversationMessage, EngineSession, MessagePart, RunBinding, RunStatus};
 
 use crate::chat_cancel::RunPermit;
@@ -75,6 +75,13 @@ pub struct ChatRequest {
     /// same turn.
     #[serde(default)]
     pub image: Option<String>,
+    /// The capture session the frame came from.
+    ///
+    /// The interface names the session, so the consent that is honoured is
+    /// the one the person gave for that camera. A message without one still
+    /// needs a live consent, but it is not tied to a particular camera.
+    #[serde(default)]
+    pub capture_session: Option<String>,
     /// The workspace the work is in.
     ///
     /// The interface sends the workspace the chat belongs to. It decides
@@ -308,22 +315,67 @@ pub(crate) async fn execute(
         _ => None,
     };
 
+    // The frame's destination is settled first, because a consent is a
+    // promise about one destination: the frames were agreed for the model
+    // the person saw, not for every model in the catalogue.
+    let mut note = None;
+    let mut frame_target = None;
+    let mut frame_refusal = None;
+    if frame.is_some() {
+        let router = state.router.read().await;
+        /* The "keep the frames on this machine" setting decides whether a
+        model that runs elsewhere may see the frame at all. */
+        let local_only = crate::settings_api::load(state).keep_frames_on_device;
+        let (model, refusal) = vision_choice_with(router.registry(), chosen.as_deref(), local_only);
+        match model {
+            Some(model_id) => {
+                if chosen.is_none() {
+                    chosen = Some(model_id.clone());
+                }
+                frame_target = Some(model_id);
+            }
+            None => {
+                // Nothing can see the picture. The message still goes, without
+                // the frame, and the note says why. The frame is only let go
+                // after the consent has been checked, so a withdrawn consent
+                // is still reported as one.
+                frame_refusal = Some(refusal);
+            }
+        }
+    }
+
     // A frame may only travel while a consent stands.
     //
     // The interface asks before the first frame leaves the machine, and the
     // answer is kept with the capture session. A frame that arrives without
     // a live consent is refused here, so the rule holds even if the
-    // interface is bypassed.
+    // interface is bypassed. The consent that counts is the one for the
+    // session the frame came from, and it has to cover the model the frame
+    // is about to reach.
     if frame.is_some() {
+        let named = request.capture_session.as_deref();
+        let target = frame_target.as_deref();
+        let target_is_local = match target {
+            Some(model_id) => {
+                let router = state.router.read().await;
+                router
+                    .registry()
+                    .model(model_id)
+                    .map(|model| model.local)
+                    .unwrap_or(false)
+            }
+            None => false,
+        };
         let capture = state.capture.read().await;
-        let allowed = capture.sessions().iter().any(|session| {
-            session
-                .consent
-                .as_ref()
-                .map(|c| c.is_live())
-                .unwrap_or(false)
-        });
-        if !allowed {
+        let sessions: Vec<_> = capture
+            .sessions()
+            .into_iter()
+            .cloned()
+            .filter(|session| named.is_none() || named == Some(session.id.as_str()))
+            .collect();
+
+        // The consent has to be live.
+        if !sessions.iter().any(consent_is_live) {
             return Err(abort_before_dispatch(
                 state,
                 &request,
@@ -336,29 +388,34 @@ pub(crate) async fn execute(
             )
             .await);
         }
-    }
 
-    let mut note = None;
-    if frame.is_some() {
-        let router = state.router.read().await;
-        /* The "keep the frames on this machine" setting decides whether a
-        model that runs elsewhere may see the frame at all. */
-        let local_only = crate::settings_api::load(state).keep_frames_on_device;
-        let (model, refusal) = vision_choice_with(router.registry(), chosen.as_deref(), local_only);
-        match model {
-            Some(model_id) => {
-                if chosen.is_none() {
-                    chosen = Some(model_id);
-                }
-            }
-            None => {
-                // The picture cannot be seen by anything. The message still
-                // goes, without the frame, and the note says so.
-                note = Some(format!(
-                    "The camera frame was not sent: {refusal}. The answer comes from the words alone."
-                ));
-                frame = None;
-            }
+        // The consent has to cover the destination.
+        if target.is_some()
+            && !sessions
+                .iter()
+                .any(|session| consent_covers(session, target, target_is_local))
+        {
+            return Err(abort_before_dispatch(
+                state,
+                &request,
+                &permit,
+                queued_item_id.as_deref(),
+                ChatError::Vision(
+                    "the camera frame was not sent: the camera consent does not cover this model."
+                        .to_string(),
+                ),
+            )
+            .await);
+        }
+
+        // Nothing can see the picture, so it is let go — but only now, with
+        // the consent already checked.
+        if frame_target.is_none() {
+            let refusal = frame_refusal.unwrap_or_else(|| "no model can see it".to_string());
+            note = Some(format!(
+                "The camera frame was not sent: {refusal}. The answer comes from the words alone."
+            ));
+            frame = None;
         }
     }
 
@@ -818,6 +875,47 @@ async fn abort_before_dispatch(
 ///
 /// The reason is one sentence. The catalogue holds a hundred models and a
 /// list of all of them says nothing about this message.
+/// Whether a capture session's consent is still live.
+///
+/// A withdrawn grant covers nothing. A session without a grant at all covers
+/// nothing either: the person has not said yes.
+fn consent_is_live(session: &xeloxy_vision::CaptureSession) -> bool {
+    session
+        .consent
+        .as_ref()
+        .map(|consent| consent.is_live())
+        .unwrap_or(false)
+}
+
+/// Whether a capture session's consent lets this frame travel to this model.
+///
+/// A consent is a promise about one destination. The person allowed their
+/// camera to reach the model they saw in the dialog, not every model in
+/// the catalogue, so a frame agreed for one model may not be sent to
+/// another.
+///
+/// * a session opened for a model covers that model and no other;
+/// * a session that keeps the frames on this machine covers a model that
+///   runs here and nothing else.
+fn consent_covers(
+    session: &xeloxy_vision::CaptureSession,
+    target: Option<&str>,
+    target_is_local: bool,
+) -> bool {
+    if !consent_is_live(session) {
+        return false;
+    }
+    let Some(target) = target else {
+        return false;
+    };
+    match session.request.destination {
+        xeloxy_vision::FrameDestination::LocalOnly => target_is_local,
+        xeloxy_vision::FrameDestination::VisionModel => {
+            session.request.model_id.as_deref() == Some(target)
+        }
+    }
+}
+
 /// The model that can see the camera frame, with the local-only rule.
 ///
 /// `local_only` is the "keep the frames on this machine" setting: when it
@@ -1254,15 +1352,15 @@ fn history_high_water_mark(history: &[ConversationMessage]) -> u64 {
         .unwrap_or(0)
 }
 
-/// The system preamble for a Rig run: the base instruction plus the installed
+/// The system preamble for a Rig run: the shared identity plus the installed
 /// skills. Rig has no native skill loader, so this is how it sees them.
 ///
 /// Only the skills that may be used in this workspace are included.
 fn rig_preamble(paths: &xeloxy_core::XeloxyPaths, workspace: Option<&str>) -> String {
-    let base = "You are XELOXY, a precise and friendly personal assistant.";
+    let base = crate::agent_prompt::rig();
     let skills = crate::skill_runtime::preamble(paths, workspace);
     if skills.is_empty() {
-        base.to_string()
+        base
     } else {
         format!("{base}\n\n{skills}")
     }
@@ -1390,11 +1488,18 @@ async fn run_on_rig(
 
     // The hook asks the shared gate before a tool runs. The gate is the only
     // thing that can allow it.
-    let capabilities = ToolCapabilities::new();
+    //
+    // The tools are XELOXY's own: the app's status, the files in the
+    // workspace, a command on this machine, and the tools of the MCP servers
+    // the person has connected. Without them the model could not do anything
+    // the person asked for, and it said so.
+    let turn_id = format!("rig-{}", uuid::Uuid::new_v4().simple());
+    let built = crate::rig_tools::build(state, choice.workspace, &turn_id).await;
+    let capabilities = Arc::new(built.capabilities);
     let hook = RigPermissionHook::new(
-        PermissionSet::default_agent(),
+        xeloxy_security::PermissionSet::assistant(),
         state.audit.clone(),
-        Arc::new(capabilities),
+        Arc::clone(&capabilities) as Arc<ToolCapabilities>,
     )
     .with_gate(Arc::clone(&state.approvals) as Arc<dyn ApprovalGate>)
     .with_project(choice.workspace.to_string());
@@ -1410,7 +1515,7 @@ async fn run_on_rig(
         effort: choice.effort.map(str::to_string),
     };
 
-    let engine = RigEngine::new(model, hook, Vec::new(), config);
+    let engine = RigEngine::new(model, hook, built.tools, config);
     let turns = rig_history(history);
     // The clock for the first word starts when the message is sent.
     let sent_at = Instant::now();
@@ -1827,6 +1932,98 @@ mod tests {
             model.as_deref(),
             Some("nvidia-nim/nemotron-3.5-super-vl"),
             "a model the person named was moved"
+        );
+    }
+
+    /// A capture session with a live consent.
+    fn a_session(
+        destination: xeloxy_vision::FrameDestination,
+        model_id: Option<&str>,
+        live: bool,
+    ) -> xeloxy_vision::CaptureSession {
+        xeloxy_vision::CaptureSession {
+            id: "capture-1".to_string(),
+            request: xeloxy_vision::CaptureRequest {
+                source: xeloxy_vision::CaptureSource::Camera,
+                mode: xeloxy_vision::CaptureMode::Snapshot,
+                device_id: Some("cam-0".to_string()),
+                interval_ms: None,
+                max_duration_s: None,
+                destination,
+                retention: xeloxy_vision::RetentionPolicy::Ephemeral,
+                model_id: model_id.map(str::to_string),
+            },
+            state: xeloxy_vision::CaptureState::Active,
+            started_at: 0,
+            ended_at: None,
+            frames_captured: 0,
+            frames_sent: 0,
+            frames_retained: 0,
+            stop_reason: None,
+            consent: Some(xeloxy_vision::CaptureConsent {
+                provider_id: "nvidia-nim".to_string(),
+                provider: "NVIDIA NIM".to_string(),
+                local: false,
+                granted_at: 0,
+                withdrawn_at: if live { None } else { Some(1) },
+            }),
+        }
+    }
+
+    /// A live consent covers the model it was given for.
+    #[test]
+    fn a_live_consent_covers_the_model_it_was_given_for() {
+        let session = a_session(
+            xeloxy_vision::FrameDestination::VisionModel,
+            Some("nvidia-nim/nemotron-3.5-super-vl"),
+            true,
+        );
+        assert!(consent_is_live(&session));
+        assert!(consent_covers(
+            &session,
+            Some("nvidia-nim/nemotron-3.5-super-vl"),
+            false,
+        ));
+    }
+
+    /// A withdrawn consent covers nothing.
+    #[test]
+    fn a_withdrawn_consent_covers_nothing() {
+        let session = a_session(
+            xeloxy_vision::FrameDestination::VisionModel,
+            Some("nvidia-nim/nemotron-3.5-super-vl"),
+            false,
+        );
+        assert!(!consent_is_live(&session));
+        assert!(!consent_covers(
+            &session,
+            Some("nvidia-nim/nemotron-3.5-super-vl"),
+            false,
+        ));
+    }
+
+    /// A frame agreed for one model may not be sent to another.
+    #[test]
+    fn a_consent_covers_only_the_model_it_was_given_for() {
+        let session = a_session(
+            xeloxy_vision::FrameDestination::VisionModel,
+            Some("nvidia-nim/nemotron-3.5-super-vl"),
+            true,
+        );
+        assert!(
+            !consent_covers(&session, Some("openai/gpt-4o"), false),
+            "the frame was sent to a model the person never agreed to"
+        );
+    }
+
+    /// A session that keeps the frames here covers a model that runs here.
+    #[test]
+    fn a_local_session_covers_a_local_model_and_nothing_else() {
+        let session = a_session(xeloxy_vision::FrameDestination::LocalOnly, None, true);
+        assert!(consent_covers(&session, Some("ollama/llava"), true));
+        assert!(
+            !consent_covers(&session, Some("openai/gpt-4o"), false),
+            "the frames left the machine against the session's own promise"
         );
     }
 }

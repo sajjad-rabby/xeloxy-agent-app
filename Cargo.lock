@@ -10353,6 +10353,7 @@ dependencies = [
  "image",
  "raw-window-handle",
  "rfd",
+ "rig",
  "serde",
  "serde_json",
  "sha2",

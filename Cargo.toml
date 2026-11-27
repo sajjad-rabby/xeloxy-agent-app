@@ -88,6 +88,10 @@ iced-x86 = { version = "=1.22.0", default-features = false, features = ["std", "
 # left off.
 rfd = { version = "0.18", default-features = false }
 raw-window-handle = "0.6"
+# The Rig facade. The in-process engine's tools are built with its own
+# types, so the crate that owns the engine and the crate that runs it both
+# need it. The version is pinned to the one the adapter was written against.
+rig = "0.46"
 
 [profile.dev]
 opt-level = 0

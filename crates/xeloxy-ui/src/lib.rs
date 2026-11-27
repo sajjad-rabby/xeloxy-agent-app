@@ -4,6 +4,7 @@
 //! directory, the voice stack, the memory engine, the migration engine and
 //! live telemetry over Server-Sent Events.
 
+pub mod agent_prompt;
 pub mod approval_bridge;
 pub mod automation_api;
 pub mod board_api;
@@ -29,6 +30,7 @@ pub mod profile_data;
 pub mod readiness;
 pub mod reminders;
 pub mod rig_readiness;
+pub mod rig_tools;
 pub mod scheduler;
 pub mod sessions;
 pub mod settings_api;
@@ -2880,6 +2882,12 @@ struct ChatBody {
     /// A frame from the camera, base64 encoded.
     #[serde(default)]
     image: Option<String>,
+    /// The capture session the frame came from.
+    ///
+    /// The consent that covers the frame belongs to that session, so the
+    /// backend is told which one it is.
+    #[serde(default)]
+    capture_session: Option<String>,
     /// The workspace the work is in.
     ///
     /// It decides which skills may be used and what an approval covers.
@@ -2931,6 +2939,7 @@ async fn chat(State(state): State<SharedState>, Json(request): Json<ChatBody>) -
         engine: request.engine,
         run_id: request.run_id,
         image: request.image,
+        capture_session: request.capture_session,
         workspace: request.workspace,
         delivery: request.delivery.unwrap_or_default(),
     };
