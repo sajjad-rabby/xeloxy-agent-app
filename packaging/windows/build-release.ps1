@@ -25,8 +25,19 @@ $env:RUSTUP_HOME = "E:\Rust\rustup"
 $env:CARGO_HOME = "E:\Rust\cargo"
 $env:Path = "E:\Rust\mingw64\mingw64\bin;E:\Rust\cargo\bin;$env:Path"
 
+# A published version is never overwritten by this script.
+#
+# The rule is about the *published* folder, not about the name. A folder
+# that holds files is a release that has been staged or published, and it
+# is refused. A folder that is empty holds nothing — it is the leftover of
+# an attempt that was cleaned up, or a shell a process is still holding —
+# and it is safe to stage into.
 if (Test-Path -LiteralPath $Stage) {
-  throw "release folder already exists and is immutable: $Stage"
+  $existing = @(Get-ChildItem -LiteralPath $Stage -Force -ErrorAction SilentlyContinue)
+  if ($existing.Count -gt 0) {
+    throw "release folder already exists and is immutable: $Stage"
+  }
+  Write-Host "[XELOXY] the release folder exists and is empty; it will be staged into: $Stage" -ForegroundColor Yellow
 }
 if (-not (Test-Path -LiteralPath $EngineSource -PathType Leaf)) {
   throw "pinned engine not found: $EngineSource"

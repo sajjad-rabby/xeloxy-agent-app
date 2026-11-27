@@ -25,8 +25,17 @@
   !define PAYLOAD_DIR "payload"
 !endif
 
+; Where the finished setup is written.
+;
+; The build script names an absolute path, so the setup lands beside the
+; other published artifacts and never in the source tree. The default
+; keeps the script usable on its own: the setup is written beside it.
+!ifndef OUT_FILE
+  !define OUT_FILE "XELOXY-Setup-${APP_VERSION}-x64.exe"
+!endif
+
 Name "${APP_NAME} ${APP_VERSION}"
-OutFile "XELOXY-Setup-${APP_VERSION}-x64.exe"
+OutFile "${OUT_FILE}"
 InstallDir "$LOCALAPPDATA\Programs\${APP_NAME}"
 InstallDirRegKey HKCU "${UNINST_KEY}" "InstallLocation"
 RequestExecutionLevel user

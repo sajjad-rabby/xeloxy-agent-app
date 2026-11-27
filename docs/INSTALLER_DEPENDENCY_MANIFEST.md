@@ -67,8 +67,8 @@ The release was built and verified:
 - `installer/nsis/build.ps1` checked every payload file against
   `checksums.txt` before packing, and produced
   `E:\XELOXY-Rust\release\XELOXY-Setup-0.1.1-x64.exe`
-  (96,887,920 bytes, SHA-256
-  `1cb593d87457b22099d725ea75f0b7d7347da9c85e8a2c1dba91a0cec611a229`).
+  (96,978,013 bytes, SHA-256
+  `cef262b22c5ee8afe6ee39d03f1e79bca870f118309843b13d524716e448c2b7`).
 - `packaging/windows/verify-installer.ps1` passed 27 checks in an isolated
   staging folder: fresh install, payload and hash checks, the Apps &
   Features entry, the Start Menu group, an upgrade that kept the profile,

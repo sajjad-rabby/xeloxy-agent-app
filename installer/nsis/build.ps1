@@ -85,40 +85,54 @@ foreach ($file in $payloadFiles) {
 "payload verified against checksums.txt ($($payloadFiles.Count) file(s))"
 
 # Build. APP_VERSION is passed to NSIS so the setup name, registry version and
-# displayed version all come from one value. PAYLOAD_DIR points the script at
-# the payload folder under `.local`, relative to the script itself so the
-# path never has to carry a space.
+# displayed version all come from one value.
 #
-# The compiler is run from the `.local` staging folder so the setup it writes
-# lands there rather than in the source tree.
-$payloadRelative = "..\..\.local\staging\nsis\payload"
+# Three paths have to reach the compiler, and the compiler resolves each one
+# against a different base. That difference is not a detail: getting it
+# wrong either fails the build or, worse, quietly packs the wrong files.
+#
+#   * a `File` path is resolved against the compiler's working directory,
+#     so the payload is named by an absolute path;
+#   * the branding and the license are resolved against the script's own
+#     folder, so they keep working wherever the compiler is run from;
+#   * `OutFile` is named absolutely, so the setup is written straight to
+#     the release root and never into the source tree.
+#
+# The version, the payload and the output are passed as command-line
+# defines. A value that holds a space survives that: the whole argument is
+# quoted, and the compiler reads one define per argument.
+$setupName = "XELOXY-Setup-$Version-x64.exe"
+$final = Join-Path $outDir $setupName
+
+# A published setup is not overwritten. The versioned folder is immutable,
+# and the setup that belongs to it is immutable too.
+if (Test-Path -LiteralPath $final) {
+  throw "the published setup already exists and is immutable: $final"
+}
+
 New-Item -ItemType Directory -Path $work -Force | Out-Null
 Push-Location $work
 try {
   $previousPreference = $ErrorActionPreference
   $ErrorActionPreference = "Continue"
   try {
-    & $nsis "/DAPP_VERSION=$Version" "/DPAYLOAD_DIR=$payloadRelative" (Join-Path $source "xeloxy.nsi") 2>&1 |
+    & $nsis "/DAPP_VERSION=$Version" "/DPAYLOAD_DIR=$payload" "/DOUT_FILE=$final" (Join-Path $source "xeloxy.nsi") 2>&1 |
       ForEach-Object { $_.ToString() } | Select-Object -Last 25 | Write-Host
   } finally {
     $ErrorActionPreference = $previousPreference
   }
-  if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit $LASTEXITCODE" }
+  if ($LASTEXITCODE -ne 0) {
+    # A failed build must not leave a half-written setup where the
+    # published artifacts live.
+    Remove-Item -LiteralPath $final -Force -ErrorAction SilentlyContinue
+    throw "makensis failed with exit $LASTEXITCODE"
+  }
 } finally {
   Pop-Location
 }
 
-$setupName = "XELOXY-Setup-$Version-x64.exe"
-$setup = Join-Path $work $setupName
-if (-not (Test-Path -LiteralPath $setup)) {
-  # The compiler writes its output beside the script when it is not run
-  # from the staging folder. Take the setup from there rather than failing.
-  $setup = Join-Path $source $setupName
-}
-if (-not (Test-Path -LiteralPath $setup)) { throw "setup was not produced" }
+if (-not (Test-Path -LiteralPath $final -PathType Leaf)) { throw "setup was not produced" }
 
-$final = Join-Path $outDir $setupName
-Copy-Item -LiteralPath $setup -Destination $final -Force
 $hash = (Get-FileHash -LiteralPath $final -Algorithm SHA256).Hash.ToLowerInvariant()
 "setup: $final"
 "size: $((Get-Item -LiteralPath $final).Length)"

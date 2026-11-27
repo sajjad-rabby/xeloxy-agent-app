@@ -111,10 +111,14 @@ The order matters and each step refuses to run on unverified input:
    pinned OpenCode engine and the computer plugin into
    `E:\XELOXY-Rust\release\<version>`, then records a SHA-256 for every
    file in `checksums.txt`. It refuses to overwrite a folder that already
-   exists.
+   holds files; an empty leftover folder is safe to stage into.
 2. **Prove the release resolves.** `verify-release-layout.ps1` starts the
    shipped engine against the release's own plugin folder in an isolated
-   profile and checks that it loads.
+   profile and checks that it loads, then proves the release folder still
+   holds exactly what `checksums.txt` records and nothing else. Every probe
+   runs in the scratch area with its own working directory and its own
+   `XELOXY_HOME`, so a program started inside the release folder can never
+   write a profile into the published evidence.
 3. **Pack the setup.** `installer/nsis/build.ps1` copies the verified files
    into `.local\staging\nsis\payload`, checks every one of them against
    `checksums.txt`, and then packs the setup. A payload file with no

@@ -1,4 +1,7 @@
 # The payload is copied from the verified release folder at build time.
+# The build stages it under the repository's .local directory, but the
+# script still works on its own with a payload folder beside it, so the
+# folder stays ignored.
 payload/
 # The compiled setup is a build output, published under E:\XELOXY-Rust\release.
 XELOXY-Setup-*.exe

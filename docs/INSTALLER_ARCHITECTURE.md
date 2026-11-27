@@ -28,14 +28,17 @@ identity.
 
 ## The build
 
-The build script copies the four published release files into a payload
-folder and verifies each one against `checksums.txt` before packing. NSIS then
-compresses them with solid LZMA. The output is
-`E:\XELOXY-Rust\release\XELOXY-Setup-0.1.0-x64.exe`.
+The build script copies the verified release files into a payload folder and
+checks each one against `checksums.txt` before packing. NSIS then compresses
+them with solid LZMA. The output is
+`E:\XELOXY-Rust\release\XELOXY-Setup-<version>-x64.exe`.
 
-The payload folder and the compiled setup are gitignored. They are build
-outputs, not source. The source repository holds the script, the notice, the
-branding and the build script.
+The payload is a build intermediate, so it is staged under the repository's
+`.local` directory and never in the source tree. The setup is written straight
+to the release root: the compiler is given the payload and the output as
+absolute paths, because it resolves a `File` path against its own working
+directory while it resolves the branding and the licence against the script's
+folder. A published setup is not overwritten.
 
 ## The wizard
 

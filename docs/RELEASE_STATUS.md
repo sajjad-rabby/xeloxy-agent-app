@@ -145,7 +145,7 @@ published `0.1.0` artifacts are unchanged.
 
 | Artifact | Path | Size | SHA-256 |
 | --- | --- | ---: | --- |
-| Setup | `E:\XELOXY-Rust\release\XELOXY-Setup-0.1.1-x64.exe` | 96,887,920 bytes | `1cb593d87457b22099d725ea75f0b7d7347da9c85e8a2c1dba91a0cec611a229` |
+| Setup | `E:\XELOXY-Rust\release\XELOXY-Setup-0.1.1-x64.exe` | 96,978,013 bytes | `cef262b22c5ee8afe6ee39d03f1e79bca870f118309843b13d524716e448c2b7` |
 | Sidecar | `E:\XELOXY-Rust\release\XELOXY-Setup-0.1.1-x64.exe.sha256` | 93 bytes | — |
 | Release folder | `E:\XELOXY-Rust\release\0.1.1\` | 14 files | `checksums.txt` records each one |
 
@@ -156,7 +156,7 @@ The release folder holds `xeloxy.exe`, `xeloxy-desktop.exe`,
 
 The published `0.1.0` setup is untouched: `XELOXY-Setup-0.1.0-x64.exe` is
 still 95,241,129 bytes with SHA-256
-`1eddcf35ddb888ae521914c92e445cb8d656c03a6863ca6e6471c4e45796d722`.
+`1eddcf35ddb888ae521914c94e445cb8d656c03a6863ca6e6471c4e45796d722`.
 
 ### 0.1.1 release checks that ran
 
