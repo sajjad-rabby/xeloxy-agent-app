@@ -15,6 +15,16 @@
 !define UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\XELOXY"
 !define PROFILE_POINTER "profile-path.txt"
 
+; Where the verified payload files are read from.
+;
+; The payload is a build intermediate, so the build script points this at a
+; folder under the repository's `.local` directory rather than leaving a
+; copy of the release inside the source tree. The default keeps the
+; script usable on its own: the payload sits beside it.
+!ifndef PAYLOAD_DIR
+  !define PAYLOAD_DIR "payload"
+!endif
+
 Name "${APP_NAME} ${APP_VERSION}"
 OutFile "XELOXY-Setup-${APP_VERSION}-x64.exe"
 InstallDir "$LOCALAPPDATA\Programs\${APP_NAME}"
@@ -186,14 +196,14 @@ Section "XELOXY application" SEC_APP
   ; The Rust installer places the helper beside the application executable
   ; and the plugin under the application's plugins folder. The staged paths
   ; match those final paths so verification and installation cannot drift.
-  File "payload\xeloxy.exe"
-  File "payload\xeloxy-desktop.exe"
-  File "payload\xeloxy-installer.exe"
-  File "payload\${HELPER_EXE}"
+  File "${PAYLOAD_DIR}\xeloxy.exe"
+  File "${PAYLOAD_DIR}\xeloxy-desktop.exe"
+  File "${PAYLOAD_DIR}\xeloxy-installer.exe"
+  File "${PAYLOAD_DIR}\${HELPER_EXE}"
   SetOutPath "$INSTDIR\_payload\engine"
-  File "payload\engine\opencode2.exe"
+  File "${PAYLOAD_DIR}\engine\opencode2.exe"
   SetOutPath "$INSTDIR\_payload\${PLUGIN_DIR}"
-  File /r "payload\${PLUGIN_DIR}\*.*"
+  File /r "${PAYLOAD_DIR}\${PLUGIN_DIR}\*.*"
 
   DetailPrint "Installing the program files and the engine..."
   ${IfNot} ${FileExists} "$INSTDIR\_payload\xeloxy-installer.exe"

@@ -19,15 +19,17 @@
 #
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File packaging\windows\install.ps1
-#   powershell -ExecutionPolicy Bypass -File packaging\windows\install.ps1 -Target "E:\XELOXY-Rust\app"
+#   powershell -ExecutionPolicy Bypass -File packaging\windows\install.ps1 -Target "E:\Apps\XELOXY"
 #   powershell -ExecutionPolicy Bypass -File packaging\windows\install.ps1 -Uninstall
 
 [CmdletBinding()]
 param(
-    # Where the program files go.
-    [string]$Target = "E:\XELOXY-Rust\app",
-    # Where the profile goes.
-    [string]$Profile = "E:\XELOXY-Rust\profile",
+    # Where the program files go. The default is the per-user program
+    # folder that the Windows setup uses.
+    [string]$Target = "",
+    # Where the profile goes. The default is the per-user data folder that
+    # the Windows setup uses.
+    [string]$Profile = "",
     # Remove the program instead of installing it.
     [switch]$Uninstall,
     # Remove the profile as well.
@@ -42,6 +44,13 @@ $ErrorActionPreference = "Stop"
 
 $RepoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Set-Location -LiteralPath $RepoRoot
+
+# The defaults are the same ones the Windows setup uses, so a program
+# installed by either one is found by the other. The installer itself
+# owns the fallback when it is run with no arguments at all.
+$LocalAppData = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path $env:USERPROFILE "AppData\Local" }
+if ([string]::IsNullOrWhiteSpace($Target)) { $Target = Join-Path $LocalAppData "Programs\XELOXY" }
+if ([string]::IsNullOrWhiteSpace($Profile)) { $Profile = Join-Path $LocalAppData "XELOXY" }
 
 # Toolchain on E: (never C:)
 $env:RUSTUP_HOME = "E:\Rust\rustup"

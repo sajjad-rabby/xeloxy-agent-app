@@ -19,7 +19,10 @@ unchanged into the new frontend's asset tree.
 
 ### Independent backup
 
-`E:\XELOXY-Rust\backups\avatar-module-20261119\assets\` — 13 files, 1,492.9 KB.
+`E:\Xeloxy Agent APP\.local\backups\xeloxy-rust-backups\avatar-module-20261119\assets\`
+— 13 files, 1,492.9 KB. (Taken as
+`E:\XELOXY-Rust\backups\avatar-module-20261119\assets\`; the folder moved
+with the rest of the scratch area on 2026-11-27.)
 
 Verified on 2026-11-19:
 

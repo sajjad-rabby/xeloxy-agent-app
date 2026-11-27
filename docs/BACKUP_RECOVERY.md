@@ -1,10 +1,16 @@
 # Backup and recovery record
 
+> The backups named below were taken before the folder reorganization of
+> 2026-11-27. They now live under the repository's scratch area:
+> `E:\Xeloxy Agent APP\.local\backups\xeloxy-rust-backups\`. The paths in
+> this record are the ones they were taken at. The current layout is in
+> [`DEVELOPMENT_LAYOUT.md`](DEVELOPMENT_LAYOUT.md).
+
 ## Recovery point before the clean frontend rebuild (2026-11-19)
 
 | Item | Value |
 | --- | --- |
-| Backup path | `E:\XELOXY-Rust\backups\xeloxy-app-pre-rebuild-20261119\repo` |
+| Backup path | `E:\XELOXY-Rust\backups\xeloxy-app-pre-rebuild-20261119\repo` (now `E:\Xeloxy Agent APP\.local\backups\xeloxy-rust-backups\xeloxy-app-pre-rebuild-20261119\repo`) |
 | Branch | `wip/phase0-2026-11-07` |
 | HEAD at backup time | `afcd872` ("WP-D: smoke fixes, the row menu trim, draft-on-leave and the 300 s answer cap") |
 | Working tree at backup time | 12 modified files + 18 untracked files (HAL hang fix, P1 UI WIP, crawler/smoke edits, docs) — all captured |
@@ -22,8 +28,16 @@
 
 ## How to recover
 
-1. Full restore: copy `E:\XELOXY-Rust\backups\xeloxy-app-pre-rebuild-20261119\repo` back over `E:\Xeloxy Agent APP` (or to a new location), then `cargo build` to regenerate `target/`.
-2. History only: `git clone E:\XELOXY-Rust\backups\xeloxy-app-pre-rebuild-20261119\repo <dest>` — the clone carries the full commit history; uncommitted work must come from the file copy.
+The backup tree is now at
+`E:\Xeloxy Agent APP\.local\backups\xeloxy-rust-backups\`.
+
+1. Full restore: copy
+   `E:\Xeloxy Agent APP\.local\backups\xeloxy-rust-backups\xeloxy-app-pre-rebuild-20261119\repo`
+   back over `E:\Xeloxy Agent APP` (or to a new location), then `cargo build`
+   to regenerate `target/`.
+2. History only: `git clone E:\Xeloxy Agent APP\.local\backups\xeloxy-rust-backups\xeloxy-app-pre-rebuild-20261119\repo <dest>`
+   — the clone carries the full commit history; uncommitted work must come from
+   the file copy.
 3. Single files: the backup tree is browsable; every file is a plain copy.
 
 ## Rules honored

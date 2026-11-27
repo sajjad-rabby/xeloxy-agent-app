@@ -14,9 +14,9 @@ test.
 The shell has to be running with the debugging port open:
 
 ```powershell
-$env:XELOXY_HOME = "E:\XELOXY-Rust\profile-smoke"
+$env:XELOXY_HOME = "E:\Xeloxy Agent APP\.local\profiles\profile-smoke"
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9222"
-$env:WEBVIEW2_USER_DATA_FOLDER = "E:\XELOXY-Rust\cache\webview2-smoke"
+$env:WEBVIEW2_USER_DATA_FOLDER = "E:\Xeloxy Agent APP\.local\cache\webview2-smoke"
 & "E:\Xeloxy Agent APP\target\debug\xeloxy-desktop.exe"
 ```
 

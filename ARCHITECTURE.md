@@ -175,14 +175,20 @@ The installed layout:
 
 | Path | Holds |
 |---|---|
-| `E:\XELOXY-Rust\app` | the three binaries, the install manifest, the profile pointer |
-| `E:\XELOXY-Rust\profile` | config, sessions, board, memory, usage ledger, logs |
-| `E:\XELOXY-Rust\cache` | WebView2 data, other regenerable data |
+| `%LOCALAPPDATA%\Programs\XELOXY` | the binaries, the install manifest, the profile pointer |
+| `%LOCALAPPDATA%\XELOXY` | config, sessions, board, memory, usage ledger, logs |
+| `%LOCALAPPDATA%\XELOXY-cache` | WebView2 data, other regenerable data |
 
-The WebView2 user-data folder is set to `E:\XELOXY-Rust\cache\webview2`, so
-running the installed application does not recreate
-`C:\Users\Sajjad\AppData\Local\com.xeloxy.desktop`. Verified after the install
-of 2026-11-08: the folder does not exist and the cache directory does.
+The WebView2 user-data folder is set to `%LOCALAPPDATA%\XELOXY-cache\webview2`,
+so running the installed application does not recreate
+`C:\Users\Sajjad\AppData\Local\com.xeloxy.desktop`. The cache is named after
+the profile rather than simply `cache`, so a profile that sits directly in a
+shared folder never drops a generic `cache` folder there.
+
+The program folder and the profile folder are both the person's own. They are
+not inside `E:\XELOXY-Rust`, which holds the release artifacts, the shared
+toolchains and the secrets, and is never an install location. The full map is
+in [`docs/DEVELOPMENT_LAYOUT.md`](docs/DEVELOPMENT_LAYOUT.md).
 
 The engine keeps its own session list. That list is the engine's working
 state, not the product's history. XELOXY's conversations and tasks are stored

@@ -7,23 +7,39 @@ param(
   [string]$ReleaseRoot = "E:\XELOXY-Rust\release",
 
   [Parameter()]
-  [string]$StagingRoot = "E:\XELOXY-Rust\installer-staging"
+  [string]$StagingRoot = ""
 )
 
 # Install, upgrade and uninstall the staged setup in an isolated folder.
 #
 # The test never touches the live profile or the live program folder. It
-# installs into its own folder on the E: drive, writes into its own profile
-# folder, and removes the registry entry and the Start Menu group that the
-# setup created. The person keeps their conversations: the profile folder is
+# installs into its own folder, writes into its own profile folder, and
+# removes the registry entry and the Start Menu group that the setup
+# created. The person keeps their conversations: the profile folder is
 # checked after the uninstall to prove it was preserved.
 #
-# The setup is installed with `/S`, `/D=` and `/PROFILE=`. NSIS reads `/D=`
-# only when it is the last argument and unquoted, so the staging path must
-# not hold a space.
+# The setup is installed with `/S`, `/PROFILE=` and `/D=`. The two rules
+# that decide how the arguments are written are NSIS's own:
+#
+#   * `/D=` must be the last argument on the command line and must not be
+#     quoted, so it may hold spaces but nothing may follow it;
+#   * `/PROFILE=` is read by the FileFunc `GetOptions` helper, which
+#     strips the quotes and keeps the spaces inside them.
+#
+# The arguments are therefore written as one string rather than as a list.
+# A list is joined with spaces and its elements are not quoted, which
+# would cut a path in half.
 
 $ErrorActionPreference = "Stop"
 Set-StrictMode -Version Latest
+
+$RepoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+
+# The staging area is a test folder, not a build artifact, so it lives
+# under the repository's `.local` directory and is never committed.
+if ([string]::IsNullOrWhiteSpace($StagingRoot)) {
+  $StagingRoot = Join-Path $RepoRoot ".local\staging"
+}
 
 $Setup = Join-Path $ReleaseRoot "XELOXY-Setup-$Version-x64.exe"
 $Release = Join-Path $ReleaseRoot $Version
@@ -47,7 +63,14 @@ function Fail([string]$Message) {
 
 if (-not (Test-Path -LiteralPath $Setup -PathType Leaf)) { Fail "the setup was not found: $Setup" }
 if (-not (Test-Path -LiteralPath $Release -PathType Container)) { Fail "the release folder was not found: $Release" }
-if ($InstallDir -match ' ') { Fail "the staging path must not hold a space: $InstallDir" }
+
+# The arguments for one unattended run of the setup.
+#
+# `/PROFILE=` is quoted so the path may hold spaces, and `/D=` is left
+# unquoted and last so NSIS reads the whole of it as the install folder.
+function Get-SetupArguments([string]$InstallPath, [string]$ProfilePath) {
+  return "/S /PROFILE=`"$ProfilePath`" /D=$InstallPath"
+}
 
 # A previous run leaves a folder behind. It is this script's own staging
 # area, so it is removed rather than worked around.
@@ -66,7 +89,7 @@ $expected = @(
 # ---------------------------------------------------------------- fresh install
 Write-Host "[XELOXY] fresh install into $InstallDir" -ForegroundColor Cyan
 $install = Start-Process -FilePath $Setup `
-  -ArgumentList @("/S", "/PROFILE=$ProfileDir", "/D=$InstallDir") `
+  -ArgumentList (Get-SetupArguments $InstallDir $ProfileDir) `
   -Wait -PassThru
 Record "fresh install exits 0" ($install.ExitCode -eq 0) "exit $($install.ExitCode)"
 if ($install.ExitCode -ne 0) { Fail "the setup failed with exit code $($install.ExitCode)" }
@@ -124,7 +147,7 @@ $marker = Join-Path $ProfileDir "upgrade-marker.txt"
 $before = (Get-Item -LiteralPath (Join-Path $InstallDir "xeloxy.exe")).LastWriteTimeUtc
 
 $upgrade = Start-Process -FilePath $Setup `
-  -ArgumentList @("/S", "/PROFILE=$ProfileDir", "/D=$InstallDir") `
+  -ArgumentList (Get-SetupArguments $InstallDir $ProfileDir) `
   -Wait -PassThru
 Record "the upgrade exits 0" ($upgrade.ExitCode -eq 0) "exit $($upgrade.ExitCode)"
 Record "the upgrade kept the profile" (Test-Path -LiteralPath $marker -PathType Leaf) $marker

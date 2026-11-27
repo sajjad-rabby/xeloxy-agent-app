@@ -1,18 +1,27 @@
 param(
   [Parameter()]
   [ValidatePattern('^\d+\.\d+\.\d+$')]
-  [string]$Version = "0.1.1"
+  [string]$Version = "0.1.1",
+
+  [Parameter()]
+  [string]$ReleaseRoot = "E:\XELOXY-Rust\release"
 )
 
 $ErrorActionPreference = "Stop"
 
-$repo = "E:\Xeloxy Agent APP"
+# The repository root is the parent of `installer\nsis`.
+$repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $nsis = "E:\XELOXY-Rust\tools\nsis\install\nsis-3.13\makensis.exe"
-$releaseRoot = "E:\XELOXY-Rust\release"
-$release = Join-Path $releaseRoot $Version
+$release = Join-Path $ReleaseRoot $Version
 $source = Join-Path $repo "installer\nsis"
-$payload = Join-Path $source "payload"
-$outDir = $releaseRoot
+
+# The build intermediates live under the repository's `.local` directory, so
+# a copy of the release never sits in the source tree and nothing that is
+# built is ever committed. The published setup is written to the release
+# root, beside the other versioned artifacts.
+$work = Join-Path $repo ".local\staging\nsis"
+$payload = Join-Path $work "payload"
+$outDir = $ReleaseRoot
 
 if (-not (Test-Path -LiteralPath $nsis)) { throw "makensis not found at $nsis" }
 if (-not (Test-Path -LiteralPath $release)) {
@@ -76,13 +85,20 @@ foreach ($file in $payloadFiles) {
 "payload verified against checksums.txt ($($payloadFiles.Count) file(s))"
 
 # Build. APP_VERSION is passed to NSIS so the setup name, registry version and
-# displayed version all come from one value.
-Push-Location $source
+# displayed version all come from one value. PAYLOAD_DIR points the script at
+# the payload folder under `.local`, relative to the script itself so the
+# path never has to carry a space.
+#
+# The compiler is run from the `.local` staging folder so the setup it writes
+# lands there rather than in the source tree.
+$payloadRelative = "..\..\.local\staging\nsis\payload"
+New-Item -ItemType Directory -Path $work -Force | Out-Null
+Push-Location $work
 try {
   $previousPreference = $ErrorActionPreference
   $ErrorActionPreference = "Continue"
   try {
-    & $nsis "/DAPP_VERSION=$Version" (Join-Path $source "xeloxy.nsi") 2>&1 |
+    & $nsis "/DAPP_VERSION=$Version" "/DPAYLOAD_DIR=$payloadRelative" (Join-Path $source "xeloxy.nsi") 2>&1 |
       ForEach-Object { $_.ToString() } | Select-Object -Last 25 | Write-Host
   } finally {
     $ErrorActionPreference = $previousPreference
@@ -93,7 +109,12 @@ try {
 }
 
 $setupName = "XELOXY-Setup-$Version-x64.exe"
-$setup = Join-Path $source $setupName
+$setup = Join-Path $work $setupName
+if (-not (Test-Path -LiteralPath $setup)) {
+  # The compiler writes its output beside the script when it is not run
+  # from the staging folder. Take the setup from there rather than failing.
+  $setup = Join-Path $source $setupName
+}
 if (-not (Test-Path -LiteralPath $setup)) { throw "setup was not produced" }
 
 $final = Join-Path $outDir $setupName

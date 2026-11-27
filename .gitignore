@@ -2,6 +2,7 @@
 /.research_cache
 /.xeloxy
 **/.xeloxy/
+/.xeloxy-cache
 *.redb
 *.redb.lock
 vault-index.txt
@@ -10,7 +11,10 @@ probe-profile/
 .env
 .env.*
 !.env.example
-/.backups
+# The local working area: test profiles, run logs, build intermediates,
+# installer staging, backups and caches. Nothing in here is source and
+# nothing in here is ever committed.
+/.local/
 /dist
 # The REA evidence graphs are large and are regenerated from the installed
 # reference applications. The summaries next to them are committed.
@@ -21,9 +25,8 @@ probe-profile/
 # by docs/ui-mockup/unpack.js. The bundle and the rendered PNGs are committed.
 /docs/ui-mockup/pages/
 # The local run logs of the desktop shell and the pixel-comparison output are
-# written by the tools and are regenerated on every run.
-/app-err.txt
-/app-out.txt
+# written by the tools and are regenerated on every run. They live in the
+# local working area now.
 /docs/visual/
 /docs/issues/*.png
 

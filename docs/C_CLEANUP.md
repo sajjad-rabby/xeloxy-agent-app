@@ -8,6 +8,12 @@ not a vague promise.
 Date: 2026-11-12. Verified against the live machine with `cmdkey /list` and a
 directory survey of `%LOCALAPPDATA%`, `%APPDATA%` and the temporary folder.
 
+> A record of 2026-11-12. The `E:\XELOXY-Rust\app` and
+> `E:\XELOXY-Rust\profile` paths it names moved on 2026-11-27: the program
+> folder is now `%LOCALAPPDATA%\Programs\XELOXY` and the profile folder is
+> `%LOCALAPPDATA%\XELOXY`, with the cache at `%LOCALAPPDATA%\XELOXY-cache`.
+> See [`DEVELOPMENT_LAYOUT.md`](DEVELOPMENT_LAYOUT.md).
+
 ## The rule
 
 The working rule is that XELOXY keeps its data on E: and writes nothing new to

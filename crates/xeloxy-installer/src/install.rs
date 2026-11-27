@@ -64,24 +64,51 @@ pub struct ProfileReport {
 
 /// Where the program files go by default.
 ///
-/// The drive is part of the default because a machine with a small system
-/// drive should not have the program land on it.
+/// The path is the per-user program folder that the Windows setup uses:
+/// `%LOCALAPPDATA%\Programs\XELOXY`. The two installers agree, so a
+/// program installed by either one is found by the other, and a person
+/// who installs twice does not end up with two copies.
 ///
-/// The path is the dedicated Rust tree, `E:\XELOXY-Rust\app`. It is
-/// deliberately not `E:\Xeloxy`: that is the legacy Python installation
-/// with the person's own data in it, and the Rust program must never
-/// share a folder with it.
+/// It is deliberately not `E:\Xeloxy`: that is the legacy Python
+/// installation with the person's own data in it, and the Rust program
+/// must never share a folder with it.
+///
+/// It is also not inside `E:\XELOXY-Rust`. That folder holds the release
+/// artifacts, the shared toolchains and the secrets. It is not an
+/// install location, and nothing the person installs may write into it.
 pub fn default_install_dir() -> PathBuf {
-    PathBuf::from(r"E:\XELOXY-Rust\app")
+    default_local_app_data().join("Programs").join("XELOXY")
 }
 
 /// Where the profile goes by default.
 ///
-/// `E:\XELOXY-Rust\profile`, beside the program rather than inside it,
-/// so the profile can be backed up or copied without the program files.
-/// The logs land in `profile\logs` and the cache in `E:\XELOXY-Rust\cache`.
+/// `%LOCALAPPDATA%\XELOXY`, beside the program rather than inside it, so
+/// the profile can be backed up or copied without the program files. The
+/// logs land in `XELOXY\logs` and the cache in `XELOXY-cache`.
+///
+/// The profile is separate from the program folder because uninstalling
+/// the program must never take the person's conversations with it.
 pub fn default_profile_dir() -> PathBuf {
-    PathBuf::from(r"E:\XELOXY-Rust\profile")
+    default_local_app_data().join("XELOXY")
+}
+
+/// The user's local application data folder.
+///
+/// This is where Windows itself puts a per-user program's data, so the
+/// installer follows the platform rather than inventing a location. The
+/// name is read from the environment because Windows owns it.
+fn default_local_app_data() -> PathBuf {
+    if let Some(dir) = std::env::var_os("LOCALAPPDATA") {
+        if !dir.is_empty() {
+            return PathBuf::from(dir);
+        }
+    }
+    if let Some(profile) = std::env::var_os("USERPROFILE") {
+        if !profile.is_empty() {
+            return PathBuf::from(profile).join("AppData").join("Local");
+        }
+    }
+    PathBuf::from(".")
 }
 
 /// Copy one file, creating the parent directory when it is missing.
@@ -792,14 +819,13 @@ mod tests {
     }
 
     #[test]
-    fn the_defaults_are_the_dedicated_rust_tree_on_e() {
-        assert_eq!(default_install_dir(), PathBuf::from(r"E:\XELOXY-Rust\app"));
-        assert_eq!(
-            default_profile_dir(),
-            PathBuf::from(r"E:\XELOXY-Rust\profile")
-        );
+    fn the_defaults_are_the_per_user_windows_folders() {
+        let local = default_local_app_data();
+        assert_eq!(default_install_dir(), local.join("Programs").join("XELOXY"));
+        assert_eq!(default_profile_dir(), local.join("XELOXY"));
     }
 
+    /// The defaults never point at the legacy Python installation.
     #[test]
     fn the_defaults_never_point_at_the_legacy_python_installation() {
         // `E:\Xeloxy` is the legacy Python tree with the person's own
@@ -817,16 +843,46 @@ mod tests {
         }
     }
 
+    /// An install never writes into the release tree.
+    ///
+    /// `E:\XELOXY-Rust` holds the release artifacts, the shared
+    /// toolchains and the secrets. It is not an install location, and a
+    /// person who installs the product must never find their program
+    /// files or their conversations mixed in with the release evidence.
+    #[test]
+    fn the_defaults_never_point_at_the_release_tree() {
+        for path in [default_install_dir(), default_profile_dir()] {
+            let text = path.to_string_lossy().to_lowercase();
+            assert!(
+                !text.starts_with(r"e:\xeloxy-rust"),
+                "the default points at the release tree: {text}"
+            );
+        }
+    }
+
+    /// The program folder and the profile folder are different folders.
+    ///
+    /// Uninstalling the program must never take the person's
+    /// conversations with it.
+    #[test]
+    fn the_profile_is_not_inside_the_program_folder() {
+        assert_ne!(default_install_dir(), default_profile_dir());
+        assert!(!default_profile_dir().starts_with(default_install_dir()));
+    }
+
     #[test]
     fn the_profile_sits_beside_the_program_and_the_cache_beside_the_profile() {
-        // The profile is a sibling of the program, so the cache lands on
-        // `E:\XELOXY-Rust\cache` and the logs on
-        // `E:\XELOXY-Rust\profile\logs`.
-        let paths = xeloxy_core::paths::XeloxyPaths::new(default_profile_dir());
-        assert_eq!(paths.cache_dir(), PathBuf::from(r"E:\XELOXY-Rust\cache"));
+        // The profile is a sibling of the program, so the cache lands
+        // beside the profile under its own name and the logs inside it.
+        let profile = default_profile_dir();
+        let paths = xeloxy_core::paths::XeloxyPaths::new(profile.clone());
         assert_eq!(
-            paths.logs_dir(),
-            PathBuf::from(r"E:\XELOXY-Rust\profile\logs")
+            paths.cache_dir(),
+            profile
+                .parent()
+                .expect("the profile has a parent")
+                .join("XELOXY-cache")
         );
+        assert_eq!(paths.logs_dir(), profile.join("logs"));
     }
 }

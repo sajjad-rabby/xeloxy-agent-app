@@ -8,6 +8,10 @@ empty state that says so, or it is hidden.
 Date: 2026-11-12. Verified against the live app on the throwaway profile
 `E:\XELOXY-Rust\profile-wpc` and against the source.
 
+> The throwaway profiles moved on 2026-11-27; they are now under
+> `E:\Xeloxy Agent APP\.local\profiles\`. See
+> [`DEVELOPMENT_LAYOUT.md`](DEVELOPMENT_LAYOUT.md).
+
 ## The surfaces
 
 | Surface | Where it is | Endpoint it reads | With no data |

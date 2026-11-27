@@ -12,13 +12,19 @@ use serde::{Deserialize, Serialize};
 use xeloxy_core::{Result, XeloxyError};
 
 /// Directories that are skipped by default.
-pub const DEFAULT_IGNORED_DIRS: [&str; 12] = [
+///
+/// The list keeps the tree a view of the source. A folder that holds
+/// regenerable data, a browser cache or a local working area is never
+/// part of what the person is working on.
+pub const DEFAULT_IGNORED_DIRS: [&str; 14] = [
     ".git",
     ".hg",
     ".svn",
     "target",
     "node_modules",
     ".xeloxy",
+    ".xeloxy-cache",
+    ".local",
     "dist",
     "build",
     ".next",

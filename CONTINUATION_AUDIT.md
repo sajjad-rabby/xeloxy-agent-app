@@ -6,6 +6,14 @@
 port 4199 with its own profile at `E:\XELOXY-Rust\probe-profile`, stopped afterwards, and
 `xeloxy.exe doctor`). No source files were edited during Phase 0 itself.
 
+> A record of 2026-11-07. The paths it names have since moved: the folder
+> reorganization of 2026-11-27 put the release tree at
+> `E:\XELOXY-Rust\{release,tools,secrets}` and the scratch area, including the
+> `probe-profile` and the `profile-*` folders, under
+> `E:\Xeloxy Agent APP\.local`. The installed program and profile moved to
+> `%LOCALAPPDATA%\Programs\XELOXY` and `%LOCALAPPDATA%\XELOXY`. See
+> [`docs/DEVELOPMENT_LAYOUT.md`](docs/DEVELOPMENT_LAYOUT.md).
+
 ---
 
 ## 1. Verified baseline

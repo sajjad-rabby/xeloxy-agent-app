@@ -1,24 +1,28 @@
 # Installing XELOXY
 
-Date: 2026-11-08
-Revision: `ed7e8a1` (branch `wip/phase0-2026-11-07`)
+Date: 2026-11-27 (layout revision)
+Revision: the folder reorganization that moved the release tree, the scratch
+area and the installed locations (see [`docs/DEVELOPMENT_LAYOUT.md`](docs/DEVELOPMENT_LAYOUT.md))
 Directive: *XELOXY Post-Build Audit, Workspace Expansion & Upgrade Directive* sections 2 and 19
 
-Everything XELOXY installs goes on the E: drive. Nothing is written to C: by
-the application, and the installer never downloads a system runtime behind
-your back.
+The application writes nothing on purpose to the system drive outside the
+per-user folders Windows itself uses. The installer never downloads a system
+runtime behind your back.
 
 ## Where things go
 
 | Path | Holds |
 |---|---|
-| `E:\XELOXY-Rust\app` | `XELOXY.exe`, `XELOXY Desktop.exe`, `xeloxy-installer.exe`, `install-manifest.json`, `profile-path.txt` |
-| `E:\XELOXY-Rust\profile` | `config\`, `mcp\`, `memory\`, `logs\` |
-| `E:\XELOXY-Rust\cache` | `webview2\`, other regenerable data |
-| `E:\XELOXY-Rust\backups` | backups taken before a migration or a removal |
+| `%LOCALAPPDATA%\Programs\XELOXY` | `xeloxy.exe`, `xeloxy-desktop.exe`, `xeloxy-computer.exe`, `xeloxy-installer.exe`, `install-manifest.json`, `profile-path.txt` |
+| `%LOCALAPPDATA%\XELOXY` | `config\`, `mcp\`, `memory\`, `logs\` |
+| `%LOCALAPPDATA%\XELOXY-cache` | `webview2\`, other regenerable data |
 
 The legacy Python tree at `E:\Xeloxy` is a different application. The
 installer refuses to write there, and the uninstaller never touches it.
+
+`E:\XELOXY-Rust` is the development and release tree, not an install
+location. It holds the published artifacts, the shared toolchains and the
+secrets, and an install never writes into it.
 
 ## What you need first
 
@@ -68,7 +72,8 @@ cargo build --release
 ```
 
 The PowerShell script checks the machine and then runs the same installer. It
-uses the same defaults, `E:\XELOXY-Rust\app` and `E:\XELOXY-Rust\profile`.
+uses the same defaults the Windows setup uses: `%LOCALAPPDATA%\Programs\XELOXY`
+for the program and `%LOCALAPPDATA%\XELOXY` for the profile.
 
 ### Installing again
 
@@ -81,9 +86,9 @@ overwrite a value.
 
 | Way | What it does |
 |---|---|
-| `E:\XELOXY-Rust\app\XELOXY Desktop.exe` | the desktop application |
+| `%LOCALAPPDATA%\Programs\XELOXY\xeloxy-desktop.exe` | the desktop application |
 | The Start Menu shortcut | the same, from `…\Programs\XELOXY.lnk` |
-| `E:\XELOXY-Rust\app\XELOXY.exe` | the command line |
+| `%LOCALAPPDATA%\Programs\XELOXY\xeloxy.exe` | the command line |
 
 The command line has the useful subcommands:
 
@@ -152,7 +157,7 @@ your board.
 ### The application will not start
 
 Run `xeloxy.exe doctor` from
-`E:\XELOXY-Rust\app`. It reports the machine, the graphics API, the tier, and
+`%LOCALAPPDATA%\Programs\XELOXY`. It reports the machine, the graphics API, the tier, and
 whether the engine came up. The engine's own reason is in the status: a
 `failed` state carries the reason, such as the port not being bound within the
 timeout.
@@ -161,7 +166,7 @@ timeout.
 
 The engine binds `127.0.0.1` on
 `config.engine_port`, default `4096`. If another program holds that port,
-change `engine_port` in `E:\XELOXY-Rust\profile\config\xeloxy.json` and start
+change `engine_port` in `%LOCALAPPDATA%\XELOXY\config\xeloxy.json` and start
 the application again. The OpenWork sidecar uses a different port and is not
 affected.
 
@@ -183,7 +188,7 @@ the profile you want, or fix `profile-path.txt` beside the binary.
 ### A C: folder appeared
 
 It should not. The WebView2 data folder is set to
-`E:\XELOXY-Rust\cache\webview2`, and the application does not create
+`%LOCALAPPDATA%\XELOXY-cache\webview2`, and the application does not create
 `C:\Users\<you>\AppData\Local\com.xeloxy.desktop`. If that folder exists, it
 was created by an older build, and it is safe to delete once the application is
 closed.

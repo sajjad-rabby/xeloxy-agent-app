@@ -89,11 +89,22 @@ impl XeloxyPaths {
     ///
     /// The cache sits beside the profile rather than inside it, so a
     /// profile can be copied or backed up without carrying a browser
-    /// cache with it. For an installed program the profile is
-    /// `E:\XELOXY-Rust\profile`, so the cache is `E:\XELOXY-Rust\cache`.
+    /// cache with it.
+    ///
+    /// It is named after the profile rather than simply `cache`. A profile
+    /// that sits directly in a shared folder would otherwise drop a
+    /// generic `cache` folder there: a profile at
+    /// `%LOCALAPPDATA%\XELOXY` keeps its cache at
+    /// `%LOCALAPPDATA%\XELOXY-cache` and never writes a `cache` folder
+    /// into the user's own application data.
+    ///
+    /// A profile with no parent folder of its own keeps the cache inside
+    /// it, because there is nowhere else for it to go.
     pub fn cache_dir(&self) -> PathBuf {
-        match self.root.parent() {
-            Some(parent) if !parent.as_os_str().is_empty() => parent.join("cache"),
+        match (self.root.parent(), self.root.file_name()) {
+            (Some(parent), Some(name)) if !parent.as_os_str().is_empty() => {
+                parent.join(format!("{}-cache", name.to_string_lossy()))
+            }
             _ => self.root.join("cache"),
         }
     }
@@ -243,5 +254,50 @@ mod tests {
         assert!(parse_profile_pointer("").is_none());
         assert!(parse_profile_pointer("   \r\n").is_none());
         assert!(parse_profile_pointer("\u{feff}").is_none());
+    }
+
+    /// The cache is named after the profile it belongs to.
+    ///
+    /// A profile that sits directly in a shared folder must not drop a
+    /// generic `cache` folder there. An installed profile lives in
+    /// `%LOCALAPPDATA%\XELOXY`, so a generic folder would land in the
+    /// user's own application data next to every other program.
+    #[test]
+    fn the_cache_is_named_after_the_profile() {
+        let paths = XeloxyPaths::new(PathBuf::from(r"C:\Users\Sajjad\AppData\Local\XELOXY"));
+        assert_eq!(
+            paths.cache_dir(),
+            PathBuf::from(r"C:\Users\Sajjad\AppData\Local\XELOXY-cache")
+        );
+    }
+
+    /// The cache never shares a name with something that is not ours.
+    #[test]
+    fn the_cache_never_takes_a_generic_name() {
+        let paths = XeloxyPaths::new(PathBuf::from(r"E:\Xeloxy Pro\Profile"));
+        assert_eq!(
+            paths.cache_dir(),
+            PathBuf::from(r"E:\Xeloxy Pro\Profile-cache")
+        );
+        assert_ne!(paths.cache_dir(), PathBuf::from(r"E:\Xeloxy Pro\cache"));
+    }
+
+    /// The cache stays out of the profile, so a profile can be copied
+    /// without carrying a browser cache with it.
+    #[test]
+    fn the_cache_is_outside_the_profile() {
+        let root = PathBuf::from(r"E:\Xeloxy Pro\Profile");
+        let paths = XeloxyPaths::new(root.clone());
+        assert!(!paths.cache_dir().starts_with(&root));
+    }
+
+    /// A profile with no parent folder keeps its cache inside it.
+    ///
+    /// There is nowhere else for it to go, and a cache beside a profile
+    /// would have to be invented.
+    #[test]
+    fn a_profile_without_a_parent_keeps_its_cache_inside() {
+        let paths = XeloxyPaths::new(PathBuf::from("XELOXY"));
+        assert_eq!(paths.cache_dir(), PathBuf::from("XELOXY").join("cache"));
     }
 }

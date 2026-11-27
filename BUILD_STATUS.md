@@ -4,6 +4,14 @@ Date: 2026-11-16
 Revision: the WP-D file explorer — the Projects screen opens a workspace and shows its files (branch `wip/phase0-2026-11-07`)
 Directive: *XELOXY Post-Build Audit, Workspace Expansion & Upgrade Directive* sections 23 and 25, plus the WP-A to WP-I package directive
 
+> This is a record of what was true on 2026-11-16. The paths it names have
+> since moved: the folder reorganization of 2026-11-27 put the release tree
+> at `E:\XELOXY-Rust\{release,tools,secrets}`, the scratch area under
+> `E:\Xeloxy Agent APP\.local`, and the installed program and profile at
+> `%LOCALAPPDATA%\Programs\XELOXY` and `%LOCALAPPDATA%\XELOXY`. The
+> evidence itself is unchanged. The current layout is in
+> [`docs/DEVELOPMENT_LAYOUT.md`](docs/DEVELOPMENT_LAYOUT.md).
+
 This is the five-status matrix the directive asks for. Every row carries the
 evidence behind it: a commit, a test name or count, a command, an API result, or
 a measurement. A catalogued provider is not a connected provider. A started
