@@ -7,6 +7,7 @@ import { escapeHtml } from "../dom.js";
 import {
   DISASSEMBLER_PAGE_SIZES,
   disassemblerAddress,
+  disassemblerCanRun,
   disassemblerFileSize,
   disassemblerInstructionRows,
   disassemblerOffset,
@@ -114,9 +115,9 @@ function disassemblerPicker(disassembler) {
         )
         .join("")}`
     : '<option value="">No bound workspace</option>';
-  const canRun = !!disassembler.folder && !!disassembler.path.trim() && !disassembler.loading;
+  const canRun = disassemblerCanRun(disassembler);
 
-  return `<div class="cd pad disasm-picker"><div class="disasm-field"><label for="disasm-workspace">Workspace</label><select class="in" id="disasm-workspace" data-a="disasmSetFolder" aria-label="Workspace folder" ${workspaces.length ? "" : "disabled"}>${options}</select></div><div class="disasm-field"><label for="disasm-path">File path relative to workspace</label><div class="row"><input class="in" id="disasm-path" data-a="disasmSetPath" aria-label="File path relative to workspace" placeholder="relative\\path\\to\\program.exe" value="${escapeHtml(disassembler.path || "")}" ${disassembler.folder ? "" : "disabled"}><button class="pb" id="disasm-run" data-a="disasmRun" aria-label="Disassemble" ${canRun ? "" : "disabled"}>${disassembler.loading ? "Disassembling…" : "Disassemble"}</button><button class="ol" data-a="disasmClear" aria-label="Clear disassembler target">Clear</button></div></div></div>`;
+  return `<div class="cd pad disasm-picker"><div class="disasm-field"><label for="disasm-workspace">Workspace</label><select class="in" id="disasm-workspace" data-a="disasmSetFolder" aria-label="Workspace folder" ${workspaces.length && !disassembler.loading ? "" : "disabled"}>${options}</select></div><div class="disasm-field"><label for="disasm-path">File path relative to workspace</label><div class="row"><input class="in" id="disasm-path" data-a="disasmSetPath" aria-label="File path relative to workspace" placeholder="relative\\path\\to\\program.exe" value="${escapeHtml(disassembler.path || "")}" ${disassembler.folder && !disassembler.loading ? "" : "disabled"}><button class="pb" id="disasm-run" data-a="disasmRun" aria-label="Disassemble" ${canRun ? "" : "disabled"}>${disassembler.loading ? "Disassembling…" : "Disassemble"}</button><button class="ol" data-a="disasmClear" aria-label="Clear disassembler target" ${disassembler.loading ? "disabled" : ""}>Clear</button></div></div></div>`;
 }
 
 /* The complete local disassembler section. */

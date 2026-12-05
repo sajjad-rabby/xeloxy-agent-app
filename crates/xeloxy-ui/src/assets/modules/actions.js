@@ -63,7 +63,11 @@ import { setAvatarState, setAvatarMouth } from "./avatar.js";
 import { render, toast } from "./render.js";
 import { clearDraft, flushDraft, forgetDraft, hasDirtyDraft, rememberDraft, restoreDraft, restoreFailedDraft, scheduleDraftSave } from "./drafts.js";
 import { classifyChatReply, followUpItemPath, isFollowUpDelivery, resolveDelivery } from "./followups.js";
-import { disassemblerPage, executeDisassembly } from "./disassembler.js";
+import {
+  disassemblerPage,
+  disassemblerWorkspaceFolder,
+  executeDisassembly,
+} from "./disassembler.js";
 import {
   COMPUTER_COMMANDS,
   desktopShellAvailable,
@@ -2434,18 +2438,22 @@ export const actions = {
     state.toolsSub = null;
   },
   disasmSetFolder(value) {
-    const workspace = state.ws.find(
-      (item) => String(item.key) === String(value) || item.path === value,
-    );
-    if (!workspace || workspace.unbound || !workspace.path) return;
-    state.disasm.folder = workspace.path;
+    if (state.disasm.loading) return;
+    const folder = disassemblerWorkspaceFolder(state.ws, value);
+    state.disasm.folder = folder;
     state.disasm.path = "";
     state.disasm.result = null;
     state.disasm.error = "";
     state.disasm.page = 0;
   },
   disasmSetPath(value) {
-    state.disasm.path = String(value || "");
+    if (state.disasm.loading) return;
+    const path = String(value ?? "");
+    if (path === state.disasm.path) return;
+    state.disasm.path = path;
+    state.disasm.result = null;
+    state.disasm.error = "";
+    state.disasm.page = 0;
   },
   async disasmRun() {
     await executeDisassembly(
@@ -2476,6 +2484,7 @@ export const actions = {
     state.disasm.page = 0;
   },
   disasmClear() {
+    if (state.disasm.loading) return;
     state.disasm.result = null;
     state.disasm.error = "";
     state.disasm.path = "";

@@ -90,6 +90,8 @@ function wireEvents() {
   delegate(document, "click", "[data-a]", (event, target) => {
     const name = target.dataset.a;
     if (name === "mq" || name === "bq" || name === "skq") return;
+    /* Select controls dispatch on change, not on the click that opens them. */
+    if (target.tagName === "SELECT") return;
     const handler = actions[name];
     if (!handler) return;
     event.preventDefault();
@@ -135,9 +137,17 @@ function wireEvents() {
       return;
     }
     /* The disassembler path is kept in the store so a redraw does not throw
-       it away while it is being typed. */
+       it away while it is being typed. The redraw also keeps the Disassemble
+       button in step with the path that has been entered. */
     if (name === "disasmSetPath") {
+      const position = event.target.selectionStart;
       actions.disasmSetPath(event.target.value);
+      render();
+      const next = document.querySelector('[data-a="disasmSetPath"]');
+      if (next) {
+        next.focus();
+        next.setSelectionRange(position, position);
+      }
       return;
     }
     /* The fields in a sheet keep their text in the store as well. They do

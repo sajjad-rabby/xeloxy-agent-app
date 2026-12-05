@@ -10,6 +10,22 @@ import { escapeHtml } from "./dom.js";
 /* The page sizes offered by the instruction table. */
 export const DISASSEMBLER_PAGE_SIZES = [25, 50, 100, 250, 500];
 
+/* Resolve the workspace key shown by the picker to its bound folder. */
+export function disassemblerWorkspaceFolder(workspaces, key) {
+  if (key === null || key === undefined || key === "") return "";
+  const workspace = (workspaces || []).find(
+    (item) => item && !item.unbound && item.path && String(item.key) === String(key),
+  );
+  return workspace ? workspace.path : "";
+}
+
+/* Whether the current target can be sent to the local decoder. */
+export function disassemblerCanRun(disasm) {
+  return Boolean(
+    disasm?.folder && String(disasm.path || "").trim() && !disasm.loading,
+  );
+}
+
 /* The number of pages needed for a number of instructions. */
 export function disassemblerPageCount(total, pageSize) {
   const count = Math.max(0, Number(total) || 0);
@@ -90,6 +106,7 @@ export function disassemblerErrorMessage(error) {
  * browser or a backend. `onChange` is called once when loading starts and
  * once when the request finishes. */
 export async function executeDisassembly(disasm, request, onChange = () => {}) {
+  if (disasm.loading) return { requested: false, error: disasm.error || "" };
   const folder = String(disasm.folder || "").trim();
   const path = String(disasm.path || "").trim();
   if (!folder || !path) {
@@ -97,7 +114,6 @@ export async function executeDisassembly(disasm, request, onChange = () => {}) {
     onChange(disasm);
     return { requested: false, error: disasm.error };
   }
-  if (disasm.loading) return { requested: false, error: disasm.error || "" };
 
   disasm.loading = true;
   disasm.error = "";
