@@ -491,6 +491,54 @@ async fn continue_requires_the_matching_live_paused_lease() {
 }
 
 #[tokio::test]
+async fn takeover_after_a_completed_continue_starts_a_new_generation() {
+    let (broker, adapter) = granted_broker().await;
+    let child = child_scope();
+    let lease = open_lease(&broker, &child, "computer-1").await;
+
+    let first = broker
+        .execute(&root_scope(), OperationRequest::Takeover)
+        .await
+        .expect("takeover succeeds");
+    let first_generation = first
+        .handoff_generation
+        .expect("the handoff generation is reported");
+    let child_member = broker
+        .inventory(&root_scope())
+        .expect("the crew inventory is visible")
+        .members
+        .into_iter()
+        .find(|member| member.trusted_session_id == CHILD)
+        .expect("the child is visible");
+    assert_eq!(child_member.state, MemberState::Paused);
+
+    broker
+        .execute(
+            &child,
+            OperationRequest::Continue(ContinueArgs::new(lease.clone(), first_generation)),
+        )
+        .await
+        .expect("the matching lease continues");
+
+    let second = broker
+        .execute(&root_scope(), OperationRequest::Takeover)
+        .await
+        .expect("a later takeover starts a new handoff");
+    let second_generation = second
+        .handoff_generation
+        .expect("the new handoff generation is reported");
+    assert_ne!(second_generation, first_generation);
+    assert_eq!(
+        adapter
+            .calls()
+            .iter()
+            .filter(|call| matches!(call, FakeAdapterCall::AbortInput { .. }))
+            .count(),
+        2
+    );
+}
+
+#[tokio::test]
 async fn end_turn_releases_only_the_addressed_session() {
     let (broker, _adapter) = granted_broker().await;
     let root = root_scope();
@@ -567,8 +615,8 @@ async fn uncertain_cleanup_retains_the_reservation() {
         .await
         .expect("stop returns a partial receipt");
     assert_eq!(receipt.status, ReceiptStatus::Uncertain);
-    assert_eq!(receipt.may_have_acted, true);
-    assert_eq!(receipt.actions_replayed, false);
+    assert!(receipt.may_have_acted);
+    assert!(!receipt.actions_replayed);
     assert_eq!(
         receipt.error.expect("cleanup has a stable error").code,
         BrokerErrorCode::CleanupPending
@@ -705,7 +753,7 @@ async fn operation_arguments_do_not_accept_native_root_or_receipt_ids() {
     assert_eq!(trusted.canonical_root_session_id(), ROOT);
     assert_eq!(trusted.session_id(), CHILD);
 
-    let serialized = serde_json::to_value(&operation).unwrap_or_else(|_| {
+    let serialized = serde_json::to_value(&operation).unwrap_or({
         // OperationRequest intentionally need not be serializable.  Its type
         // boundary is still checked by the compiler above.
         serde_json::Value::Null

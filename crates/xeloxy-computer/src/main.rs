@@ -137,7 +137,7 @@ fn serve() -> i32 {
                                     coordinate_space: "capture_relative_physical_pixels".to_owned(),
                                     png_base64: BASE64.encode(frame.png),
                                 })
-                                .unwrap_or_else(|_| serde_json::Value::Null),
+                                .unwrap_or(serde_json::Value::Null),
                             ),
                             Err(error) => Response::failure(request.id, error),
                         };
@@ -269,7 +269,7 @@ fn serve() -> i32 {
                                         zoom_factor: factor,
                                         png_base64: BASE64.encode(frame.png),
                                     })
-                                    .unwrap_or_else(|_| serde_json::Value::Null),
+                                    .unwrap_or(serde_json::Value::Null),
                                 )
                             }
                             Err(error) => Response::failure(request.id, error),

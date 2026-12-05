@@ -160,7 +160,7 @@ organisation of up to five users excluding the Enterprise Features, and
 internal evaluation for up to thirty days from first deployment. Nothing from
 `/ee` has been used in XELOXY.
 
-`REFERENCE_ANALYSIS.md` records the adoption decisions in full.
+`docs/REFERENCE_ANALYSIS.md` records the adoption decisions in full.
 
 ## The research cache
 

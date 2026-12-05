@@ -183,15 +183,13 @@ impl TryFrom<RawWindowIdentity> for WindowIdentity {
     }
 }
 
-impl TryFrom<WindowIdentity> for RawWindowIdentity {
-    type Error = std::convert::Infallible;
-
-    fn try_from(value: WindowIdentity) -> Result<Self, Self::Error> {
-        Ok(Self {
+impl From<WindowIdentity> for RawWindowIdentity {
+    fn from(value: WindowIdentity) -> Self {
+        Self {
             hwnd: value.hwnd,
             pid: value.pid,
             process_start_time: value.process_start_time,
-        })
+        }
     }
 }
 

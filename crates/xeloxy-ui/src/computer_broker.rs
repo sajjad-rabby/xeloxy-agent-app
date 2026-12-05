@@ -792,6 +792,12 @@ impl DiscoverArgs {
     }
 }
 
+impl Default for DiscoverArgs {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Model-visible arguments for reading the status of one broker-owned lease.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct StatusArgs {
@@ -1711,6 +1717,7 @@ struct BrokerState {
     completed_order: VecDeque<RequestId>,
     request_locks: HashMap<RequestId, Arc<AsyncMutex<()>>>,
     chat_locks: HashMap<String, Arc<AsyncMutex<()>>>,
+    crew_locks: HashMap<String, Arc<AsyncMutex<()>>>,
     focus: HashMap<String, FocusState>,
     crew_handoff: HashMap<String, CrewHandoff>,
     next_focus_token: u64,
@@ -3163,6 +3170,8 @@ impl ComputerBroker {
             ));
         }
         let root_session_id = grant.grant.canonical_root_session_id.clone();
+        let crew_lock = self.crew_lock(&root_session_id);
+        let _crew_guard = crew_lock.lock().await;
         let (generation, lease_ids, already_active) = {
             let mut state = self.lock_state();
             let handoff = state
@@ -3206,11 +3215,20 @@ impl ComputerBroker {
                     .map(|lease| lease.lease_id.clone())
                     .collect::<Vec<_>>();
                 for lease_id in &lease_ids {
+                    let session_id = state
+                        .leases
+                        .get(lease_id)
+                        .map(|lease| lease.session_id.clone());
                     invalidate_lease_observations_in_state(&mut state, lease_id);
                     if let Some(lease) = state.leases.get_mut(lease_id) {
                         lease.handoff_generation = generation;
                         lease.paused = true;
                         lease.paused_handoff_generation = None;
+                    }
+                    if let Some(session_id) = session_id {
+                        if let Some(record) = state.grants.get_mut(&session_id) {
+                            record.grant.state = MemberState::Paused;
+                        }
                     }
                 }
                 (generation, lease_ids, false)
@@ -3311,6 +3329,9 @@ impl ComputerBroker {
         grant: &GrantRecord,
         args: ContinueArgs,
     ) -> Result<Receipt, BrokerError> {
+        let root_session_id = grant.grant.canonical_root_session_id.clone();
+        let crew_lock = self.crew_lock(&root_session_id);
+        let _crew_guard = crew_lock.lock().await;
         let lease = self.owned_lease(grant, &args.lease_id)?;
         if lease.cleanup_state == CleanupState::CleanupPending {
             return Err(BrokerError::cleanup_pending(
@@ -3379,6 +3400,7 @@ impl ComputerBroker {
             if let Some(record) = state.grants.get_mut(&grant.grant.trusted_session_id) {
                 record.grant.state = MemberState::Working;
             }
+            refresh_crew_handoff(&mut state, &root_session_id);
         }
         Ok(Receipt {
             request_id: request_id.clone(),
@@ -3403,6 +3425,9 @@ impl ComputerBroker {
         request_id: &RequestId,
         grant: &GrantRecord,
     ) -> Result<Receipt, BrokerError> {
+        let root_session_id = grant.grant.canonical_root_session_id.clone();
+        let crew_lock = self.crew_lock(&root_session_id);
+        let _crew_guard = crew_lock.lock().await;
         let leases = self.leases_for_grant(grant);
         let mut retained = Vec::new();
         for lease in leases {
@@ -3415,6 +3440,7 @@ impl ComputerBroker {
             if let Some(record) = state.grants.get_mut(&grant.grant.trusted_session_id) {
                 record.grant.state = MemberState::Done;
             }
+            refresh_crew_handoff(&mut state, &root_session_id);
         }
         Ok(receipt_after_cleanup(
             request_id,
@@ -3433,6 +3459,8 @@ impl ComputerBroker {
             return Err(BrokerError::invalid_arguments("stop is a root crew action"));
         }
         let root_session_id = grant.grant.canonical_root_session_id.clone();
+        let crew_lock = self.crew_lock(&root_session_id);
+        let _crew_guard = crew_lock.lock().await;
         let leases = {
             let mut state = self.lock_state();
             let session_ids = state
@@ -3503,12 +3531,31 @@ impl ComputerBroker {
         grant: &GrantRecord,
         args: CloseArgs,
     ) -> Result<Receipt, BrokerError> {
+        let root_session_id = grant.grant.canonical_root_session_id.clone();
+        let crew_lock = self.crew_lock(&root_session_id);
+        let _crew_guard = crew_lock.lock().await;
         let lease = self.owned_lease(grant, &args.lease_id)?;
-        let retained = if self.cleanup_lease(&lease, true).await {
+        let released = self.cleanup_lease(&lease, true).await;
+        let retained = if released {
             Vec::new()
         } else {
             vec![lease.lease_id.clone()]
         };
+        {
+            let mut state = self.lock_state();
+            if released {
+                let has_other_lease = state.leases.values().any(|current| {
+                    current.session_id == grant.grant.trusted_session_id
+                        && current.lease_id != lease.lease_id
+                });
+                if !has_other_lease {
+                    if let Some(record) = state.grants.get_mut(&grant.grant.trusted_session_id) {
+                        record.grant.state = MemberState::Waiting;
+                    }
+                }
+            }
+            refresh_crew_handoff(&mut state, &root_session_id);
+        }
         Ok(receipt_after_cleanup(
             request_id,
             OperationKind::Close,
@@ -3596,6 +3643,8 @@ impl ComputerBroker {
             }
             record
         };
+        let crew_lock = self.crew_lock(&grant.grant.canonical_root_session_id);
+        let _crew_guard = crew_lock.lock().await;
         let lease = {
             let state = self.lock_state();
             state
@@ -3611,6 +3660,10 @@ impl ComputerBroker {
         }
 
         let terminated = self.cleanup_lease(&lease, true).await;
+        {
+            let mut state = self.lock_state();
+            refresh_crew_handoff(&mut state, &grant.grant.canonical_root_session_id);
+        }
         let request_id = RequestId(Uuid::new_v4().to_string());
         if terminated {
             Ok(Receipt {
@@ -3774,6 +3827,15 @@ impl ComputerBroker {
         self.inner.adapters.get(adapter_id).cloned().ok_or_else(|| {
             BrokerError::invalid_arguments(format!("adapter {adapter_id:?} is not registered"))
         })
+    }
+
+    fn crew_lock(&self, root_session_id: &str) -> Arc<AsyncMutex<()>> {
+        let mut state = self.lock_state();
+        state
+            .crew_locks
+            .entry(root_session_id.to_owned())
+            .or_insert_with(|| Arc::new(AsyncMutex::new(())))
+            .clone()
     }
 
     fn remember_outcome(
@@ -4033,6 +4095,26 @@ fn evict_images(state: &mut BrokerState) {
             break;
         };
         remove_image(state, &oldest);
+    }
+}
+
+fn refresh_crew_handoff(state: &mut BrokerState, root_session_id: &str) {
+    let Some(handoff) = state.crew_handoff.get(root_session_id) else {
+        return;
+    };
+    let generation = handoff.generation;
+    let has_paused_lease = state.leases.values().any(|lease| {
+        lease.handoff_generation == generation
+            && lease.paused
+            && state
+                .grants
+                .get(&lease.session_id)
+                .map(|record| record.grant.canonical_root_session_id == root_session_id)
+                .unwrap_or(false)
+    });
+    if let Some(handoff) = state.crew_handoff.get_mut(root_session_id) {
+        handoff.active = has_paused_lease;
+        handoff.transitioning = false;
     }
 }
 

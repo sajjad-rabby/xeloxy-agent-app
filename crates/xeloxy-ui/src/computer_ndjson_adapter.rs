@@ -1380,9 +1380,8 @@ mod tests {
         let removals: Vec<String> = command
             .as_std_mut()
             .get_envs()
-            .filter_map(|(name, value)| {
-                value.is_none().then(|| name.to_string_lossy().into_owned())
-            })
+            .filter(|&(_, value)| value.is_none())
+            .map(|(name, _)| name.to_string_lossy().into_owned())
             .collect();
         assert!(
             removals

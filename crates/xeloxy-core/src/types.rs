@@ -7,22 +7,17 @@
 use serde::{Deserialize, Serialize};
 
 /// How a submitted message should enter the active conversation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Delivery {
     /// Run the message now.
+    #[default]
     Send,
     /// Keep the message durably until the current run has finished.
     Queue,
     /// Add the message to an active OpenCode V2 session without waiting for
     /// the current turn to finish.
     Steer,
-}
-
-impl Default for Delivery {
-    fn default() -> Self {
-        Self::Send
-    }
 }
 
 impl Delivery {

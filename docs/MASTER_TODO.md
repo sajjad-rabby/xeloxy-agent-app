@@ -885,7 +885,7 @@ the approved baseline for the comparison gate. The comparison against them is
 
 | ID | Item | Priority | Depends on | Acceptance | Status | Size |
 | --- | --- | --- | --- | --- | --- | --- |
-| V2-F1 | The security audit | P1 | none | The whole project is audited, not only the interface, and `SECURITY_AUDIT.md` records every finding with its severity, the component, the root cause, the remediation, the verification and the remaining risk | COMPLETE | large |
+| V2-F1 | The security audit | P1 | none | The whole project is audited, not only the interface, and `docs/history/SECURITY_AUDIT-2026-11-20.md` records every finding with its severity, the component, the root cause, the remediation, the verification and the remaining risk | COMPLETE | large |
 | V2-F2 | The findings are remediated | P1 | V2-F1 | Every critical and high finding is fixed with a regression test, and the medium and low findings that are accepted are written down honestly | COMPLETE | large |
 | V2-F3 | The permission model and the grant scope | P1 | V2-F1 | A grant covers the folder it was given without asking again, access outside it still needs authorisation, a revoked grant takes effect at once, the access is audited, and a grant never becomes unrestricted access. The distributed product does not hardcode the development machine's E: drive | IN PROGRESS | large |
 | V2-F4 | The licence audit | P1 | V2-B1 | Every bundled asset, dependency and skill is checked for redistribution rights, and the avatar portrait question is answered | NOT STARTED | medium |

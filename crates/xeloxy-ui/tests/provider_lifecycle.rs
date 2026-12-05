@@ -43,8 +43,8 @@ impl ProviderEnvironmentGuard {
                 continue;
             };
             let value = std::env::var_os(name);
-            if value.is_some() {
-                original.insert(name.to_string(), value.expect("the value was present"));
+            if let Some(value) = value {
+                original.insert(name.to_string(), value);
             }
             std::env::remove_var(name);
         }

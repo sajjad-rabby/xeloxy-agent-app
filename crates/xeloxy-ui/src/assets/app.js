@@ -134,6 +134,12 @@ function wireEvents() {
       if (state.prompt) state.prompt.value = event.target.value;
       return;
     }
+    /* The disassembler path is kept in the store so a redraw does not throw
+       it away while it is being typed. */
+    if (name === "disasmSetPath") {
+      actions.disasmSetPath(event.target.value);
+      return;
+    }
     /* The fields in a sheet keep their text in the store as well. They do
        not redraw on every keystroke, so the caret stays where it is. */
     const drafts = {
@@ -161,29 +167,17 @@ function wireEvents() {
     }
   });
 
-  /* The disassembler keeps its target path in the store, so a redraw does
-     not throw it away while it is being typed. */
-  document.addEventListener("input", (event) => {
-    if (event.target.dataset.a !== "disasmpath") return;
-    state.disasm.path = event.target.value;
-    state.disasm.page = 0;
-    const position = event.target.selectionStart;
-    render();
-    const next = document.querySelector("[data-a=disasmpath]");
-    if (next) {
-      next.focus();
-      next.setSelectionRange(position, position);
-    }
-  });
-
-  /* Native selects are changed rather than clicked. */
+  /* The disassembler's selects are changed rather than clicked. */
   document.addEventListener("change", (event) => {
-    if (event.target.id === "disasm-workspace") {
-      actions.disasmws(event.target.value);
+    const action = event.target.dataset.a;
+    if (action === "disasmSetFolder") {
+      actions.disasmSetFolder(event.target.value);
+      render();
       return;
     }
-    if (event.target.id === "disasm-page-size") {
-      actions.disasmpagesize(event.target.value);
+    if (action === "disasmSetPageSize") {
+      actions.disasmSetPageSize(event.target.value);
+      render();
     }
   });
 

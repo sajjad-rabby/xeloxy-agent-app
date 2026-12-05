@@ -109,8 +109,8 @@ impl Helper {
             .with_detail("may_have_acted", false)
             .with_detail("actions_replayed", false));
         }
-        let epoch = self.platform.current_epoch(&self.platform.control());
-        let reset_ok = self.platform.reset_cancel(&self.platform.control(), epoch);
+        let epoch = self.platform.current_epoch(self.platform.control());
+        let reset_ok = self.platform.reset_cancel(self.platform.control(), epoch);
         if !reset_ok {
             return Err(HelperError::new(
                 ErrorCode::Cancelled,
@@ -166,10 +166,10 @@ impl Helper {
 
         let dispatch =
             self.platform
-                .dispatch(&self.platform.control(), target, &observation, actions);
-        let cleanup_ok = self.platform.release_all(&self.platform.control());
+                .dispatch(self.platform.control(), target, &observation, actions);
+        let cleanup_ok = self.platform.release_all(self.platform.control());
 
-        let cancel_during_input = self.platform.current_epoch(&self.platform.control()) != epoch;
+        let cancel_during_input = self.platform.current_epoch(self.platform.control()) != epoch;
 
         if !cleanup_ok {
             let mut state = self.lock_state();
@@ -206,7 +206,7 @@ impl Helper {
                 let mut state = self.lock_state();
                 if cancel_during_input {
                     state.phase = Phase::Paused;
-                    state.cancel_epoch = self.platform.current_epoch(&self.platform.control());
+                    state.cancel_epoch = self.platform.current_epoch(self.platform.control());
                 } else {
                     state.phase = Phase::Ready;
                 }
@@ -231,7 +231,7 @@ impl Helper {
                         .or_insert(json!(false));
                 }
                 if cancel_during_input && error.code == ErrorCode::Cancelled {
-                    state.cancel_epoch = self.platform.current_epoch(&self.platform.control());
+                    state.cancel_epoch = self.platform.current_epoch(self.platform.control());
                 }
                 Err(error)
             }
@@ -239,11 +239,11 @@ impl Helper {
     }
 
     pub fn cancel(&self) -> Result<(), HelperError> {
-        let _epoch = self.platform.current_epoch(&self.platform.control());
-        self.platform.request_cancel(&self.platform.control());
-        let cleanup_ok = self.platform.release_all(&self.platform.control());
+        let _epoch = self.platform.current_epoch(self.platform.control());
+        self.platform.request_cancel(self.platform.control());
+        let cleanup_ok = self.platform.release_all(self.platform.control());
         let mut state = self.lock_state();
-        state.cancel_epoch = self.platform.current_epoch(&self.platform.control());
+        state.cancel_epoch = self.platform.current_epoch(self.platform.control());
         if state.phase == Phase::Working {
             state.phase = Phase::Paused;
         }
@@ -272,7 +272,7 @@ impl Helper {
         state.phase = Phase::Paused;
         drop(state);
 
-        let cleanup_ok = self.platform.release_all(&self.platform.control());
+        let cleanup_ok = self.platform.release_all(self.platform.control());
         let mut state = self.lock_state();
         state.cleanup.held_keys_released = cleanup_ok;
         state.cleanup.held_buttons_released = cleanup_ok;
@@ -306,7 +306,7 @@ impl Helper {
         let epoch = state.cancel_epoch;
         drop(state);
 
-        let reset_ok = self.platform.reset_cancel(&self.platform.control(), epoch);
+        let reset_ok = self.platform.reset_cancel(self.platform.control(), epoch);
         if !reset_ok {
             return Err(HelperError::new(
                 ErrorCode::Cancelled,
@@ -314,7 +314,7 @@ impl Helper {
             ));
         }
 
-        let cleanup_ok = self.platform.release_all(&self.platform.control());
+        let cleanup_ok = self.platform.release_all(self.platform.control());
         let mut state = self.lock_state();
         state.phase = Phase::Ready;
         state.cleanup.held_keys_released = cleanup_ok;
@@ -333,7 +333,7 @@ impl Helper {
     }
 
     pub fn close(&self) -> Result<bool, HelperError> {
-        let confirmed = self.platform.close(&self.platform.control());
+        let confirmed = self.platform.close(self.platform.control());
         let mut state = self.lock_state();
         state.phase = Phase::Ended;
         state.termination.stdin_closed = true;
@@ -389,7 +389,7 @@ impl Helper {
     }
 
     pub fn end(&self) {
-        let confirmed = self.platform.close(&self.platform.control());
+        let confirmed = self.platform.close(self.platform.control());
         let mut state = self.lock_state();
         state.phase = Phase::Ended;
         state.termination.stdin_closed = true;
@@ -404,7 +404,7 @@ impl Helper {
     /// Run end-of-life cleanup and report whether cleanup was uncertain.
     /// Used on EOF so the process exit code can surface cleanup uncertainty.
     pub fn end_and_report_uncertainty(&self) -> bool {
-        let confirmed = self.platform.close(&self.platform.control());
+        let confirmed = self.platform.close(self.platform.control());
         let mut state = self.lock_state();
         state.phase = Phase::Ended;
         state.termination.stdin_closed = true;
@@ -423,6 +423,19 @@ impl Helper {
 
     fn lock_state(&self) -> MutexGuard<'_, HelperState> {
         self.state.lock().unwrap_or_else(|error| error.into_inner())
+    }
+}
+
+impl Default for Helper {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for Helper {
+    fn drop(&mut self) {
+        let confirmed = self.platform.close(self.platform.control());
+        let _ = confirmed;
     }
 }
 
@@ -590,12 +603,5 @@ mod tests {
         let _ = helper.cancel(); // cancel requested after epoch capture
         let reset_ok = helper.platform.reset_cancel(control, epoch);
         assert!(!reset_ok, "reset must not erase a pending cancel");
-    }
-}
-
-impl Drop for Helper {
-    fn drop(&mut self) {
-        let confirmed = self.platform.close(&self.platform.control());
-        let _ = confirmed;
     }
 }

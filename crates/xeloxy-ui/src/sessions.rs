@@ -570,7 +570,7 @@ fn plain_path(path: &str) -> String {
 fn same_path(left: &str, right: &str) -> bool {
     let normalize = |path: &str| {
         let path = plain_path(path.trim());
-        let trimmed = path.trim_end_matches(|character| character == '\\' || character == '/');
+        let trimmed = path.trim_end_matches(['\\', '/']);
         if trimmed.len() > 2 {
             trimmed.to_string()
         } else {

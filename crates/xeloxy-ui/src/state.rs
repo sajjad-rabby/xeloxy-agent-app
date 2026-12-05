@@ -451,7 +451,7 @@ impl AppState {
             sessions: RwLock::new(sessions),
             chat_cancels: crate::chat_cancel::ChatCancels::default(),
             followups: crate::followups::FollowupManager::default(),
-            computer_bridge: computer_bridge,
+            computer_bridge,
             capture: RwLock::new(CaptureRegistry::new()),
             hardware,
             window: RwLock::new(None),

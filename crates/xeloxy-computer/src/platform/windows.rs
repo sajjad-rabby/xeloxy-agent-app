@@ -571,6 +571,12 @@ impl NativePlatform {
     }
 }
 
+impl Default for NativePlatform {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 fn stop_error(
     control: &Control,
     interruption: &InterruptionGuard,
@@ -887,19 +893,21 @@ fn capture_hwnd(
             ));
         }
 
-        let mut bitmap_info = BITMAPINFO::default();
-        bitmap_info.bmiHeader = BITMAPINFOHEADER {
-            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: bounds.width as i32,
-            biHeight: -(bounds.height as i32),
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0,
-            biSizeImage: bounds.width * bounds.height * 4,
-            biXPelsPerMeter: 0,
-            biYPelsPerMeter: 0,
-            biClrUsed: 0,
-            biClrImportant: 0,
+        let bitmap_info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: bounds.width as i32,
+                biHeight: -(bounds.height as i32),
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                biSizeImage: bounds.width * bounds.height * 4,
+                biXPelsPerMeter: 0,
+                biYPelsPerMeter: 0,
+                biClrUsed: 0,
+                biClrImportant: 0,
+            },
+            ..Default::default()
         };
         let mut bits: *mut std::ffi::c_void = std::ptr::null_mut();
         let bitmap = match CreateDIBSection(
@@ -965,7 +973,7 @@ fn capture_hwnd(
         let byte_count = bounds.width as usize * bounds.height as usize * 4;
         let bgra = std::slice::from_raw_parts(bits as *const u8, byte_count);
         let mut rgba = Vec::with_capacity(byte_count);
-        for pixel in bgra.chunks_exact(4) {
+        for pixel in bgra.as_chunks::<4>().0 {
             rgba.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
         }
 

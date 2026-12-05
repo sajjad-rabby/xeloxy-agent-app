@@ -29,7 +29,7 @@ version = "0.1.1"
 edition = "2021"
 license = "MIT"
 authors = ["XELOXY"]
-repository = "https://github.com/xeloxy/xeloxy"
+repository = "https://github.com/sajjad-rabby/xeloxy-agent-app"
 
 [workspace.dependencies]
 # internal

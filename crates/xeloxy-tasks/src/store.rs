@@ -1035,10 +1035,10 @@ impl TaskStore {
                 .open_table(ENGINE_SESSION_BINDINGS)
                 .map_err(db_error)?;
 
-            let existing_owner = match bindings.get(binding_key.as_str()).map_err(db_error)? {
-                Some(guard) => Some(guard.value().to_string()),
-                None => None,
-            };
+            let existing_owner = bindings
+                .get(binding_key.as_str())
+                .map_err(db_error)?
+                .map(|guard| guard.value().to_string());
             if let Some(existing_owner) = existing_owner {
                 if existing_owner != session.conversation_id {
                     return Err(engine_session_binding_conflict(
@@ -1062,11 +1062,10 @@ impl TaskStore {
                         &existing_session.engine,
                         &existing_session.session_id,
                     );
-                    let old_owner =
-                        match bindings.get(old_binding_key.as_str()).map_err(db_error)? {
-                            Some(guard) => Some(guard.value().to_string()),
-                            None => None,
-                        };
+                    let old_owner = bindings
+                        .get(old_binding_key.as_str())
+                        .map_err(db_error)?
+                        .map(|guard| guard.value().to_string());
                     if let Some(old_owner) = old_owner {
                         if old_owner != session.conversation_id {
                             return Err(XeloxyError::Config(format!(
@@ -1114,10 +1113,10 @@ impl TaskStore {
                     &existing_session.engine,
                     &existing_session.session_id,
                 );
-                let owner = match bindings.get(binding_key.as_str()).map_err(db_error)? {
-                    Some(guard) => Some(guard.value().to_string()),
-                    None => None,
-                };
+                let owner = bindings
+                    .get(binding_key.as_str())
+                    .map_err(db_error)?
+                    .map(|guard| guard.value().to_string());
                 if let Some(owner) = owner {
                     if owner != conversation_id {
                         return Err(XeloxyError::Config(format!(

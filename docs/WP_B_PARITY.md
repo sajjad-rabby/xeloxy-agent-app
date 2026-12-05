@@ -3,6 +3,13 @@
 Package: WP-B, the OpenWork-shaped shell, the MCP screen, the local profile and
 the effort control.
 Date: 2026-11-12
+
+> **The captures this record names were replaced on 2026-11-27.** They
+> showed the pre-glass interface. The current set is in
+> `docs/screenshots/`, and the mapping is in
+> `docs/screenshots/README.md`. The findings below are unchanged; a state
+> that is no longer captured on its own is asserted by
+> `tools/ui-smoke/smoke.js` in the running application.
 Branch: `wip/phase0-2026-11-07`
 Live app: the **release** build, `target/release/xeloxy-desktop.exe`, real Tauri
 WebView2, throwaway profile `E:\XELOXY-Rust\profile-wpc`.
@@ -23,8 +30,8 @@ WebView2, throwaway profile `E:\XELOXY-Rust\profile-wpc`.
 | The add menu | files, skills and connectors | the same script |
 | The effort control | the chip appears only for a model with documented levels, carries its source unverified, and the menu opens with the provider's own vocabulary | the same script |
 | The lip sync | the mouth moves while the voice speaks, driven by the engine's viseme frames | the same script |
-| The first run | the local profile gate asks for the name and an optional password | `docs/screenshots/wp-b-first-run.png` |
-| The empty states | "No conversations yet", the Pinned group hidden, the Tasks badge hidden, "Local profile" | `docs/screenshots/wp-b-empty-dashboard.png` |
+| The first run | the local profile gate asks for the name and an optional password | `tools/ui-smoke/smoke.js` checks the gate |
+| The empty states | "No conversations yet", the Pinned group hidden, the Tasks badge hidden, "Local profile" | `docs/screenshots/dashboard.png` |
 
 ## The images
 
@@ -36,7 +43,7 @@ WebView2, throwaway profile `E:\XELOXY-Rust\profile-wpc`.
   OpenWork application on the left and the app on the right. The OpenWork
   screenshots and the structure notes are in `research/openwork-ui/`.
 
-The single-screen captures are in `docs/screenshots/wp-b-*.png`.
+The single-screen captures are in `docs/screenshots/`.
 
 ## The remaining visible differences, and why
 

@@ -202,7 +202,7 @@ The `0.1.1` release has since been built and verified locally:
 
 | Artifact | Path | Size | SHA-256 |
 | --- | --- | ---: | --- |
-| Setup | `E:\XELOXY-Rust\release\XELOXY-Setup-0.1.1-x64.exe` | 96,978,013 bytes | `cef262b22c5ee8afe6ee39d03f1e79bca870f118309843b13d524716e448c2b7` |
+| Setup | `E:\XELOXY-Rust\release\XELOXY-Setup-0.1.1-x64.exe` | 96,977,630 bytes | `708b19f9c6a264d71f1e188917b4b662cea39dfd9c47c11a4953f2c4e2a8d49e` |
 | Sidecar | `E:\XELOXY-Rust\release\XELOXY-Setup-0.1.1-x64.exe.sha256` | 93 bytes | — |
 | Release folder | `E:\XELOXY-Rust\release\0.1.1\` | 14 files | `checksums.txt` records each one |
 
@@ -211,6 +211,13 @@ against the pinned OpenCode engine, and `packaging/windows/verify-installer.ps1`
 passed 27 install, upgrade and uninstall checks in an isolated staging
 folder. The setup has not been signed, shipped or published, and the
 published `0.1.0` artifacts are unchanged.
+
+The setup was rebuilt on 2026-11-27, after the interface fix that made the
+account menu's **Settings** entry and the workspace row's **New session**
+entry open their screens. Both had awaited a save and changed the view
+without drawing it, so the click did nothing until something else redrew the
+page. The earlier `0.1.1` setup carried that defect and was withdrawn; the
+hash above is the rebuilt one.
 
 ## Not built here
 

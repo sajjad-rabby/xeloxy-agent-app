@@ -175,9 +175,11 @@ fn child_session(id: &str, parent_id: &str, created: u64, outcome: Option<&str>)
 async fn state_on(port: u16, dir: &std::path::Path) -> Arc<AppState> {
     let paths = XeloxyPaths::new(dir.join("profile"));
     paths.ensure().expect("the profile paths are ready");
-    let mut config = AppConfig::default();
-    config.engine_port = port;
-    config.engine_enabled = false;
+    let config = AppConfig {
+        engine_port: port,
+        engine_enabled: false,
+        ..Default::default()
+    };
     config.save(&paths).expect("the config is saved");
     let vault =
         xeloxy_security::test_support::test_vault("ui-subagent-routes", dir.join("vault-index"));

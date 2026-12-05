@@ -63,7 +63,7 @@ import { setAvatarState, setAvatarMouth } from "./avatar.js";
 import { render, toast } from "./render.js";
 import { clearDraft, flushDraft, forgetDraft, hasDirtyDraft, rememberDraft, restoreDraft, restoreFailedDraft, scheduleDraftSave } from "./drafts.js";
 import { classifyChatReply, followUpItemPath, isFollowUpDelivery, resolveDelivery } from "./followups.js";
-import { executableFiles, normalizeDisassembly } from "./disassembler.js";
+import { disassemblerPage, executeDisassembly } from "./disassembler.js";
 import {
   COMPUTER_COMMANDS,
   desktopShellAvailable,
@@ -93,31 +93,6 @@ async function callWithReason(path, options, failureMessage) {
     const reason = err?.message || failureMessage || "That did not work.";
     toast(reason, true);
     return { body: null, reason };
-  }
-}
-
-/* Read the executable files in a bound workspace. */
-async function loadDisassemblerTree(folder) {
-  const disassembler = state.disasm;
-  disassembler.files = [];
-  disassembler.treeLoaded = false;
-  if (!folder) {
-    render();
-    return;
-  }
-  try {
-    const answer = await api(`/api/workspace/tree?folder=${encodeURIComponent(folder)}`);
-    if (answer?.error) {
-      disassembler.error = answer.error;
-      render();
-      return;
-    }
-    disassembler.files = executableFiles(answer?.tree);
-    disassembler.treeLoaded = true;
-    render();
-  } catch (err) {
-    disassembler.error = err?.message || "The workspace file list could not be read.";
-    render();
   }
 }
 
@@ -614,6 +589,7 @@ export const actions = {
   /* ---- navigation ---- */
   nav(value) {
     state.view = value;
+    if (value === "tools") state.toolsSub = null;
     state.pop = null;
     state.mcpSel = 0;
     /* The local runtime is only watched while its page is open. */
@@ -646,6 +622,10 @@ export const actions = {
     state.sub = "home";
     state.pop = null;
     stopWatchingLocalModels();
+    /* The draft is saved before the screen changes, and that wait is why the
+       screen has to be drawn here: the click that opened it was drawn before
+       the wait, so without this the settings never appear. */
+    render();
   },
   T(value) {
     toast(value);
@@ -665,6 +645,10 @@ export const actions = {
     state.view = "new";
     state.pop = null;
     restoreDraft(state.newDraft, null);
+    /* The draft is saved before the screen changes, and that wait is why the
+       screen has to be drawn here: the click that opened it was drawn before
+       the wait, so without this the new session never appears. */
+    render();
   },
   wsAdd() {
     state.modal = "ws";
@@ -2438,113 +2422,64 @@ export const actions = {
   },
 
   /* ---- local disassembler ---- */
-  async disasmsub(value) {
-    const mode = value === "disasm" ? "disasm" : "mcp";
-    state.toolsSub = mode;
+  toolsSub(value) {
+    state.view = "tools";
     state.mcpSel = 0;
-    if (mode !== "disasm") {
-      render();
+    if (value === "disasm") {
+      state.toolsSub = "disasm";
+      state.disasm.error = "";
+      state.disasm.result = null;
       return;
     }
-
-    const disassembler = state.disasm;
-    const workspaces = state.ws.filter((workspace) => !workspace.unbound && workspace.path);
-    if (!disassembler.folder && workspaces.length) {
-      disassembler.folder = workspaces[0].path;
-      disassembler.path = "";
-      disassembler.result = null;
-    }
-
-    const work = [];
-    if (!disassembler.capabilities) {
-      work.push(
-        api("/api/disassemble/capabilities")
-          .then((answer) => {
-            disassembler.capabilities = answer;
-          })
-          .catch(() => {}),
-      );
-    }
-    if (disassembler.folder && !disassembler.treeLoaded) {
-      work.push(loadDisassemblerTree(disassembler.folder));
-    }
-    await Promise.all(work);
-    render();
+    state.toolsSub = null;
   },
-  async disasmws(value) {
-    const disassembler = state.disasm;
-    const folder = String(value || "");
-    disassembler.folder = folder;
-    disassembler.path = "";
-    disassembler.result = null;
-    disassembler.error = "";
-    disassembler.page = 0;
-    disassembler.picker = false;
-    await loadDisassemblerTree(folder);
-  },
-  disasmpick() {
-    state.disasm.picker = !state.disasm.picker;
-  },
-  disasmfile(value) {
-    state.disasm.path = String(value || "");
-    state.disasm.picker = false;
+  disasmSetFolder(value) {
+    const workspace = state.ws.find(
+      (item) => String(item.key) === String(value) || item.path === value,
+    );
+    if (!workspace || workspace.unbound || !workspace.path) return;
+    state.disasm.folder = workspace.path;
+    state.disasm.path = "";
+    state.disasm.result = null;
+    state.disasm.error = "";
     state.disasm.page = 0;
   },
-  async disasmrun() {
-    const disassembler = state.disasm;
-    const folder = disassembler.folder.trim();
-    const path = disassembler.path.trim();
-    if (!folder || !path) {
-      disassembler.error = "Choose a workspace and a PE file first.";
-      render();
-      return;
-    }
-
-    disassembler.loading = true;
-    disassembler.error = "";
-    disassembler.result = null;
-    disassembler.page = 0;
+  disasmSetPath(value) {
+    state.disasm.path = String(value || "");
+  },
+  async disasmRun() {
+    await executeDisassembly(
+      state.disasm,
+      (folder, path) =>
+        api("/api/disassemble", {
+          method: "POST",
+          body: { folder, path },
+        }),
+      () => render(),
+    );
     render();
-    try {
-      const answer = await api("/api/disassemble", {
-        method: "POST",
-        body: { folder, path },
-      });
-      const result = normalizeDisassembly(answer);
-      if (!result) {
-        disassembler.error = "The local disassembler returned no result.";
-      } else {
-        disassembler.result = result;
-      }
-    } catch (err) {
-      disassembler.error = err?.message || "The file could not be disassembled.";
-    } finally {
-      disassembler.loading = false;
-      render();
+    if (state.view === "tools" && state.toolsSub === "disasm") {
+      document.getElementById("disasm-run")?.focus();
     }
   },
-  disasmprev() {
-    if (state.disasm.page > 0) state.disasm.page -= 1;
+  disasmPage(delta) {
+    const page = disassemblerPage(
+      state.disasm.result,
+      state.disasm.page + Number(delta || 0),
+      state.disasm.pageSize,
+    );
+    state.disasm.page = page.page;
   },
-  disasmnext() {
-    const disassembler = state.disasm;
-    const total = disassembler.result?.instructions?.length || 0;
-    const pages = Math.max(1, Math.ceil(total / Math.max(1, disassembler.pageSize)));
-    if (disassembler.page + 1 < pages) disassembler.page += 1;
+  disasmSetPageSize(value) {
+    const size = Math.max(1, Math.min(1000, Math.round(Number(value) || 100)));
+    state.disasm.pageSize = size;
+    state.disasm.page = 0;
   },
-  disasmpagesize(value) {
-    const disassembler = state.disasm;
-    const size = Number(value);
-    if (![50, 100, 250, 500].includes(size)) return;
-    disassembler.pageSize = size;
-    disassembler.page = 0;
-  },
-  disasmloadmore() {
-    const disassembler = state.disasm;
-    const total = disassembler.result?.instructions?.length || 0;
-    if (!total) return;
-    disassembler.pageSize = Math.min(total, disassembler.pageSize + 100);
-    disassembler.page = 0;
+  disasmClear() {
+    state.disasm.result = null;
+    state.disasm.error = "";
+    state.disasm.path = "";
+    state.disasm.page = 0;
   },
 
   /* ---- MCP ---- */

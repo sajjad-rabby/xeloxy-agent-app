@@ -370,8 +370,8 @@ pub(crate) async fn execute(
         let sessions: Vec<_> = capture
             .sessions()
             .into_iter()
-            .cloned()
             .filter(|session| named.is_none() || named == Some(session.id.as_str()))
+            .cloned()
             .collect();
 
         // The consent has to be live.

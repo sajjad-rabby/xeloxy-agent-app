@@ -585,7 +585,7 @@ mod tests {
         let tool = built
             .tools
             .iter()
-            .find(|tool| tool.name().to_string() == "app_status")
+            .find(|tool| tool.name() == "app_status")
             .expect("the status tool");
 
         let output = tool.run(json!({})).await.expect("the tool runs");

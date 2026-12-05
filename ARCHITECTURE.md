@@ -1,7 +1,7 @@
 # XELOXY architecture
 
-Date: 2026-11-08
-Revision: `ed7e8a1` (branch `wip/phase0-2026-11-07`)
+Date: 2026-11-27
+Revision: `ed5505b` (branch `wip/phase0-2026-11-07`)
 Directive: *XELOXY Post-Build Audit, Workspace Expansion & Upgrade Directive* sections 4, 5, 6, 17, 18, 19
 
 This document describes how the Rust application is put together, which parts are
@@ -13,12 +13,17 @@ running on the same machine.
 ## The shape of the product
 
 XELOXY is a Rust-first Windows desktop application. The core is Rust. Python is
-an optional extension runtime, never the core. The application is two processes:
+an optional extension runtime, never the core. The application is two processes,
+plus one helper on demand:
 
 | Process | What it is | Lifetime |
 |---|---|---|
-| `XELOXY Desktop.exe` | the Rust shell: Axum server, WebView2 window, all product state | the whole session |
+| `xeloxy-desktop.exe` | the Rust shell: Axum server, WebView2 window, all product state | the whole session |
 | `opencode2.exe` | the headless OpenCode V2 engine, a child process the shell supervises | started on demand, stopped with the shell |
+| `xeloxy-computer.exe` | the native computer-use helper, one process per native lease | started on demand, reaped when its lease is released |
+
+The Rig engine is the third path, and it is **not** a process: it runs inside
+the Rust shell, in-process, through the same policy and the same store.
 
 Everything the person sees and owns (projects, conversations, tasks, board,
 memory, usage ledger, settings) lives in the Rust process and in the profile
@@ -27,29 +32,36 @@ memory.
 
 ## The crates
 
+Twenty-one crates. The counts are the real ones from a `cargo test --workspace`
+run on 2026-11-27: 1,351 passed, 2 ignored, 0 failed, out of 1,353 in all.
+
 | Crate | Responsibility | Tests |
 |---|---|---|
-| `xeloxy-core` | shared vocabulary, configuration, event bus, path resolution | 9 |
-| `xeloxy-security` | credential vault, redaction, permission model, safe exec, audit log | 49 |
-| `xeloxy-engine` | supervisor and client for the headless OpenCode server | 34 |
-| `xeloxy-rig` | the Rig engine adapter: model, tool gating, telemetry, run ids | 28 |
-| `xeloxy-router` | provider directory, autonomous router, usage ledger, budgets | 84 |
-| `xeloxy-workspace` | projects, file tree, diffs, sandboxed file operations, terminal, git | 54 |
-| `xeloxy-tasks` | durable task engine, checkpoints, crash recovery, task centre | 30 |
-| `xeloxy-mcp` | MCP client and server hub, network policy, runtime-mutable registry | 54 |
+| `xeloxy-core` | shared vocabulary, configuration, event bus, path resolution | 27 |
+| `xeloxy-security` | credential vault, redaction, permission model, safe exec, audit log | 65 |
+| `xeloxy-engine` | supervisor and client for the headless OpenCode server | 69 |
+| `xeloxy-rig` | the Rig engine adapter: model, tool gating, telemetry, run ids | 43 |
+| `xeloxy-router` | provider directory, autonomous router, usage ledger, budgets | 97 |
+| `xeloxy-workspace` | projects, file tree, diffs, sandboxed file operations, terminal, git | 56 |
+| `xeloxy-tasks` | durable task engine, checkpoints, crash recovery, task centre | 85 |
+| `xeloxy-mcp` | MCP client and server hub, network policy, runtime-mutable registry | 75 |
 | `xeloxy-connectors` | Slack OAuth connector, scopes, approval gates | 41 |
 | `xeloxy-memory` | BM25 and JSON graph store, wiki, governance | 25 |
-| `xeloxy-migrate` | importers for Dot, OpenWork and Laya/LAI setups | 34 |
-| `xeloxy-hal` | hardware detection, governor, budgets, tier | 54 |
-| `xeloxy-vision` | image validation, metadata-driven routing, privacy-aware capture | 31 |
-| `xeloxy-voice` | TTS and STT pipeline, visemes, real-time session layer | 77 |
-| `xeloxy-ui` | the local HTTP server, the browser UI, the API surface | 23 |
-| `xeloxy-desktop` | the WebView2 shell that hosts the UI | 0 |
+| `xeloxy-migrate` | importers for Dot, OpenWork and Laya/LAI setups | 35 |
+| `xeloxy-hal` | hardware detection, governor, budgets, tier | 58 |
+| `xeloxy-vision` | image validation, metadata-driven routing, privacy-aware capture | 41 |
+| `xeloxy-voice` | TTS and STT pipeline, visemes, real-time session layer | 82 |
+| `xeloxy-computer` | the native Windows helper: capture, input, leases, cleanup | 45 |
+| `xeloxy-disasm` | read-only PE/COFF disassembly core | 9 |
+| `xeloxy-ui` | the local HTTP server, the browser UI, the API surface, the broker | 419 |
+| `xeloxy-desktop` | the WebView2 shell that hosts the UI, the tray and the IPC | 21 |
 | `xeloxy-py` | uv-managed Python runtime and plugin host | 4 |
-| `xeloxy-installer` | the nine-stage installer, registry entry, uninstaller | 28 |
+| `xeloxy-installer` | the nine-stage installer, registry entry, uninstaller | 56 |
 | `xeloxy` | the CLI (`xeloxy.exe`) | 0 |
 
-660 tests pass across the workspace at `4924ae1`.
+`xeloxy-ui` carries the most because it is the boundary: the local API, the
+browser interface, the computer broker, the engine router and the approval
+bridge all meet there.
 
 ## The engine adapter
 
@@ -69,12 +81,16 @@ its own pipe; XELOXY never connects to it and never reads its configuration.
 
 The shell generates a random password for the engine's HTTP server and stores
 it in the Windows Credential Manager under the target
-`XELOXY/opencode.server.password`. The password reaches the child process only
-as the `OPENCODE_SERVER_USERNAME` and `OPENCODE_SERVER_PASSWORD` environment
-variables of that process. It is never written to a file, never put in a URL,
-and never logged. The vault stores the blob as UTF-8 bytes, so any tool that
-reads it back (a PowerShell `CredRead` check, for example) has to decode UTF-8.
-A UTF-16 read returns half the characters and produces a false 401.
+`opencode.server.password`. The password reaches the child process only as the
+`OPENCODE_PASSWORD` environment variable of that process. It is never written
+to a file, never put in a URL, and never logged. The inherited
+`OPENCODE_SERVER_USERNAME` is removed from the sidecar's environment, so the
+sidecar always authenticates as `opencode`.
+
+The vault stores the blob as UTF-8 bytes, so any tool that reads it back (a
+PowerShell `CredRead` check, for example) has to decode UTF-8. A UTF-16 read
+returns half the characters and produces a false 401.
+
 
 ### Working directory
 
@@ -251,9 +267,15 @@ person asks for it.
 
 ## What is not built yet
 
-The Rig adapter is built and tested, but no message reaches it yet: the chat
-path still sends everything to OpenCode. The REA analysis of Hermes and
-OpenWork, and the Python audit are not part of this document because they are
-not implemented. The NVIDIA NIM live test is done: the vault credential was
-verified against the live endpoint, and a real prompt ran through the Rig
-engine. `BUILD_STATUS.md` carries the status and the evidence for it.
+The REA analysis of Hermes and OpenWork and the Python audit are not part of
+this document because they are not implemented in this codebase. The NVIDIA NIM
+live test is done: the vault credential was verified against the live endpoint,
+and a real prompt ran through the Rig engine. `docs/BUILD_STATUS.md` carries the
+status and the evidence for it.
+
+The chat path now reaches both engines through `crates/xeloxy-ui/src/engine_router.rs`.
+`auto` keeps OpenCode primary with a visible fallback to Rig when Rig is the one
+that can serve the task; an explicit choice is never moved. The broker that owns
+the native-helper leases lives in `crates/xeloxy-ui/src/computer_broker.rs`: one
+helper process per native lease, a release only after confirmed child
+termination, a bounded image store, and a fenced `claim_image`.

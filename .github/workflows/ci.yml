@@ -1,0 +1,107 @@
+name: CI
+
+# The four gates from CONTRIBUTING.md, plus the plugin's own test.
+#
+# The repository is private, so a red build blocks nobody but the person
+# who pushed. That is deliberate: the gates exist to keep the tree honest
+# before a release is cut, not to gate a crowd of contributors.
+
+on:
+  push:
+    branches:
+      - main
+      - "wip/**"
+  pull_request:
+    branches:
+      - main
+      - "wip/**"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # The clippy gate is the reason this file exists: warnings are errors.
+  RUSTFLAGS: "-D warnings"
+
+jobs:
+  rust:
+    name: fmt, clippy and test
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out the source
+        uses: actions/checkout@v4
+
+      - name: Install the pinned toolchain
+        # rust-toolchain.toml pins stable MSVC with the minimal profile, so
+        # rustfmt and clippy are not part of it and have to be added.
+        run: |
+          rustup show active-toolchain
+          rustup component add rustfmt clippy
+          rustup target add wasm32-unknown-unknown
+
+      - name: Cache the build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Check the formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run the workspace tests
+        run: cargo test --workspace
+
+  interface:
+    name: interface unit tests
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the source
+        uses: actions/checkout@v4
+
+      - name: Use Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Run the interface tests
+        # These drive the interface modules in a plain Node process: the
+        # computer controls, the disassembler table, the follow-up queue,
+        # the provider marks and the sub-agent tracker.
+        run: node --test (Get-ChildItem 'tools/ui-smoke/*.test.mjs' | ForEach-Object { $_.FullName })
+
+  plugin:
+    name: computer plugin
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: plugins/xeloxy-computer
+    steps:
+      - name: Check out the source
+        uses: actions/checkout@v4
+
+      - name: Use Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Run the plugin tests
+        # The plugin has no dependencies: it runs on the Node test runner
+        # with the platform's own TypeScript type stripping.
+        run: node --test test/plugin.test.ts

@@ -1,5 +1,12 @@
 # XELOXY master to-do list
 
+
+> **The captures this record names were replaced on 2026-11-27.** They
+> showed the pre-glass interface. The current set is in
+> `docs/screenshots/`, and the mapping is in
+> `docs/screenshots/README.md`. The findings below are unchanged; a state
+> that is no longer captured on its own is asserted by
+> `tools/ui-smoke/smoke.js` in the running application.
 This file is the single place that says what is done, what is in flight and what is
 still open. It is updated at every commit. The source of truth for the UI is
 `docs/UI_SPEC.md`; the record of UI decisions is `docs/UI_DECISIONS.md`; the
@@ -92,7 +99,7 @@ WP-B, the engines screen and the update card (version 3, added later):
 | Settings -> Engines: one card per engine, with a one-line note of what it connects to | DONE | The note names the destination: the OpenCode sidecar, the connected providers over HTTPS. The OpenCode card names the binary that is really in use: until WP-H ships a copy, that is the sidecar the OpenWork app installed, and the card says so instead of claiming a XELOXY-managed copy. |
 | The OpenCode update card: installed version, source, status, update mode (Off / Notify me / Install when idle), Check for updates, last checked, available version, Install update, previous versions with Roll back | OPEN | The layout and honest states are built in WP-B. The behaviour is WP-H. |
 | The Rig card: built-in version, "Updated with XELOXY releases", compatibility status | OPEN | Rig is not a separate program. |
-| The status chip details show the engine version in use | DONE | The details panel reads "Version 1.18.30" for the sidecar, next to the state, the model chosen, the model used, the transport and the reason. `docs/screenshots/wp-b-engine-details.png`. |
+| The status chip details show the engine version in use | DONE | The details panel reads "Version 1.18.30" for the sidecar, next to the state, the model chosen, the model used, the transport and the reason. `docs/screenshots/settings-engines.png`. |
 | Settings -> Permissions: an Outbound connections list (connected providers, added MCP servers, the updater host) | OPEN | Real data only, with an empty state. |
 | ARCHITECTURE.md: a table of every outbound destination per component, who controls each one and where the person sees it | OPEN | |
 | UI_DECISIONS.md: where the "Permissions & network" row in the add sheet came from, and that the Rig adapter has no bearing on it | OPEN | |

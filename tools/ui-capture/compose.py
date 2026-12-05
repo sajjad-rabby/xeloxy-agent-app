@@ -20,41 +20,41 @@ GAP = 16
 
 # reference, release build, output name
 PAIRS = [
-    ("docs/ui-mockup/png/home.png", "docs/screenshots/wp-b-home.png", "parity-home.png"),
-    ("docs/ui-mockup/png/new-chat.png", "docs/screenshots/wp-b-new-chat.png", "parity-new-chat.png"),
+    ("docs/ui-mockup/png/home.png", "docs/screenshots/dashboard.png", "parity-home.png"),
+    ("docs/ui-mockup/png/new-chat.png", "docs/screenshots/new-session.png", "parity-new-chat.png"),
     (
         "docs/ui-mockup/png/connect-a-provider.png",
-        "docs/screenshots/wp-b-connect-a-provider.png",
+        "docs/screenshots/settings-providers.png",
         "parity-connect-a-provider.png",
     ),
     (
         "docs/ui-mockup/png/providers-and-models.png",
-        "docs/screenshots/wp-b-providers-and-models.png",
+        "docs/screenshots/settings-providers.png",
         "parity-providers-and-models.png",
     ),
     (
         "docs/ui-mockup/png/local-models.png",
-        "docs/screenshots/wp-b-local-models.png",
+        "docs/screenshots/settings-local-models.png",
         "parity-local-models.png",
     ),
     (
         "docs/ui-mockup/png/permissions.png",
-        "docs/screenshots/wp-b-permissions.png",
+        "docs/screenshots/settings-permissions.png",
         "parity-permissions.png",
     ),
     (
         "docs/ui-mockup/png/tools-and-mcp.png",
-        "docs/screenshots/wp-b-tools-and-mcp.png",
+        "docs/screenshots/tools-and-mcp.png",
         "parity-tools-and-mcp.png",
     ),
     (
         "research/openwork-ui/02-dashboard.png",
-        "docs/screenshots/wp-b-home.png",
+        "docs/screenshots/dashboard.png",
         "parity-openwork-dashboard.png",
     ),
     (
         "research/openwork-ui/01-current.png",
-        "docs/screenshots/wp-b-shell-session.png",
+        "docs/screenshots/chat-session.png",
         "parity-openwork-session.png",
     ),
 ]
