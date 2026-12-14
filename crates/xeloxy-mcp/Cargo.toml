@@ -15,7 +15,6 @@ reqwest.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 thiserror.workspace = true
-anyhow.workspace = true
 futures-util.workspace = true
 url.workspace = true
 sha2.workspace = true

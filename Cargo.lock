@@ -10104,13 +10104,10 @@ version = "0.1.1"
 dependencies = [
  "chrono",
  "dirs 7.0.0",
- "once_cell",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
- "tracing",
- "uuid",
 ]
 
 [[package]]
@@ -10150,7 +10147,6 @@ dependencies = [
 name = "xeloxy-engine"
 version = "0.1.1"
 dependencies = [
- "anyhow",
  "base64 0.22.1",
  "futures-util",
  "getrandom 0.3.4",
@@ -10203,7 +10199,6 @@ dependencies = [
 name = "xeloxy-mcp"
 version = "0.1.1"
 dependencies = [
- "anyhow",
  "axum",
  "base64 0.22.1",
  "chrono",
@@ -10225,7 +10220,6 @@ dependencies = [
 name = "xeloxy-memory"
 version = "0.1.1"
 dependencies = [
- "anyhow",
  "chrono",
  "once_cell",
  "serde",
@@ -10243,7 +10237,6 @@ dependencies = [
 name = "xeloxy-migrate"
 version = "0.1.1"
 dependencies = [
- "anyhow",
  "chrono",
  "serde",
  "serde_json",
@@ -10262,12 +10255,10 @@ dependencies = [
 name = "xeloxy-py"
 version = "0.1.1"
 dependencies = [
- "anyhow",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
- "tracing",
  "xeloxy-core",
 ]
 
@@ -10295,7 +10286,6 @@ dependencies = [
 name = "xeloxy-router"
 version = "0.1.1"
 dependencies = [
- "anyhow",
  "chrono",
  "futures-util",
  "once_cell",

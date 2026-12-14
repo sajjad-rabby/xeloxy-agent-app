@@ -16,7 +16,6 @@ tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true
 thiserror.workspace = true
-anyhow.workspace = true
 futures-util.workspace = true
 base64 = "0.22"
 getrandom.workspace = true

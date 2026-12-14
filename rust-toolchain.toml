@@ -3,6 +3,20 @@
 # MSVC host: the resource compiler and the linker both come from the
 # Visual Studio Build Tools, and a GNU host cannot produce the Windows
 # resources the installer carries.
-channel = "stable-x86_64-pc-windows-msvc"
+#
+# The version is pinned exactly, not to "stable". A floating channel lets
+# the compiler change underneath the tree: a contributor's machine and CI
+# then run different compilers, and a lint CI enforces can pass on one and
+# fail on the other. Pinning the version makes the gate reproducible, and
+# rustup installs this exact toolchain on a fresh clone.
+#
+# The host triple is written out too. Leaving it off makes rustup pick the
+# default host of whatever machine it runs on, which on a GNU install is the
+# GNU toolchain — and the GNU toolchain cannot produce the Windows resources
+# the Tauri shell needs.
+#
+# To move the pin: change this line, run the four gates locally, and let CI
+# confirm it on a clean build.
+channel = "1.100.1-x86_64-pc-windows-msvc"
 targets = ["wasm32-unknown-unknown"]
 profile = "minimal"

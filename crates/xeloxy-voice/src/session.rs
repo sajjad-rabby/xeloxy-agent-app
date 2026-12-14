@@ -1848,10 +1848,7 @@ mod tests {
             Ok(Some(frame(silence(FRAME))))
         }
         fn write_frame(&mut self, _frame: &AudioFrame) -> Result<bool, DeviceError> {
-            if self.closed.load(Ordering::SeqCst) {
-                return Ok(false);
-            }
-            Ok(true)
+            Ok(!self.closed.load(Ordering::SeqCst))
         }
         fn close(&mut self) {
             self.closed.store(true, Ordering::SeqCst);

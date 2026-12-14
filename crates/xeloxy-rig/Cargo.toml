@@ -10,7 +10,6 @@ description = "Rig adapter for XELOXY: a second, native Rust agent engine that s
 [dependencies]
 xeloxy-core = { workspace = true }
 xeloxy-security = { workspace = true }
-xeloxy-router = { workspace = true }
 xeloxy-mcp = { workspace = true }
 
 thiserror = { workspace = true }
@@ -28,6 +27,9 @@ rig = "0.46"
 
 [dev-dependencies]
 tempfile = "3"
+# The provider catalogue is only read by the contract tests, so it is a
+# development dependency rather than a runtime one.
+xeloxy-router = { workspace = true }
 # The scripted mock model, so the contract tests run the real agent loop
 # without a provider.
 rig = { version = "0.46", features = ["test-utils"] }
