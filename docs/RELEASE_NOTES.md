@@ -146,9 +146,16 @@ recorded as not tested rather than passed.
 
 The setup published in the `v0.1.1` release was built from commit `e3dcc9c`.
 The tag points at a later commit on `main`, and every commit between them
-changes only files under `docs/` — so **no shipped runtime code differs** and
-the binary corresponds exactly to the tagged source. The tag's commit hash is
+changes only files under `docs/` — so **no shipped runtime code differs**
+and the binary is the build of the tagged source. The tag's commit hash is
 recorded in the GitHub release, because a commit cannot contain its own hash.
+
+The MSVC toolchain is not bit-reproducible: two clean builds of the same
+commit produce programs that differ from each other by build metadata only
+(the PE timestamp, three linker copies of it, and the CodeView debug GUID),
+while the compiled code in `.text` is byte-for-byte identical. "Byte-for-byte
+identical to a rebuild of the tag" is therefore not a claim that is made for
+this release.
 
 That was arranged deliberately. An earlier build of this release was made from
 an older commit, and the repository then moved: the CI toolchain was pinned,

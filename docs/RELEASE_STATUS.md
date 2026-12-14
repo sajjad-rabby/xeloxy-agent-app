@@ -174,7 +174,14 @@ unchanged.
 The setup was built from commit `e3dcc9c`. The tag `v0.1.1` points at
 `ee783d3`, three commits later, and every one of those commits changes only
 files under `docs/` — so **no shipped runtime code differs** and the binary
-corresponds exactly to the tagged source.
+is the build of the tagged source.
+
+"Byte-for-byte identical to a rebuild of the tag" is not a claim that can be
+made for this toolchain, and is not made here. Two clean builds of the same
+commit produce programs that differ from each other by build metadata only:
+the PE `TimeDateStamp`, three linker copies of it in `.rdata`, and the 16-byte
+CodeView debug GUID. The `.text` section, which holds the compiled code, was
+byte-for-byte identical in every comparison.
 
 The tag's commit hash is written here rather than in the tagged commit,
 because a commit cannot contain its own hash.
@@ -602,12 +609,24 @@ and it was superseded rather than deleted so that the record stays intact.
 
 The tag sits directly on the build commit. Every commit after the tag changes
 only files that are **not part of the shipped payload**: this repository's
-README and documents, the repository's own gates, and a comment in test-only
-code. The binary **does** correspond to the tagged source, and the release
-proves it rather than asserting it: the build and the copy resolved the same
+README and documents, the repository's own gates, and a `#[cfg(test)]` doc
+comment in `crates/xeloxy-connectors/src/lib.rs`.
+
+The release proves what it can prove: the build and the copy resolved the same
 target directory, every one of the four application programs was checked to
 carry the string `0.1.2-beta.2`, and each staged file was compared with the
-built file by SHA-256.
+built file by SHA-256 and was byte-for-byte identical.
+
+The MSVC toolchain is **not bit-reproducible**, so the binary cannot be
+described as byte-identical to a rebuild of the tag, and is not. Two clean
+builds of the tagged commit produced four programs that differ from each
+other in all four cases, by build metadata only: the PE `TimeDateStamp`,
+three linker copies of it in `.rdata`, and the 16-byte CodeView debug GUID.
+The `.text` section, which holds the compiled code, was byte-for-byte
+identical, as were `.data`, `.pdata`, `.reloc` and `.rsrc`.
+
+The shipped programs are the build of the tagged source, not a byte-for-byte
+rebuild of it.
 
 ### 0.1.2-beta.2 continuous integration
 

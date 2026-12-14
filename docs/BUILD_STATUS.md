@@ -458,9 +458,10 @@ version. This is a **beta**: it is published so that people can test it, and
 
 The tag sits directly on the build commit. Every commit after the tag changes
 only files that are **not part of the shipped payload**: this repository's
-README and documents, the repository's own gates, and a comment in test-only
-code. This time the binary **does** correspond to the tagged source, and the
-release proves it rather than asserting it:
+README and documents, the repository's own gates, and a `#[cfg(test)]` doc
+comment in `crates/xeloxy-connectors/src/lib.rs`.
+
+The release proves what it can prove, and claims nothing beyond it:
 
 - The build and the copy resolved the **same** target directory, and the
   release evidence records that directory.
@@ -468,6 +469,19 @@ release proves it rather than asserting it:
   `0.1.2-beta.2`. A program from another build cannot pass that check.
 - Each staged file was compared with the built file by SHA-256 and was
   byte-for-byte identical.
+
+The MSVC toolchain is **not bit-reproducible**, so "byte-identical to a
+rebuild of the tag" is not a claim that can be made here, and is not made.
+Two clean builds of the tagged commit, into two separate target directories,
+produced four programs that differ from each other in all four cases. The
+differences are build metadata only: the PE `TimeDateStamp` and three linker
+copies of it in `.rdata`, plus the 16-byte CodeView debug GUID - 24 bytes in
+each of the two large programs. The `.text` section, which holds the compiled
+code, was byte-for-byte identical in every comparison, as were `.data`,
+`.pdata`, `.reloc` and `.rsrc`.
+
+The shipped programs are the build of the tagged source. They are not a
+byte-for-byte rebuild of it, and this record does not say that they are.
 
 ### Commands and results
 
