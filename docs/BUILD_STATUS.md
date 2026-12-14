@@ -181,7 +181,7 @@ The full source gate, run on a clean build with no cached artifacts and
 | --- | --- |
 | `cargo fmt --all -- --check` | clean |
 | `cargo clippy --workspace --all-targets -- -D warnings` | clean |
-| `cargo test --workspace --no-fail-fast` | 1,347 passed, 0 failed, 2 ignored, across 53 test binaries |
+| `cargo test --workspace --no-fail-fast` | 1,350 passed, 0 failed, 2 ignored, across 53 test binaries |
 
 Focused working-tree verification passed:
 

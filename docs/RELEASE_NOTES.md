@@ -106,7 +106,7 @@ scheduled task or startup entry.
 
 - Formatting, Clippy with `-D warnings` and the full workspace suite passed
   on a clean build with no cached artifacts.
-- The workspace suite result was 1,347 passed, 0 failed and 2 ignored across
+- The workspace suite result was 1,350 passed, 0 failed and 2 ignored across
   53 test binaries.
 - The staged release layout resolves both runtime lookups: the native helper
   is found beside the program, and the pinned engine imported the computer

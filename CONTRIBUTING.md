@@ -114,7 +114,7 @@ node --test tools/ui-smoke/*.test.mjs
 | --- | --- |
 | `fmt` | The file is formatted the way the rest of the tree is. |
 | `clippy` | No new lint. Warnings are errors. |
-| `cargo test` | The whole workspace: 1,347 passing tests across 21 crates. |
+| `cargo test` | The whole workspace: 1,350 passing tests across 21 crates. |
 | `ui-smoke` | The interface itself, driven in the real WebView2 shell. |
 
 `--no-fail-fast` is the flag CI uses too. It lets the suite report every

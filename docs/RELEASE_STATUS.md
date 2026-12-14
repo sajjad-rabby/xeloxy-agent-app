@@ -219,7 +219,7 @@ and holds 16 files: the 14 payload files that `checksums.txt` records, plus
 - The source gate, on a clean build with no cached artifacts and
   `RUSTFLAGS="-D warnings"`: `cargo fmt --all -- --check` clean,
   `cargo clippy --workspace --all-targets -- -D warnings` clean,
-  `cargo test --workspace` reporting **1,347 passed, 0 failed, 2 ignored**
+  `cargo test --workspace` reporting **1,350 passed, 0 failed, 2 ignored**
   across 53 test binaries, with no warning anywhere in the output.
 - `packaging/windows/build-release.ps1` staged the release folder and
   recorded the checksums.

@@ -1741,10 +1741,17 @@ async fn a_bound_workspace_is_offered_in_the_rail() {
         .iter()
         .map(|item| item.as_str().unwrap_or_default().to_string())
         .collect();
+    /* The list holds the folder as the filesystem spells it, which is not
+     * always the spelling that was sent in: the temporary folder is handed
+     * out under a short name on some accounts. The folder is compared as
+     * the folder it is. */
+    let expected = std::fs::canonicalize(&folder).expect("the folder is canonical");
     assert!(
-        folders
-            .iter()
-            .any(|known| known == &folder.to_string_lossy()),
+        folders.iter().any(|known| {
+            std::fs::canonicalize(known)
+                .map(|known| known == expected)
+                .unwrap_or(false)
+        }),
         "the folder is offered: {folders:?}"
     );
 }
@@ -2122,24 +2129,37 @@ async fn the_local_models_are_the_ones_the_runtime_reports() {
     assert_eq!(models[2]["embedding"], true);
     assert_eq!(models[0]["embedding"], false);
 
-    /* The fit is decided against the budget for local models. */
+    /* The fit is decided against the budget for local models.
+     *
+     * The budget itself belongs to the machine: a build agent with no
+     * measured VRAM reports zero, and a workstation reports what its card
+     * has. The rule is what this test covers — a model fits when it fits
+     * in the budget, and a machine that has no measured budget does not
+     * say no. The budget of any one machine is not a property of the
+     * code. */
     let budget = body["vram_budget_mb"].as_u64().unwrap_or_default();
-    assert!(budget > 0, "the machine has a budget: {budget}");
     let fits: Vec<bool> = models
         .iter()
         .map(|model| model["fits"].as_bool().unwrap_or(false))
         .collect();
     let size = |index: usize| models[index]["size_bytes"].as_u64().unwrap_or_default();
-    assert_eq!(
-        fits[0],
-        size(0) <= budget * 1024 * 1024,
-        "the fit follows the budget"
-    );
-    assert_eq!(
-        fits[1],
-        size(1) <= budget * 1024 * 1024,
-        "the fit follows the budget"
-    );
+    if budget == 0 {
+        assert!(
+            fits.iter().all(|fits| *fits),
+            "a machine with no measured budget does not say no"
+        );
+    } else {
+        assert_eq!(
+            fits[0],
+            size(0) <= budget * 1024 * 1024,
+            "the fit follows the budget"
+        );
+        assert_eq!(
+            fits[1],
+            size(1) <= budget * 1024 * 1024,
+            "the fit follows the budget"
+        );
+    }
 }
 
 #[tokio::test]

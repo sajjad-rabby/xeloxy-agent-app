@@ -577,7 +577,33 @@ fn same_path(left: &str, right: &str) -> bool {
             path
         }
     };
-    normalize(left).eq_ignore_ascii_case(&normalize(right))
+    if normalize(left).eq_ignore_ascii_case(&normalize(right)) {
+        return true;
+    }
+    /* The same folder can be spelled two ways: an 8.3 short name and the
+     * long name, a junction and the folder it points at, a path that
+     * walks through `..` and the folder it lands on. When the spellings
+     * differ, the filesystem is asked which folder each one names.
+     *
+     * Without this, a profile folder whose path carries a short name is
+     * not recognised as the profile root, and a conversation that has no
+     * workspace is reported as bound to one. */
+    match (canonical_folder(left), canonical_folder(right)) {
+        (Some(left), Some(right)) => left.eq_ignore_ascii_case(&right),
+        _ => false,
+    }
+}
+
+/// The folder a path names, as the filesystem spells it.
+fn canonical_folder(path: &str) -> Option<String> {
+    let canonical = std::fs::canonicalize(path.trim()).ok()?;
+    let plain = plain_path(&canonical.to_string_lossy());
+    let trimmed = plain.trim_end_matches(['\\', '/']);
+    if trimmed.len() > 2 {
+        Some(trimmed.to_string())
+    } else {
+        Some(plain)
+    }
 }
 
 /// The conversations as the old JSON file held them.
@@ -1002,6 +1028,29 @@ mod tests {
             .expect("the session is created");
 
         assert!(session.unbound);
+    }
+
+    #[test]
+    fn the_profile_root_is_recognised_however_it_is_spelled() {
+        /* The profile root can reach the code spelled two ways: the long
+         * name and the 8.3 short name the Windows temporary folder is
+         * handed out under on some accounts. A conversation that has no
+         * workspace has to stay unbound whichever spelling arrived. */
+        let dir = tempfile::tempdir().unwrap();
+        let store = store(dir.path());
+        let root = dir.path().to_string_lossy().into_owned();
+
+        /* The spelling that walks through the folder itself. It names the
+         * same folder as the plain path and is not the same string. */
+        let roundabout = format!("{}\\.\\.", dir.path().to_string_lossy());
+        assert_ne!(roundabout.to_lowercase(), root.to_lowercase());
+        assert!(store.is_profile_root(&roundabout));
+        assert!(store.is_profile_root(&root));
+
+        /* A folder that is not the profile root is not the profile root. */
+        let other = dir.path().join("somewhere-else");
+        std::fs::create_dir_all(&other).unwrap();
+        assert!(!store.is_profile_root(&other.to_string_lossy()));
     }
 
     #[test]

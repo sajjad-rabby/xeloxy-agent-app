@@ -1,5 +1,6 @@
 //! Python runtime backed by `uv` (Astral) with a project local virtualenv.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -33,10 +34,18 @@ impl PythonRuntime {
         let uv = find_uv().ok_or_else(|| {
             XeloxyError::Config("uv not found on PATH (install Astral's uv)".into())
         })?;
-        Ok(Self {
-            uv,
+        Ok(Self::with_uv(uv, venv_dir))
+    }
+
+    /// A runtime that uses a known `uv`.
+    ///
+    /// The path is given rather than looked up, so the layout of the
+    /// virtualenv can be checked on a machine that has no `uv` installed.
+    pub fn with_uv(uv: impl Into<PathBuf>, venv_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            uv: uv.into(),
             venv_dir: venv_dir.into(),
-        })
+        }
     }
 
     pub fn uv_path(&self) -> &Path {
@@ -138,14 +147,35 @@ impl PythonRuntime {
 
 /// Find `uv` on PATH or in the usual install locations.
 pub fn find_uv() -> Option<PathBuf> {
-    if let Ok(explicit) = std::env::var("XELOXY_UV_BIN") {
-        let path = PathBuf::from(explicit);
-        if path.is_file() {
-            return Some(path);
+    find_uv_with(
+        std::env::var_os("PATH").as_deref(),
+        std::env::var_os("XELOXY_UV_BIN").as_deref(),
+        std::env::var_os("LOCALAPPDATA").as_deref(),
+    )
+}
+
+/// Find `uv` against a given environment.
+///
+/// The environment is passed in so the lookup can be checked without
+/// changing the machine's own `PATH`: a test that asserted `uv` was
+/// installed passed on one workstation and failed on every machine that
+/// did not have it.
+///
+/// The order is the same as the machine's: an explicit path first, then
+/// the `PATH`, then the usual install folder.
+pub(crate) fn find_uv_with(
+    path: Option<&OsStr>,
+    explicit: Option<&OsStr>,
+    local_app_data: Option<&OsStr>,
+) -> Option<PathBuf> {
+    if let Some(explicit) = explicit {
+        let candidate = PathBuf::from(explicit);
+        if candidate.is_file() {
+            return Some(candidate);
         }
     }
-    if let Some(path) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&path) {
+    if let Some(path) = path {
+        for dir in std::env::split_paths(path) {
             for name in ["uv.exe", "uv"] {
                 let candidate = dir.join(name);
                 if candidate.is_file() {
@@ -154,9 +184,8 @@ pub fn find_uv() -> Option<PathBuf> {
             }
         }
     }
-    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
-    if let Some(local) = local {
-        let candidate = local
+    if let Some(local) = local_app_data {
+        let candidate = PathBuf::from(local)
             .join("Programs")
             .join("Python")
             .join("Python312")

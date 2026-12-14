@@ -435,9 +435,13 @@ mod tests {
 
     #[test]
     fn the_first_stage_reports_the_machine_and_the_target() {
-        let report = system_prerequisites(Path::new(r"E:\XELOXY-Rust\app"));
+        /* The target is inside the temporary folder, so the drive is one
+         * that is on the machine running the test. A hard-coded E:\ path
+         * only worked on the one workstation the test was written on. */
+        let target = std::env::temp_dir().join("XELOXY-Rust").join("app");
+        let report = system_prerequisites(&target);
         assert_eq!(report.status, Status::Ready);
-        assert!(report.detail.contains("E:\\XELOXY-Rust\\app"));
+        assert!(report.detail.contains(&target.display().to_string()));
     }
 
     #[test]

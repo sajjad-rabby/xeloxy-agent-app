@@ -12,3 +12,7 @@ serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+# A temporary folder for the uv lookup tests.
+tempfile = "3"
