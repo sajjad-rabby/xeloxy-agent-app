@@ -45,6 +45,31 @@ You will have been added as a collaborator with write access to `main`.
 6. **Ask for a review.** The maintainer reviews and merges every pull
    request. Nobody's own push merges itself.
 
+### The environment template
+
+`.env.example` lists every environment variable the project reads, with empty
+values: the provider key names, the local path overrides, and the switches the
+interface test tools use. Copy it to `.env` if you want a local record of your
+own settings:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+`.env` is ignored by the repository and `.env.example` is tracked, so the
+template is the only one of the pair that may ever be committed, and it must
+never carry a real value.
+
+XELOXY does not read a `.env` file: there is no dotenv loader in the project.
+A variable only takes effect once it is in the environment of the process that
+starts the app. The template carries the one-line PowerShell that loads it
+into a session.
+
+Provider keys are read from the Windows Credential Manager first and from the
+environment variable second, so connecting a provider in the interface is
+usually all that is needed. The variable is the fallback for a machine where
+the vault is not available to you, or for a key another tool already exports.
+
 ### The compiler is pinned, and it is checked
 
 The pin is an exact version, not `stable`. A floating channel lets the
