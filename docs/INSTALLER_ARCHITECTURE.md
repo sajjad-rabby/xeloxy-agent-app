@@ -92,6 +92,7 @@ ones have been copied.
 - No background service, scheduled task or startup entry.
 - No automatic install of Ollama, Python, Git, Docker, Kiri, REA or OpenWork.
 - No GitHub token, seller credential or provider key.
-- No licence key prompt. Gumroad delivers the installer to purchasers.
+- No licence key prompt. The setup is downloaded from the public GitHub
+  Release, so there is nothing to unlock and nothing to ask for.
 - No application download after install. The payload is bundled.
 - No code signature. See `docs/WINDOWS_CODE_SIGNING_OPTIONS.md`.

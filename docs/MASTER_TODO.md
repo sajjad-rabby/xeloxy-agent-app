@@ -1685,7 +1685,7 @@ and both notice files were regenerated from the new lock file and checked.
 | E-4 | The visual comparison | The app was compared with the approved baseline | eight screens compared and every one within tolerance, with no difference at all | COMPLETE |
 | E-5 | The dependency audit | The lock file was checked against the advisory database | `cargo audit` reporting no advisory against the build | COMPLETE |
 | E-6 | The debug port in an ordinary install | The installed program does not open a debug port unless it is asked to | the production launch with no debug argument, and nothing listening on port 9222 | COMPLETE |
-| E-7 | The release documents | The four documents the directive asks for were written, and the release status was brought up to date | `docs/FINAL_INSTALLER_TEST_REPORT.md`, `docs/FINAL_RELEASE_REPORT.md`, `docs/BUILD_STATUS.md`, `docs/LICENSE_NOTE.md` and `docs/RELEASE_STATUS.md` | COMPLETE |
+| E-7 | The release documents | The four documents the directive asks for were written, and the release status was brought up to date | `docs/RELEASE_NOTES.md`, `docs/DISTRIBUTION.md`, `docs/BUILD_STATUS.md`, `docs/LICENSE_NOTE.md` and `docs/RELEASE_STATUS.md` | COMPLETE |
 | E-8 | The dependency advisory | A new advisory in `cookie` 0.18.2 was fixed by moving to 0.18.3, and the bill of materials and notices were regenerated | `cargo audit` reporting no vulnerability, and `python tools/security/make-sbom.py --check` saying the files match the lock file | COMPLETE |
 
 ---

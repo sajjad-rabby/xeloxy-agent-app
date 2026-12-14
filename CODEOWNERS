@@ -10,15 +10,16 @@
 *       @sajjad-rabby
 
 # The interface: the browser UI, the stylesheet, the interface tests and the
-# interface documents.
-crates/xeloxy-ui/        @sajjad-rabby
-tools/ui-smoke/          @sajjad-rabby
-tools/ui-capture/        @sajjad-rabby
-docs/UI_CONTRIBUTING.md  @sajjad-rabby
-docs/UI_SPEC.md          @sajjad-rabby
-docs/UI_DECISIONS.md     @sajjad-rabby
-docs/DESIGN_SYSTEM.md    @sajjad-rabby
-docs/FRONTEND_BOUNDARY.md @sajjad-rabby
+# interface documents. The interface has two owners so interface work can be
+# carried by the contributor team and still reviewed by the maintainer.
+crates/xeloxy-ui/        @sajjad-rabby @TareqazizUday
+tools/ui-smoke/          @sajjad-rabby @TareqazizUday
+tools/ui-capture/        @sajjad-rabby @TareqazizUday
+docs/UI_CONTRIBUTING.md  @sajjad-rabby @TareqazizUday
+docs/UI_SPEC.md          @sajjad-rabby @TareqazizUday
+docs/UI_DECISIONS.md     @sajjad-rabby @TareqazizUday
+docs/DESIGN_SYSTEM.md    @sajjad-rabby @TareqazizUday
+docs/FRONTEND_BOUNDARY.md @sajjad-rabby @TareqazizUday
 
 # The security boundary: the vault, the redaction, the permission model, the
 # approval gate and the audit log. A change here is reviewed by the owner.

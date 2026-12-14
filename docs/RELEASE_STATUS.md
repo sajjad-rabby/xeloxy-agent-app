@@ -1,10 +1,12 @@
 # XELOXY release status
 
-This is the release gate record for XELOXY 0.1.0. It states what was
-verified, the accepted unsigned-distribution position, the disclosed asset
-question, and the tests that remain dependent on a person or other hardware.
+This is the release gate record for XELOXY. It holds two records: the
+superseded **0.1.0** release, and the current **0.1.1** release. Each states
+what was verified, the accepted unsigned-distribution position, the disclosed
+asset question, and the tests that remain dependent on a person or other
+hardware.
 
-> The branch named below is the branch the release was built on. It was
+> The branch named below is the branch the 0.1.0 release was built on. It was
 > consolidated into `main` on 2026-12-14; the record keeps the branch as it
 > was, because the record says what was built and where it was built from.
 
@@ -16,7 +18,7 @@ engine. Conversations, the board, automations, skills and settings are kept in
 the profile on the approved E: drive. Provider keys live in the Windows
 credential vault, never in a config file or the browser.
 
-## The release
+## The 0.1.0 release — superseded
 
 | | |
 | --- | --- |
@@ -29,9 +31,12 @@ credential vault, never in a config file or the browser.
 | Engine | OpenCode V2 2.0.26, Windows x64 |
 | Publisher | Symcora |
 | Windows identity | `com.xeloxy.desktop` |
-| Distribution | Gumroad product `58qyfyoDxE0RXPGeQQoGaA==` |
-| Landing page | `https://nerdalpha.gumroad.com/l/xeloxy-agent-app` |
-| Publication status | Published as XELOXY at $0 |
+| Status | Superseded by 0.1.1. The artifacts are unchanged on disk. |
+
+0.1.0 was delivered through a commercial storefront that has since been
+retired; the live channel is GitHub Releases, and 0.1.1 is the release that
+is published there. The full 0.1.0 closure report is preserved in the
+repository's Git history.
 
 The release binaries include reviewed working-tree changes that are not yet
 committed. No automatic commit or push was made.
@@ -68,17 +73,13 @@ committed. No automatic commit or push was made.
   two persisted messages with one assistant reply.
 - A normal window close stopped the desktop application and its OpenCode
   sidecar, closed the CDP port, and left no shutdown error in the logs.
-- The Gumroad setup and all three XELOXY executables were checked and are
+- The setup and all three XELOXY executables were checked and are
   `NotSigned`. The bundled OpenCode engine retains its upstream Anomaly
   Innovations Authenticode signature.
 - The four application hashes and the customer setup hash were recomputed from
   the files on disk. The setup sidecar names the exact final setup hash.
-- Gumroad product `58qyfyoDxE0RXPGeQQoGaA==` is published as XELOXY at $0.
-  The live landing page shows the two customer files as EXE and SHA256, the
-  unsigned-installer warning wording and the avatar-rights disclosure. No
-  licence-key prompt is visible.
-- The setup and sidecar were downloaded again from Gumroad's signed seller
-  URLs. The remote setup was 95,241,129 bytes with SHA-256
+- The 0.1.0 setup and sidecar were published and downloaded again, and the
+  remote setup was 95,241,129 bytes with SHA-256
   `1eddcf35ddb888ae521914c94e445cb8d656c03a6863ca6e6471c4e45796d722`;
   the 93-byte remote sidecar contained the exact expected hash and filename.
 - The final isolated test installation was uninstalled successfully. Its
@@ -95,7 +96,7 @@ explicit Rig route with `nvidia-nim/nemotron-3.5-lightning`.
 ## Signing and identity
 
 The installer is **unsigned**. This is the accepted distribution state for
-this Gumroad release, not a code-signing claim and not a release blocker.
+this release, not a code-signing claim and not a release blocker.
 Windows may show **Unknown publisher** because the file has no Authenticode
 publisher signature, and it may separately show **Windows protected your PC**
 or SmartScreen because the downloaded file has no trusted signature or
@@ -111,13 +112,12 @@ The executable carries the correct ProductName, publisher (Symcora), copyright
 
 The original portrait remains unchanged and is included in the release. Its
 redistribution rights are not verified or cleared by the software licence,
-the dependency licences, the SBOM or the third-party notices. The Gumroad
-release notes disclose this and make no clearance claim. A written statement
-from the rights holder remains outstanding.
+the dependency licences, the SBOM or the third-party notices. The release
+notes disclose this and make no clearance claim. A written statement from the
+rights holder remains outstanding.
 
 ## User-dependent or not exercised
 
-- A live customer purchase and download through Gumroad.
 - A clean Windows machine with no WebView2 runtime.
 - Physical webcam and microphone hardware.
 - Arc A380 hardware validation.
@@ -131,19 +131,34 @@ from the rights holder remains outstanding.
 ## Gate decision
 
 The engineering gates are green, the final customer setup is verified, the
-installed application is working, the Gumroad publication and its two files
-were read back and independently downloaded, and the unsigned-warning and
-avatar-rights disclosures are accurate. XELOXY 0.1.0 is published for Gumroad
-distribution on that basis. The release does not claim a public signature,
-SmartScreen reputation, cleared portrait rights, or completion of the
-user-dependent checks listed above.
+installed application is working, and the unsigned-warning and avatar-rights
+disclosures are accurate. XELOXY 0.1.0 was delivered on that basis. The
+release does not claim a public signature, SmartScreen reputation, cleared
+portrait rights, or completion of the user-dependent checks listed above.
 
-## 0.1.1 built and verified locally
+## The 0.1.1 release — current
 
-The workspace package version is `0.1.1` (`Cargo.toml`, `[workspace.package]`),
-on branch `wip/phase0-2026-11-07`. The `0.1.1` release has been built and
-verified locally. It has **not** been shipped, signed or published, and the
-published `0.1.0` artifacts are unchanged.
+The workspace package version is `0.1.1` (`Cargo.toml`, `[workspace.package]`).
+The `0.1.1` release has been built, verified, committed and published as a
+GitHub Release. It is **not** code signed, and the `0.1.0` artifacts are
+unchanged.
+
+### 0.1.1 release identity
+
+| | |
+| --- | --- |
+| Version | 0.1.1 |
+| Release branch | `main` |
+| Commit at release build | `d52a0523a76a66908beb720c2fa37bb46ae972b9` |
+| Application release folder | `E:\XELOXY-Rust\release\0.1.1` |
+| Customer setup | `E:\XELOXY-Rust\release\XELOXY-Setup-0.1.1-x64.exe` |
+| Setup size | 96,977,630 bytes |
+| Setup SHA-256 | `708b19f9c6a264d71f1e188917b4b662cea39dfd9c47c11a4953f2c4e2a8d49e` |
+| Engine | OpenCode V2 2.0.26, Windows x64 (same pinned build as 0.1.0) |
+| Publisher | Symcora |
+| Windows identity | `XELOXY / 0.1.1 / Symcora` |
+| Distribution | GitHub Release `v0.1.1` |
+| Release page | `https://github.com/sajjad-rabby/xeloxy-agent-app/releases/tag/v0.1.1` |
 
 ### 0.1.1 artifacts
 
@@ -162,8 +177,24 @@ The published `0.1.0` setup is untouched: `XELOXY-Setup-0.1.0-x64.exe` is
 still 95,241,129 bytes with SHA-256
 `1eddcf35ddb888ae521914c94e445cb8d656c03a6863ca6e6471c4e45796d722`.
 
+### 0.1.1 release assets
+
+| Asset | Size | SHA-256 |
+| --- | ---: | --- |
+| `XELOXY-Setup-0.1.1-x64.exe` | 96,977,630 bytes | `708b19f9c6a264d71f1e188917b4b662cea39dfd9c47c11a4953f2c4e2a8d49e` |
+| `XELOXY-Setup-0.1.1-x64.exe.sha256` | 93 bytes | checksum sidecar for the setup |
+
+The release folder on the build machine is `E:\XELOXY-Rust\release\0.1.1\`
+and holds 16 files: the 14 payload files that `checksums.txt` records, plus
+`checksums.txt` and `RELEASE.md` themselves.
+
 ### 0.1.1 release checks that ran
 
+- The source gate, on a clean build with no cached artifacts and
+  `RUSTFLAGS="-D warnings"`: `cargo fmt --all -- --check` clean,
+  `cargo clippy --workspace --all-targets -- -D warnings` clean,
+  `cargo test --workspace` reporting **1,347 passed, 0 failed, 2 ignored**
+  across 53 test binaries, with no warning anywhere in the output.
 - `packaging/windows/build-release.ps1` staged the release folder and
   recorded the checksums.
 - `packaging/windows/verify-release-layout.ps1` confirmed both runtime
@@ -184,8 +215,7 @@ still 95,241,129 bytes with SHA-256
 The live profile was not used as a test target, and XELOXY was not installed
 on this machine before the check.
 
-The work that is implemented and unit-tested in the working tree and prepared
-for `0.1.1`:
+The work in `0.1.1`:
 
 - Native helper (`crates/xeloxy-computer/`): newline-delimited JSON over
   stdin/stdout, typed commands, one retained source PNG per observation,
@@ -250,9 +280,30 @@ answer in typed DTOs, and never carry a native identity or a credential; the
 four-button cluster stays hidden in a plain browser tab. A live desktop check
 against a real native helper has not run yet.
 
-What the `0.1.1` gate still has to do: exercise the native helper and the
-authenticated bridge on a live Windows desktop with a real window under
-control, and run the application from an installed layout. The payload was
+### 0.1.1 not exercised
+
+The native helper and the authenticated bridge have **not** been driven
+against a running Windows application with a real window under control, and
+the application has not been run from an installed layout. The payload was
 built and verified and the plugin load was proved against the pinned engine,
-but the takeover controls themselves have not been driven against a running
-Windows application.
+but the takeover controls themselves have not been exercised on a live
+desktop.
+
+The 0.1.0 installed-workspace QA — 18 of 18 checks and an installed WebView
+chat returning `SMOKE OK` through the Rig engine — was recorded against
+0.1.0. It has not been re-run against the 0.1.1 setup.
+
+A clean Windows machine without WebView2, physical webcam and microphone
+hardware, Arc A380 hardware, Kiri and live Slack authentication remain
+untested, exactly as they were for 0.1.0.
+
+### 0.1.1 gate decision
+
+The source gate is green, the staged release resolves both runtime lookups
+against the pinned engine, the installer suite passed all 27 checks, the
+setup's SHA-256 was recomputed from the file on disk and matches its
+sidecar, and the setup is unsigned with the disclosure stated. XELOXY
+0.1.1 is published on GitHub Releases on that basis. The release does not
+claim a public signature, SmartScreen reputation, cleared portrait rights, a
+live-desktop exercise of the takeover controls, or completion of the
+user-dependent checks listed above.

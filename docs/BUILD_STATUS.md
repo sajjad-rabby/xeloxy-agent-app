@@ -78,11 +78,10 @@ signature. The setup notice explains both **Unknown publisher** and
 SmartScreen without claiming either that the setup is signed or that it has
 SmartScreen reputation.
 
-The setup and sidecar were published together on Gumroad product
-`58qyfyoDxE0RXPGeQQoGaA==` as XELOXY at $0. The live page was checked after
-publication. The published setup was then downloaded from Gumroad's signed
-seller URL and matched the local size and SHA-256 exactly; the published
-93-byte sidecar contained the exact expected hash and setup filename.
+The setup and sidecar were published together as one release and were
+downloaded again afterwards; the published setup matched the local size and
+SHA-256 exactly, and the published 93-byte sidecar contained the exact
+expected hash and setup filename.
 
 ## Release changes
 
@@ -99,16 +98,14 @@ The final release work implemented the authoritative workspace lifecycle:
 - Windows sharing-violation regressions are covered by new lifecycle and
   migration-backup tests.
 
-## 0.1.1 under preparation
+## 0.1.1
 
-The workspace package version is `0.1.1` (`Cargo.toml`, `[workspace.package]`),
-on branch `wip/phase0-2026-11-07`. The `0.1.1` release build and its
-verification have not happened. This section describes work that is
-implemented and unit-tested in the working tree and prepared for `0.1.1`; it
-does not state that `0.1.1` has been built, installed, tested as a release,
-signed or published.
+The workspace package version is `0.1.1` (`Cargo.toml`, `[workspace.package]`).
+The `0.1.1` release build has happened, and both of the repository's release
+gates passed against it — see the evidence at the end of this section. The
+setup is not code signed.
 
-The working tree adds the local computer-takeover and crew foundation:
+0.1.1 adds the local computer-takeover and crew foundation:
 
 - Native helper (`crates/xeloxy-computer/`): typed command deserialization,
   canonical rectangular zoom (`Command::Zoom { source_frame_id, rect }`),
@@ -177,6 +174,15 @@ The working tree adds the local computer-takeover and crew foundation:
   `object` and `iced-x86` entries. This is source-tree inventory, not a
   release SBOM or a release-gate result.
 
+The full source gate, run on a clean build with no cached artifacts and
+`RUSTFLAGS="-D warnings"`, passed with the pinned toolchain:
+
+| Command | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` | clean |
+| `cargo clippy --workspace --all-targets -- -D warnings` | clean |
+| `cargo test --workspace` | 1,347 passed, 0 failed, 2 ignored, across 53 test binaries |
+
 Focused working-tree verification passed:
 
 | Command | Result |
@@ -202,13 +208,13 @@ answer in typed DTOs, and never carry a native identity or a credential; the
 four-button cluster stays hidden in a plain browser tab. A live desktop check
 against a real native helper has not run yet.
 
-The `0.1.1` release has since been built and verified locally:
+The `0.1.1` release has been built and verified locally:
 
 | Artifact | Path | Size | SHA-256 |
 | --- | --- | ---: | --- |
 | Setup | `E:\XELOXY-Rust\release\XELOXY-Setup-0.1.1-x64.exe` | 96,977,630 bytes | `708b19f9c6a264d71f1e188917b4b662cea39dfd9c47c11a4953f2c4e2a8d49e` |
 | Sidecar | `E:\XELOXY-Rust\release\XELOXY-Setup-0.1.1-x64.exe.sha256` | 93 bytes | — |
-| Release folder | `E:\XELOXY-Rust\release\0.1.1\` | 14 files | `checksums.txt` records each one |
+| Release folder | `E:\XELOXY-Rust\release\0.1.1\` | 16 files (14 payload files plus `checksums.txt` and `RELEASE.md`) | `checksums.txt` records each payload file |
 
 `packaging/windows/verify-release-layout.ps1` proved both runtime lookups
 against the pinned OpenCode engine, and `packaging/windows/verify-installer.ps1`
@@ -226,6 +232,6 @@ hash above is the rebuilt one.
 ## Not built here
 
 - A signed installer. A publicly trusted certificate was not available, and
-  signing is not a release blocker for this Gumroad distribution.
+  signing is not a release blocker for this GitHub Releases distribution.
 - An MSIX package or Microsoft Store release.
 - A macOS or Linux build. The release is Windows x64 only.

@@ -1,7 +1,7 @@
-# Private GitHub workflow
+# GitHub workflow
 
-The source is hosted in a private, invite-only repository. This records how it
-is set up, what was done to it, and the rules that keep it private.
+The source is hosted in a public, open-source repository. This records how it
+is set up, what was done to it, and the rules that keep it healthy.
 
 ## The repository
 
@@ -9,13 +9,15 @@ is set up, what was done to it, and the rules that keep it private.
 | --- | --- |
 | Account | `sajjad-rabby` |
 | Repository | `xeloxy-agent-app` |
-| Visibility | Private, verified through the GitHub API |
+| Visibility | Public, verified through the GitHub API and an unauthenticated fetch |
 | Default branch | `main` |
 | Branch pushed | `main` |
 | Remote URL | `https://github.com/sajjad-rabby/xeloxy-agent-app.git` |
+| Licence | MIT |
 
 The remote URL contains no token. The repository holds the source project,
-not just compiled executables.
+not just compiled executables. Binaries are delivered as GitHub Release
+assets; see [`DISTRIBUTION.md`](DISTRIBUTION.md).
 
 ### One branch, and why
 
@@ -28,37 +30,49 @@ that day, not where it is now.
 
 ## Access
 
-Access is by invitation only. The maintainer grants collaborator access to
-the people building XELOXY; nobody can find the repository, guess it, or
-sign up for it.
+The repository is public, so anyone can read, clone and fork it. Writing is
+granted explicitly.
 
 | | |
 | --- | --- |
 | Model | GitHub collaborators, added by the maintainer |
 | Permission | Write for contributors. The owner (`sajjad-rabby`) keeps admin. |
 | Review | The maintainer reviews and merges every pull request; see [`CODEOWNERS`](../CODEOWNERS) for who is asked per path. |
-| Branch protection | **Not available on this plan** — see below. |
+| Branch protection | **Active on `main`** — three required status checks, one code-owner approval, linear history, no force pushes. |
 
-### Two limits of the current plan
+### What the branch protection enforces
 
-The repository is on the **GitHub Free** plan, and it stays private. Two
-things that are normally part of "a protected branch" cannot be done there:
+`main` is protected, and the server refuses the merge rather than asking
+politely:
 
-1. **Branch protection and rulesets.** GitHub returns *"Upgrade to GitHub
-   Pro or make this repository public to enable this feature."* The
-   repository is not being made public, so the gates are enforced by CI on
-   every pull request, the pull request template, and the maintainer's
-   review instead. When the project moves to a paid plan, `main` gets the
-   protection rules and the CI checks become required.
-2. **The `admin` role for a collaborator.** GitHub refuses it on a
-   repository owned by a personal account — *"Cannot assign … permission of
-   admin"* — and refuses `maintain` for the same reason. `write` is the
-   most a collaborator can be given here. The owner remains the admin, so
-   the practical arrangement is the normal one: the contributor develops and
-   opens pull requests, the owner reviews and merges.
+| Rule | Setting |
+| --- | --- |
+| Required status checks | `fmt, clippy and test`, `interface unit tests`, `computer plugin` |
+| Strict checks | On — the checks must have run against the current head of the branch |
+| Required reviews | One approving review from a code owner |
+| Stale approvals | Dismissed when new commits land |
+| Conversation resolution | Required before the merge |
+| Required linear history | On — squash or rebase, never a merge commit |
+| Force pushes | Not allowed on `main` |
+| Branch deletion | Not allowed on `main` |
+| Enforced for admins | Off — the maintainer ships releases by pushing directly |
 
-Neither limit is a reason to make the repository public. The private
-repository is the point.
+The last row is the one deliberate exception. The owner is the only person
+who can approve a release at short notice, and a rule that makes the owner
+unable to ship is a rule that gets bypassed. Every other contributor is
+subject to the whole set.
+
+### The `admin` role for a collaborator
+
+GitHub refuses `admin` and `maintain` on a repository owned by a personal
+account — *"Cannot assign … permission of admin"*. `write` is the most a
+collaborator can be given here. The owner remains the admin, so the practical
+arrangement is the normal one: the contributor develops and opens pull
+requests, the owner reviews and merges.
+
+Because `write` cannot open settings, the contributor team carries the work
+through pull requests and code ownership rather than through repository
+administration.
 
 ## Authentication
 
@@ -76,7 +90,7 @@ stores it in the Windows credential store, not in plaintext. No insecure
 plaintext storage is enabled.
 
 The account identity was verified through the GitHub API as `sajjad-rabby`.
-The repository at `sajjad-rabby/xeloxy-agent-app` was verified as private and
+The repository at `sajjad-rabby/xeloxy-agent-app` was verified as public and
 the validated token had push permission. The token was checked against the
 tracked files after the push and was not found.
 
@@ -120,9 +134,12 @@ be assembled at run time instead. The gate is now a gate, not an obstacle.
 - The `.gitignore` excludes the target folder, local logs, the visual output,
   the provider key file and the generated installer payload.
 
+Because the repository is public, these checks are not optional polish. Every
+commit in the published history is readable by anyone, forever, and a
+credential that reaches the history has to be rewritten out of it.
+
 ## Rules for future work
 
-- Keep the repository private. Never make it public.
 - Use reviewed commits and deliberate pushes. Do not push automatically after
   every file change.
 - Run the staged secret scan before every commit.
@@ -132,12 +149,12 @@ be assembled at run time instead. The gate is now a gate, not an obstacle.
   If a credential reaches the history, purge it, take a verified backup
   first, and force-push. A published history cannot be un-leaked; a rewritten
   one can.
-- Customers do not need repository access or GitHub authentication. Private
-  source control is separate from customer binary distribution.
+- People who install XELOXY do not need repository access or GitHub
+  authentication. Source control and binary distribution are separate.
 
 ## What the token is not for
 
 The token is a developer-side credential for authenticated source operations.
 It is not a customer download mechanism, not a licence service and not a
-public binary host. A private repository is not a secure customer download
-server, and no claim is made that it is one.
+public binary host. Release assets are served by GitHub Releases, not by a
+personal access token.

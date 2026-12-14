@@ -3,8 +3,9 @@ name: CI
 # The four gates from CONTRIBUTING.md, plus the plugin's own test.
 #
 # `main` is protected: every change arrives as a pull request, and these
-# four gates decide whether it merges. The repository is invite-only, so the
-# gates protect the tree for the contributor team and keep a release honest.
+# four gates decide whether it merges. The repository is public, so the gates
+# are not only for the contributor team — they are what a fork can trust is
+# green before it builds on this tree.
 
 on:
   push:
@@ -37,8 +38,10 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install the pinned toolchain
-        # rust-toolchain.toml pins stable MSVC with the minimal profile, so
-        # rustfmt and clippy are not part of it and have to be added.
+        # rust-toolchain.toml pins an exact MSVC version, so this runner and
+        # every contributor's machine use the same compiler and the same
+        # clippy. rustfmt and clippy are not in the minimal profile and have
+        # to be added.
         run: |
           rustup show active-toolchain
           rustup component add rustfmt clippy

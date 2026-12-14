@@ -26,7 +26,6 @@ working record behind them.
 | [QUEUE_STATUS.md](QUEUE_STATUS.md) | The work queue and where each item stands. |
 | [PLAN_RECHECK.md](PLAN_RECHECK.md) | The plan checked against what is actually in the repository. |
 | [CONTINUATION_AUDIT.md](CONTINUATION_AUDIT.md) | What is really there, checked against a file, a route or a live response. |
-| [FINAL_CONSOLIDATED_REPORT.md](FINAL_CONSOLIDATED_REPORT.md) | The closure report for the 0.1.0 Gumroad release. |
 
 ## Architecture and engineering
 
@@ -54,12 +53,9 @@ working record behind them.
 | [INSTALLER_SECURITY_AND_INTEGRITY.md](INSTALLER_SECURITY_AND_INTEGRITY.md) | How the setup protects the machine, and what it cannot protect against. |
 | [INSTALLER_INSTALL_UPGRADE_UNINSTALL_TESTS.md](INSTALLER_INSTALL_UPGRADE_UNINSTALL_TESTS.md) | The install, upgrade and uninstall checks and their results. |
 | [INSTALLED_BUILD_EVIDENCE.md](INSTALLED_BUILD_EVIDENCE.md) | What the installed build actually did on this machine. |
-| [FINAL_INSTALLER_TEST_REPORT.md](FINAL_INSTALLER_TEST_REPORT.md) | The evidence for the published NSIS setup. |
-| [FINAL_RELEASE_REPORT.md](FINAL_RELEASE_REPORT.md) | The closure record for the 0.1.0 release. |
 | [WINDOWS_CODE_SIGNING_OPTIONS.md](WINDOWS_CODE_SIGNING_OPTIONS.md) | The signing options, and what each one costs. |
-| [COMMERCIAL_DISTRIBUTION.md](COMMERCIAL_DISTRIBUTION.md) | How XELOXY is sold and delivered, and the disclosures that travel with it. |
-| [GUMROAD_LICENSE_INTEGRATION.md](GUMROAD_LICENSE_INTEGRATION.md) | How Gumroad fits into distribution, and what was deliberately left out. |
-| [GUMROAD_RELEASE_NOTES.md](GUMROAD_RELEASE_NOTES.md) | The release notes that went out with 0.1.0. |
+| [DISTRIBUTION.md](DISTRIBUTION.md) | How XELOXY is delivered, and the disclosures that travel with it. |
+| [RELEASE_NOTES.md](RELEASE_NOTES.md) | The release notes that go out with the current release. |
 | [LICENSE_NOTE.md](LICENSE_NOTE.md) | The licence of the product and of the assets. |
 | [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) | The full Rust dependency licence list, generated from `cargo metadata`. |
 
@@ -96,7 +92,7 @@ working record behind them.
 | [DEVELOPMENT_LAYOUT.md](DEVELOPMENT_LAYOUT.md) | The three trees, and what belongs in each. |
 | [C_CLEANUP.md](C_CLEANUP.md) | Exactly what XELOXY leaves on the C: drive. |
 | [BACKUP_RECOVERY.md](BACKUP_RECOVERY.md) | What was backed up, where it went, and how to restore it. |
-| [PRIVATE_GITHUB_WORKFLOW.md](PRIVATE_GITHUB_WORKFLOW.md) | How the private repository is set up and what keeps it private. |
+| [GITHUB_WORKFLOW.md](GITHUB_WORKFLOW.md) | How the public repository is set up and what keeps it healthy. |
 
 ## Reference material
 
@@ -146,4 +142,4 @@ and the branch name in them says where the work stood on the day it was
 checked. It is left as it was, because changing it would make the record
 false. The live status is on [`BUILD_STATUS.md`](BUILD_STATUS.md),
 [`RELEASE_STATUS.md`](RELEASE_STATUS.md) and
-[`PRIVATE_GITHUB_WORKFLOW.md`](PRIVATE_GITHUB_WORKFLOW.md).
+[`GITHUB_WORKFLOW.md`](GITHUB_WORKFLOW.md).

@@ -74,7 +74,7 @@ try {
             Note = 'the bridge bearer is drawn fresh for each launch and handed over in the environment'
         },
         @{
-            Name = 'Gumroad product secret'
+            Name = 'Store product secret'
             Pattern = '\b[0-9A-Za-z]{22}=='
             Note = 'a store credential belongs outside the repository'
         }

@@ -5,7 +5,7 @@ in an isolated staging directory on the E: drive. The live profile was never
 used as a test target. That earlier setup was superseded by the final
 customer-notice rebuild. This file is retained as historical evidence; it is
 not evidence for the final published setup. The final artifact's evidence is
-in `docs/FINAL_INSTALLER_TEST_REPORT.md`.
+in `docs/RELEASE_STATUS.md`.
 
 ## Test environment
 
@@ -45,8 +45,8 @@ in `docs/FINAL_INSTALLER_TEST_REPORT.md`.
   not exercised. The setup reports WebView2 and does not download it.
 - Dependency download failure and offline install. The payload is bundled, so
   there is no application download to fail.
-- Gumroad key responses. The wizard has no key prompt, by owner approval. The
-  verification helper has five unit tests but no live API call.
+- Licence key responses. The wizard has no key prompt, by owner approval, and
+  the setup carries no unlock code.
 - Installation path with spaces, and installation on another drive.
 - A genuinely non-administrator account. The install ran as the current user.
 - A clean Windows machine independent of the developer's E: drive.
@@ -58,13 +58,10 @@ in `docs/FINAL_INSTALLER_TEST_REPORT.md`.
 
 - The setup is unsigned. No publicly trusted certificate was available.
 - The avatar portrait redistribution rights are unresolved.
-- A customer Gumroad purchase and download has not been performed.
 
 ## Where the evidence lives
 
 The temporary staging directory was removed after the release QA cleanup.
 The source script is `installer/nsis/xeloxy.nsi` and the build script is
 `installer/nsis/build.ps1`. The final published setup, its sidecar and the
-final isolated-install evidence are recorded in
-`docs/FINAL_INSTALLER_TEST_REPORT.md` and
-`docs/FINAL_RELEASE_REPORT.md`.
+final isolated-install evidence are recorded in `docs/RELEASE_STATUS.md`.

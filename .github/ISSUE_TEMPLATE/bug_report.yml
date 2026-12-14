@@ -6,8 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thank you. This repository is invite-only, so the issue stays inside
-        the team.
+        Thank you for taking the time to report it.
 
         **Never paste a credential, an API key, a token, or a profile path
         that names somebody else's machine.** If your report needs a secret,

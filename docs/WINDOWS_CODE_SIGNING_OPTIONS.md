@@ -1,9 +1,9 @@
 # Windows code signing options
 
 This records what was investigated for the professional installer, what each
-option actually does, and why the Gumroad release ships unsigned. It is
-written from the Microsoft guidance and the published terms of the signing
-programs, not from an assumption that a free certificate exists.
+option actually does, and why the release ships unsigned. It is written from
+the Microsoft guidance and the published terms of the signing programs, not
+from an assumption that a free certificate exists.
 
 ## What Windows checks
 
@@ -34,25 +34,25 @@ for that reason is no longer justified.
 | Option | Cost | Result | Fits this project |
 | --- | --- | --- | --- |
 | Microsoft Store, MSIX | Free for individual developers since September 2025 | Store re-signs the package, no SmartScreen warning | Only if the app is submitted to and distributed by the Store |
-| SignPath Foundation | Free | OV-level signing, publisher shown as SignPath Foundation | No. Requires a public repository, an OSI-approved licence and a released version. This repository is private and the product is commercial |
+| SignPath Foundation | Free | OV-level signing, publisher shown as SignPath Foundation | **Yes.** The repository is public and the licence is MIT, which are the two conditions it asks for. Applying is the next step, not an assumption |
 | Azure Artifact Signing | About $9.99 per month | Own publisher name, reputation builds over time | No. Paid, and individuals are limited to the USA and Canada |
 | Traditional OV certificate | $150 to $300 per year | Own publisher name, reputation builds over time | No. Paid, and the private key now has to live on an HSM or token |
 | EV certificate | $400 or more per year | No SmartScreen advantage over OV any more | No. Paid with no benefit for this problem |
 | Self-signed certificate | Free | Still blocked for public users unless they manually trust the certificate | No. Testing only |
-| No signature | Free | Unknown publisher and/or SmartScreen warning | This is the accepted state for the Gumroad release |
+| No signature | Free | Unknown publisher and/or SmartScreen warning | This is the accepted state for the current release |
 
 ## The honest conclusion
 
-There is no completely free way to distribute a Gumroad-downloaded Windows
-installer with no SmartScreen warning while keeping the source private. The
-only free route to a warning-free install is the Microsoft Store, because the
-Store signs the package with its own certificate. That route means Store
-submission and review, and it does not fit this Gumroad-only release.
+There is no completely free way to distribute a Windows installer with no
+SmartScreen warning other than the Microsoft Store, because the Store signs
+the package with its own certificate. That route means Store submission and
+review, and it does not fit this release.
 
-SignPath Foundation is free and would remove the warning once reputation
-builds, but it requires a public repository and an OSI-approved open-source
-licence. Making this repository public is not authorised, and the product is
-commercial. That option is therefore recorded but not used.
+SignPath Foundation is free and removes the warning once reputation builds.
+It requires a public repository and an OSI-approved open-source licence, and
+the repository now satisfies both: it is public and the licence is MIT. It
+still has to be applied for, and it still takes time to build reputation, so
+the current release ships unsigned.
 
 A self-signed certificate was considered and rejected. It would let local
 testing use a signed binary, but it would not help a customer and could be
@@ -66,8 +66,8 @@ writes to the user's own folders and the HKCU registry, so it does not ask
 for administrator rights. It cannot, however, remove the trust and
 reputation checks on the downloaded setup itself.
 
-The setup's notice and the Gumroad release notes therefore tell customers
-plainly that:
+The setup's notice and the release notes therefore tell the person plainly
+that:
 
 1. **Unknown publisher** means the file is not Authenticode-signed.
 2. **Windows protected your PC** or SmartScreen means the file has no trusted
@@ -91,10 +91,9 @@ When a publicly trusted certificate becomes available, the build should:
 5. Verify with `Get-AuthenticodeSignature` that the status is `Valid` before
    publishing.
 
-If the project ever becomes open source under an OSI-approved licence with a
-public repository, SignPath Foundation is the first option to apply for. If
-the product is submitted to the Microsoft Store, an MSIX package is the first
-option to build. Neither is done in this release.
+If the project is submitted to the Microsoft Store, an MSIX package is the
+first option to build. SignPath Foundation is the first free option to apply
+for. Neither is done in this release.
 
 ## What is not claimed
 

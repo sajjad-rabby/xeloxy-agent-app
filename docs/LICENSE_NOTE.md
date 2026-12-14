@@ -57,22 +57,22 @@ difference in the application.
 
 ## Commercial redistribution
 
-The product is distributed through Gumroad. The customer receives the
-complete setup and a SHA-256 checksum sidecar; Gumroad's purchase and library
-gate the download. The private GitHub repository is for source control only.
+The product is distributed through GitHub Releases. The person receives the
+complete setup and a SHA-256 checksum sidecar; both are attached to the same
+public release. The source repository is open source under the MIT licence.
 The developer's GitHub token is never placed in the installer, the
-application or a customer configuration, and customers do not need repository
-access to install XELOXY.
+application or a customer configuration, and people installing XELOXY do not
+need repository access.
 
-Code signing is not a release blocker for this Gumroad distribution. The
-unsigned setup and its **Unknown publisher** and SmartScreen disclosures are
-described in `docs/WINDOWS_CODE_SIGNING_OPTIONS.md` and in the customer
+Code signing is not a release blocker for this GitHub Releases distribution.
+The unsigned setup and its **Unknown publisher** and SmartScreen disclosures
+are described in `docs/WINDOWS_CODE_SIGNING_OPTIONS.md` and in the customer
 notice. No public signature or SmartScreen reputation is claimed.
 
 ## Unresolved rights
 
 - The avatar portrait redistribution rights are unresolved. The portrait stays
-  unchanged and the Gumroad release notes disclose the unresolved position.
+  unchanged and the release notes disclose the unresolved position.
 - The licence of the original portrait is not the same as the licence of the
   application, and one does not grant the other.
 - The historical NVIDIA-shaped fixture in the Git history is a separate
@@ -85,5 +85,4 @@ notice. No public signature or SmartScreen reputation is claimed.
 This note does not claim that the installer is signed, that SmartScreen
 reputation exists, that a public binary URL is protected, or that any
 unresolved right has been cleared. The release status and the disclosures are
-in `docs/RELEASE_STATUS.md`, `docs/FINAL_RELEASE_REPORT.md` and
-`docs/GUMROAD_RELEASE_NOTES.md`.
+in `docs/RELEASE_STATUS.md` and `docs/RELEASE_NOTES.md`.

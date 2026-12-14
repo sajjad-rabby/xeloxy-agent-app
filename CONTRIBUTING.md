@@ -5,10 +5,11 @@ WebView2 desktop shell, two agent engines, a credential vault, a permission
 model and a holographic avatar. Most of the work is Rust; the browser
 interface is a small module tree under `crates/xeloxy-ui/src/assets/`.
 
-This repository is **invite-only**. Access is granted by the maintainer to
-the people building XELOXY; it is the source of truth for the product, the
-installer and the release artifacts. If you are here, you have been invited —
-see [Getting set up](#getting-set-up) below.
+This repository is **public and open source** under the MIT licence. Anyone can
+read, clone and fork it. Writing is granted explicitly: the maintainer adds
+contributors as collaborators, and every change arrives as a pull request
+through the gates described below. If you are here with write access, you are
+part of the contributor team — see [Getting set up](#getting-set-up).
 
 ---
 
@@ -17,9 +18,9 @@ see [Getting set up](#getting-set-up) below.
 You will have been added as a collaborator with write access to `main`.
 
 1. **Clone.** The repository URL is in your invitation email.
-2. **Install the toolchain.** `rust-toolchain.toml` pins stable MSVC.
-   `rustup` picks it up on the first build. Node 24 is needed for the
-   interface tests and the computer plugin.
+2. **Install the toolchain.** `rust-toolchain.toml` pins an exact MSVC
+   toolchain version. `rustup` picks it up on the first build. Node 24 is
+   needed for the interface tests and the computer plugin.
 3. **Read the three documents that matter.**
    - [`docs/DEVELOPMENT_LAYOUT.md`](docs/DEVELOPMENT_LAYOUT.md) — where the
      three trees are and what belongs in each.
@@ -37,27 +38,25 @@ You will have been added as a collaborator with write access to `main`.
 
 ### How the gates are enforced
 
-`main` is not a protected branch, and the reason is a plan limit rather than
-a choice: GitHub's branch-protection rules are only available on private
-repositories in the paid plans, and this repository is on the Free plan.
-(Making the repository public would enable them, and it will not be made
-public.)
+`main` is a **protected branch**. The protection is configured in GitHub and
+enforced by the server, not by convention:
 
-The gates are enforced instead, and none of these needs a paid plan:
-
-- **CI runs on every pull request.** The [CI workflow](.github/workflows/ci.yml)
-  runs the format check, clippy, the workspace tests, the interface unit
-  tests and the computer plugin's tests on every pull request and on every
-  push to `main`. A red run is on the pull request, in plain sight.
-- **The pull request template has to be filled in.** The checklist in
-  [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md)
-  asks for the counts, not just the ticks.
-- **A review from the maintainer.** [`CODEOWNERS`](CODEOWNERS) names who is
-  asked to review which paths, and nothing merges without the maintainer's
-  merge.
-
-If the project later moves to a paid plan, `main` gets branch protection
-with the CI checks required and the review made mandatory.
+- **Three required status checks.** `fmt, clippy and test`, `interface unit
+  tests` and `computer plugin` must all pass, and they must have run against
+  the current head of the branch. The check is *strict*, so a merge is
+  refused if the branch has moved on since the checks ran.
+- **One approving review from a code owner.** [`CODEOWNERS`](CODEOWNERS)
+  names who is asked per path. The interface paths have two owners; the
+  security boundary, the installer, the release path and the repository's own
+  gates have the maintainer.
+- **Stale approvals are dismissed** and **conversations must be resolved**,
+  so a review cannot be carried over from before the last change.
+- **Linear history.** The merge commit is squashed or rebased in, never a
+  merge commit.
+- **No force pushes and no branch deletion** on `main`.
+- **Administrators are exempt** from the push restriction, because the
+  maintainer ships the releases directly. Every other contributor is subject
+  to all of the above.
 
 If the toolchain on your machine does not live in the default location, set
 `XELOXY_RUSTUP_HOME` and `XELOXY_CARGO_HOME` before building; the launch
@@ -69,7 +68,7 @@ scripts honour both.
 
 | | |
 | --- | --- |
-| Toolchain | `rust-toolchain.toml` pins stable MSVC. Nothing else needs installing. |
+| Toolchain | `rust-toolchain.toml` pins an exact MSVC toolchain version. Nothing else needs installing. |
 | Layout | The three trees in [`docs/DEVELOPMENT_LAYOUT.md`](docs/DEVELOPMENT_LAYOUT.md). |
 | Secrets | Credentials live in the OS vault and in a private secrets folder outside the repository. They never enter the repository. |
 | Branches | `main` is the released line and the only long-lived branch. Everything else is a short-lived feature branch that opens a pull request. |
@@ -91,7 +90,7 @@ node --test tools/ui-smoke/*.test.mjs
 | --- | --- |
 | `fmt` | The file is formatted the way the rest of the tree is. |
 | `clippy` | No new lint. Warnings are errors. |
-| `cargo test` | The whole workspace: about 1,350 tests across 21 crates. |
+| `cargo test` | The whole workspace: about 1,345 tests across 21 crates. |
 | `ui-smoke` | The interface itself, driven in the real WebView2 shell. |
 
 ### The interface needs the shell running

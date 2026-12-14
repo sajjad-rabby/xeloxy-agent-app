@@ -51,11 +51,9 @@ launches the application from the completion page.
 ## Secrets
 
 No credential is placed in the setup, the application configuration or the
-repository. The Gumroad product id is a public identifier. The developer's
-GitHub token is used only for private source control and is stored in the
-Windows credential manager through Git Credential Manager. The licence helper
-reads a key from standard input and never prints it. Provider keys stay in
-the Windows credential store.
+repository. The developer's GitHub token is used only for source control and
+release publication, and is stored in the Windows credential manager through
+Git Credential Manager. Provider keys stay in the Windows credential store.
 
 ## What is not protected
 

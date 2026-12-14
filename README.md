@@ -5,8 +5,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-2ea44f.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-stable%20(MSVC)-f74c00.svg)](rust-toolchain.toml)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D4.svg)](INSTALLATION.md)
-[![Engines](https://img.shields.io/badge/Engines-OpenCode%20V2%20%2B%20Rig-7C3AED.svg)](docs/ARCHITECTURE.md)
-[![Tests](https://img.shields.io/badge/Tests-1352%20passing-success.svg)](docs/BUILD_STATUS.md)
+[![Engines](https://img.shields.io/badge/Engines-OpenCode%20V2%20%2B%20Rig-7C3AED.svg)](ARCHITECTURE.md)
+[![Tests](https://img.shields.io/badge/Tests-1347%20passing-success.svg)](docs/BUILD_STATUS.md)
 
 ![A live XELOXY conversation with the holographic avatar beside it](docs/screenshots/chat-session.png)
 
@@ -235,13 +235,13 @@ The engine is a tool the Rust process calls. It is not the product's memory.
 # the gates
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace          # 1352 passed, 0 failed, 2 ignored
+cargo test --workspace          # 1347 passed, 0 failed, 2 ignored
 
 # the interface
 node --test tools/ui-smoke/*.test.mjs
 ```
 
-The workspace is 21 crates and about 1,350 tests. `docs/BUILD_STATUS.md`
+The workspace is 21 crates and about 1,345 tests. `docs/BUILD_STATUS.md`
 records the exact commands and results for the published release, and
 `docs/DEVELOPMENT_LAYOUT.md` explains the three trees the work lives in:
 the repository, a release tree (release, tools, secrets) and `.local/`
@@ -280,6 +280,5 @@ upstream project and keeps its own licence; see
 
 ---
 
-*An invite-only repository for the XELOXY contributor team. The published
-0.1.0 setup is on Gumroad; 0.1.1 is built and verified locally and has not
-been shipped.*
+*An open-source repository for the XELOXY contributor team. The 0.1.1 setup
+is published on GitHub Releases.*

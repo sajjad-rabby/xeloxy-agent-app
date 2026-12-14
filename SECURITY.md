@@ -14,16 +14,16 @@ for a reader who wants to know before they install.
 
 ## Reporting a vulnerability
 
-**Do not open a public issue.** This repository is private, but a report in
-an issue tracker is still a report in a tracker.
+**Do not open a public issue.** This repository is public, so a report in an
+issue tracker is a report in front of everyone, including before a fix
+exists.
 
 Use GitHub's private reporting for this repository:
 
 **Security → Report a vulnerability** on `sajjad-rabby/xeloxy-agent-app`.
 
 If private advisory reporting is not available to you, contact the
-maintainer directly through the same private channel that was used to grant
-you repository access, and ask for a private channel in return.
+maintainer directly and ask for a private channel in return.
 
 Please report privately first. Do not open a pull request, an issue, a
 discussion, a social post or a log paste containing the detail.
@@ -207,7 +207,7 @@ risk, is in
 | Version | Supported | Notes |
 | --- | --- | --- |
 | `0.1.1` | Yes | The current development line. |
-| `0.1.0` | Security fixes only | The published release. Its artifacts are immutable. |
+| `0.1.0` | Security fixes only | The previous release. Its artifacts are immutable. |
 
 A security fix is a new version. A published artifact is never edited in
 place, because an artifact that changes after it was published is an artifact
