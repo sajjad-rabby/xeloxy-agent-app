@@ -164,10 +164,11 @@ unchanged.
 | Distribution | GitHub Release `v0.1.1` |
 | Release page | `https://github.com/sajjad-rabby/xeloxy-agent-app/releases/tag/v0.1.1` |
 
-The setup was built from commit `e3dcc9c`, and the tag `v0.1.1` points at
-`d831d92`, the one commit after it. The two differ only in four documentation
-files, so **no shipped runtime code differs** and the binary corresponds
-exactly to the tagged source.
+The setup was built from commit `e3dcc9c`. The tag `v0.1.1` points at a later
+commit on `main`, and every commit between them changes only files under
+`docs/` — so **no shipped runtime code differs** and the binary corresponds
+exactly to the tagged source. The tag's commit hash is recorded in the
+GitHub release, because a commit cannot contain its own hash.
 
 That was arranged deliberately. An earlier build of this release was made from
 `d52a052`, and the repository then moved: the CI toolchain was pinned, the

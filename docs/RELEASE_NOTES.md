@@ -145,11 +145,10 @@ recorded as not tested rather than passed.
 ## Source correspondence
 
 The setup published in the `v0.1.1` release was built from commit `e3dcc9c`.
-The tag points at `d831d92`, the one commit after it. The two differ only in
-four documentation files — `docs/BUILD_STATUS.md`,
-`docs/INSTALLER_DEPENDENCY_MANIFEST.md`, `docs/RELEASE_NOTES.md` and
-`docs/RELEASE_STATUS.md` — so **no shipped runtime code differs** and the
-binary corresponds exactly to the tagged source.
+The tag points at a later commit on `main`, and every commit between them
+changes only files under `docs/` — so **no shipped runtime code differs** and
+the binary corresponds exactly to the tagged source. The tag's commit hash is
+recorded in the GitHub release, because a commit cannot contain its own hash.
 
 That was arranged deliberately. An earlier build of this release was made from
 an older commit, and the repository then moved: the CI toolchain was pinned,
