@@ -165,7 +165,9 @@ unchanged.
 | Release page | `https://github.com/sajjad-rabby/xeloxy-agent-app/releases/tag/v0.1.1` |
 
 The setup was built from commit `e3dcc9c`, and the tag `v0.1.1` points at
-that same commit. The binary and the source correspond exactly.
+`d831d92`, the one commit after it. The two differ only in four documentation
+files, so **no shipped runtime code differs** and the binary corresponds
+exactly to the tagged source.
 
 That was arranged deliberately. An earlier build of this release was made from
 `d52a052`, and the repository then moved: the CI toolchain was pinned, the
