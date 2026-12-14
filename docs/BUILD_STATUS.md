@@ -249,9 +249,9 @@ version. This is a **beta**: it is published so that people can test it, and
 | `CARGO_HOME` | `E:\Rust\cargo` |
 | Target | Windows x64, release profile |
 
-The tag sits directly on the build commit. Every commit after the tag changes
-only files under `docs/` and the repository's README. The binary does
-**not** correspond to the tagged source — see
+The tag sits directly on the build commit. The commits after the tag changed
+shipped runtime code — the engine lookup, in the 0.1.2-beta.2 release — and
+the packaging. The binary does **not** correspond to the tagged source — see
 [The staging defect](#the-staging-defect) below.
 
 The release was built from the commit that repaired the repository's
@@ -422,6 +422,177 @@ releases page offers as **Latest**.
   `-Repository` parameter, a self-test plants one credential of each family in
   a throwaway repository and proves the gate still refuses them, and CI runs
   both the self-test and a whole-tree scan.
+
+### Not exercised in release QA
+
+A clean Windows machine without WebView2, physical webcam and microphone
+hardware, a live desktop check against a real native helper, Arc A380
+hardware, Kiri and live Slack authentication were not exercised. They are
+recorded as not tested rather than passed.
+
+The setup is **not code signed**. The release states that disclosure plainly
+and claims no public signature, SmartScreen reputation, cleared portrait
+rights or Microsoft Store distribution.
+
+## 0.1.2-beta.2
+
+The workspace package version is `0.1.2-beta.2` (`Cargo.toml`,
+`[workspace.package]`), and the desktop and plugin manifests carry the same
+version. This is a **beta**: it is published so that people can test it, and
+`0.1.1` stays the stable release on the releases page.
+
+### Source state
+
+| | |
+| --- | --- |
+| Source repository | `E:\Xeloxy Agent APP` |
+| Branch | `main` |
+| Commit at release build | `6773bbdfbb0ac30748b356b739735d11c7751949` |
+| Tag `v0.1.2-beta.2` points at | `6773bbdfbb0ac30748b356b739735d11c7751949` |
+| Tracked files at build | clean |
+| Cargo target directory | `C:\Users\Sajjad\AppData\Local\Temp\opencode\xeloxy_ci_target8` |
+| Rust toolchain | 1.100.1 (`rust-toolchain.toml`), MSVC host pinned by `tools/ci/install-toolchain.ps1` |
+| `RUSTUP_HOME` | `E:\Rust\rustup` |
+| `CARGO_HOME` | `E:\Rust\cargo` |
+| Target | Windows x64, release profile |
+
+The tag sits directly on the build commit. Every commit after the tag changes
+only files that are **not part of the shipped payload**: this repository's
+README and documents, the repository's own gates, and a comment in test-only
+code. This time the binary **does** correspond to the tagged source, and the
+release proves it rather than asserting it:
+
+- The build and the copy resolved the **same** target directory, and the
+  release evidence records that directory.
+- Every one of the four application programs was checked to carry the string
+  `0.1.2-beta.2`. A program from another build cannot pass that check.
+- Each staged file was compared with the built file by SHA-256 and was
+  byte-for-byte identical.
+
+### Commands and results
+
+The full source gate, run on the pinned toolchain with
+`RUSTFLAGS="-D warnings"`, passed:
+
+| Command | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` | clean |
+| `cargo clippy --workspace --all-targets -- -D warnings` | clean |
+| `cargo test --workspace --no-fail-fast` | 1,351 passed, 0 failed, 2 ignored, across 53 test binaries |
+| `node --test tools/ui-smoke/*.test.mjs` | 39 passed, 0 failed |
+| `node --test test/plugin.test.ts` in `plugins/xeloxy-computer` | 9 passed, 0 failed |
+| `python tools/security/make-sbom.py --check` | 902 packages, 37 direct dependencies; files match the lock file |
+| `tools/security/scan-staged-secrets.ps1` over the whole tree | 596 tracked files read, 0 findings |
+| `tools/security/test-scan-staged-secrets.ps1` | 19 of 19 checks passed |
+| `packaging/windows/test-cargo-target.ps1` | 13 of 13 checks passed |
+
+The two ignored tests were already ignored before this work. No failing test
+was suppressed and no result was invented.
+
+### Continuous integration
+
+The tagged commit was verified by the repository's own CI before the tag was
+cut.
+
+| | |
+| --- | --- |
+| Workflow run | 16 (`49323386881`) |
+| Commit | `6773bbdfbb0ac30748b356b739735d11c7751949` |
+| Branch | `main` |
+| Result | `success` |
+| Run URL | `https://github.com/sajjad-rabby/xeloxy-agent-app/actions/runs/49323386881` |
+
+All three jobs passed: `fmt, clippy and test`, `interface unit tests` and
+`computer plugin`. The Rust job additionally ran **Check the secret scanner
+still works**, **Check the release staging still finds the built program** and
+**Scan the tree for credentials**; all three succeeded. The staging check is
+the one that would have caught the defect that made beta.1 unusable, and it
+now runs on every push.
+
+### Release outputs
+
+| Artifact | Path | Size | SHA-256 |
+| --- | --- | ---: | --- |
+| Setup | `E:\XELOXY-Rust\release\XELOXY-Setup-0.1.2-beta.2-x64.exe` | 96,976,231 bytes | `436fd20890c8107e9222f0e492973dab344a26f8c4c5dd8762cf005b48d5dca2` |
+| Sidecar | `E:\XELOXY-Rust\release\XELOXY-Setup-0.1.2-beta.2-x64.exe.sha256` | 100 bytes | — |
+| Release folder | `E:\XELOXY-Rust\release\0.1.2-beta.2\` | 16 files (14 payload files plus `checksums.txt` and `RELEASE.md`) | `checksums.txt` records each payload file |
+
+The bundled engine is the pinned OpenCode V2 2.0.26 build,
+`e13e57a7f6b7abddec887e0b2d912d22484077c50dff5bed4f3199bcf63b6088`, byte for
+byte the one 0.1.0, 0.1.1 and beta.1 shipped. The engine did not change; the
+application around it did.
+
+### Release checks that ran
+
+- `packaging/windows/build-release.ps1` staged the release folder from the
+  directory cargo built into, and recorded the checksums of all fourteen
+  payload files. It refuses to stage a program that does not carry the
+  release version.
+- The staged payload was compared with the beta.1 payload. All four
+  application programs are **different** files, which is the first release in
+  which that is true of a beta: beta.1's payload was the 0.1.1 programs.
+- `packaging/windows/verify-release-layout.ps1` passed: the native helper was
+  found beside the program, the plugin resolved at
+  `plugins/xeloxy-computer` with `index.ts` as its root entry, the shipped
+  engine imported the release plugin, the shipped program named the release
+  plugin, and the engine the program started saw it.
+- `packaging/windows/verify-installer.ps1` passed **27 checks, 0 failed**: a
+  fresh install, an upgrade over the same folder, and an uninstall. The
+  install carried all five program files and the plugin with their exact
+  recorded SHA-256 values, the profile pointer named the isolated profile, the
+  Start Menu group existed, the upgrade kept the profile, and the uninstall
+  removed the program files, the registry entry and the Start Menu group while
+  preserving the profile.
+- The setup's SHA-256 was recomputed from the file on disk and matches its
+  sidecar.
+- The staged native helper was run: `xeloxy-computer --version` printed
+  `xeloxy-computer 0.1.2-beta.2`, and `--check` still answered with the
+  health response.
+
+### Published release
+
+| | |
+| --- | --- |
+| Release id | 481893182 |
+| Tag | `v0.1.2-beta.2` → `6773bbdfbb0ac30748b356b739735d11c7751949` |
+| Draft | false |
+| Prerelease | true |
+| Release page | `https://github.com/sajjad-rabby/xeloxy-agent-app/releases/tag/v0.1.2-beta.2` |
+
+The release was published and then checked from outside the account, with no
+credential of any kind:
+
+- The unauthenticated release page returned HTTP 200 and carried the setup's
+  name and its SHA-256.
+- Both assets were downloaded without signing in. The downloaded setup is
+  96,976,231 bytes and hashes to
+  `436fd20890c8107e9222f0e492973dab344a26f8c4c5dd8762cf005b48d5dca2` — the
+  recorded value, and byte for byte the file the installer suite had
+  exercised.
+- The tag was read back from the repository and points at the build commit.
+
+The release is marked as a prerelease, so `0.1.1` remains the release the
+releases page offers as **Latest**.
+
+### What changed in 0.1.2-beta.2
+
+- **The engine lookup names no other product.** It used to know the exact
+  folder one particular desktop application installs into, and to read one
+  environment variable that particular application published. It now finds
+  both by shape: any program folder under the local application data
+  directory that holds a `resources\sidecars` engine, and any application
+  there that installed the engine as an npm package. `XELOXY_OPENCODE_BIN`
+  remains the override for an engine anywhere else.
+- **The release staging reads the folder cargo built into.**
+  `packaging/windows/cargo-target.ps1` resolves one target directory, from
+  `CARGO_TARGET_DIR` when it is set and `<repository>/target` otherwise, and
+  the build, the copy and the portable build, the local install and the two
+  launchers all use it.
+- **The release gate holds every program to the version.** The native helper
+  gained a `--version` flag, so all four shipped programs now carry the
+  version they claim, and the staging refuses any that do not.
+- **`packaging/windows/test-cargo-target.ps1`** proves all of the above, and
+  CI runs it on every push.
 
 ### Not exercised in release QA
 

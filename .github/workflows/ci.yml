@@ -77,6 +77,17 @@ jobs:
         # refuses them.
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/security/test-scan-staged-secrets.ps1
 
+      - name: Check the source text is not damaged
+        # A tool can rewrite an em dash as a replacement character or leave a
+        # NUL byte inside a string, and the file still parses and the tests
+        # still pass. The gate refuses damaged text, and its self-test plants
+        # one file of each kind of damage and checks that the gate still
+        # refuses them.
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/security/test-check-source-encoding.ps1
+
+      - name: Check the tracked source text
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/security/check-source-encoding.ps1
+
       - name: Check the release staging still finds the built program
         # The release staging script once read <repository>/target while
         # cargo wrote to CARGO_TARGET_DIR, so a release could be staged from

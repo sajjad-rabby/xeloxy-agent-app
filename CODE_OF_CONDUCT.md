@@ -124,7 +124,7 @@ Community Impact Guidelines were inspired by
 [Mozilla's code of conduct enforcement ladder][mozilla].
 
 [homepage]: https://www.contributor-covenant.org
-[mozilla]: https://github.com/mozilla/diversity
+[mozilla]: https://github.com/mozilla/inclusion
 
 For answers to common questions about this code of conduct, see the FAQ at
 <https://www.contributor-covenant.org/faq>. Translations are available at

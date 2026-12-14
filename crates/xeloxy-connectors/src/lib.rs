@@ -34,7 +34,7 @@ pub(crate) mod test_support {
     //!
     //! The Windows Credential Manager is a machine-global store. Two tests
     //! writing and deleting credentials in parallel watched a delete succeed
-    //! and a following read still find the credential �?" a race the OS store
+    //! and a following read still find the credential — a race the OS store
     //! may have under concurrent access. Tests that touch the real vault
     //! therefore run one at a time, without weakening what they assert.
     //!

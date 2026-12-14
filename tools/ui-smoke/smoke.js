@@ -505,8 +505,8 @@ class Cdp {
   const modelList = await (
     await fetch(`${appUrl.origin}/api/models`)
   ).json();
-  const inUse = (modelList.models || []).find((model) =>
-    composer.chip.startsWith(model.display_name || " "),
+  const inUse = (modelList.models || []).find(
+    (model) => model.display_name && composer.chip.startsWith(model.display_name),
   );
   const expectsEffort = !!inUse && (inUse.effort_levels || []).length > 0;
   check(

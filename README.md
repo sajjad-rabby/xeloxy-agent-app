@@ -173,8 +173,13 @@ See [INSTALLATION.md](INSTALLATION.md).
 
 Ready-made setups are published on GitHub Releases:
 
-- **[0.1.1](https://github.com/sajjad-raby/xeloxy-agent-app/releases/tag/v0.1.1)** — the stable release.
-- **[0.1.2-beta.1](https://github.com/sajjad-rabby/xeloxy-agent-app/releases/tag/v0.1.2-beta.1)** — the current beta, published for testing.
+- **[0.1.1](https://github.com/sajjad-rabby/xeloxy-agent-app/releases/tag/v0.1.1)** — the stable release.
+- **[0.1.2-beta.2](https://github.com/sajjad-rabby/xeloxy-agent-app/releases/tag/v0.1.2-beta.2)** — the current beta, published for testing.
+
+> `0.1.2-beta.1` was published shortly before `beta.2` and is **superseded —
+> do not install it**. Its setup was staged from the previous build by a
+> packaging defect, so it does not contain the code its tag points at.
+> `beta.2` is the one to install.
 
 Download the `.exe` and its `.sha256` sidecar, check the hash against the
 sidecar, and only then run the setup. The setups are **not code signed**, so
@@ -297,5 +302,5 @@ upstream project and keeps its own licence; see
 ---
 
 *An open-source repository for the XELOXY contributor team. The 0.1.1 setup
-is published on GitHub Releases, with 0.1.2-beta.1 published beside it as a
+is published on GitHub Releases, with 0.1.2-beta.2 published beside it as a
 prerelease for testers.*
