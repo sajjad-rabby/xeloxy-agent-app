@@ -4,6 +4,10 @@
 plan, which is preserved at `docs/history/MASTER_TODO-pre-rebuild-2026-11-19.md`.
 
 Plan date: 2026-11-19 · Branch `wip/phase0-2026-11-07` · Baseline `afcd872`
+
+> The branch named above was consolidated into `main` on 2026-12-14. This is
+> a plan written against a dated baseline, so the baseline and the branch are
+> left as they were. Work today starts from `main`.
 Updated 2026-11-21 with the master continuity directive V2, which is section 17, including the Windows application identity and production process audit in group G.
 Updated 2026-11-21 again with the V2-D layout repair: the settings, board, chat, automations and skills geometry, the composer defect, the edge audit and the new approved baseline.
 

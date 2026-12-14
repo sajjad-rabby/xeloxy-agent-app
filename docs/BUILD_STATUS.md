@@ -5,6 +5,10 @@ source state, commands and results for the artifacts that were published. It
 does not carry test counts from an older build forward as evidence for a newer
 one.
 
+> The branch named below is the branch the release was built on. It was
+> consolidated into `main` on 2026-12-14; the record keeps the branch as it
+> was, because the record says what was built and where it was built from.
+
 ## Environment
 
 | | |

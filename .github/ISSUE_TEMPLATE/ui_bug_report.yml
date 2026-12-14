@@ -1,0 +1,73 @@
+name: Interface bug
+description: Something on the screen is wrong, dead, unreachable or unreadable.
+title: "[ui] "
+labels: ["ui"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For interface work, read
+        [`docs/UI_CONTRIBUTING.md`](https://github.com/sajjad-rabby/xeloxy-agent-app/blob/main/docs/UI_CONTRIBUTING.md)
+        first — especially the rules about `render()` after an `await`, and
+        the dead-control case.
+
+  - type: textarea
+    id: screen
+    attributes:
+      label: Which screen?
+      description: The screen, and where it sits in the navigation.
+      placeholder: Chat — the model chip in the composer
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: symptom
+    attributes:
+      label: What kind of defect is it?
+      options:
+        - The control does nothing
+        - The screen does not update after the action
+        - The layout breaks at some width
+        - The text or the colour is unreadable
+        - The state shown is not the real state
+        - The keyboard cannot reach it
+        - There is a console error
+        - Something else
+    validations:
+      required: true
+
+  - type: input
+    id: viewport
+    attributes:
+      label: Window size and scaling
+      description: For example, 1280x720 at 125 percent.
+      placeholder: "1280x720 at 125%"
+    validations:
+      required: false
+
+  - type: dropdown
+    id: theme
+    attributes:
+      label: Which theme?
+      options:
+        - Dark
+        - Light
+        - Both
+    validations:
+      required: false
+
+  - type: textarea
+    id: console
+    attributes:
+      label: Console output
+      render: text
+    validations:
+      required: false

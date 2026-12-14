@@ -5,10 +5,11 @@
 
 $ErrorActionPreference = "Stop"
 
-# Toolchain on E: (never C:)
-$env:RUSTUP_HOME = "E:\Rust\rustup"
-$env:CARGO_HOME   = "E:\Rust\cargo"
-$env:Path = "E:\Rust\mingw64\mingw64\bin;E:\Rust\cargo\bin;$env:Path"
+# Toolchain: use the one already on PATH. On a machine that keeps a pinned
+# toolchain somewhere other than the default, set XELOXY_RUSTUP_HOME and
+# XELOXY_CARGO_HOME before running this and the launcher will use that.
+if ($env:XELOXY_RUSTUP_HOME) { $env:RUSTUP_HOME = $env:XELOXY_RUSTUP_HOME }
+if ($env:XELOXY_CARGO_HOME)   { $env:CARGO_HOME   = $env:XELOXY_CARGO_HOME }
 
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location -LiteralPath $Root

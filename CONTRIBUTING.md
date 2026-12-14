@@ -5,8 +5,37 @@ WebView2 desktop shell, two agent engines, a credential vault, a permission
 model and a holographic avatar. Most of the work is Rust; the browser
 interface is a small module tree under `crates/xeloxy-ui/src/assets/`.
 
-This repository is private. It is the source of truth for the product, the
-installer and the release artifacts.
+This repository is **invite-only**. Access is granted by the maintainer to
+the people building XELOXY; it is the source of truth for the product, the
+installer and the release artifacts. If you are here, you have been invited —
+see [Getting set up](#getting-set-up) below.
+
+---
+
+## Getting set up
+
+You will have been added as a collaborator with write access to `main`.
+
+1. **Clone.** The repository URL is in your invitation email.
+2. **Install the toolchain.** `rust-toolchain.toml` pins stable MSVC.
+   `rustup` picks it up on the first build. Node 24 is needed for the
+   interface tests and the computer plugin.
+3. **Read the three documents that matter.**
+   - [`docs/DEVELOPMENT_LAYOUT.md`](docs/DEVELOPMENT_LAYOUT.md) — where the
+     three trees are and what belongs in each.
+   - [`docs/UI_SPEC.md`](docs/UI_SPEC.md) — what each screen is for.
+   - [`docs/UI_CONTRIBUTING.md`](docs/UI_CONTRIBUTING.md) — how to work on the
+     interface, if that is your area.
+4. **Make a branch.** `main` is protected; every change arrives as a pull
+   request from a branch of your own:
+   ```powershell
+   git switch -c feature/my-change
+   ```
+5. **Run the four gates** (below), open the pull request, and wait for CI.
+
+If the toolchain on your machine does not live in the default location, set
+`XELOXY_RUSTUP_HOME` and `XELOXY_CARGO_HOME` before building; the launch
+scripts honour both.
 
 ---
 
@@ -16,18 +45,8 @@ installer and the release artifacts.
 | --- | --- |
 | Toolchain | `rust-toolchain.toml` pins stable MSVC. Nothing else needs installing. |
 | Layout | The three trees in [`docs/DEVELOPMENT_LAYOUT.md`](docs/DEVELOPMENT_LAYOUT.md). |
-| Secrets | Credentials live in the OS vault and in `E:\XELOXY-Rust\secrets`. They never enter the repository. |
-| Branches | `main` is the released line. `wip/phase0-2026-11-07` is the working line. |
-
-On this machine the toolchain is reused from `E:\Rust`:
-
-```powershell
-$env:RUSTUP_HOME = "E:\Rust\rustup"
-$env:CARGO_HOME   = "E:\Rust\cargo"
-$env:Path         = "E:\Rust\mingw64\mingw64\bin;E:\Rust\cargo\bin;$env:Path"
-```
-
-`cargo --offline` is used wherever the dependency set allows it.
+| Secrets | Credentials live in the OS vault and in a private secrets folder outside the repository. They never enter the repository. |
+| Branches | `main` is the released line and the only long-lived branch. Everything else is a short-lived feature branch that opens a pull request. |
 
 ---
 
@@ -59,9 +78,9 @@ is in the markup but has no handler still looks finished in the source. None
 of those show up in a Rust test.
 
 ```powershell
-$env:XELOXY_HOME = "E:\Xeloxy Agent APP\.local\profiles\profile-smoke"
+$env:XELOXY_HOME = "$PWD\.local\profiles\profile-smoke"
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9222"
-$env:WEBVIEW2_USER_DATA_FOLDER = "E:\Xeloxy Agent APP\.local\cache\webview2-smoke"
+$env:WEBVIEW2_USER_DATA_FOLDER = "$PWD\.local\cache\webview2-smoke"
 & "target\release\xeloxy-desktop.exe"
 ```
 
@@ -132,6 +151,14 @@ call `render()` leaves a dead button. The account menu's **Settings** entry
 was exactly that bug; the smoke check *"the settings open as a hub of cards"*
 now keeps it fixed.
 
+#### If the interface is your area
+
+[`docs/UI_CONTRIBUTING.md`](docs/UI_CONTRIBUTING.md) is the full onboarding
+for interface work: the module map, the state store, the design tokens, how
+to add a screen, how to add a control, how to capture proof, and the
+acceptance checklist a UI pull request has to meet. Read it before your
+first interface change.
+
 ---
 
 ## Screenshots
@@ -155,12 +182,16 @@ A release is a folder of immutable artifacts and a setup beside it. The
 order is fixed and each step refuses to run on unverified input:
 
 ```text
-packaging/windows/build-release.ps1         ->  E:\XELOXY-Rust\release\<version>\
+packaging/windows/build-release.ps1         ->  <release directory>\<version>\
 packaging/windows/verify-release-layout.ps1 ->  the release resolves and matches its checksums
-installer/nsis/build.ps1                    ->  E:\XELOXY-Rust\release\XELOXY-Setup-<version>-x64.exe
+installer/nsis/build.ps1                    ->  <release directory>\XELOXY-Setup-<version>-x64.exe
 packaging/windows/write-setup-checksum.ps1  ->  the .sha256 sidecar
 packaging/windows/verify-installer.ps1      ->  install, upgrade, uninstall, profile survives
 ```
+
+The release directory is the machine-local tree described in
+[`docs/DEVELOPMENT_LAYOUT.md`](docs/DEVELOPMENT_LAYOUT.md); it is never
+committed.
 
 Two rules:
 

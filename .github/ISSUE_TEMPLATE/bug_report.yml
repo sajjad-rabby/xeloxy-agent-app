@@ -1,0 +1,98 @@
+name: Bug report
+description: Something in XELOXY does not do what it should.
+title: "[bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. This repository is invite-only, so the issue stays inside
+        the team.
+
+        **Never paste a credential, an API key, a token, or a profile path
+        that names somebody else's machine.** If your report needs a secret,
+        describe it as `the NVIDIA key` and say where it came from, not what
+        it is.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+      placeholder: |
+        I pressed Send on a new session and the composer cleared, but no run
+        started. I expected the run to begin and the transcript to open.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      value: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: XELOXY version
+      placeholder: "0.1.1"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: engine
+    attributes:
+      label: Which engine was involved?
+      options:
+        - OpenCode V2
+        - Rig
+        - Auto (the router chose)
+        - Not an engine issue
+    validations:
+      required: false
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part of the app?
+      options:
+        - Chat or new session
+        - Dashboard
+        - Automations
+        - Board
+        - Skills
+        - Tools & MCP
+        - Settings
+        - The avatar, voice or camera
+        - The computer takeover
+        - The disassembler
+        - The desktop shell or installer
+        - Something else
+    validations:
+      required: false
+
+  - type: textarea
+    id: console
+    attributes:
+      label: Console output or error text
+      description: >
+        If the WebView2 console showed an error, paste it here. The
+        interface logs are at the profile's log directory.
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: I removed every credential, token and key from this report.
+          required: true
+        - label: I checked that this is not already in the issue tracker.
+          required: false

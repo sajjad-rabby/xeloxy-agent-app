@@ -3,9 +3,11 @@ REM XELOXY launcher - Dream . Plan . Execute
 REM Builds on first run, starts the service, waits for readiness, opens
 REM the UI in the default browser and stops the service on exit.
 setlocal
-set RUSTUP_HOME=E:\Rust\rustup
-set CARGO_HOME=E:\Rust\cargo
-set PATH=E:\Rust\mingw64\mingw64\bin;E:\Rust\cargo\bin;%PATH%
+REM Toolchain: use the one already on PATH. On a machine that keeps a pinned
+REM toolchain somewhere other than the default, set XELOXY_RUSTUP_HOME and
+REM XELOXY_CARGO_HOME before running this and the launcher will use that.
+if defined XELOXY_RUSTUP_HOME set RUSTUP_HOME=%XELOXY_RUSTUP_HOME%
+if defined XELOXY_CARGO_HOME set CARGO_HOME=%XELOXY_CARGO_HOME%
 
 cd /d "%~dp0"
 

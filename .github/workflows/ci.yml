@@ -2,19 +2,17 @@ name: CI
 
 # The four gates from CONTRIBUTING.md, plus the plugin's own test.
 #
-# The repository is private, so a red build blocks nobody but the person
-# who pushed. That is deliberate: the gates exist to keep the tree honest
-# before a release is cut, not to gate a crowd of contributors.
+# `main` is protected: every change arrives as a pull request, and these
+# four gates decide whether it merges. The repository is invite-only, so the
+# gates protect the tree for the contributor team and keep a release honest.
 
 on:
   push:
     branches:
       - main
-      - "wip/**"
   pull_request:
     branches:
       - main
-      - "wip/**"
   workflow_dispatch:
 
 concurrency:

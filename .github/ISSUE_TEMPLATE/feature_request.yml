@@ -1,0 +1,70 @@
+name: Feature request
+description: Something XELOXY should be able to do.
+title: "[feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A request is stronger when it says what the person is trying to do,
+        not only what the app should gain.
+
+        If the request touches the interface, check
+        [`docs/UI_SPEC.md`](https://github.com/sajjad-rabby/xeloxy-agent-app/blob/main/docs/UI_SPEC.md)
+        first — some of what you want may already be specified, and some of
+        it may already be deliberately excluded.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The situation today, in the words of the person doing it.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What should happen instead?
+      description: The behaviour you want, described as an outcome.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Which part of the app?
+      options:
+        - Chat or new session
+        - Dashboard
+        - Automations
+        - Board
+        - Skills
+        - Tools & MCP
+        - Settings
+        - The avatar, voice or camera
+        - The computer takeover
+        - The disassembler
+        - The engines or the router
+        - The desktop shell or installer
+        - Something else
+    validations:
+      required: false
+
+  - type: textarea
+    id: backend
+    attributes:
+      label: Is there backend work behind this?
+      description: >
+        If the screen exists but the data does not, say which route it needs.
+        The route table is in
+        [`docs/BACKEND_GAP_MAP.md`](https://github.com/sajjad-rabby/xeloxy-agent-app/blob/main/docs/BACKEND_GAP_MAP.md).
+    validations:
+      required: false
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What have you tried instead?
+    validations:
+      required: false

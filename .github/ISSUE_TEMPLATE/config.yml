@@ -1,0 +1,10 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/sajjad-rabby/xeloxy-agent-app/security/advisories/new
+    about: >
+      Do not open an issue for a security problem. Read SECURITY.md and report
+      it privately.
+  - name: The XELOXY documentation
+    url: https://github.com/sajjad-rabby/xeloxy-agent-app/blob/main/docs/README.md
+    about: Every document in the repository, and what each one is for.

@@ -9,6 +9,7 @@ working record behind them.
 | [`../README.md`](../README.md) | What the product is, and the two things that make it different. |
 | [`../ARCHITECTURE.md`](../ARCHITECTURE.md) | How the Rust application is put together, and where the boundaries sit. |
 | [`../CONTRIBUTING.md`](../CONTRIBUTING.md) | The four gates, the interface map, and how to release. |
+| [`../CODE_OF_CONDUCT.md`](../CODE_OF_CONDUCT.md) | The rules of the contributor team, and what happens when they are broken. |
 | [`../SECURITY.md`](../SECURITY.md) | The threat model, the current posture, and how to report a problem. |
 | [`../INSTALLATION.md`](../INSTALLATION.md) | Installing, upgrading and removing XELOXY. |
 | [`../THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) | The licences of XELOXY and of the assets it ships. |
@@ -32,6 +33,7 @@ working record behind them.
 | Document | What it answers |
 | --- | --- |
 | [FRONTEND_BOUNDARY.md](FRONTEND_BOUNDARY.md) | What the interface is allowed to know, and where the line is. |
+| [UI_CONTRIBUTING.md](UI_CONTRIBUTING.md) | How to work on the interface, and what a UI change has to prove. |
 | [BACKEND_GAP_MAP.md](BACKEND_GAP_MAP.md) | Every route the server exposes, what uses it, and how it fails. |
 | [SIDECAR_ISOLATION.md](SIDECAR_ISOLATION.md) | The sidecar hang: what it was, and what fixed it. |
 | [QUEUE_STEER_IMPLEMENTATION_PLAN.md](QUEUE_STEER_IMPLEMENTATION_PLAN.md) | The typed `send` / `queue` / `steer` contract. |
@@ -134,3 +136,14 @@ leaving it to be found and believed.
 
 The rule the repository follows is simple: **a record states what was checked,
 and says when.** A claim with no date and no evidence is a rumour.
+
+### A note on the old branch name
+
+Several documents name the branch `wip/phase0-2026-11-07`. That branch was
+consolidated into `main` on 2026-12-14 and deleted from the remote. Those
+documents are **dated records** — a build record, an audit, a parity check —
+and the branch name in them says where the work stood on the day it was
+checked. It is left as it was, because changing it would make the record
+false. The live status is on [`BUILD_STATUS.md`](BUILD_STATUS.md),
+[`RELEASE_STATUS.md`](RELEASE_STATUS.md) and
+[`PRIVATE_GITHUB_WORKFLOW.md`](PRIVATE_GITHUB_WORKFLOW.md).

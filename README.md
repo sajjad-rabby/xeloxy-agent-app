@@ -1,12 +1,12 @@
 # XELOXY
 
-**A local-first AI agent desktop application for Windows, written in Rust, with two agent engines and a holographic avatar.**
+**The world's first dual-engine based agent app: one desktop application, two agent engines, one identity — written in Rust for Windows.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-2ea44f.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-stable%20(MSVC)-f74c00.svg)](rust-toolchain.toml)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D4.svg)](INSTALLATION.md)
 [![Engines](https://img.shields.io/badge/Engines-OpenCode%20V2%20%2B%20Rig-7C3AED.svg)](docs/ARCHITECTURE.md)
-[![Tests](https://img.shields.io/badge/Tests-1351%20passing-success.svg)](docs/BUILD_STATUS.md)
+[![Tests](https://img.shields.io/badge/Tests-1352%20passing-success.svg)](docs/BUILD_STATUS.md)
 
 ![A live XELOXY conversation with the holographic avatar beside it](docs/screenshots/chat-session.png)
 
@@ -26,7 +26,9 @@ Credential Manager, never in a config file and never in the browser.
 ### 1. Two engines, one identity
 
 Most agent apps pick an engine. XELOXY runs **both** and lets the router
-choose per task:
+choose per task. That is what makes it the world's first dual-engine based
+agent app: the engine is a decision the router makes, not a decision the
+person made once at install time.
 
 | | **OpenCode V2** | **Rig** |
 |---|---|---|
@@ -141,9 +143,9 @@ cargo build --release --workspace
 
 Then open **http://127.0.0.1:4173**.
 
-> The launch scripts assume the Rust toolchain on `E:\Rust` (`RUSTUP_HOME`,
-> `CARGO_HOME`). On another machine, drop those two lines or point them at
-> your own toolchain.
+> The launch scripts use the Rust toolchain already on your `PATH`. If your
+> toolchain lives somewhere other than the default, set
+> `XELOXY_RUSTUP_HOME` and `XELOXY_CARGO_HOME` before running them.
 
 ### Linux and macOS
 
@@ -158,7 +160,7 @@ A per-user Windows setup is built with NSIS 3.13 and installs the program,
 the pinned OpenCode V2 engine and the computer plugin:
 
 ```text
-E:\XELOXY-Rust\release\XELOXY-Setup-<version>-x64.exe
+<release directory>\XELOXY-Setup-<version>-x64.exe
 ```
 
 The program goes to `%LOCALAPPDATA%\Programs\XELOXY`, the profile to
@@ -233,7 +235,7 @@ The engine is a tool the Rust process calls. It is not the product's memory.
 # the gates
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace          # 1351 passed, 0 failed, 2 ignored
+cargo test --workspace          # 1352 passed, 0 failed, 2 ignored
 
 # the interface
 node --test tools/ui-smoke/*.test.mjs
@@ -242,7 +244,7 @@ node --test tools/ui-smoke/*.test.mjs
 The workspace is 21 crates and about 1,350 tests. `docs/BUILD_STATUS.md`
 records the exact commands and results for the published release, and
 `docs/DEVELOPMENT_LAYOUT.md` explains the three trees the work lives in:
-the repository, `E:\XELOXY-Rust` (release, tools, secrets) and `.local/`
+the repository, a release tree (release, tools, secrets) and `.local/`
 (everything throwaway).
 
 ### Repository layout
@@ -262,6 +264,8 @@ research/    the reference analysis of the two applications studied
 | | |
 |---|---|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | how the application is put together, and where the boundaries sit |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | the four gates, the branch rules, and how to release |
+| [docs/UI_CONTRIBUTING.md](docs/UI_CONTRIBUTING.md) | how to work on the interface, and what a UI change has to prove |
 | [INSTALLATION.md](INSTALLATION.md) | installing, the profile, the cache and the uninstaller |
 | [docs/README.md](docs/README.md) | the index of every document |
 | [docs/DEVELOPMENT_LAYOUT.md](docs/DEVELOPMENT_LAYOUT.md) | the three trees and the release build order |
@@ -276,5 +280,6 @@ upstream project and keeps its own licence; see
 
 ---
 
-*Private repository. The published 0.1.0 setup is on Gumroad; 0.1.1 is built
-and verified locally and has not been shipped.*
+*An invite-only repository for the XELOXY contributor team. The published
+0.1.0 setup is on Gumroad; 0.1.1 is built and verified locally and has not
+been shipped.*

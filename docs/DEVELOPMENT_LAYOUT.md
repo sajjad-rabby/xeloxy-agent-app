@@ -1,7 +1,7 @@
 # The XELOXY development layout
 
 Where every file lives, and what each folder is allowed to contain. This is
-the map for anyone building, testing or releasing XELOXY on this machine.
+the map for anyone building, testing or releasing XELOXY.
 
 The rule behind the map: **the repository is the source of truth, the release
 tree holds only what is released, and everything that can be thrown away is
@@ -9,16 +9,25 @@ thrown away somewhere obvious.**
 
 ## The three trees
 
+The **source tree** is this repository, wherever you cloned it. The
+**release tree** and the **scratch area** are machine-local: the release
+tree holds the published artifacts and the out-of-repository secrets, and the
+scratch area lives inside the checkout.
+
 | Tree | Path | What it holds | Committed? |
 | --- | --- | --- | --- |
-| Source | `E:\Xeloxy Agent APP` | the Rust workspace, the installer sources, the plugin, the docs | yes, except `.local/` |
-| Release | `E:\XELOXY-Rust` | published artifacts, shared toolchains, out-of-repo secrets | never (not a repository) |
-| Scratch | `E:\Xeloxy Agent APP\.local` | test profiles, run logs, build intermediates, staging, backups, caches | never |
+| Source | the repository root | the Rust workspace, the installer sources, the plugin, the docs | yes, except `.local/` |
+| Release | the machine's release tree — outside the repository | published artifacts, shared toolchains, out-of-repo secrets | never (not a repository) |
+| Scratch | `<repository root>\.local` | test profiles, run logs, build intermediates, staging, backups, caches | never |
 
-Nothing else is a development tree. `E:\Xeloxy Pro` belongs to an older
-installed copy and is treated as read-only evidence.
+Nothing else is a development tree.
 
-### `E:\Xeloxy Agent APP` — the source tree
+> On the maintainer's machine the release tree is `E:\XELOXY-Rust` and the
+> checkout is `E:\Xeloxy Agent APP`. **Your paths will differ** — the
+> repository works with the release tree anywhere on disk. Point the release
+> scripts at yours and nothing else has to change.
+
+### The source tree — the repository root
 
 | Path | What it is |
 | --- | --- |
@@ -35,7 +44,7 @@ installed copy and is treated as read-only evidence.
 | `target/` | Cargo's build output |
 | `.local/` | the scratch area — see below |
 
-### `E:\XELOXY-Rust` — the release tree
+### The release tree — outside the repository
 
 Exactly three folders, and nothing else:
 
@@ -55,7 +64,7 @@ folder are the person's own; `xeloxy-installer`'s defaults were moved out of
 this tree so that the release artifacts, the toolchains and the secrets stay
 untouched by ordinary use.
 
-### `E:\Xeloxy Agent APP\.local` — the scratch area
+### `<repository root>\.local` — the scratch area
 
 Everything that can be deleted and regenerated lives here. It is listed in
 `.gitignore` and is never committed.
@@ -100,8 +109,8 @@ never take the person's conversations with it.
 ## How a release is built
 
 ```text
-packaging/windows/build-release.ps1        ->  E:\XELOXY-Rust\release\<version>\
-installer/nsis/build.ps1                   ->  E:\XELOXY-Rust\release\XELOXY-Setup-<version>-x64.exe
+packaging/windows/build-release.ps1        ->  <release tree>\release\<version>\
+installer/nsis/build.ps1                   ->  <release tree>\release\XELOXY-Setup-<version>-x64.exe
 packaging/windows/write-setup-checksum.ps1 ->  the .sha256 sidecar beside it
 ```
 
@@ -109,7 +118,7 @@ The order matters and each step refuses to run on unverified input:
 
 1. **Stage the release.** `build-release.ps1` builds the four programs, the
    pinned OpenCode engine and the computer plugin into
-   `E:\XELOXY-Rust\release\<version>`, then records a SHA-256 for every
+   `<release tree>\release\<version>`, then records a SHA-256 for every
    file in `checksums.txt`. It refuses to overwrite a folder that already
    holds files; an empty leftover folder is safe to stage into.
 2. **Prove the release resolves.** `verify-release-layout.ps1` starts the
@@ -147,16 +156,26 @@ path in half.
 
 ## The toolchain
 
-Nothing is installed twice. The Rust toolchain is reused from `E:\Rust`:
+Nothing is installed twice. The Rust toolchain is the one `rustup` already
+manages; `rust-toolchain.toml` pins which one that is, so a fresh clone
+builds with the right toolchain and nothing else.
 
 ```powershell
-$env:RUSTUP_HOME = "E:\Rust\rustup"
-$env:CARGO_HOME   = "E:\Rust\cargo"
-$env:Path         = "E:\Rust\mingw64\mingw64\bin;E:\Rust\cargo\bin;$env:Path"
+cargo --version
+rustc --version
+```
+
+If your toolchain lives outside the default location, set
+`XELOXY_RUSTUP_HOME` and `XELOXY_CARGO_HOME` before building — the launch
+scripts honour both:
+
+```powershell
+$env:XELOXY_RUSTUP_HOME = "<your rustup home>"
+$env:XELOXY_CARGO_HOME   = "<your cargo home>"
 ```
 
 `cargo --offline` is used wherever the dependency set allows it. The NSIS
-compiler comes from `E:\XELOXY-Rust\tools\nsis`.
+compiler comes from the release tree's `tools\nsis`.
 
 ## Rules
 
@@ -166,9 +185,10 @@ compiler comes from `E:\XELOXY-Rust\tools\nsis`.
   added to it, and nothing an install does lands in it.
 - The scratch area holds only what can be thrown away. It is never
   committed and never read from by the build.
-- Secrets live in `E:\XELOXY-Rust\secrets` and in the OS credential vault.
-  They are never copied into the repository, never written into a profile
-  file and never included in a release.
+- Secrets live in the release tree's `secrets` folder and in the OS
+  credential vault. They are never copied into the repository, never written
+  into a profile file and never included in a release.
 - A published version is immutable. A correction is a new version.
-- Everything is on `E:`. `C:` holds the operating system and the user's own
+- Keep the toolchain and the scratch area off the system drive when you can.
+  The operating system drive holds the operating system and the user's own
   application data, and nothing is written there on purpose.

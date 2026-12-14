@@ -4,6 +4,10 @@ This is the release gate record for XELOXY 0.1.0. It states what was
 verified, the accepted unsigned-distribution position, the disclosed asset
 question, and the tests that remain dependent on a person or other hardware.
 
+> The branch named below is the branch the release was built on. It was
+> consolidated into `main` on 2026-12-14; the record keeps the branch as it
+> was, because the record says what was built and where it was built from.
+
 ## Product
 
 XELOXY is a local-first AI agent desktop application for Windows. It runs a
