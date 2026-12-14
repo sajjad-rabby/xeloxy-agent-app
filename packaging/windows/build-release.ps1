@@ -1,7 +1,10 @@
 param(
   [Parameter()]
-  [ValidatePattern('^\d+\.\d+\.\d+$')]
-  [string]$Version = "0.1.1",
+  # A release version, or a pre-release version such as `0.1.2-beta.1`.
+  # The pattern keeps the folder name and the setup's name in step, so a
+  # version that cannot be a file name never reaches the build.
+  [ValidatePattern('^\d+\.\d+\.\d+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$')]
+  [string]$Version = "0.1.2-beta.1",
 
   [Parameter()]
   [string]$EngineSource = "E:\XELOXY-Rust\release\0.1.0\engine\opencode2.exe"

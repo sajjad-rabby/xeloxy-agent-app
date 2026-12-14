@@ -1,7 +1,8 @@
 param(
   [Parameter()]
-  [ValidatePattern('^\d+\.\d+\.\d+$')]
-  [string]$Version = "0.1.1",
+  # A release version, or a pre-release version such as `0.1.2-beta.1`.
+  [ValidatePattern('^\d+\.\d+\.\d+(-[0-9A-Za-z][0-9A-Za-z.-]*)?$')]
+  [string]$Version = "0.1.2-beta.1",
 
   [Parameter()]
   [string]$ReleaseRoot = "E:\XELOXY-Rust\release"
