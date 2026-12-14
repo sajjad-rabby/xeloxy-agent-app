@@ -12,7 +12,7 @@ port 4199 with its own profile at `E:\XELOXY-Rust\probe-profile`, stopped afterw
 > `probe-profile` and the `profile-*` folders, under
 > `E:\Xeloxy Agent APP\.local`. The installed program and profile moved to
 > `%LOCALAPPDATA%\Programs\XELOXY` and `%LOCALAPPDATA%\XELOXY`. See
-> [`docs/DEVELOPMENT_LAYOUT.md`](docs/DEVELOPMENT_LAYOUT.md).
+> [`docs/DEVELOPMENT_LAYOUT.md`](../DEVELOPMENT_LAYOUT.md).
 
 ---
 

@@ -3,7 +3,7 @@
 **The world's first dual-engine based agent app: one desktop application, two agent engines, one identity — written in Rust for Windows.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-2ea44f.svg)](LICENSE)
-[![Rust](https://img.shields.io/badge/Rust-stable%20(MSVC)-f74c00.svg)](rust-toolchain.toml)
+[![Rust](https://img.shields.io/badge/Rust-1.100.1%20(MSVC)-f74c00.svg)](rust-toolchain.toml)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D4.svg)](INSTALLATION.md)
 [![Engines](https://img.shields.io/badge/Engines-OpenCode%20V2%20%2B%20Rig-7C3AED.svg)](ARCHITECTURE.md)
 [![Tests](https://img.shields.io/badge/Tests-1347%20passing-success.svg)](docs/BUILD_STATUS.md)
@@ -271,6 +271,8 @@ research/    the reference analysis of the two applications studied
 | [docs/DEVELOPMENT_LAYOUT.md](docs/DEVELOPMENT_LAYOUT.md) | the three trees and the release build order |
 | [docs/FINAL_SECURITY_AUDIT.md](docs/FINAL_SECURITY_AUDIT.md) | 68 findings with their severity and their outcome |
 | [docs/RELEASE_STATUS.md](docs/RELEASE_STATUS.md) | what was published, what was verified, and what is still open |
+| [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md) | the release notes for the current release |
+| [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md) | how XELOXY is delivered, and the disclosures that travel with it |
 
 ## License
 

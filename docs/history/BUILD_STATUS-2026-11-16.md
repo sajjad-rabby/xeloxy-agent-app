@@ -17,7 +17,7 @@ Directive: *XELOXY Post-Build Audit, Workspace Expansion & Upgrade Directive* se
 > `E:\Xeloxy Agent APP\.local`, and the installed program and profile at
 > `%LOCALAPPDATA%\Programs\XELOXY` and `%LOCALAPPDATA%\XELOXY`. The
 > evidence itself is unchanged. The current layout is in
-> [`docs/DEVELOPMENT_LAYOUT.md`](docs/DEVELOPMENT_LAYOUT.md).
+> [`docs/DEVELOPMENT_LAYOUT.md`](../DEVELOPMENT_LAYOUT.md).
 
 This is the five-status matrix the directive asks for. Every row carries the
 evidence behind it: a commit, a test name or count, a command, an API result, or
