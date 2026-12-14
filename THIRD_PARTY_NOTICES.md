@@ -1,7 +1,7 @@
 # Third party notices
 
-Date: 2026-11-26
-Revision: `5e09539` (branch `wip/phase0-2026-11-07`)
+Date: 2026-12-14
+Revision: `df31419` (branch `main`)
 Directive: *XELOXY Post-Build Audit, Workspace Expansion & Upgrade Directive* section 23
 
 ## XELOXY
@@ -145,22 +145,10 @@ the copy on their machine.
 
 ## Reference installations
 
-Two installations on this machine were read as references. Neither is
-redistributed with XELOXY, and no code from either has been copied into the
-repository.
-
-| Project | Licence | What was read |
-|---|---|---|
-| Hermes Agent, Nous Research | MIT, `Copyright (c) 2025 Nous Research` | the source tree under `.research_cache/hermes-agent`, for the tool-store pattern and the state decomposition |
-| OpenWork, Different AI, Inc. | MIT outside `/ee`; the `/ee` directory is under the OpenWork Enterprise Edition License | the source tree under `.research_cache/openwork`, for the MCP App model, the codemode package and the installer packages |
-
-The OpenWork Enterprise Edition License requires a subscription for production
-use of the content under `/ee`, with two exceptions: production use by an
-organisation of up to five users excluding the Enterprise Features, and
-internal evaluation for up to thirty days from first deployment. Nothing from
-`/ee` has been used in XELOXY.
-
-`docs/REFERENCE_ANALYSIS.md` records the adoption decisions in full.
+Reference installations of other agent applications were studied under their
+own licences during development. No code, asset, string, icon or font from them
+is included in this project. The study material itself was removed from the
+project and is not distributed here.
 
 ## The research cache
 

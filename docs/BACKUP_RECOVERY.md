@@ -25,6 +25,7 @@
 - The uncommitted P1 UI WIP: `app.js`, `index.html`, `styles.css`, `smoke.js`, `crawl.js`, `settings_api.rs`, `docs/UI_DECISIONS.md`, `docs/UI_SPEC.md`.
 - Untracked leftovers: `app-err.txt`, `app-out.txt`, `docs/issues/*.png`.
 - The `research/` and `.research_cache/` reference material (1.1 GB) — copied as-is.
+  That material was later removed from the project and is not distributed with it.
 
 ## How to recover
 

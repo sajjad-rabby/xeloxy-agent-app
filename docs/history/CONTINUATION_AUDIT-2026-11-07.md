@@ -21,7 +21,7 @@ port 4199 with its own profile at `E:\XELOXY-Rust\probe-profile`, stopped afterw
 | Item | Result | Evidence |
 |---|---|---|
 | Repo | `E:\Xeloxy Agent APP`, branch `master` @ `46f81c6` | `git status`, `git log --oneline -3` |
-| Safety branch/tag | `backup/pre-hermes-upgrade` branch + tags `backup/pre-hermes-upgrade-46f81c6`, `baseline/pre-upgrade` exist | `git branch -a`, `git tag` |
+| Safety branch/tag | `backup/pre-upgrade` branch + tags `backup/pre-upgrade-46f81c6`, `baseline/pre-upgrade` exist | `git branch -a`, `git tag` |
 | Approved avatar commit | `ad423ee` (nano-cube female face) exists; working-tree diff vs it is only the intended cube-budget plumbing + planet-sphere/strips removal | `git show ad423ee --stat`, `git diff ad423ee -- crates/xeloxy-ui/src/assets/avatar/nanocube.js` |
 | Workspace | 18 crates, tauri 2.12.5, identifier `com.xeloxy.desktop` | `cargo metadata --no-deps`, `tauri.conf.json` |
 | **Real test count** | **591 passed across 33 test binaries, 0 failed, 0 ignored, 0 compile errors** (586 at Phase 0; +5 from the Phase 1 isolation and pointer tests) | `cargo test --workspace` full output |
@@ -71,9 +71,9 @@ anyhow, clap, dirs, serde, serde_json, tempfile.
 
 | Item | Result |
 |---|---|
-| Resolved binary | `C:\Users\Sajjad\AppData\Local\Programs\@openworkdesktop\resources\sidecars\opencode.exe` (179,793,448 bytes, modified 2026-10-13 05:52:34) |
+| Resolved binary | `C:\Users\Sajjad\AppData\Local\Programs\@<desktop agent app>\resources\sidecars\opencode.exe` (179,793,448 bytes, modified 2026-10-13 05:52:34) |
 | On PATH | yes — `Get-Command opencode` resolves to the same sidecar |
-| Resolution order | `config.binary` → `XELOXY_OPENCODE_BIN` → `opencode.exe` on PATH → `opencode.cmd` via the command interpreter (Windows only) → the OpenWork sidecar |
+| Resolution order | `config.binary` → `XELOXY_OPENCODE_BIN` → `opencode.exe` on PATH → `opencode.cmd` via the command interpreter (Windows only) → the installed sidecar of another desktop agent application |
 | Supervisor outcome (live) | child pid 18108 on port 52986; `api_authenticated: true`, `http_reachable: true`, `process_started: true`, `model_ready: true`; `server_version: "unknown"`; `prompt_transport: v2` |
 | Caveat | `model_ready` here is the R9 defect — `provider_connected: false` and `active_model: null` at the same time |
 
@@ -185,27 +185,30 @@ exception inside `createNanoCubeAvatar`), which needs a browser-level probe in P
 - **Phase 2c (Rust-first Python audit):** inventory `xeloxy-py` usage; Python optional only.
 - **Phase 2d (NVIDIA NIM live test):** only if a credential exists in the vault
   (vault index lists `provider/XELOXY_TEST_MIGRATION_KEY` names — verify without echoing).
-- **Phase 3 (REA Hermes/OpenWork):** summaries under `research/hermes-openwork/`,
-  `docs/REFERENCE_ANALYSIS.md`; OpenWork NSIS PE is not REA-extractable (`unsupported_target`)
-  — use the installed `app-dist` as reference; Hermes full-bundle graph times out at
+- **Phase 3 (REA of the two reference applications):** summaries under the
+  research tree, `docs/REFERENCE_ANALYSIS.md` (removed from the project after
+  this record was written); the first application's NSIS PE is not
+  REA-extractable (`unsupported_target`) — use the installed `app-dist` as reference;
+  the second application's full-bundle graph times out at
   300 s (`provider_timeout`) — partial only.
 - **Phases 4–11:** MCP completion, workspace, engine, release, verification, report —
   each phase ends with fmt/check/clippy/tests + a logical commit; no phase starts red.
 - **Phase 10 (C: cleanup):** only after the E: install passes smoke tests; exact file
-  list shown first; do-not-remove list applies (Hermes, OpenWork, REA, Ghidra, Java,
-  Rust, MSVC, Node, Python, Ollama, the legacy `E:\Xeloxy` tree).
+  list shown first; do-not-remove list applies (the two reference applications, REA,
+  Ghidra, Java, Rust, MSVC, Node, Python, Ollama, the legacy `E:\Xeloxy` tree).
 
 ## 7. Blocked items (reported, not passed)
 
 - Live cloud provider tests (NVIDIA NIM pending vault verification), live Slack OAuth,
   webcam/capture hardware tests, interactive-browser visual confirmation.
-- REA cannot extract the OpenWork NSIS PE; Hermes full-bundle REA graph times out.
+- REA cannot extract the first reference application's NSIS PE; the second
+  application's full-bundle REA graph times out.
 - Blank-stage root cause needs a browser-level probe (tooling exists; scheduled Phase 2a).
 
 ## 8. Phase 1 record (2026-11-07)
 
 Branch `wip/phase0-2026-11-07`, created from `master` @ `46f81c6`. The backup branch
-`backup/pre-hermes-upgrade` and the tags `backup/pre-hermes-upgrade-46f81c6` and
+`backup/pre-upgrade` and the tags `backup/pre-upgrade-46f81c6` and
 `baseline/pre-upgrade` were not touched.
 
 ### 8.1 Step 1 — repository hygiene
@@ -286,7 +289,7 @@ load in onnxruntime — three Piper voices (`en_GB-alba-medium`, `en_US-lessac-m
 has a training history alongside it.
 
 **What runs from it.** `app/agent.py` launches
-`C:\Users\Sajjad\AppData\Local\Programs\@openworkdesktop\resources\sidecars\opencode.exe`
+`C:\Users\Sajjad\AppData\Local\Programs\@<desktop agent app>\resources\sidecars\opencode.exe`
 with `WORKDIR = D:\Xeloxy`. That directory exists and is the user's main working
 directory — it holds their real projects (`ayucare`, `portfolio`, `symcora-aiops`,
 `QC Operations`, …), `opencode.jsonc` and `AGENTS.md`. The sidecar binary exists.
@@ -569,8 +572,8 @@ Four did not exist and the fifth was dated 2026-11-06 with 525 tests in it.
 | Document | What it carries |
 |---|---|
 | `docs/history/BUILD_STATUS-2026-11-16.md` | the five statuses used verbatim, one row per directive section, the evidence for every claim, the live verification table, and the blocked table with the exact cause of each blocker |
-| `ARCHITECTURE.md` | the crate map, the engine adapter, the three settings that keep XELOXY's engine apart from the OpenWork sidecar, the profile ownership, the Python and Kiri boundaries, and the hotkey decision |
-| `docs/REFERENCE_ANALYSIS.md` | the Hermes and OpenWork analysis and the adoption decisions, with the OpenWork EE licence boundary |
+| `ARCHITECTURE.md` | the crate map, the engine adapter, the three settings that keep XELOXY's engine apart from any other application's sidecar, the profile ownership, the Python and Kiri boundaries, and the hotkey decision |
+| `docs/REFERENCE_ANALYSIS.md` (removed from the project after this record was written) | the analysis of the two reference applications and the adoption decisions, with the licence boundary of the second one |
 | `INSTALLATION.md` | the E: paths, the nine stages, the profile resolution, updating, uninstalling and recovery |
 | `THIRD_PARTY_NOTICES.md` | the 35 direct Rust dependencies with their licences, the vendored Three.js r160, and the external programs XELOXY calls but never bundles |
 
@@ -588,7 +591,7 @@ The three sidecar settings, and why each is deliberate:
 
 | Setting | XELOXY | The trap |
 |---|---|---|
-| Port | `config.engine_port`, default 4096, from the profile | the OpenWork sidecar uses its own port and pipe |
+| Port | `config.engine_port`, default 4096, from the profile | another application's sidecar uses its own port and pipe |
 | Credentials | a generated password in the Windows Credential Manager, passed to the child only as `OPENCODE_SERVER_USERNAME` and `OPENCODE_SERVER_PASSWORD` | the vault stores UTF-8 bytes; a UTF-16 read returns half the characters and produces a false 401 |
 | Working directory | the workspace of the request | the legacy bridge hardcodes `WORKDIR = D:\Xeloxy`, the person's real project directory |
 
@@ -885,9 +888,9 @@ changed no test counts.
 
 ## 16. Phase 3: the REA analysis
 
-The directive asks for a REA analysis of the installed Hermes and OpenWork
-applications. The earlier attempt was recorded as blocked for both: the
-OpenWork NSIS installer PE returned `unsupported_target`, and the Hermes
+The directive asks for a REA analysis of the two installed reference
+applications. The earlier attempt was recorded as blocked for both: the first
+application's NSIS installer PE returned `unsupported_target`, and the second
 full-bundle graph timed out at 300 s with `provider_timeout`.
 
 ### 16.1 What was wrong with the earlier attempt
@@ -908,27 +911,28 @@ which are not needed when the CLI is used directly.
 
 | Target | Input | Evidence id | Nodes | Graph |
 |---|---|---|---|---|
-| Hermes | `resources/app.asar`, 8.8 MB, sha256 `ee2217011e79985a45d01eedfd8dc941803b172da1092dc2a9f420ad12a20120` | `ev_f16f1af5dd5d498f5cc129cb560e7a4c0a5ff3c346e5fa3bf34404830b8f31f4` | 11,456 | 245 MB |
-| OpenWork | `resources/app-dist`, sha256 `e8dbf50896148eec6d57c9353a208329bd0ef8b19a6dc4a80e98c8ecbd025190` | `ev_8cb71c37a23164dadc6b8ef320d8f185fa092386507a09aa8b24916f9c2cad17` | 1,520 | 383 MB |
+| Reference application A | `resources/app.asar`, 8.8 MB, sha256 `ee2217011e79985a45d01eedfd8dc941803b172da1092dc2a9f420ad12a20120` | `ev_f16f1af5dd5d498f5cc129cb560e7a4c0a5ff3c346e5fa3bf34404830b8f31f4` | 11,456 | 245 MB |
+| Reference application B | `resources/app-dist`, sha256 `e8dbf50896148eec6d57c9353a208329bd0ef8b19a6dc4a80e98c8ecbd025190` | `ev_8cb71c37a23164dadc6b8ef320d8f185fa092386507a09aa8b24916f9c2cad17` | 1,520 | 383 MB |
 
 Both runs exited 0 and reported zero integrity contradictions. The output
-went to `research/hermes-openwork/`, which the directive names as the place
+went to the research tree, which the directive names as the place
 for it. The graphs are large, so `.gitignore` now excludes them and only the
 summaries are committed.
 
-### 16.3 What Hermes shows
+### 16.3 What reference application A shows
 
 The installed shell is one ASAR with 1,031 files and 48 MB. The graph holds
 7,283 JavaScript modules, 1,006 assets, 641 chunks, 19 source maps, 11
 browser windows, 4 native addons and 3 packages.
 
 The desktop surface is the finding. The renderer is given one context bridge
-API, `hermesDesktop`, with 320 members, and the main process answers 278 IPC
-channels named `hermes:<domain>:<action>`, with the handlers in
+API with 320 members, and the main process answers 278 IPC
+channels named `<app>:<domain>:<action>`, with the handlers in
 `dist/electron-main.mjs` and the renderer side in `dist/electron-preload.js`.
 
 Three parts of that surface are worth adopting, and the reasoning is in
-`docs/REFERENCE_ANALYSIS.md`:
+`docs/REFERENCE_ANALYSIS.md` (removed from the project after this record was
+written):
 
 - The connection model: a list of connections, one primary, the last used
   one, a launch mode per connection, update all, update managed, and OAuth
@@ -941,7 +945,7 @@ Three parts of that surface are worth adopting, and the reasoning is in
 The native side is `node-pty` 1.1.0 with the ConPTY prebuilds and
 `get-windows` 9.3.0. XELOXY's terminal is Rust, so there is nothing to port.
 
-### 16.4 What OpenWork shows
+### 16.4 What reference application B shows
 
 The installed renderer is an extracted directory with 1,041 JavaScript
 modules, 374 assets and one `electron-renderer` entrypoint that resolves
@@ -958,18 +962,19 @@ forms `/workspace/:workspaceId/session`,
 `/workspace/:workspaceId/settings/*`. That confirms the workspace-scoped
 routing the directive names, and XELOXY's UI has no workspace-scoped route.
 
-The preference surface is 16 `localStorage` keys under the `openwork.`
-prefix. The server connection is four of them: `openwork.server.active`,
-`openwork.server.list`, `openwork.server.token` and
-`openwork.server.urlOverride`. The list and the active marker are worth
+The preference surface is 16 `localStorage` keys under a single
+application-prefixed namespace. The server connection is four of them:
+`<app>.server.active`, `<app>.server.list`, `<app>.server.token` and
+`<app>.server.urlOverride`. The list and the active marker are worth
 adopting; the token stays in the vault.
 
 ### 16.5 What is still not covered
 
-The OpenWork installer PE is still not a supported REA target. The directive
+The installer PE of reference application B is still not a supported REA
+target. The directive
 says not to spend unlimited time on it when the installed renderer is
-available, and the renderer is the application the person runs. The Hermes
-Python side is not covered by the graph, because the graph covers the
+available, and the renderer is the application the person runs. The Python
+side of reference application A is not covered by the graph, because the graph covers the
 Electron shell; the source tree covers that part, and XELOXY leaves the
 Python core alone.
 

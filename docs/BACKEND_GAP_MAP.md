@@ -369,7 +369,8 @@ the binary it shipped into the profile configuration, and the resolver in
 `crates/xeloxy-engine/src/config.rs` looks at an explicit path first, ahead
 of `PATH`. The order is the explicit path, `XELOXY_OPENCODE_BIN`, the engine
 beside the program, `opencode2.exe` on `PATH`, `opencode2.cmd` on `PATH`, the
-desktop application's own sidecar, and `OPENWORK_OPENCODE2_BIN`.
+desktop application's own sidecar, and the `OPENWORK_OPENCODE2_BIN` variable
+the OpenCode host publishes.
 
 The release gate for this is an install into an isolated folder on the E:
 drive with a temporary profile. The installed profile has to name the shipped

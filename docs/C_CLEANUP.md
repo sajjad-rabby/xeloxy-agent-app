@@ -27,7 +27,7 @@ an installed copy always opens the profile it was installed with.
 |---|---|---|---|
 | The temporary harnesses | `C:\Users\Sajjad\AppData\Local\Temp\opencode\` — 140 files, 737 MB | The agent, while building and checking the app | **Removed.** They are the capture scripts, the CDP probes and the parity composition scripts. Nothing in the app reads them. |
 | The Credential Manager test entries | 7 entries under the `XELOXY-TEST` and `XELOXY-test` prefixes | The test suite, before the cleanup fix | **Already removed.** The test that wrote them now takes the vault guard, uses a random name and deletes what it made. A test run after the fix leaves nothing behind. |
-| The OpenCode sidecar | `%LOCALAPPDATA%\Programs\@openworkdesktop\resources\sidecars\opencode.exe` | OpenWork, not XELOXY | **Kept.** It belongs to OpenWork. WP-H ships XELOXY's own copy on E:, and after that the app stops reading this path. It is not XELOXY's to delete. |
+| The OpenCode sidecar | under another agent application's Program directory | Another installed agent application, not XELOXY | **Kept.** It belongs to another installed agent application. WP-H ships XELOXY's own copy on E:, and after that the app stops reading this path. It is not XELOXY's to delete. |
 | The dev fallback profile | `%APPDATA%\xeloxy\` | XELOXY, only when it runs with no `XELOXY_HOME` and no installed profile pointer | **Does not exist now.** If a dev run creates it, it is removed by this cleanup. The installed app never creates it, because the installer writes the profile pointer on E:. |
 | The WebView2 data | `%LOCALAPPDATA%\<app>\EBWebView` | XELOXY, if the data directory is left at the default | **Does not exist now.** The shell sets the data directory to `<profile parent>\cache\webview2`, which is on E:. The cleanup checks for it and removes it if a run left one behind. |
 
@@ -83,7 +83,7 @@ The scope is unchanged and is limited to these items:
 - The WebView2 data at `%LOCALAPPDATA%\<app>\EBWebView`, if one exists. It
   does not exist now, because the shell points WebView2 at the E: profile.
 
-What is kept is unchanged: the OpenWork sidecar, every credential that does
+What is kept is unchanged: the OpenCode sidecar installed by another application, every credential that does
 not belong to a removed test, and all unrelated applications and tools.
 
 One detail in the table above is now out of date. The entry
@@ -114,7 +114,7 @@ survey. It held only empty databases, the two bundled skills and a default
 configuration with no engine path. It was a dev-run artifact and was removed
 under the approved item.
 
-What was checked afterwards: the OpenWork sidecar is still present, the six
+What was checked afterwards: the OpenCode sidecar installed by another application is still present, the six
 real credential entries are untouched, the production profile at
 `E:\XELOXY-Rust\profile` still holds its 22 files, the backup at
 `E:\XELOXY-Rust\backups\profile-20261124-015754` still holds its 23 files, and

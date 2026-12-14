@@ -41,8 +41,8 @@ Prerequisites
 - Windows 11 or Windows 10 x64.
 - The UI runs in the default browser; no extra runtime is needed for
   that.
-- The OpenCode engine sidecar is resolved from the PATH or from the
-  OpenWork desktop installation; `XELOXY.exe doctor` reports where it
+- The OpenCode engine sidecar is resolved from the PATH or from
+  another desktop agent installation; `XELOXY.exe doctor` reports where it
   was found.
 - The WebView2 runtime is only needed by the planned embedded desktop
   shell, not by this portable build. `XELOXY.exe doctor` reports whether

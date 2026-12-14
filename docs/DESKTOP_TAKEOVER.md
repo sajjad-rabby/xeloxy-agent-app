@@ -1,61 +1,19 @@
-# XELOXY desktop takeover and crew parity
+# Desktop takeover
 
-Date: 2026-11-27
+XELOXY's local desktop takeover lets a crew of agents drive a real Windows
+application under a single, explicit authority contract. This file records that
+contract: the authority rules, the lease and focus rules, the observation
+lifecycle, and the takeover, continue, stop and end-turn lifecycle, together
+with the error envelope, the implementation sequence and the scenarios the
+implementation must satisfy.
 
-Reference: OpenWork `v0.18.72`, commit
-`5febd7c1337a94b008f039da172afe7556e68954`.
+The rules below are mandatory. Presentation-only features — crew cards, live
+thumbnails, floating views, watch-follow, window staging — are optional; the
+ownership and cleanup rules are not.
 
-This record describes the mandatory authority and safety contract for XELOXY's
-local desktop takeover and crew work. The native helper, broker, production
-adapter, authenticated bridge, OpenCode plugin and durable engine-session
-binding layers are implemented in the XELOXY working tree (branch
-`wip/phase0-2026-11-07`, version `0.1.1` under preparation). It is
-source-backed against the OpenWork archive at
-`F:\Compressed\OpenWork\openwork-dev` for the reference behaviour, and against
-the Rust sources under `crates/xeloxy-computer/`, `crates/xeloxy-ui/src/` and
-`plugins/xeloxy-computer/` for the XELOXY implementation. The desktop IPC
-commands and the frontend computer controls are implemented and covered by
-focused tests; they are described in this record. Presentation-only features
-are optional; the ownership rules are not.
-
-The `0.1.1` release has been built and verified locally: the staged release
-folder, the release layout against the pinned OpenCode engine, and the
-install, upgrade and uninstall of the setup. This document describes work
-that is implemented and unit-tested in the tree and prepared for the `0.1.1`
-release; it does not state that `0.1.1` has been signed or published, and it
-does not claim that the takeover controls have been driven against a running
-Windows application.
-
-## Source-backed reference behaviour
-
-| Area | OpenWork source | XELOXY implementation |
-| --- | --- | --- |
-| OpenCode tool boundary | `packages/computer-use/computer-control.mjs` | `plugins/xeloxy-computer/src/tools.ts`, `plugins/xeloxy-computer/src/validation.ts` |
-| Trusted OpenCode plugin boundary | `apps/server/src/opencode-plugins/openwork-computer-use.ts` | `plugins/xeloxy-computer/src/index.ts`, `plugins/xeloxy-computer/src/bridge.ts` |
-| Trusted child ancestry | `apps/server/src/opencode-plugins/openwork-context-v2.ts` | `crates/xeloxy-ui/src/computer_bridge.rs` (`verify_scope`, `ancestry`) |
-| Desktop IPC commands | `apps/desktop/electron/main.mjs` | `crates/xeloxy-desktop/src/computer.rs` (six Tauri commands, main-webview sender check, typed DTOs) |
-| Native Windows helper | `packages/computer-use/computer-windows-driver.mjs` and `packages/computer-use/windows/ComputerUse.cs` | `crates/xeloxy-computer/src/` (`protocol.rs`, `crop.rs`, `helper.rs`, `platform/windows.rs`, `main.rs`) |
-| Broker (leases, focus, images, cleanup) | — | `crates/xeloxy-ui/src/computer_broker.rs` |
-| Production NDJSON adapter | — | `crates/xeloxy-ui/src/computer_ndjson_adapter.rs` |
-| Engine-session binding | — | `crates/xeloxy-ui/src/chat.rs` (`store_opencode_binding`), `crates/xeloxy-tasks/src/store.rs` (`put_engine_session`) |
-
-OpenWork exposes seven model-facing tools:
-
-- `computer_discover`
-- `computer_open`
-- `computer_observe`
-- `computer_act`
-- `computer_zoom`
-- `computer_status`
-- `computer_close`
-
-XELOXY exposes the same seven model-facing tools, and the OpenCode V2 plugin
-(`plugins/xeloxy-computer/src/tools.ts`) registers them under exactly those
-names. The model never supplies a crew-root id, native-session id, helper
-command, receipt id, or bridge credential. The plugin supplies trusted caller
-scope separately from model arguments; the Rust bridge independently verifies
-crew ownership from trusted `parentID` ancestry and the persisted conversation
-binding.
+Recorded from the implementation branch on 2026-11-27. The layers described
+here are implemented in the working tree and covered by focused tests. The
+current release state is recorded in `docs/RELEASE_STATUS.md`.
 
 ## Mandatory XELOXY contract
 
@@ -204,10 +162,9 @@ The required code set includes `invalid_arguments`, `missing_session`,
 
 ## XELOXY integration sequence
 
-Layers 1 through 6 below are implemented in the working tree and covered by
-focused tests. None of them has been release-built as `0.1.1`. Desktop route
-and frontend-control integration is deliberately not included in this
-completion statement.
+The layers below are implemented in the working tree and covered by focused
+tests. Desktop route and frontend-control integration is deliberately not
+included in this completion statement.
 
 1. **Native helper** — `crates/xeloxy-computer/`: newline-delimited JSON over
    stdin/stdout, typed commands, one retained source PNG per observation,

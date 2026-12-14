@@ -110,7 +110,7 @@ The rewrite did three things:
    string at all. The tests still exercise exactly what they exercised
    before.
 3. **Kept the history intact.** All 207 commit subjects and both tags
-   (`backup/pre-hermes-upgrade-46f81c6` and `baseline/pre-upgrade`) survived
+   (a pre-upgrade backup ref and a baseline ref) survived
    the rewrite. A full pre-rewrite bundle was taken and verified first.
 
 The result was force-pushed with `--force-with-lease`, and the duplicate

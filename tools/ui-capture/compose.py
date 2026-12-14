@@ -3,8 +3,7 @@
 
 Each parity image puts the reference on the left and the release build on the
 right, on a white sheet with a 16 px margin and a 16 px gap. The reference is
-the approved mockup for the seven mockup screens, and the OpenWork
-application itself for the two OpenWork screens.
+the approved mockup for each screen.
 
 Usage:
     python tools/ui-capture/compose.py [--out docs/screenshots/parity]
@@ -46,16 +45,6 @@ PAIRS = [
         "docs/ui-mockup/png/tools-and-mcp.png",
         "docs/screenshots/tools-and-mcp.png",
         "parity-tools-and-mcp.png",
-    ),
-    (
-        "research/openwork-ui/02-dashboard.png",
-        "docs/screenshots/dashboard.png",
-        "parity-openwork-dashboard.png",
-    ),
-    (
-        "research/openwork-ui/01-current.png",
-        "docs/screenshots/chat-session.png",
-        "parity-openwork-session.png",
     ),
 ]
 

@@ -50,7 +50,7 @@ example `C/none/copy` means compatible, no permissions, copy the file.
 
 | Skill | Description | Supporting folders | Dependencies | Class |
 | --- | --- | --- | --- | --- |
-| opencode-compaction-loop | Diagnose and repair OpenCode/OpenWork sessions stuck in an endless compaction loop | — | OpenCode/OpenWork | A/tool/copy |
+| opencode-compaction-loop | Diagnose and repair OpenCode sessions stuck in an endless compaction loop | — | OpenCode | A/tool/copy |
 | pdf-attachment-text-conversion | Convert attached PDFs to text so vision-model image limits stop rejecting requests | scripts | PDF text conversion | A/tool/copy+scripts |
 | reacher-email-verification | Verify lead email lists against the local Reacher backend and produce XLSX deliverables | — | Reacher (Docker backend) | A/api/copy |
 

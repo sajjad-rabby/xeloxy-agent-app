@@ -1,8 +1,8 @@
 //! On demand migration engine.
 //!
 //! Imports skills, memories, rules, provider keys and MCP server definitions
-//! from OpenCode, Claude Code, OpenClaw, Hermes, Cursor, Windsurf, Cline,
-//! Dot, OpenWork and Laya/LAI setups.
+//! from OpenCode, Claude Code, OpenClaw, Cursor, Windsurf, Cline, Dot and
+//! Laya/LAI setups.
 //!
 //! Every import lands somewhere the runtime reads: memories and rules become
 //! wiki pages the search index picks up, MCP servers are merged into the
@@ -10,11 +10,11 @@
 //! credential vault rather than to a file.
 
 pub mod apply;
+pub mod jsonc;
 pub mod plan;
 pub mod profiles;
 pub mod sources;
 pub mod support;
-pub mod yaml;
 
 pub use apply::{MigrationEngine, MigrationReport};
 pub use plan::{ItemKind, MigrationItem, MigrationPayload, MigrationPlan, ProviderKeyImport};

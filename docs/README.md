@@ -81,9 +81,7 @@ working record behind them.
 | [disassembler-mvp-part3-spec.md](disassembler-mvp-part3-spec.md) | The local disassembler: the specification, part 3 of 4. |
 | [disassembler-mvp-part4-spec.md](disassembler-mvp-part4-spec.md) | The local disassembler: the specification, part 4 of 4. |
 | [disassembler-mvp-part5-plan.md](disassembler-mvp-part5-plan.md) | The local disassembler: the test strategy and the release gate. |
-| [DESKTOP_TAKEOVER_PARITY.md](DESKTOP_TAKEOVER_PARITY.md) | Desktop takeover and crew parity against OpenWork 0.18.72. |
-| [OPENWORK_0_18_72_PARITY.md](OPENWORK_0_18_72_PARITY.md) | The source-backed comparison with OpenWork 0.18.72. |
-| [WP_C_MAPPING.md](WP_C_MAPPING.md) | The OpenWork backend model, mapped onto the Rust dual engine. |
+| [DESKTOP_TAKEOVER.md](DESKTOP_TAKEOVER.md) | The mandatory desktop-takeover contract: authority, leases, observations and the takeover lifecycle. |
 
 ## The machine
 
@@ -98,10 +96,8 @@ working record behind them.
 
 | Document | What it answers |
 | --- | --- |
-| [REFERENCE_ANALYSIS.md](REFERENCE_ANALYSIS.md) | The written analysis of Hermes and OpenWork. |
 | [screenshots/README.md](screenshots/README.md) | The current captures, what each shows, and how to verify one without looking at it. |
 | [ui-mockup/README.md](ui-mockup/README.md) | The mockups the interface was measured against. |
-| [WP_B_PARITY.md](WP_B_PARITY.md) | The OpenWork-shaped shell parity report. |
 | [WP_B_CHECKPOINT.md](WP_B_CHECKPOINT.md) | The WP-B checkpoint: what was proven, and what was not. |
 | [WP_C_CHECKPOINT.md](WP_C_CHECKPOINT.md) | The WP-C checkpoint. |
 

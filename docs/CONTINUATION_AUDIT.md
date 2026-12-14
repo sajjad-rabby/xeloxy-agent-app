@@ -242,8 +242,8 @@ looks for the `\\.\pipe\kiri` pipe and the data directory.
 - The skill folder import, the skill front matter validation and the skill
   security tests.
 - The licensing audit, the SBOM, the third-party notices and the installer.
-- `docs/UI_WIRING.md`, `docs/openwork-ui/UI_WIRING.md` and
-  `docs/openwork-ui/COVERAGE.md`.
+- `docs/UI_SPEC.md`, `docs/UI_DECISIONS.md` and
+  `docs/BACKEND_GAP_MAP.md`.
 
 ## Blocked
 

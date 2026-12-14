@@ -47,6 +47,6 @@ No other crate is modified except:
 - No execution, emulation, or sandboxing of the inspected binary.
 - No network access for symbol lookup.
 - No durable analysis-session model; analysis results live in bounded HTTP responses only.
-- No changes to `research/openwork-ui/` or any upstream OpenWork implementation.
+- No changes to the research material or any upstream implementation of another agent application.
 
 Next piece: API contracts, data model, and limits.

@@ -14,10 +14,10 @@ use xeloxy_core::{Result, XeloxyError, XeloxyPaths};
 use xeloxy_memory::MemoryStore;
 use xeloxy_security::{CredentialKind, CredentialVault};
 
+use crate::jsonc::strip_jsonc;
 use crate::plan::{ItemKind, MigrationItem, MigrationPayload, MigrationPlan, ProviderKeyImport};
 use crate::profiles::{expand_rule_pattern, profile, ConfigFormat};
 use crate::sources::{MigrationSource, SourceDetector};
-use crate::yaml::{parse_yaml, strip_jsonc};
 
 /// The outcome of applying a plan.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -707,17 +707,6 @@ impl MigrationEngine {
                         }
                     }
                 }
-                ConfigFormat::Yaml => match parse_yaml(&raw) {
-                    Some(value) => value,
-                    None => {
-                        plan.warnings.push(format!(
-                            "{} config `{}` could not be read as YAML and was skipped",
-                            source.label(),
-                            spec.name
-                        ));
-                        continue;
-                    }
-                },
             };
 
             if let Some(map) = value.get("mcpServers").and_then(|s| s.as_object()) {

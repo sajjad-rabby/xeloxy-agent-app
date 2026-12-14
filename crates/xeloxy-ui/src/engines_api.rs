@@ -151,12 +151,12 @@ fn health_reason(health: &Value) -> Option<String> {
 /// Where the sidecar binary comes from, in the person's words.
 ///
 /// The binary is not always XELOXY's own copy. Until WP-H ships one, the
-/// sidecar is the binary the OpenWork app installed, and the screen says so
-/// rather than claiming a copy XELOXY does not have.
+/// sidecar is the binary another installation put on this machine, and the
+/// screen says so rather than claiming a copy XELOXY does not have.
 fn opencode_source(binary: Option<&str>) -> String {
     match binary {
         Some(path) if is_xeloxy_copy(path) => "XELOXY-managed copy".to_string(),
-        Some(_) => "The sidecar binary the OpenWork app installed".to_string(),
+        Some(_) => "The sidecar binary another installation put on this machine".to_string(),
         None => "The sidecar binary, not yet reported".to_string(),
     }
 }
@@ -169,7 +169,7 @@ fn opencode_update_note(binary: Option<&str>) -> String {
                 .to_string()
         }
         Some(_) => {
-            "The binary is the one the OpenWork app installed. XELOXY runs it with its own data, configuration and credentials, and ships its own copy with the installer."
+            "The binary is the one another installation put on this machine. XELOXY runs it with its own data, configuration and credentials, and ships its own copy with the installer."
                 .to_string()
         }
         None => "The updater is built with the installer. Until then XELOXY never reaches for a version, whatever the mode says."
@@ -190,9 +190,9 @@ mod tests {
     #[test]
     fn the_screen_does_not_claim_a_copy_xeloxy_does_not_have() {
         let source = opencode_source(Some(
-            r"C:\Users\Sajjad\AppData\Local\Programs\@openworkdesktop\resources\sidecars\opencode.exe",
+            r"C:\Users\Sajjad\AppData\Local\Programs\AgentDesktop\resources\sidecars\opencode.exe",
         ));
-        assert!(source.contains("OpenWork"));
+        assert!(source.contains("another installation"));
         assert!(!source.contains("XELOXY-managed"));
     }
 
@@ -205,9 +205,9 @@ mod tests {
     #[test]
     fn the_update_note_names_the_binary_that_is_really_in_use() {
         let note = opencode_update_note(Some(
-            r"C:\Users\Sajjad\AppData\Local\Programs\@openworkdesktop\resources\sidecars\opencode.exe",
+            r"C:\Users\Sajjad\AppData\Local\Programs\AgentDesktop\resources\sidecars\opencode.exe",
         ));
-        assert!(note.contains("OpenWork"));
+        assert!(note.contains("another installation"));
         assert!(note.contains("installer"));
     }
 

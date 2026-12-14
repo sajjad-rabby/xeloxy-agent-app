@@ -90,7 +90,7 @@ ones have been copied.
 ## What is not in this installer
 
 - No background service, scheduled task or startup entry.
-- No automatic install of Ollama, Python, Git, Docker, Kiri, REA or OpenWork.
+- No automatic install of Ollama, Python, Git, Docker, Kiri, REA or any unrelated desktop application.
 - No GitHub token, seller credential or provider key.
 - No licence key prompt. The setup is downloaded from the public GitHub
   Release, so there is nothing to unlock and nothing to ask for.

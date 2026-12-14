@@ -159,7 +159,6 @@ installer/   the NSIS setup sources, branding and licence
 packaging/   the release staging and verification scripts
 tools/       the UI smoke suite, the capture tool and the audits
 docs/        the documentation, the audits and the release records
-research/    the written analysis of the two reference applications
 ```
 
 ### The rules the code follows

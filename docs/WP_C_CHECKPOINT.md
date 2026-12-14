@@ -48,12 +48,12 @@ that was not done says so in plain words.
 |---|---|---|
 | The Windows voice writes real audio | **done** | The SAPI helper ran through `pyttsx3`, which wrote an empty 46-byte WAV on this machine, three times out of three, so the avatar's mouth never moved. It now runs through `System.Speech` in Windows PowerShell and writes the audio (175 KB for the same sentence). The voice needs no Python at all now. `crates/xeloxy-voice/src/tts.rs`. |
 
-## The OpenWork model
+## The application model
 
 | Item | Status | Evidence |
 |---|---|---|
-| The renderer and its API surface were read | **done** | `research/openwork-ui/structure.md`, the route table and storage keys in `research/hermes-openwork/openwork-summary.md`, and the API paths read from the installed bundle. |
-| The model is mapped onto the Rust system | **done** | `docs/WP_C_MAPPING.md`: what OpenWork's session, message, todo, event, permission, MCP server, skill, integration, artifact and extension are, and where each one lives in XELOXY. Nothing was copied; the model was reimplemented in Rust. |
+| The renderer and its API surface were read | **done** | The reference renderer and its API surface were read during development. The resulting material was removed from this project and is not distributed here. |
+| The model is mapped onto the Rust system | **done** | The model was mapped onto the Rust system: what a session, message, todo, event, permission, MCP server, skill, integration, artifact and extension are, and where each one lives in XELOXY. Nothing was copied; the model was reimplemented in Rust. |
 | The backend study itself | **not done** | The renderer was read; the backend behind it (the session, task, artifact and extension model) was not studied in full. It moves to WP-D. |
 
 ## The camera

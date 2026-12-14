@@ -6,7 +6,7 @@
 [![Rust](https://img.shields.io/badge/Rust-1.100.1%20(MSVC)-f74c00.svg)](rust-toolchain.toml)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D4.svg)](INSTALLATION.md)
 [![Engines](https://img.shields.io/badge/Engines-OpenCode%20V2%20%2B%20Rig-7C3AED.svg)](ARCHITECTURE.md)
-[![Tests](https://img.shields.io/badge/Tests-1350%20passing-success.svg)](docs/BUILD_STATUS.md)
+[![Tests](https://img.shields.io/badge/Tests-1345%20passing-success.svg)](docs/BUILD_STATUS.md)
 
 ![A live XELOXY conversation with the holographic avatar beside it](docs/screenshots/chat-session.png)
 
@@ -110,7 +110,7 @@ local engines, an FFT analyser, viseme frames and a ranked voice catalogue.
 | **Board** | a durable task engine with checkpoints, crash recovery and a card board |
 | **Automations** | schedules and reminders that run on this machine |
 | **Skills** | skills are synthesised from the memory wiki and marked with a review state |
-| **Migration** | imports from OpenCode, Claude, OpenClaw, Hermes, Cursor, Windsurf, Cline, Dot, OpenWork and Laya/LAI |
+| **Migration** | imports from OpenCode, Claude Code, OpenClaw, Cursor, Windsurf, Cline, Dot and Laya/LAI |
 | **Disassembler** | bounded, read-only PE inspection with byte, instruction and time budgets |
 
 ---
@@ -239,13 +239,13 @@ The engine is a tool the Rust process calls. It is not the product's memory.
 # the gates
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace --no-fail-fast   # 1350 passed, 0 failed, 2 ignored
+cargo test --workspace --no-fail-fast   # 1345 passed, 0 failed, 2 ignored
 
 # the interface
 node --test tools/ui-smoke/*.test.mjs
 ```
 
-The workspace is 21 crates and 1,350 passing tests. `docs/BUILD_STATUS.md`
+The workspace is 21 crates and 1,345 passing tests. `docs/BUILD_STATUS.md`
 records the exact commands and results for the published release, and
 `docs/DEVELOPMENT_LAYOUT.md` explains the three trees the work lives in:
 the repository, a release tree (release, tools, secrets) and `.local/`
@@ -260,7 +260,6 @@ installer/   the NSIS setup sources, branding and licence
 packaging/   the release staging and verification scripts
 tools/       the UI smoke tests, capture tools and audits
 docs/        the documentation, the audits and the release records
-research/    the reference analysis of the two applications studied
 ```
 
 ## Documentation

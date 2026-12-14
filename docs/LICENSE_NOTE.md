@@ -10,8 +10,8 @@ held.
 
 The Rust dependency graph is recorded in `docs/sbom.cdx.json` and
 `docs/THIRD_PARTY_NOTICES.md`. The bill of materials was generated from
-`cargo metadata --locked` on the release source state and holds 900 packages
-with 34 direct dependencies. The notices group those packages by licence.
+`cargo metadata --locked` on the release source state and holds 902 packages
+with 37 direct dependencies. The notices group those packages by licence.
 The largest groups are MIT or Apache-2.0, MIT, Apache-2.0, and Apache-2.0 or
 MIT. Smaller groups include Unicode-3.0, BSD-3-Clause, Zlib, ISC, MPL-2.0,
 Unlicense and a few others. Each package keeps the licence its authors gave

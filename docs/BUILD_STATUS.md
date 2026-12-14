@@ -38,7 +38,7 @@ was made for this release.
 | `cargo test --workspace` | 1,126 passed, 0 failed, 2 ignored |
 | `cargo build --release --workspace` | clean |
 | `cargo audit` | zero vulnerabilities; eight accepted warnings |
-| `python tools/security/make-sbom.py --check` | 900 packages, 34 direct dependencies; files match the lock file |
+| `python tools/security/make-sbom.py --check` | 902 packages, 37 direct dependencies; files match the lock file |
 | Secret scan over the staged release changes | `SECRET_SCAN_CLEAN rules=12` |
 
 The two ignored tests were already ignored before this work. No failing test

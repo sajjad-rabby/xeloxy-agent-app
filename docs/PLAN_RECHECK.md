@@ -101,10 +101,10 @@ sits behind this table is `docs/CONTINUATION_AUDIT.md`.
 
 | Requirement | Status | Evidence | Commit | Owner | Next action |
 |---|---|---|---|---|---|
-| Reuse the existing REA analysis | DONE | `research/hermes-openwork/` and the installed REA at `E:\Game Factory Installation\tools\rea` | `fbad023` | 3.5 | None |
+| Reuse the existing REA analysis | DONE | The analysis was read during development; the material was then removed from this project and is not distributed. The installed REA at `E:\Game Factory Installation\tools\rea` was used | `fbad023` | 3.5 | None |
 | A Rust-backed connector registry with the full lifecycle | PARTLY DONE | `/api/connectors` lists connectors; the lifecycle fields are missing | `df8539b` | 3.5 | Add identity, transport, authentication, readiness, retry, discovery, permissions, secrets, removal and audit |
 | No decorative cards for tools that cannot connect | DONE | The Tools screen shows the live MCP server list | `df8539b` | 3.5 | None |
-| Document the architecture | NOT DONE | `docs/REFERENCE_ANALYSIS.md` and `docs/ARCHITECTURE.md` do not exist | n/a | 3.5 | Write both |
+| Document the architecture | DONE | `ARCHITECTURE.md` is in the repository root. The comparative analysis document was removed from the project and is not distributed | n/a | 3.5 | Keep it current |
 
 ### 2.6 Avatar panel and camera
 
@@ -251,10 +251,9 @@ sits behind this table is `docs/CONTINUATION_AUDIT.md`.
 
 | Requirement | Status | Evidence | Commit | Owner | Next action |
 |---|---|---|---|---|---|
-| The existing REA analysis is reused | DONE | `research/hermes-openwork/` | `fbad023` | 10 | None |
+| The existing REA analysis is reused | DONE | The analysis was read during development; the material was then removed from this project and is not distributed | `fbad023` | 10 | None |
 | REA is not reinstalled | DONE | The installed copy at `E:\Game Factory Installation\tools\rea` is used | `fbad023` | 10 | None |
 | The distinction between a listed tool, a connected tool and a working tool is respected | PARTLY DONE | The MCP list shows the live states; the connector registry does not carry the full lifecycle | `df8539b` | 10 | Extend the registry |
-| `docs/REFERENCE_ANALYSIS.md` | NOT DONE | The file does not exist | n/a | 10 | Write it |
 
 ## 10. Work packages
 
@@ -267,7 +266,7 @@ sits behind this table is `docs/CONTINUATION_AUDIT.md`.
 | WP-F: Slack through an MCP connector, OpenCode Zen login, Kiri containers, the Python boundary test | NOT DONE | `docs/slack-connector.md` is a plan | n/a | 11 | Build them |
 | WP-G: avatar FPS, memory, GPU and VRAM, Arc A380, cached HAL, resource governor, no console flashes, minimized behavior | PARTLY DONE | `/api/hal` and `/api/hardware` exist; the measurements are not recorded | `df8539b` | 11 | Measure and record |
 | WP-H: the installer, the E: defaults, the registration, the shortcuts, the sidecar lifecycle, the idempotent install, the upgrade, the backup, the rollback, the uninstall, the reinstall and the user-data preservation | NOT DONE | `crates/xeloxy-installer` has stages but no installer | n/a | 11 | Build it |
-| WP-I: `BUILD_STATUS.md`, `ARCHITECTURE.md`, `REFERENCE_ANALYSIS.md`, `INSTALLATION.md`, `THIRD_PARTY_NOTICES.md`, the licence audit, the SBOM, the checksums and the test records | NOT DONE | None of the files exist | n/a | 11 | Write them |
+| WP-I: `BUILD_STATUS.md`, `ARCHITECTURE.md`, `INSTALLATION.md`, `THIRD_PARTY_NOTICES.md`, the licence audit, the SBOM, the checksums and the test records | NOT DONE | Most of the files exist; the checksums and the test records are outstanding. The comparative analysis document was removed from the project and is not distributed | n/a | 11 | Write the remaining ones |
 
 ## 11. Documentation
 
@@ -280,11 +279,8 @@ sits behind this table is `docs/CONTINUATION_AUDIT.md`.
 | `docs/PLAN_RECHECK.md` | DONE | This file | `df8539b` | 13 | Keep it current |
 | `docs/SKILLS.md` | DONE | The inventory of all 336 installed skills is written from their real SKILL.md files | `d0d048d` | 12 | None |
 | `docs/KIRI_INTEGRATION.md` | NOT DONE | The file does not exist | n/a | 12 | Write it |
-| `docs/openwork-ui/COVERAGE.md` | NOT DONE | The directory does not exist | n/a | 12 | Write it |
 | `docs/LICENSE_NOTE.md` | NOT DONE | The file does not exist | n/a | 12 | Write it |
-| `docs/OPENWORK_EXCLUSIONS.md` | NOT DONE | The file does not exist | n/a | 12 | Write it |
 | `docs/CONTINUATION_AUDIT.md` | DONE | Written 2026-11-20 | `df8539b` | 1 | Keep it current |
-| `docs/REFERENCE_ANALYSIS.md` | NOT DONE | The file does not exist | n/a | 12 | Write it |
 | `docs/ARCHITECTURE.md` | NOT DONE | The file does not exist | n/a | 12 | Write it |
 | `docs/BUILD_STATUS.md` | NOT DONE | The file does not exist | n/a | 12 | Write it |
 | `docs/INSTALLATION.md` | NOT DONE | The file does not exist | n/a | 12 | Write it |
@@ -344,7 +340,7 @@ sits behind this table is `docs/CONTINUATION_AUDIT.md`.
 | Step 1: inspect the repository and the application | DONE | The audit records the state | `df8539b` | 20 | None |
 | Step 2: finish the atomic operation, run the gate, smoke and crawler, commit | DONE | The gate, the smoke, the crawler and the visual comparison all pass; the WIP is `df8539b` | `df8539b` | 20 | None |
 | Step 3: verify the reference and review Skills, Integrations, the MCP sheet and Settings | DONE | The checksum matches; the four sections were read against the implementation | `df8539b` | 20 | None |
-| Step 4: reconcile the four documents and write this table | PARTLY DONE | `docs/QUEUE_STATUS.md`, `docs/MASTER_TODO.md` and `docs/UI_DECISIONS.md` were read; `docs/openwork-ui/UI_WIRING.md` does not exist | `df8539b` | 20 | Write the missing wiring document |
+| Step 4: reconcile the four documents and write this table | PARTLY DONE | `docs/QUEUE_STATUS.md`, `docs/MASTER_TODO.md` and `docs/UI_DECISIONS.md` were read; `docs/UI_WIRING.md` does not exist | `df8539b` | 20 | Write the missing wiring document |
 | Step 5: validate P1 visually, including the directive's fixes | NOT DONE | The P1 overrides are listed above and are not implemented | n/a | 20 | Implement them |
 | Step 6: reprioritize the P2 and WP-C to WP-I queue | DONE | The P2 order is in the directive; the engine delay is fixed and measured. The order the remaining work is done in is written out in `docs/MASTER_TODO.md` under Step 6b: D-16, D-15, D-10, D-11, D-13, D-17. The table now carries the state of each item, and D-16, D-15 and D-10 are done | `a7537af` | 20 | Keep the order |
 | Step 7: implement and test every remaining feature | NOT DONE | The rows above show what is left | n/a | 20 | Work down the P2 list |

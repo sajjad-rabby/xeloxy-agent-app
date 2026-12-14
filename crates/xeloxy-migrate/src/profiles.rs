@@ -15,8 +15,6 @@ pub enum ConfigFormat {
     Json,
     /// JSON with comments and trailing commas.
     Jsonc,
-    /// The YAML subset XELOXY reads.
-    Yaml,
 }
 
 /// One config file the importer looks for.
@@ -56,10 +54,6 @@ const CLAUDE_CONFIG: &[ConfigSpec] = &[
     ConfigSpec::new(".claude/settings.json", ConfigFormat::Json),
 ];
 const OPENCLAW_CONFIG: &[ConfigSpec] = &[ConfigSpec::new("openclaw.json", ConfigFormat::Json)];
-const HERMES_CONFIG: &[ConfigSpec] = &[
-    ConfigSpec::new("config.yaml", ConfigFormat::Yaml),
-    ConfigSpec::new("hermes.yaml", ConfigFormat::Yaml),
-];
 const CURSOR_CONFIG: &[ConfigSpec] = &[ConfigSpec::new("mcp.json", ConfigFormat::Json)];
 const WINDSURF_CONFIG: &[ConfigSpec] = &[ConfigSpec::new("mcp.json", ConfigFormat::Json)];
 const CLINE_CONFIG: &[ConfigSpec] = &[
@@ -70,7 +64,6 @@ const DOT_CONFIG: &[ConfigSpec] = &[
     ConfigSpec::new("mcp.json", ConfigFormat::Json),
     ConfigSpec::new(".mcp.json", ConfigFormat::Json),
 ];
-const OPENWORK_CONFIG: &[ConfigSpec] = &[ConfigSpec::new("config.json", ConfigFormat::Json)];
 const LAYA_CONFIG: &[ConfigSpec] = &[ConfigSpec::new("config.json", ConfigFormat::Json)];
 
 /// The profile for one source.
@@ -96,13 +89,6 @@ pub fn profile(source: MigrationSource) -> SourceProfile {
             memory_dirs: &["memory", "memories"],
             rule_files: &["AGENTS.md", "RULES.md", "OPENCLAW.md"],
             config_files: OPENCLAW_CONFIG,
-        },
-        MigrationSource::Hermes => SourceProfile {
-            source,
-            skill_dirs: &["skills", ".hermes/skills"],
-            memory_dirs: &["memory", "memories"],
-            rule_files: &["AGENTS.md", "HERMES.md", "RULES.md"],
-            config_files: HERMES_CONFIG,
         },
         MigrationSource::Cursor => SourceProfile {
             source,
@@ -143,13 +129,6 @@ pub fn profile(source: MigrationSource) -> SourceProfile {
             memory_dirs: &["memory", "memories"],
             rule_files: &["AGENTS.md", "RULES.md", "DOT.md"],
             config_files: DOT_CONFIG,
-        },
-        MigrationSource::OpenWork => SourceProfile {
-            source,
-            skill_dirs: &["skills", ".openwork/skills"],
-            memory_dirs: &["memory", "memories"],
-            rule_files: &["AGENTS.md", "OPENWORK.md"],
-            config_files: OPENWORK_CONFIG,
         },
         MigrationSource::Laya => SourceProfile {
             source,

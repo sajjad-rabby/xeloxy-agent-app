@@ -7,7 +7,7 @@ Directive: *XELOXY Post-Build Audit, Workspace Expansion & Upgrade Directive* se
 This document describes how the Rust application is put together, which parts are
 adapters to something outside the repository, and where the boundaries sit. It
 records the decisions that are not visible from the source alone, in particular
-the three settings that keep XELOXY's engine separate from the OpenWork sidecar
+the three settings that keep XELOXY's engine separate from another installed agent application's sidecar
 running on the same machine.
 
 ## The shape of the product
@@ -47,7 +47,7 @@ run on 2026-11-27: 1,351 passed, 2 ignored, 0 failed, out of 1,353 in all.
 | `xeloxy-mcp` | MCP client and server hub, network policy, runtime-mutable registry | 75 |
 | `xeloxy-connectors` | Slack OAuth connector, scopes, approval gates | 41 |
 | `xeloxy-memory` | BM25 and JSON graph store, wiki, governance | 25 |
-| `xeloxy-migrate` | importers for Dot, OpenWork and Laya/LAI setups | 35 |
+| `xeloxy-migrate` | importers for the setup folders of eight other agent platforms | 35 |
 | `xeloxy-hal` | hardware detection, governor, budgets, tier | 58 |
 | `xeloxy-vision` | image validation, metadata-driven routing, privacy-aware capture | 41 |
 | `xeloxy-voice` | TTS and STT pipeline, visemes, real-time session layer | 82 |
@@ -74,7 +74,7 @@ machine.
 
 The sidecar binds `127.0.0.1` on the port in `config.engine_port`, default
 `4096`. The port is read from the profile configuration, so two profiles can
-run two engines without colliding. The OpenWork sidecar uses its own port and
+run two engines without colliding. Another installed agent application's sidecar uses its own port and
 its own pipe; XELOXY never connects to it and never reads its configuration.
 
 ### Credentials
@@ -98,7 +98,7 @@ The engine's working directory is the workspace the person is working in. It
 comes from the request, not from a constant.
 
 This is the one setting where the legacy Python bridge sets a bad example.
-`E:\Xeloxy\app\agent.py` launches the OpenWork sidecar with
+`E:\Xeloxy\app\agent.py` launches another installed agent application's sidecar with
 `WORKDIR = D:\Xeloxy`, which is the person's real working directory holding
 their actual projects. XELOXY must not inherit that constant. The engine's
 working directory is per request, and the default is the profile's own
@@ -267,7 +267,7 @@ person asks for it.
 
 ## What is not built yet
 
-The REA analysis of Hermes and OpenWork and the Python audit are not part of
+The comparative analysis of other agent applications and the Python audit are not part of
 this document because they are not implemented in this codebase. The NVIDIA NIM
 live test is done: the vault credential was verified against the live endpoint,
 and a real prompt ran through the Rig engine. `docs/BUILD_STATUS.md` carries the

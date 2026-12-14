@@ -11,12 +11,10 @@ pub enum MigrationSource {
     OpenCode,
     ClaudeCode,
     OpenClaw,
-    Hermes,
     Cursor,
     Windsurf,
     Cline,
     Dot,
-    OpenWork,
     Laya,
 }
 
@@ -26,12 +24,10 @@ impl MigrationSource {
             MigrationSource::OpenCode => "opencode",
             MigrationSource::ClaudeCode => "claude-code",
             MigrationSource::OpenClaw => "openclaw",
-            MigrationSource::Hermes => "hermes",
             MigrationSource::Cursor => "cursor",
             MigrationSource::Windsurf => "windsurf",
             MigrationSource::Cline => "cline",
             MigrationSource::Dot => "dot",
-            MigrationSource::OpenWork => "openwork",
             MigrationSource::Laya => "laya",
         }
     }
@@ -41,27 +37,23 @@ impl MigrationSource {
             MigrationSource::OpenCode => "OpenCode",
             MigrationSource::ClaudeCode => "Claude Code",
             MigrationSource::OpenClaw => "OpenClaw",
-            MigrationSource::Hermes => "Hermes Agent",
             MigrationSource::Cursor => "Cursor",
             MigrationSource::Windsurf => "Windsurf",
             MigrationSource::Cline => "Cline",
             MigrationSource::Dot => "Dot",
-            MigrationSource::OpenWork => "OpenWork",
             MigrationSource::Laya => "Laya / LAI",
         }
     }
 
-    pub fn all() -> [MigrationSource; 10] {
+    pub fn all() -> [MigrationSource; 8] {
         [
             MigrationSource::OpenCode,
             MigrationSource::ClaudeCode,
             MigrationSource::OpenClaw,
-            MigrationSource::Hermes,
             MigrationSource::Cursor,
             MigrationSource::Windsurf,
             MigrationSource::Cline,
             MigrationSource::Dot,
-            MigrationSource::OpenWork,
             MigrationSource::Laya,
         ]
     }
@@ -73,12 +65,10 @@ impl MigrationSource {
             MigrationSource::OpenCode => "open-code",
             MigrationSource::ClaudeCode => "claude-code",
             MigrationSource::OpenClaw => "open-claw",
-            MigrationSource::Hermes => "hermes",
             MigrationSource::Cursor => "cursor",
             MigrationSource::Windsurf => "windsurf",
             MigrationSource::Cline => "cline",
             MigrationSource::Dot => "dot",
-            MigrationSource::OpenWork => "open-work",
             MigrationSource::Laya => "laya",
         }
     }
@@ -138,12 +128,10 @@ impl SourceDetector {
             ],
             MigrationSource::ClaudeCode => vec![home.join(".claude"), workspace.join(".claude")],
             MigrationSource::OpenClaw => vec![home.join(".openclaw"), workspace.join(".openclaw")],
-            MigrationSource::Hermes => vec![home.join(".hermes"), workspace.join(".hermes")],
             MigrationSource::Cursor => vec![home.join(".cursor"), workspace.join(".cursor")],
             MigrationSource::Windsurf => vec![home.join(".windsurf"), workspace.join(".windsurf")],
             MigrationSource::Cline => vec![home.join(".cline"), workspace.join(".cline")],
             MigrationSource::Dot => vec![home.join(".dotfiles"), workspace.join(".dotfiles")],
-            MigrationSource::OpenWork => vec![home.join(".openwork"), workspace.join(".openwork")],
             MigrationSource::Laya => vec![
                 home.join(".laya"),
                 home.join(".lai"),
@@ -173,11 +161,6 @@ impl SourceDetector {
                 home.join(".openclaw").join("openclaw.json"),
                 workspace.join("openclaw.json"),
             ],
-            MigrationSource::Hermes => vec![
-                home.join(".hermes").join("config.yaml"),
-                home.join(".hermes").join("hermes.yaml"),
-                workspace.join("hermes.yaml"),
-            ],
             MigrationSource::Cursor => {
                 vec![workspace.join(".cursorrules"), home.join(".cursorrules")]
             }
@@ -191,10 +174,6 @@ impl SourceDetector {
                 workspace.join(".mcp.json"),
             ],
             MigrationSource::Dot => vec![workspace.join(".mcp.json"), home.join(".mcp.json")],
-            MigrationSource::OpenWork => vec![
-                home.join(".openwork").join("config.json"),
-                workspace.join(".openwork").join("config.json"),
-            ],
             MigrationSource::Laya => vec![
                 home.join(".laya").join("config.json"),
                 home.join(".lai").join("config.json"),

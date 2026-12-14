@@ -58,7 +58,7 @@ enum Command {
     Skills,
     /// Import a setup from another agent platform.
     Migrate {
-        /// Source platform (opencode, claude-code, openclaw, hermes, cursor, windsurf, cline, dot, openwork, laya).
+        /// Source platform (opencode, claude-code, openclaw, cursor, windsurf, cline, dot, laya).
         #[arg(long)]
         from: String,
         /// Optional explicit path to scan.
@@ -754,7 +754,7 @@ fn migrate(
     apply: bool,
 ) -> anyhow::Result<()> {
     let Some(source) = xeloxy_migrate::MigrationSource::parse(from) else {
-        eprintln!("Unknown source `{from}`. Options: opencode, claude-code, openclaw, hermes, cursor, windsurf, cline, dot, openwork, laya");
+        eprintln!("Unknown source `{from}`. Options: opencode, claude-code, openclaw, cursor, windsurf, cline, dot, laya");
         std::process::exit(2);
     };
 

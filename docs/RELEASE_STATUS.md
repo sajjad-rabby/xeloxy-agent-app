@@ -46,8 +46,8 @@ committed. No automatic commit or push was made.
 - The full source gate passes: formatting is clean, Clippy is clean with
   `-D warnings`, the workspace suite reports 1,126 passed, 0 failed and 2
   ignored, the release build is clean, the local audit reports zero
-  vulnerabilities, the SBOM and notices match the lock file (900 packages and
-  34 direct dependencies), and the secret scan reports
+  vulnerabilities, the SBOM and notices match the lock file (902 packages and
+  37 direct dependencies), and the secret scan reports
   `SECRET_SCAN_CLEAN rules=12`.
 - Workspace registration, stable ID, canonical path, persistence, rail and
   file-tree access, UI rename/remove, session binding/history, and absence of

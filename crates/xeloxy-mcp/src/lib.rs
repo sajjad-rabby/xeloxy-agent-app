@@ -2,7 +2,7 @@
 //!
 //! Supports `stdio`, `streamable HTTP` and `SSE` MCP servers, supervises each
 //! one with heartbeats and exponential backoff restarts, and exposes the four
-//! OpenWork-style core capability tools natively.
+//! Core capability tools natively.
 
 pub mod capabilities;
 pub mod guard;

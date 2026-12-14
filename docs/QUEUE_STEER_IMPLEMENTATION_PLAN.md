@@ -15,10 +15,10 @@ Add a typed three-way submission flow to XELOXY:
 
 XELOXY keeps Rust ownership: the queue, admission state, and persistence live in
 Rust (`tasks.redb`), not in the renderer. The frontend renders what the backend
-publishes. OpenWork is the behavioural reference only; its renderer-owned store
-is not ported.
+publishes. The reference application is the behavioural reference only; its
+renderer-owned store is not ported.
 
-## 2. OpenWork behaviour used as reference
+## 2. The reference behaviour used as a model
 
 Source files read:
 - `composer-submit.ts` — `resolveComposerSubmit`: busy + not editing → `steer`
@@ -31,11 +31,11 @@ Source files read:
 - `composer-state-store.ts` — `queuedDrafts` per session, monotonic
   `steer.order` per session-process, `getNextComposerQueuedDraft` picks
   requested (steer) items first by `order`, then ordinary items.
-- `queued-draft-persistence.ts` / `draft-store.ts` — `openwork.session-drafts.v2`
-  in `localStorage`, only queued text survives restart, restored as composer
-  content (not auto-dispatched).
+- `queued-draft-persistence.ts` / `draft-store.ts` — the reference
+  application's `session-drafts.v2` key in `localStorage`; only queued text
+  survives restart, restored as composer content (not auto-dispatched).
 
-OpenWork phases and rules carried into XELOXY where applicable:
+The reference application's phases and rules carried into XELOXY where applicable:
 - Ordinary (`queue`) items require observed idle before admission.
 - Steer items may be admitted while running or awaiting observation.
 - Monotonic `steer.order` decides which steer runs first.
@@ -194,7 +194,7 @@ open. Precedence rules:
    (admission not confirmed), the item moves to `Unknown`, the message id is
    persisted, and admission is probed (read the inbox message). The item is
    never blindly resent. Probe retry interval 5s; admission observation timeout
-   10s (mirrors OpenWork's constants).
+   10s (mirrors the reference implementation's constants).
 6. **Stop race**: a stop during admission cancels the in-flight send and bumps
    generation; queued items keep their status. A stop while a steer item is
    admitted in an active session interrupts that session turn.
@@ -230,8 +230,8 @@ whose status is not terminal (`Queued`, `Sending`, `Admitted`, `Running`,
 /`Running`/`Unknown` items whose run has no corresponding active run binding
 are returned to `Queued` (their engine session may be gone after restart, so
 they are re-seeded like `run_on_opencode` re-seeds history). `Unknown` items
-are re-probed rather than resent. This improves on OpenWork, where queued
-metadata was not fully restart-durable.
+are re-probed rather than resent. This improves on the reference implementation,
+where queued metadata was not fully restart-durable.
 
 Idempotency: each queue submission carries an idempotency key
 (`queue:<conversation_id>:<item_id>`); a replayed submit is a no-op.
@@ -263,8 +263,9 @@ forwards it to `EngineClient::prompt_v2(session_id, text, delivery)`:
 - `Some(Delivery::Steer)` → body includes `"delivery": "steer"`. The backend
   only allows steer when the session is known active (running or awaiting
   observation); otherwise the item is queued and admitted when the session
-  becomes idle, then re-delivered as steer. This matches OpenWork's
-  `delivery: "steer"` only for prompts admitted into an active V2 session.
+  becomes idle, then re-delivered as steer. This matches the reference
+  implementation's `delivery: "steer"` only for prompts admitted into an active
+  V2 session.
 - `Some(Delivery::Queue)` → not sent now; the queue/drainer owns it. The
   dispatcher returns an outcome telling `chat.rs` to persist and publish
   `Queued` instead of waiting for a stream.
@@ -298,7 +299,7 @@ stop, then re-invokes the engine with the steer message appended to `history`.
   is OpenCode V2; with Rig the button offers "Queue" (and steer maps to
   stop-then-continue if the user explicitly chooses it).
 - Queue panel: mounted in the composer accessory area when `queuedItems.length >
-  0` (mirrors OpenWork's `QueuedMessagesPanel`). Each row shows text, status
+  0` (mirrors the reference implementation's queued-messages panel). Each row shows text, status
   (Waiting / Sending / Admitted / Unknown / Failed / Cancelled), a "Send now"
   button for failed items, remove, and edit. Drag to reorder.
 - Steer items in an active session show "Sending..." while admitted.
@@ -309,7 +310,7 @@ stop, then re-invokes the engine with the steer message appended to `history`.
   a failure notice).
 - Failure recovery: a failed queued item can be retried ("Send now"), which
   re-queues it as a fresh claim. The failed text is never silently overwritten
-  by a newer composer edit (OpenWork's non-overwrite rule).
+  by a newer composer edit (the reference implementation's non-overwrite rule).
 
 ## 6. Regression matrix
 
@@ -349,8 +350,8 @@ stop, then re-invokes the engine with the steer message appended to `history`.
   button labels and queue-modifier chord.
 - `crates/xeloxy-ui/src/assets/app.js` — handle new `AppEvent` types (`queued`,
   `admitted`, `admission_unknown`, `queued_done`, `queue_changed`).
-- `docs/OPENWORK_0_18_72_PARITY.md` — move follow-up queue/steer from Missing to
-  Implemented with this plan as the source.
+- The comparison record this plan was written from has been removed from the
+  project and is not distributed with it.
 
 ## 8. Open questions (deferred, not blocking)
 
@@ -360,4 +361,4 @@ stop, then re-invokes the engine with the steer message appended to `history`.
   bytes are re-read from disk at delivery time (XELOXY attachments are local
   files, not browser blobs).
 - `follow_up_default` settings UI: a settings row for queue vs steer default
-  (OpenWork precedent) is a follow-up slice.
+  (reference precedent) is a follow-up slice.

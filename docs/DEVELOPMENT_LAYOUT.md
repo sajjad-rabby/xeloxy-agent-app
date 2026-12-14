@@ -37,7 +37,6 @@ Nothing else is a development tree.
 | `plugins/xeloxy-computer/` | the OpenCode plugin that gives the sidecar the computer tools |
 | `tools/` | the development tools: the UI smoke suite and the scripts that drive it |
 | `docs/` | the documentation, including this file |
-| `research/` | the written analysis of the reference applications |
 | `.research_cache/` | the reference source trees the analysis was made from (large, regenerable) |
 | `.xeloxy/` | the profile a checkout uses by convention (see below) |
 | `dist/` | the portable build output (`XELOXY-portable` and its zip) |

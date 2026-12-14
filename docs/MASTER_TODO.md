@@ -461,7 +461,7 @@ Each item below is checked against the reference by screenshot comparison (Phase
 - **Acceptance:** `cargo build --release --workspace` clean; the executable starts; the shell, WebView2, backend, engine sidecar discovery, config paths, database creation, providers, MCP, voice, Avatar, updates, logging, shutdown and restart all work.
 
 ### R2-2 Remove developer-machine dependencies — NOT STARTED
-- **Description:** no hardcoded paths, no dependency on the source repo, the dev toolchain, OpenWork, or a manually started server.
+- **Description:** no hardcoded paths, no dependency on the source repo, the dev toolchain, another agent application, or a manually started server.
 - **Dependencies:** R2-1 · **Size:** medium.
 - **Acceptance:** the release runs from its install directory with only its data directory.
 
@@ -800,9 +800,8 @@ the "Thought" control.
 
 | ID | Item | Priority | Depends on | Acceptance | Status | Size |
 | --- | --- | --- | --- | --- | --- | --- |
-| V2-B1 | The installed OpenWork skills are inventoried | P1 | none | Every installed skill is listed with its name, source, version, compatibility, dependencies, permissions, installation method and state. The inventory is written to `docs/SKILLS.md` | COMPLETE | medium |
+| V2-B1 | The installed agent skills are inventoried | P1 | none | Every installed skill is listed with its name, source, version, compatibility, dependencies, permissions, installation method and state. The inventory is written to `docs/SKILLS.md` | COMPLETE | medium |
 | V2-B2 | The way skills are installed in XELOXY is decided and built | P1 | V2-B1 | The architecture is chosen from what the code already does, and the choice is written down with the reason | COMPLETE | medium |
-| V2-B3 | The compatible OpenWork skills are installed into XELOXY | P1 | V2-B2 | The compatible skills are present after a clean install, with their instructions, their references and their metadata intact | IN PROGRESS | large |
 | V2-B4 | The skills that cannot be migrated are accounted for | P1 | V2-B1 | Every skill that is not installed is listed with the reason and what would be needed to support it | COMPLETE | small |
 | V2-B5 | Both engines can find and use the installed skills | P1 | V2-B3 | OpenCode V2 and RIG each discover the skills through their own mechanism, the instructions reach the runtime, the supporting files are readable, the permissions are enforced, an error is reported honestly, and the skills are still there after a restart | COMPLETE | large |
 | V2-B6 | The skills screen has a list view and a grid view, and no detail view | P1 | V2-B3 | The toggle switches between the two views, both show the same real skills, the detail view and its navigation are gone, and every skill operation still works | COMPLETE | medium |
@@ -813,8 +812,6 @@ the "Thought" control.
 | ID | Item | Priority | Depends on | Acceptance | Status | Size |
 | --- | --- | --- | --- | --- | --- | --- |
 | V2-C1 | The migration architecture and its place in the interface | P1 | none | The location is chosen from the existing navigation, the architecture is written down, and the feature is reachable from the interface | COMPLETE | medium |
-| V2-C2 | The OpenWork adapter | P1 | V2-C1 | The OpenWork skill folders are detected, scanned and normalised into XELOXY's own format | COMPLETE | medium |
-| V2-C3 | The Hermes adapter | P2 | V2-C1 | The Hermes skill folders are detected, scanned and normalised | NOT STARTED | medium |
 | V2-C4 | The Claude ecosystem adapter | P2 | V2-C1 | The Claude Code and the Claude application skill folders are detected, scanned and normalised where the format is supported | NOT STARTED | medium |
 | V2-C5 | The generic folder and package import | P1 | V2-C1 | A folder the person chooses and a skill package archive are both scanned and imported | NOT STARTED | medium |
 | V2-C6 | The imported skills are scanned before they are installed | P1 | V2-C1 | The scan looks for suspicious commands, credential harvesting, unexpected network access, destructive filesystem operations, hidden executables, path traversal, symlink abuse, external downloads and suspicious permission requests. Nothing is executed during the scan, and the findings are shown | COMPLETE | large |
@@ -913,7 +910,7 @@ the installed release build, not on the development executable.
 | V2-G5 | The process tree in Task Manager | P1 | V2-F6 | The installed release build's process tree is inspected in Task Manager and recorded | COMPLETE | medium |
 | V2-G6 | XELOXY as the identifiable main application | P1 | V2-G5 | XELOXY appears as the main application with its logo where Windows supports application grouping | COMPLETE | medium |
 | V2-G7 | The WebView2 helper processes | P1 | V2-G5 | WebView2 Manager, GPU, renderer and other helper processes are left visible as legitimate processes, not disguised or eliminated | COMPLETE | small |
-| V2-G8 | No Bun in the architecture | P1 | none | The application stays Rust-first; Bun is not introduced to imitate OpenWork | COMPLETE | small |
+| V2-G8 | No Bun in the architecture | P1 | none | The application stays Rust-first; Bun is not introduced to imitate another agent application | COMPLETE | small |
 | V2-G9 | OpenCode V2 as a managed child process | P1 | V2-E3 | OpenCode V2 runs as a properly managed child process with accurate lifecycle and shutdown handling | COMPLETE | medium |
 | V2-G10 | The runtime data stays on E: | P1 | V2-F3 | WebView2 user data and application-owned runtime data stay in the approved E: locations in development | COMPLETE | small |
 | V2-G11 | No remote debugging in production | P1 | V2-F6 | CDP and remote debugging are disabled in release builds and port 9222 is not exposed to ordinary production users | COMPLETE | medium |

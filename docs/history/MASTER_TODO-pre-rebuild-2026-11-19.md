@@ -38,19 +38,19 @@ twice against the real sidecar. Screenshots in `docs/screenshots/`.
 
 ### WP-B: UI shell redo, B1 to B4, avatar — IN PROGRESS
 
-The shell is now the OpenWork desktop structure, read with REA and then
-looked at in the running application. The evidence is in
-`research/openwork-ui/`: the structure notes and the screenshots of the real
-app. The side-by-side images are in `docs/screenshots/parity/`.
+The shell is now the reference desktop structure, read with REA and then
+looked at in the running application. The evidence that was read at the time
+is not kept in this repository; the side-by-side images are in
+`docs/screenshots/parity/`.
 
 | Sub-step | Status | Notes |
 |---|---|---|
-| B1 shell (rail, top bar, status bar, views) | DONE | The OpenWork frame: a 256 px sidebar, a 40 px top bar, the content and the right panel. The rail carries the titlebar row, the brand row, New session, the navigation, the workspace groups, "Show N more" and the profile footer. |
+| B1 shell (rail, top bar, status bar, views) | DONE | The reference frame: a 256 px sidebar, a 40 px top bar, the content and the right panel. The rail carries the titlebar row, the brand row, New session, the navigation, the workspace groups, "Show N more" and the profile footer. |
 | B2 chat (streaming, Stop, Retry, Copy, inline approval card, sessions CRUD and search, drafts) | IN PROGRESS | The inline approval card is done and was captured from a real pending request. Stop, Retry and Copy are in the transcript. Streaming replies are done on Rig: each text fragment carries the run id, the transcript fills in, and the finished answer replaces the fragments; the OpenCode sidecar answers in one piece, so its replies arrive whole. Sessions: create, open, rename, pin, delete behind an in-app confirmation, and search across titles and workspaces are done; a new conversation is named from its first message and a blank name is refused. Drafts are done too: a draft is kept on its conversation, comes back when that conversation is opened again, and never reorders the rail. The command palette is done: Ctrl+K searches the screens, the conversations and the actions, Ctrl+N starts a new session and Ctrl+Shift+F opens the session search. The room comes back as it was left: the window opens at the size and the place it was left at, the avatar stage comes back minimized if it was minimized, and the project that was open last is the one that opens now. A minimized window is not remembered as a place or a size, so the window never opens at no size. The effort follows the model: changing the model re-checks the level, and a level the new model does not take is reset with a notice. |
-| B3 Tools & MCP plus Settings | IN PROGRESS | The MCP screen follows the mockup with the real supervisor states. The settings are the OpenWork hub with eight screens. A separate Local models screen, a pinned group and a command palette are still to do. |
+| B3 Tools & MCP plus Settings | IN PROGRESS | The MCP screen follows the mockup with the real supervisor states. The settings are the reference hub with eight screens. A separate Local models screen, a pinned group and a command palette are still to do. |
 | Avatar (renders at all sizes, real states, WebGL fallback) | IN PROGRESS | The face lives in the right panel and is built only when the panel has a box. The lip sync is driven by the voice engine's viseme frames on the audio clock. The real states are partly wired. |
 | Narrow-layout fixes | DONE | The rail becomes icons, the right panel becomes a tile and the composer stacks under 640 px. |
-| B4 mockup parity | DONE | The mockup parity images are in `docs/screenshots/parity/`. The OpenWork parity images are beside them. |
+| B4 mockup parity | DONE | The mockup parity images are in `docs/screenshots/parity/`. |
 | The local profile (name, local password, local sign-in) | DONE | The name is in the profile directory, the password in the OS vault, and the app asks for the password before it opens. |
 | The workspace system | DONE | Named folders that can be added, renamed and removed. |
 | The engine update card | IN PROGRESS | The card, the mode and the note are real; the updater itself is WP-H. |
@@ -72,8 +72,8 @@ WP-B sub-items that are also tracked on their own:
 | Ctrl+K command palette and Ctrl+N new chat | OPEN | The palette and the shortcut exist in the shell and are covered by the smoke test; they are not yet in the mockup's visual language and are not yet covered by a screenshot. |
 | Bundle Inter locally or use system-ui; no remote fonts, scripts or images | DONE | The `system-ui` stack is used. Nothing is fetched from a remote host; the favicon is an inline data-URI SVG and the select arrows are inline data-URI SVG. |
 | Section 15 honesty items (effort notice for OpenCode, effort reset on model change, pending approvals survive restart, revocation truth test) | DONE | The effort chip says that OpenCode does not apply effort. Changing the model re-checks the level and resets it with a notice, and a level asked for by name is refused with its own error kind. A request that was waiting when the app was closed is shown again, named as abandoned. Withdrawing a grant deletes the sidecar's own saved permission, and the answer says what happened there. |
-| The sidecar has its own data and configuration, separate from the OpenWork sidecar | DONE | The sidecar is started with `XDG_DATA_HOME` and `XDG_CONFIG_HOME` pointing inside the XELOXY profile, so it owns its database and its configuration instead of sharing the 4.53 GB OpenCode data directory with the OpenWork app. The provider keys are handed over in the environment and never written down. The v2 prompt route answers now: HTTP 200 in 10 ms. The cause, the evidence and the fix are in `docs/SIDECAR_ISOLATION.md`. |
-| The WP-B checkpoint report | DONE | `docs/WP_B_CHECKPOINT.md` names each item with its evidence or says "not done": the session rename, pin, search and delete confirmation are done and captured; the OpenWork extraction is in `research/openwork-ui/` and not in `docs/openwork-ui/`; `OPENWORK_EXCLUSIONS.md` and `LICENSE_NOTE.md` are not written; the responsive pass, the first-run flow, a live error state and the lip-sync frames are done and captured. |
+| The sidecar has its own data and configuration, separate from any other application's sidecar | DONE | The sidecar is started with `XDG_DATA_HOME` and `XDG_CONFIG_HOME` pointing inside the XELOXY profile, so it owns its database and its configuration instead of sharing the 4.53 GB OpenCode data directory with another installed application. The provider keys are handed over in the environment and never written down. The v2 prompt route answers now: HTTP 200 in 10 ms. The cause, the evidence and the fix are in `docs/SIDECAR_ISOLATION.md`. |
+| The WP-B checkpoint report | DONE | `docs/WP_B_CHECKPOINT.md` names each item with its evidence or says "not done": the session rename, pin, search and delete confirmation are done and captured; the reference extraction was read during development and later removed from the project; a separate exclusions file and a separate licence note are not written; the responsive pass, the first-run flow, a live error state and the lip-sync frames are done and captured. |
 
 WP-B, the MCP add-server sheet and the server table (version 3 decisions):
 
@@ -96,7 +96,7 @@ WP-B, the engines screen and the update card (version 3, added later):
 
 | Item | Status | Notes |
 |---|---|---|
-| Settings -> Engines: one card per engine, with a one-line note of what it connects to | DONE | The note names the destination: the OpenCode sidecar, the connected providers over HTTPS. The OpenCode card names the binary that is really in use: until WP-H ships a copy, that is the sidecar the OpenWork app installed, and the card says so instead of claiming a XELOXY-managed copy. |
+| Settings -> Engines: one card per engine, with a one-line note of what it connects to | DONE | The note names the destination: the OpenCode sidecar, the connected providers over HTTPS. The OpenCode card names the binary that is really in use: until WP-H ships a copy, that is the sidecar another installed application had put on the machine, and the card says so instead of claiming a XELOXY-managed copy. |
 | The OpenCode update card: installed version, source, status, update mode (Off / Notify me / Install when idle), Check for updates, last checked, available version, Install update, previous versions with Roll back | OPEN | The layout and honest states are built in WP-B. The behaviour is WP-H. |
 | The Rig card: built-in version, "Updated with XELOXY releases", compatibility status | OPEN | Rig is not a separate program. |
 | The status chip details show the engine version in use | DONE | The details panel reads "Version 1.18.30" for the sidecar, next to the state, the model chosen, the model used, the transport and the reason. `docs/screenshots/settings-engines.png`. |
@@ -111,14 +111,15 @@ MCP beyond the interface: the registry lives in the XELOXY profile, and
 flow, if the MCP client cannot do it in WP-B. Kanban: dependencies, comments,
 events, runs, persistence tied to real tasks.
 
-**Study the OpenWork backend and map it onto the Rust dual engine.** The
-OpenWork renderer and its API surface were read with REA
-(`research/openwork-ui/structure.md`). Its backend — the session, task,
+**Study the reference backend and map it onto the Rust dual engine.** The
+reference renderer and its API surface were read with REA; the material that
+was read is not kept in this repository. Its backend — the session, task,
 artifact and extension model behind the interface — is to be studied and
 mapped onto the Rust system: the two engines (OpenCode and Rig) share one
-registry, one approval gate and one audit log, and the OpenWork features that
+registry, one approval gate and one audit log, and the features that
 fit that model are reimplemented in Rust rather than copied. The map is
-`docs/WP_C_MAPPING.md`; the checkpoint is `docs/WP_C_CHECKPOINT.md`.
+`docs/WP_C_MAPPING.md` (removed from the project after this record was written);
+the checkpoint is `docs/WP_C_CHECKPOINT.md`.
 
 | Item | Status | Notes |
 |---|---|---|
@@ -135,7 +136,7 @@ fit that model are reimplemented in Rust rather than copied. The map is
 | Kanban: a card can stand for a real task | DONE | `task_id` links the card to a task in the task store; the board shows the task state and the card panel shows the task. |
 | The card panel shows the whole card | DONE | Body, column, dependencies, linked task, comments and history, with a comment box. The board's top action is New card. |
 | Tests | DONE | 6 new tests in `xeloxy-tasks`, 6 in the board API, 6 in the MCP OAuth crate, 3 in the MCP UI API, 2 in the Rig adapter and 3 in the chat path. The workspace is 822 passed, 0 failed, 2 ignored, and the UI smoke suite is 85/85. |
-| The OpenWork backend study | CARRIED GAP | The renderer and its API surface were read and the model is mapped in `docs/WP_C_MAPPING.md`. The backend study itself (session, task, artifact and extension model) is not finished and moves to WP-D. |
+| The reference backend study | CARRIED GAP | The renderer and its API surface were read and the model is mapped in `docs/WP_C_MAPPING.md` (removed from the project after this record was written). The backend study itself (session, task, artifact and extension model) is not finished and moves to WP-D. |
 
 ### WP-D: workspace and agent UX — IN PROGRESS
 
@@ -287,7 +288,7 @@ The work that came out of the post-build audit, in the order it is done.
 | Gap | Status | Notes |
 |---|---|---|
 | Rig contract tests (streaming, cancellation, restart) not all green | CARRIED GAP | |
-| Hermes Kanban schema read for WP-C | CARRIED GAP | |
+| The Kanban schema of the reference application read for WP-C | CARRIED GAP | |
 | The LAI decision engine is not built | CARRIED GAP | Auto now picks the engine by what the task needs, using the router's task classifier: a task that needs tools goes to OpenCode, a task with an effort level goes to Rig, and anything else goes to OpenCode when it is ready. The wider decision engine that scores engines against a task, records the decision and learns from it is still to come. The manual switch (Auto, OpenCode, Rig) is complete. |
 | Rig has no tools registered | CARRIED GAP | The in-process engine runs with an empty tool list, so it cannot serve a task that needs files, the shell or MCP servers. Auto refuses to fall back to it for those tasks. The tools are wired in WP-D. |
 | The reasoning effort is not applied on the OpenCode path | CARRIED GAP | The effort chip says so in the interface: "OpenCode does not apply the effort in this version. Rig maps it to the provider's own option." The level is chosen, recorded in the run binding and shown, but the OpenCode V2 engine is not given it, so the model does not see it. The chip is honest, but the control is still a promise the engine does not keep. The fix is to find the V2 contract that carries the effort — the provider's own option, the way the Rig adapter does it — and to prove it with a live call that shows the difference. Until then the notice stays. |
@@ -309,11 +310,11 @@ The work that came out of the post-build audit, in the order it is done.
   extension.
 - Evidence for every status claim in `BUILD_STATUS.md`. Mocks and test doubles
   never count as done.
-- No Hermes or OpenWork code, assets, strings or pixel layout. No tokens in
+- No code, assets, strings or pixel layout from any other application. No tokens in
   localStorage.
 - WebView2 data directory on E:. Nothing new written to C:.
 - XELOXY's OpenCode sidecar uses its own port, credentials, workdir, data
-  directory and configuration, separate from the OpenWork sidecar.
+  directory and configuration, separate from any other application's sidecar.
 - Never write to `D:\Xeloxy`. Keep `E:\Xeloxy` as it is.
 - No install or data removal before the replacement passes smoke tests. The C:
   cleanup is last and needs approval of the exact list.

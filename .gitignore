@@ -16,11 +16,6 @@ probe-profile/
 # nothing in here is ever committed.
 /.local/
 /dist
-# The REA evidence graphs are large and are regenerated from the installed
-# reference applications. The summaries next to them are committed.
-/research/**/*.json
-/research/**/*.err.txt
-/research/**/peek*.mjs
 # The per-screen mockup HTML is unpacked from docs/ui-mockup/mockup-bundle.html
 # by docs/ui-mockup/unpack.js. The bundle and the rendered PNGs are committed.
 /docs/ui-mockup/pages/

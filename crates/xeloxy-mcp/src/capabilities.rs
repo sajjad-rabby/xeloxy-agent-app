@@ -1,4 +1,4 @@
-//! The four OpenWork-style core capability tools, implemented natively.
+//! The four core capability tools, implemented natively.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};

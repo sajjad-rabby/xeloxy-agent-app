@@ -21,7 +21,7 @@ Date: 2026-11-12. Verified against the live app on the throwaway profile
 | Pinned | The sidebar, under the Pinned heading | `GET /api/sessions`, the `pinned` flag on each conversation | The whole Pinned group is **hidden**, not an empty row. The store has no pin flag yet, so there is nothing to show. |
 | The profile footer | The bottom of the sidebar | `GET /api/profile` | The name reads "Local profile" and the second line reads "Set up a local profile" until the person names the profile. The initials read "LO" until then. |
 | The Tasks badge | The top bar, on the Tasks button | `GET /api/approvals`, the `count` | The badge is **hidden**. The button is still there, and opens the activity drawer, which says "Nothing has happened yet." |
-| The status bar | The OpenWork shell has no bottom status bar | The information moved into the status chip's details panel: `GET /api/status` for the engine, the state, the version, the transport, the provider count, the voice, the memory and the python flags; `GET /api/profile` for the profile name | There is no empty state to reach, because the panel lists facts rather than a value: "Provider 0 of 94 connected", "Profile this machine", and the rest. |
+| The status bar | A dense desktop shell usually has no bottom status bar | The information moved into the status chip's details panel: `GET /api/status` for the engine, the state, the version, the transport, the provider count, the voice, the memory and the python flags; `GET /api/profile` for the profile name | There is no empty state to reach, because the panel lists facts rather than a value: "Provider 0 of 94 connected", "Profile this machine", and the rest. |
 
 ## What each surface is not allowed to do
 

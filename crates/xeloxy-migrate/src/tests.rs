@@ -92,21 +92,6 @@ fn fake_setup(source: MigrationSource, root: &Path) {
                 r#"{"mcpServers":{"git":{"command":"uvx","args":["mcp-server-git"]}}}"#,
             );
         }
-        MigrationSource::Hermes => {
-            write(
-                &root.join("skills").join("summarise").join("SKILL.md"),
-                "---\nname: summarise\ndescription: Summarise a document\n---\n\n# Summarise\n",
-            );
-            write(
-                &root.join("memory").join("notes.md"),
-                "Hermes keeps notes here.",
-            );
-            write(&root.join("AGENTS.md"), "Summarise before replying.");
-            write(
-                &root.join("config.yaml"),
-                "provider:\n  openai:\n    env:\n      - OPENAI_API_KEY\nmcpServers:\n  web:\n    command: npx\n    args:\n      - web-mcp\n",
-            );
-        }
         MigrationSource::Cursor => {
             write(
                 &root.join("skills").join("refactor").join("SKILL.md"),
@@ -168,21 +153,6 @@ fn fake_setup(source: MigrationSource, root: &Path) {
                 r#"{"mcpServers":{"time":{"command":"uvx","args":["mcp-server-time"]}}}"#,
             );
         }
-        MigrationSource::OpenWork => {
-            write(
-                &root.join("skills").join("brief").join("SKILL.md"),
-                "---\nname: brief\ndescription: Write a brief\n---\n\n# Brief\n",
-            );
-            write(
-                &root.join("memory").join("brief.md"),
-                "Briefs are one page.",
-            );
-            write(&root.join("AGENTS.md"), "One page per brief.");
-            write(
-                &root.join("config.json"),
-                r#"{"mcpServers":{"notion":{"command":"npx","args":["notion-mcp"]}}}"#,
-            );
-        }
         MigrationSource::Laya => {
             write(
                 &root.join("skills").join("research").join("SKILL.md"),
@@ -216,7 +186,7 @@ fn source_names_parse() {
         Some(MigrationSource::ClaudeCode)
     );
     assert_eq!(MigrationSource::parse("nope"), None);
-    assert_eq!(MigrationSource::all().len(), 10);
+    assert_eq!(MigrationSource::all().len(), 8);
 }
 
 #[test]
@@ -374,7 +344,7 @@ fn planning_a_missing_source_fails() {
     let engine = MigrationEngine::new(paths.clone(), SourceDetector::new(&home, &workspace));
 
     let err = engine
-        .plan(MigrationSource::Hermes, Some(&home.join("nope")))
+        .plan(MigrationSource::Cline, Some(&home.join("nope")))
         .expect_err("must fail");
     assert!(err.to_string().contains("does not exist"));
 
@@ -764,38 +734,6 @@ fn a_jsonc_config_is_read() {
             .iter()
             .any(|item| item.kind == ItemKind::McpServer),
         "a JSONC config must be read: {:?}",
-        plan.warnings
-    );
-
-    let _ = std::fs::remove_dir_all(&home);
-    let _ = std::fs::remove_dir_all(&workspace);
-    let _ = std::fs::remove_dir_all(&target);
-}
-
-#[test]
-fn a_yaml_config_is_read() {
-    let home = temp_root("yaml-home");
-    let workspace = temp_root("yaml-workspace");
-    let target = temp_root("yaml-target");
-
-    let source_root = home.join(".hermes");
-    write(
-        &source_root.join("config.yaml"),
-        "provider:\n  openai:\n    env:\n      - OPENAI_API_KEY\nmcpServers:\n  web:\n    command: npx\n    args:\n      - web-mcp\n",
-    );
-
-    let paths = XeloxyPaths::new(&target);
-    paths.ensure().expect("ensure");
-    let engine = MigrationEngine::new(paths.clone(), SourceDetector::new(&home, &workspace));
-
-    let plan = engine
-        .plan(MigrationSource::Hermes, Some(&source_root))
-        .expect("plan");
-    let kinds: Vec<ItemKind> = plan.items.iter().map(|i| i.kind).collect();
-    assert!(kinds.contains(&ItemKind::McpServer), "{:?}", plan.warnings);
-    assert!(
-        kinds.contains(&ItemKind::ProviderKey),
-        "{:?}",
         plan.warnings
     );
 

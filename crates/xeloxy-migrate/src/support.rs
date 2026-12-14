@@ -89,22 +89,6 @@ pub fn support_matrix() -> Vec<SourceSupport> {
                             .to_string(),
                     ],
                 ),
-                MigrationSource::Hermes => (
-                    SupportLevel::Full,
-                    SupportLevel::Full,
-                    SupportLevel::Full,
-                    SupportLevel::Partial,
-                    SupportLevel::Full,
-                    vec![
-                        "the Hermes YAML config is read with a subset parser: nested maps, lists \
-                         and scalars are understood, but anchors, multi-document streams and \
-                         block scalars are not"
-                            .to_string(),
-                        "provider keys are imported by name; a key value is only imported when the \
-                         source config carries it inline"
-                            .to_string(),
-                    ],
-                ),
                 MigrationSource::Cursor => (
                     SupportLevel::Full,
                     SupportLevel::Full,
@@ -147,19 +131,6 @@ pub fn support_matrix() -> Vec<SourceSupport> {
                     SupportLevel::Unsupported,
                     SupportLevel::Full,
                     vec!["Dot stores no provider keys, so there is nothing to import".to_string()],
-                ),
-                MigrationSource::OpenWork => (
-                    SupportLevel::Full,
-                    SupportLevel::Full,
-                    SupportLevel::Full,
-                    SupportLevel::Partial,
-                    SupportLevel::Full,
-                    vec![
-                        "provider keys are imported by name; a key value is only imported when the \
-                         source config carries it inline"
-                            .to_string(),
-                        "OpenWork Automations and remote skills are not imported".to_string(),
-                    ],
                 ),
                 MigrationSource::Laya => (
                     SupportLevel::Full,

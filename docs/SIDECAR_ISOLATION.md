@@ -22,8 +22,8 @@ fallback was a workaround for a fault that was not in XELOXY's code.
 
 ## The cause
 
-XELOXY's sidecar and the OpenWork desktop app's sidecar were **sharing one
-OpenCode data directory and one global configuration**.
+XELOXY's sidecar and another desktop agent application's sidecar were **sharing
+one OpenCode data directory and one global configuration**.
 
 The OpenCode data directory on Windows is the XDG default:
 
@@ -42,7 +42,7 @@ configuration and then its own:
 ```
 run=47fa19ab  loading path=C:\Users\Sajjad\.config\opencode\opencode.json
 run=47fa19ab  loading path=E:\XELOXY-Rust\profile-wpc\config\engine\opencode.json
-run=9fc4d02b  agent=openwork  …  (the OpenWork app's own sidecar, same file)
+run=9fc4d02b  agent=<the other application's id>  …  (that application's own sidecar, same file)
 ```
 
 The v2 prompt path failed inside that shared database:
@@ -58,9 +58,9 @@ history.
 
 Two pieces of evidence put the fault outside XELOXY:
 
-1. The OpenWork app's own engine panel showed the same v2 prompt 500
-   (`docs/issues/1.png`). The OpenWork app was failing the same way, on the
-   same sidecar build, at the same time.
+1. Another installed agent application's own engine panel showed the same v2
+   prompt 500 (`docs/issues/1.png`). That application was failing the same way,
+   on the same sidecar build, at the same time.
 2. The failure was in the sidecar's own database layer, in a table XELOXY never
    touches.
 
@@ -121,6 +121,6 @@ handed over.
   the two variables above. It is a known gap, not a hidden one.
 - `XDG_CACHE_HOME` and `XDG_STATE_HOME` are not isolated. The ask was the data
   and the configuration, and those are the two that carried the fault.
-- The 4.53 GB shared database is still on the machine. It belongs to the OpenWork
-  app, and the C: cleanup list in `docs/C_CLEANUP.md` waits for the WP-H
+- The 4.53 GB shared database is still on the machine. It belongs to that other
+  application, and the C: cleanup list in `docs/C_CLEANUP.md` waits for the WP-H
   reinstall smoke tests.

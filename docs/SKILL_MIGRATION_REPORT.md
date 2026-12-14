@@ -1,7 +1,7 @@
 # XELOXY personal skill migration report
 
 Generated 2026-11-20T18:02:12.221Z. Non-destructive import into the personal profile at `E:\XELOXY-Rust\profile-wpc\skills`.
-Original OpenWork directories were not modified. A backup of the previous target is at `E:\XELOXY-Rust\profile-wpc\backups\skills-1795197727005`.
+The original source directories were not modified. A backup of the previous target is at `E:\XELOXY-Rust\profile-wpc\backups\skills-1795197727005`.
 
 ## Summary
 

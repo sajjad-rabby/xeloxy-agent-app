@@ -101,7 +101,7 @@ limitation of this release, not a tested success.
 
 ## Never installed automatically
 
-Ollama, Python, Git, Docker, Kiri, REA, OpenWork, background services,
+Ollama, Python, Git, Docker, Kiri, REA, unrelated desktop applications, background services,
 scheduled tasks and startup entries are all left alone. The setup does not
 switch engines or install a different provider.
 

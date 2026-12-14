@@ -5,16 +5,16 @@ Version 2. This version replaces the earlier spec and matches the interactive re
 ## 0. Authority and how to use this document
 
 - The reference file is the law for structure, layout, spacing, copy, states and interactions. Open it in a browser and click through every screen, popover and modal. This spec explains what the reference shows and adds the rules behind it.
-- Precedence, highest first: the reference file, this spec, `docs/UI_DECISIONS.md`, `docs/openwork-ui/*` notes, earlier specs.
+- Precedence, highest first: the reference file, this spec, `docs/UI_DECISIONS.md`, earlier specs.
 - A deviation from the reference is allowed only when a mechanism forces one. Each deviation gets a row in `docs/UI_DECISIONS.md` that names the constraint. A cosmetic difference (a select where the reference has a toggle, an expanded section where it is collapsed) is a defect, not a deviation.
 - The reference contains sample content: names, models, servers, paths, skills, tasks, the placeholder avatar drawing. Sample content is never shipped. The real nano-cube avatar, its lip sync and the camera feature take the placeholder's place.
-- The structure follows the OpenWork desktop app, read with REA and checked in the running app. No OpenWork source code, asset, string, icon, font or brand is copied or shipped, subject to `docs/openwork-ui/LICENSE_NOTE.md`. Hermes contributes features and behavior only, never UI.
-- Where `docs/openwork-ui/DESIGN_TOKENS.md` holds a measured value that differs from the prototype's approximation, use the measured value and log the change.
+- The structure follows the approved reference, which was read and checked in the running application. No source code, asset, string, icon, font or brand from any other application is copied or shipped. The comparative material that was read during development was removed from the project and is not distributed with it.
+- Where `docs/DESIGN_SYSTEM.md` holds a measured value that differs from the prototype's approximation, use the measured value and log the change.
 
 ## 1. Principles
 
 - Every visible control works, is visibly disabled with a reason, or is hidden. A control that does nothing is a defect.
-- The layout of a screen may be built before its backend. Until the backend exists, the screen shows an honest empty state or a disabled control with a reason. It never shows made-up data. The owner of each missing backend is logged in `docs/openwork-ui/UI_WIRING.md` and `docs/BACKEND_GAP_MAP.md`.
+- The layout of a screen may be built before its backend. Until the backend exists, the screen shows an honest empty state or a disabled control with a reason. It never shows made-up data. The owner of each missing backend is logged in `docs/UI_DECISIONS.md` and `docs/BACKEND_GAP_MAP.md`.
 - Honest state: a status is shown only when it was proven. An error is one plain sentence with an action, never a ticked step, never an internal identifier.
 - No silent fallback: any engine, model or sandbox fallback is visible in the UI and in telemetry. Nothing runs on the host when a sandbox was required.
 - Local first: every byte stays on this machine unless the person chooses a provider that is remote. No account, no cloud sign-in, no telemetry, no network call without consent.
@@ -167,7 +167,7 @@ Back to app, then the groups. Included pages:
 
 ## 19. Excluded on purpose
 
-OpenWork Cloud, Den, Gateway, OpenWork Models, cloud sign-in, organization pickers, billing and usage pages, telemetry and analytics, the OpenCode V1 to V2 upgrade and migration surfaces (toast, consent dialog, progress dialog, banner, engine-switch prompt, the V1 and V2 selector, the command palette entries `opencode.switch-v1`, `opencode.switch-v2`, `opencode.migrate-v2`), editing of OpenWork or OpenCode config files outside the XELOXY profile, the eval browser, Usage, Environment, Library inside Settings, Help. XELOXY's engine switch is a choice between Rig and OpenCode, never a version migration. No sample content ships.
+Excluded on purpose: cloud sign-in, organization pickers, billing and usage pages, telemetry and analytics, the OpenCode V1 to V2 upgrade and migration surfaces (toast, consent dialog, progress dialog, banner, engine-switch prompt, the V1 and V2 selector, the command palette entries `opencode.switch-v1`, `opencode.switch-v2`, `opencode.migrate-v2`), editing of another application's or OpenCode's config files outside the XELOXY profile, the eval browser, Usage, Environment, Library inside Settings, Help. XELOXY's engine switch is a choice between Rig and OpenCode, never a version migration. No sample content ships.
 
 ## 20. Acceptance for every UI package
 

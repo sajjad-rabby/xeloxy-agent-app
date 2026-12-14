@@ -167,7 +167,7 @@ timeout.
 The engine binds `127.0.0.1` on
 `config.engine_port`, default `4096`. If another program holds that port,
 change `engine_port` in `%LOCALAPPDATA%\XELOXY\config\xeloxy.json` and start
-the application again. The OpenWork sidecar uses a different port and is not
+the application again. Another installed agent application's sidecar uses a different port and is not
 affected.
 
 ### The engine answers but the model does not
