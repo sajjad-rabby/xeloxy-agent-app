@@ -57,7 +57,11 @@ $env:RUSTUP_HOME = "E:\Rust\rustup"
 $env:CARGO_HOME   = "E:\Rust\cargo"
 $env:Path = "E:\Rust\mingw64\mingw64\bin;E:\Rust\cargo\bin;$env:Path"
 
-$ReleaseDir = Join-Path $RepoRoot "target\release"
+# Cargo writes to <target directory>/<profile>. The build and the install
+# have to use the same folder, or the install carries an older binary.
+. (Join-Path $PSScriptRoot "cargo-target.ps1")
+$TargetRoot = Get-CargoTargetRoot $RepoRoot
+$ReleaseDir = Get-CargoProgramFolder $RepoRoot
 $Installer  = Join-Path $ReleaseDir "xeloxy-installer.exe"
 
 function Invoke-Step {
@@ -71,7 +75,7 @@ function Invoke-Step {
 
 if (-not $SkipBuild) {
     Invoke-Step "building the release binaries" {
-        cargo build --release -p xeloxy -p xeloxy-desktop -p xeloxy-installer
+        cargo build --release --target-dir $TargetRoot -p xeloxy -p xeloxy-desktop -p xeloxy-installer
     }
 }
 

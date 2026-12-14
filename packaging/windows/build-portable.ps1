@@ -17,14 +17,19 @@ $env:RUSTUP_HOME = "E:\Rust\rustup"
 $env:CARGO_HOME   = "E:\Rust\cargo"
 $env:Path = "E:\Rust\mingw64\mingw64\bin;E:\Rust\cargo\bin;$env:Path"
 
+# Cargo writes to <target directory>/<profile>. The build and the copy have
+# to use the same folder, or the package carries an older binary.
+. (Join-Path $PSScriptRoot "cargo-target.ps1")
+$TargetRoot = Get-CargoTargetRoot $RepoRoot
+
 $Stage = Join-Path $RepoRoot "dist\XELOXY-portable"
 $Zip   = Join-Path $RepoRoot "dist\XELOXY-portable.zip"
 
 Write-Host "[XELOXY] building release binary..." -ForegroundColor Cyan
-cargo build --release -p xeloxy
+cargo build --release --target-dir $TargetRoot -p xeloxy
 if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed" }
 
-$Binary = Join-Path $RepoRoot "target\release\xeloxy.exe"
+$Binary = Get-CargoProgramPath $RepoRoot "xeloxy.exe"
 if (-not (Test-Path $Binary)) { throw "release binary missing: $Binary" }
 
 Write-Host "[XELOXY] staging $Stage ..." -ForegroundColor Cyan

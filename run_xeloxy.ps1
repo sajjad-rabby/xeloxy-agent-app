@@ -14,12 +14,18 @@ if ($env:XELOXY_CARGO_HOME)   { $env:CARGO_HOME   = $env:XELOXY_CARGO_HOME }
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location -LiteralPath $Root
 
+# Cargo writes to <target directory>/<profile>. The launcher reads the same
+# folder, so a machine that keeps its build cache elsewhere still starts the
+# binary it just built.
+. (Join-Path $Root "packaging\windows\cargo-target.ps1")
+$TargetRoot = Get-CargoTargetRoot $Root
+
 $Port = 4173
 $Url = "http://127.0.0.1:$Port"
-$Binary = Join-Path $Root "target\release\xeloxy.exe"
+$Binary = Get-CargoProgramPath $Root "xeloxy.exe"
 if (-not (Test-Path $Binary)) {
     Write-Host "[XELOXY] release binary missing - building (first run only)..." -ForegroundColor Cyan
-    cargo build --release -p xeloxy
+    cargo build --release --target-dir $TargetRoot -p xeloxy
     if ($LASTEXITCODE -ne 0) { throw "cargo build --release failed" }
 }
 

@@ -77,6 +77,14 @@ jobs:
         # refuses them.
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/security/test-scan-staged-secrets.ps1
 
+      - name: Check the release staging still finds the built program
+        # The release staging script once read <repository>/target while
+        # cargo wrote to CARGO_TARGET_DIR, so a release could be staged from
+        # an older build. Its self-test checks that the build and the copy
+        # now resolve the same folder, and that a program built at another
+        # version is refused.
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File packaging/windows/test-cargo-target.ps1
+
       - name: Scan the tree for credentials
         # The scanner reads the staged content, so the whole tree is staged
         # first. Nothing is committed: this step only reads.

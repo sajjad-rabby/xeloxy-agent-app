@@ -28,6 +28,18 @@ $env:RUSTUP_HOME = "E:\Rust\rustup"
 $env:CARGO_HOME = "E:\Rust\cargo"
 $env:Path = "E:\Rust\mingw64\mingw64\bin;E:\Rust\cargo\bin;$env:Path"
 
+# Where cargo writes, and where this script reads from.
+#
+# The build and the copy have to use the same folder. A build machine that
+# sets CARGO_TARGET_DIR keeps its build cache away from the source tree, and
+# a script that reads <repository>/target in that case copies whatever was
+# built last into that folder, not what was just built. The release would
+# then be an older program wearing a newer release's name.
+. (Join-Path $PSScriptRoot "cargo-target.ps1")
+$TargetRoot = Get-CargoTargetRoot $RepoRoot
+$ProgramFolder = Get-CargoProgramFolder $RepoRoot
+Write-Host "[XELOXY] cargo target directory: $TargetRoot"
+
 # A published version is never overwritten by this script.
 #
 # The rule is about the *published* folder, not about the name. A folder
@@ -81,7 +93,7 @@ try {
   $previousPreference = $ErrorActionPreference
   $ErrorActionPreference = "Continue"
   try {
-    & cargo build --release -p xeloxy -p xeloxy-desktop -p xeloxy-installer -p xeloxy-computer 2>&1 |
+    & cargo build --release --target-dir $TargetRoot -p xeloxy -p xeloxy-desktop -p xeloxy-installer -p xeloxy-computer 2>&1 |
       ForEach-Object { $_.ToString() } | Write-Host
   } finally {
     $ErrorActionPreference = $previousPreference
@@ -92,15 +104,22 @@ try {
 }
 
 $required = @(
-  @{ Source = "target\release\xeloxy.exe"; Name = "xeloxy.exe" },
-  @{ Source = "target\release\xeloxy-desktop.exe"; Name = "xeloxy-desktop.exe" },
-  @{ Source = "target\release\xeloxy-installer.exe"; Name = "xeloxy-installer.exe" },
-  @{ Source = "target\release\xeloxy-computer.exe"; Name = "xeloxy-computer.exe" }
+  @{ File = "xeloxy.exe";           Name = "xeloxy.exe";           CarriesVersion = $true },
+  @{ File = "xeloxy-desktop.exe";   Name = "xeloxy-desktop.exe";   CarriesVersion = $true },
+  @{ File = "xeloxy-installer.exe"; Name = "xeloxy-installer.exe"; CarriesVersion = $true },
+  @{ File = "xeloxy-computer.exe";  Name = "xeloxy-computer.exe";  CarriesVersion = $false }
 )
 foreach ($item in $required) {
-  $source = Join-Path $RepoRoot $item.Source
+  $source = Join-Path $ProgramFolder $item.File
   if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
     throw "release binary missing: $source"
+  }
+  # A release program carries the version it was built at. A program that
+  # does not is a program from another build, and staging it would publish
+  # a release that does not match its source. The native helper carries no
+  # version of its own, so it is covered by the folder the copy reads from.
+  if ($item.CarriesVersion -and -not (Test-ProgramContainsText $source $Version)) {
+    throw "release binary does not carry the release version $Version : $source"
   }
 }
 
@@ -121,7 +140,15 @@ function Get-ReleaseRelativePath([string]$Root, [string]$Path) {
 
 New-Item -ItemType Directory -Path (Join-Path $Stage "engine") -Force | Out-Null
 foreach ($item in $required) {
-  Copy-Item -LiteralPath (Join-Path $RepoRoot $item.Source) -Destination (Join-Path $Stage $item.Name)
+  $source = Join-Path $ProgramFolder $item.File
+  $destination = Join-Path $Stage $item.Name
+  Copy-Item -LiteralPath $source -Destination $destination
+  # The staged file has to be the built file, byte for byte.
+  $built = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
+  $staged = (Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash
+  if ($built -ne $staged) {
+    throw "the staged binary does not match the built binary: $($item.Name)"
+  }
 }
 Copy-Item -LiteralPath $EngineSource -Destination (Join-Path $Stage "engine\opencode2.exe")
 
@@ -148,6 +175,23 @@ $rows = foreach ($file in $files) {
   $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
   "| ``$relative`` | $($file.Length) | ``$hash`` |"
 }
+# The source this release was built from, recorded in the release evidence.
+#
+# A release that cannot say which commit it came from cannot be checked
+# against that commit. The commit is read from the repository the build ran
+# in, and the state of the tracked files is recorded with it.
+$SourceCommit = "unknown"
+$SourceTree = "unknown"
+try {
+    $commit = (& git -C $RepoRoot rev-parse HEAD 2>$null | Select-Object -First 1)
+    if ($commit) { $SourceCommit = $commit.Trim() }
+    $changes = @(& git -C $RepoRoot status --porcelain --untracked-files=no 2>$null)
+    $SourceTree = if ($changes.Count -eq 0) { "clean" } else { "changed" }
+} catch {
+    $SourceCommit = "unknown"
+    $SourceTree = "unknown"
+}
+
 $releaseText = @"
 # XELOXY $Version
 
@@ -163,6 +207,13 @@ The OpenCode engine is the pinned build that was tested with this release.
 The native computer helper and the bundled OpenCode computer plugin travel
 with the application. The helper is a local-only child process and opens no
 network listener.
+
+| Source | |
+| --- | --- |
+| Repository | ``$RepoRoot`` |
+| Commit | ``$SourceCommit`` |
+| Tracked files | $SourceTree |
+| Cargo target directory | ``$TargetRoot`` |
 
 This folder is release evidence. Do not edit or replace files in it after the
 checksums have been recorded.

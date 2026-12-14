@@ -4,10 +4,19 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
-BIN="target/release/xeloxy"
+# Cargo writes to <target directory>/<profile>. The launcher reads the same
+# folder, so a machine that keeps its build cache elsewhere still starts the
+# binary it just built.
+TARGET_DIR="${CARGO_TARGET_DIR:-target}"
+case "$TARGET_DIR" in
+    /*) ;;
+    *) TARGET_DIR="$PWD/$TARGET_DIR" ;;
+esac
+
+BIN="$TARGET_DIR/release/xeloxy"
 if [ ! -x "$BIN" ]; then
     echo "[XELOXY] release binary missing - building (first run only)..."
-    cargo build --release -p xeloxy
+    cargo build --release --target-dir "$TARGET_DIR" -p xeloxy
 fi
 
 echo "[XELOXY] starting on http://127.0.0.1:4173 ..."
