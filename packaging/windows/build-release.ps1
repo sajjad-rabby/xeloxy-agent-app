@@ -28,6 +28,30 @@ $env:RUSTUP_HOME = "E:\Rust\rustup"
 $env:CARGO_HOME = "E:\Rust\cargo"
 $env:Path = "E:\Rust\mingw64\mingw64\bin;E:\Rust\cargo\bin;$env:Path"
 
+# Check the compiler before anything is built.
+#
+# The repository pins the toolchain version in `rust-toolchain.toml`, but
+# the *host* is pinned by a rustup directory override, because a bare
+# version resolves against whatever host the machine defaults to. On
+# Windows that host can be the GNU one, which cannot produce the resource
+# objects the installer carries.
+#
+# CI checks the host in `tools/ci/install-toolchain.ps1`. A release is not
+# built by CI, though: it is staged here, by hand, on a release machine.
+# Without this check a machine whose override is not set would stage a
+# release built by the wrong compiler, and nothing later in this script
+# would notice.
+. (Join-Path $PSScriptRoot "release-toolchain.ps1")
+$toolchainFile = Join-Path $RepoRoot "rust-toolchain.toml"
+$pinLine = Select-String -Path $toolchainFile -Pattern '^\s*channel\s*=\s*"([^"]+)"' |
+    Select-Object -First 1
+if ($null -eq $pinLine) {
+    throw "rust-toolchain.toml has no channel to read: $toolchainFile"
+}
+$pinnedChannel = $pinLine.Matches[0].Groups[1].Value
+$activeHost = Assert-ReleaseToolchain -ExpectedVersion $pinnedChannel
+Write-Host "[XELOXY] compiler: rustc $pinnedChannel ($activeHost)"
+
 # Where cargo writes, and where this script reads from.
 #
 # The build and the copy have to use the same folder. A build machine that

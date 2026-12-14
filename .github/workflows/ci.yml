@@ -96,6 +96,14 @@ jobs:
         # version is refused.
         run: powershell -NoProfile -ExecutionPolicy Bypass -File packaging/windows/test-cargo-target.ps1
 
+      - name: Check the release staging refuses the wrong compiler
+        # The repository pins the toolchain version, but the host is pinned
+        # by a rustup directory override. A release is staged by hand, not
+        # by CI, so the staging path checks the host itself. Its self-test
+        # checks that the guard still refuses the GNU host and a version
+        # that is not the pinned one.
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File packaging/windows/test-release-toolchain.ps1
+
       - name: Scan the tree for credentials
         # The scanner reads the staged content, so the whole tree is staged
         # first. Nothing is committed: this step only reads.
