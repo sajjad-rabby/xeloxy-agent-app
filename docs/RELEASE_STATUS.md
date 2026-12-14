@@ -125,8 +125,12 @@ rights holder remains outstanding.
 - Live Slack authentication.
 - A Windows background reminder service and a startup entry; each needs
   explicit approval before creation.
-- Removal of the historical NVIDIA-shaped fixture; that is an irreversible Git
-  history change and needs the person's decision.
+
+Resolved after this record was written: the historical NVIDIA-shaped
+fixture was removed from the working tree and the full Git history was
+rewritten on 2026-12-14, with the commit subjects and both baseline tags
+preserved. The repository is public and the published history contains no
+credential-shaped literal.
 
 ## Gate decision
 
@@ -159,6 +163,28 @@ unchanged.
 | Windows identity | `XELOXY / 0.1.1 / Symcora` |
 | Distribution | GitHub Release `v0.1.1` |
 | Release page | `https://github.com/sajjad-rabby/xeloxy-agent-app/releases/tag/v0.1.1` |
+
+The tag commit is later than the build commit. No shipped runtime code
+differs between them: the only Rust source files that changed are test code
+— a Clippy `needless_bool` rewrite inside a `#[cfg(test)]` block in
+`crates/xeloxy-voice/src/session.rs`, and a test in
+`crates/xeloxy-engine/src/tests.rs` that now resolves the engine against a
+temporary folder instead of the host machine. The retired licence-check
+helper binary and the two dependencies that only it used were removed; that
+binary was never in the shipped payload. Everything else is build
+configuration, unused dependency removal and documentation. The release
+notes state the same thing.
+
+### 0.1.1 continuous integration
+
+The tag commit was verified by the repository's own CI before the tag was
+cut: `fmt, clippy and test`, `interface unit tests` and `computer plugin`
+all passed on the GitHub runner. The `fmt, clippy and test` job installs the
+pinned MSVC toolchain through `tools/ci/install-toolchain.ps1`, which is the
+same script a contributor runs.
+
+The Rust job runs `cargo test --workspace --no-fail-fast`, so one failing
+test does not hide the rest of the suite behind it.
 
 ### 0.1.1 artifacts
 

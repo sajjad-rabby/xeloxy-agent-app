@@ -239,13 +239,13 @@ The engine is a tool the Rust process calls. It is not the product's memory.
 # the gates
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace          # 1347 passed, 0 failed, 2 ignored
+cargo test --workspace --no-fail-fast   # 1347 passed, 0 failed, 2 ignored
 
 # the interface
 node --test tools/ui-smoke/*.test.mjs
 ```
 
-The workspace is 21 crates and about 1,345 tests. `docs/BUILD_STATUS.md`
+The workspace is 21 crates and 1,347 passing tests. `docs/BUILD_STATUS.md`
 records the exact commands and results for the published release, and
 `docs/DEVELOPMENT_LAYOUT.md` explains the three trees the work lives in:
 the repository, a release tree (release, tools, secrets) and `.local/`

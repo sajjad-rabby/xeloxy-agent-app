@@ -6,7 +6,7 @@ use std::time::Duration;
 use xeloxy_core::EventBus;
 
 use crate::client::{extract_reply, EngineClient};
-use crate::config::EngineConfig;
+use crate::config::{engine_file_name, EngineConfig};
 use crate::events::{parse_sse_block, parse_sse_line};
 use crate::readiness::Readiness;
 use crate::supervisor::{
@@ -62,9 +62,25 @@ fn config_resolves_a_binary() {
         Some("C:/fake/opencode.exe")
     );
 
+    // Auto-detection is resolved against a program folder that holds the
+    // engine the installer shipped, so the test proves the search order
+    // rather than what happens to be installed on the machine running it.
+    //
+    // Asserting that *this* machine has an engine on its path made the
+    // test pass on a developer workstation and fail on a clean CI runner,
+    // which has no engine installed. The search order is the contract; the
+    // contents of the host's path are not.
+    let dir = tempfile::tempdir().unwrap();
+    let engine_dir = dir.path().join("engine");
+    std::fs::create_dir_all(&engine_dir).unwrap();
+    let engine = engine_dir.join(engine_file_name());
+    std::fs::write(&engine, b"engine").unwrap();
+
     let auto = EngineConfig::default();
-    // The machine has opencode on PATH, so auto-detection must succeed.
-    assert!(auto.resolve_binary().is_some());
+    assert_eq!(
+        auto.resolve_binary_from(Some(dir.path())).as_deref(),
+        Some(engine.to_string_lossy().as_ref())
+    );
 }
 
 #[test]

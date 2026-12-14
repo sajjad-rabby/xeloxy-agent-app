@@ -106,7 +106,7 @@ Nothing is committed until all four pass. They take a few minutes in total.
 ```powershell
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo test --workspace --no-fail-fast
 node --test tools/ui-smoke/*.test.mjs
 ```
 
@@ -114,8 +114,12 @@ node --test tools/ui-smoke/*.test.mjs
 | --- | --- |
 | `fmt` | The file is formatted the way the rest of the tree is. |
 | `clippy` | No new lint. Warnings are errors. |
-| `cargo test` | The whole workspace: about 1,345 tests across 21 crates. |
+| `cargo test` | The whole workspace: 1,347 passing tests across 21 crates. |
 | `ui-smoke` | The interface itself, driven in the real WebView2 shell. |
+
+`--no-fail-fast` is the flag CI uses too. It lets the suite report every
+failure in one run instead of stopping at the first one, so one round trip
+shows the whole picture.
 
 ### The interface needs the shell running
 
@@ -273,7 +277,7 @@ message or in the document it changes, not in a separate channel.
 
 - [ ] `cargo fmt --all -- --check`
 - [ ] `cargo clippy --workspace --all-targets -- -D warnings`
-- [ ] `cargo test --workspace`
+- [ ] `cargo test --workspace --no-fail-fast`
 - [ ] `node --test tools/ui-smoke/*.test.mjs` (with the shell running)
 - [ ] No secret, no profile file, no run log and no screenshot of somebody
       else's machine in the diff
