@@ -153,35 +153,51 @@ unchanged.
 | --- | --- |
 | Version | 0.1.1 |
 | Release branch | `main` |
-| Commit at release build | `d52a0523a76a66908beb720c2fa37bb46ae972b9` |
+| Commit at release build | `e3dcc9c43cc95427fcb4a125a71016e30756e786` |
 | Application release folder | `E:\XELOXY-Rust\release\0.1.1` |
 | Customer setup | `E:\XELOXY-Rust\release\XELOXY-Setup-0.1.1-x64.exe` |
-| Setup size | 96,977,630 bytes |
-| Setup SHA-256 | `708b19f9c6a264d71f1e188917b4b662cea39dfd9c47c11a4953f2c4e2a8d49e` |
+| Setup size | 96,961,519 bytes |
+| Setup SHA-256 | `3f58a8f38d2f49e4679427859e84ace22136bf5579d5352757f574f64e9e6cd4` |
 | Engine | OpenCode V2 2.0.26, Windows x64 (same pinned build as 0.1.0) |
 | Publisher | Symcora |
 | Windows identity | `XELOXY / 0.1.1 / Symcora` |
 | Distribution | GitHub Release `v0.1.1` |
 | Release page | `https://github.com/sajjad-rabby/xeloxy-agent-app/releases/tag/v0.1.1` |
 
-The tag commit is later than the build commit. No shipped runtime code
-differs between them: the only Rust source files that changed are test code
-— a Clippy `needless_bool` rewrite inside a `#[cfg(test)]` block in
-`crates/xeloxy-voice/src/session.rs`, and a test in
-`crates/xeloxy-engine/src/tests.rs` that now resolves the engine against a
-temporary folder instead of the host machine. The retired licence-check
-helper binary and the two dependencies that only it used were removed; that
-binary was never in the shipped payload. Everything else is build
-configuration, unused dependency removal and documentation. The release
-notes state the same thing.
+The setup was built from commit `e3dcc9c`, and the tag `v0.1.1` points at
+that same commit. The binary and the source correspond exactly.
+
+That was arranged deliberately. An earlier build of this release was made from
+`d52a052`, and the repository then moved: the CI toolchain was pinned, the
+storefront purchase was removed, and eight tests that had been asserting
+facts about the machine that ran them were rewritten to assert rules about the
+code instead. One of those eight was a real fault — the session store in
+`crates/xeloxy-ui/src/sessions.rs` compared two paths as strings, so a profile
+folder reached through an 8.3 short name or through a junction was not
+recognised as the profile root, and a conversation with no workspace was
+reported as bound to one. The release was rebuilt from the corrected source
+rather than published with that fix missing.
+
+The bundled engine is the pinned OpenCode V2 2.0.26 build, byte for byte the
+one 0.1.0 shipped.
 
 ### 0.1.1 continuous integration
 
 The tag commit was verified by the repository's own CI before the tag was
 cut: `fmt, clippy and test`, `interface unit tests` and `computer plugin`
-all passed on the GitHub runner. The `fmt, clippy and test` job installs the
-pinned MSVC toolchain through `tools/ci/install-toolchain.ps1`, which is the
-same script a contributor runs.
+all passed on the GitHub runner.
+
+| | |
+| --- | --- |
+| Workflow run | 11 (`49271988619`) |
+| Commit | `e3dcc9c43cc95427fcb4a125a71016e30756e786` |
+| Branch | `main` |
+| Result | `success` |
+| Run URL | `https://github.com/sajjad-rabby/xeloxy-agent-app/actions/runs/49271988619` |
+
+The `fmt, clippy and test` job installs the pinned MSVC toolchain through
+`tools/ci/install-toolchain.ps1`, which is the same script a contributor
+runs.
 
 The Rust job runs `cargo test --workspace --no-fail-fast`, so one failing
 test does not hide the rest of the suite behind it.
@@ -190,7 +206,7 @@ test does not hide the rest of the suite behind it.
 
 | Artifact | Path | Size | SHA-256 |
 | --- | --- | ---: | --- |
-| Setup | `E:\XELOXY-Rust\release\XELOXY-Setup-0.1.1-x64.exe` | 96,977,630 bytes | `708b19f9c6a264d71f1e188917b4b662cea39dfd9c47c11a4953f2c4e2a8d49e` |
+| Setup | `E:\XELOXY-Rust\release\XELOXY-Setup-0.1.1-x64.exe` | 96,961,519 bytes | `3f58a8f38d2f49e4679427859e84ace22136bf5579d5352757f574f64e9e6cd4` |
 | Sidecar | `E:\XELOXY-Rust\release\XELOXY-Setup-0.1.1-x64.exe.sha256` | 93 bytes | — |
 | Release folder | `E:\XELOXY-Rust\release\0.1.1\` | 14 files | `checksums.txt` records each one |
 
@@ -207,7 +223,7 @@ still 95,241,129 bytes with SHA-256
 
 | Asset | Size | SHA-256 |
 | --- | ---: | --- |
-| `XELOXY-Setup-0.1.1-x64.exe` | 96,977,630 bytes | `708b19f9c6a264d71f1e188917b4b662cea39dfd9c47c11a4953f2c4e2a8d49e` |
+| `XELOXY-Setup-0.1.1-x64.exe` | 96,961,519 bytes | `3f58a8f38d2f49e4679427859e84ace22136bf5579d5352757f574f64e9e6cd4` |
 | `XELOXY-Setup-0.1.1-x64.exe.sha256` | 93 bytes | checksum sidecar for the setup |
 
 The release folder on the build machine is `E:\XELOXY-Rust\release\0.1.1\`

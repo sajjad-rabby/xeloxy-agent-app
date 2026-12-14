@@ -212,7 +212,7 @@ The `0.1.1` release has been built and verified locally:
 
 | Artifact | Path | Size | SHA-256 |
 | --- | --- | ---: | --- |
-| Setup | `E:\XELOXY-Rust\release\XELOXY-Setup-0.1.1-x64.exe` | 96,977,630 bytes | `708b19f9c6a264d71f1e188917b4b662cea39dfd9c47c11a4953f2c4e2a8d49e` |
+| Setup | `E:\XELOXY-Rust\release\XELOXY-Setup-0.1.1-x64.exe` | 96,961,519 bytes | `3f58a8f38d2f49e4679427859e84ace22136bf5579d5352757f574f64e9e6cd4` |
 | Sidecar | `E:\XELOXY-Rust\release\XELOXY-Setup-0.1.1-x64.exe.sha256` | 93 bytes | — |
 | Release folder | `E:\XELOXY-Rust\release\0.1.1\` | 16 files (14 payload files plus `checksums.txt` and `RELEASE.md`) | `checksums.txt` records each payload file |
 

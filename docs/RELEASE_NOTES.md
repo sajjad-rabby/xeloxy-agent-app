@@ -45,13 +45,13 @@ settings, skills or credentials changes.
 
 | File | Size | SHA-256 |
 | --- | ---: | --- |
-| `XELOXY-Setup-0.1.1-x64.exe` | 96,977,630 bytes | `708b19f9c6a264d71f1e188917b4b662cea39dfd9c47c11a4953f2c4e2a8d49e` |
+| `XELOXY-Setup-0.1.1-x64.exe` | 96,961,519 bytes | `3f58a8f38d2f49e4679427859e84ace22136bf5579d5352757f574f64e9e6cd4` |
 | `XELOXY-Setup-0.1.1-x64.exe.sha256` | 93 bytes | checksum sidecar for the setup |
 
 The `.sha256` file contains:
 
 ```text
-708b19f9c6a264d71f1e188917b4b662cea39dfd9c47c11a4953f2c4e2a8d49e  XELOXY-Setup-0.1.1-x64.exe
+3f58a8f38d2f49e4679427859e84ace22136bf5579d5352757f574f64e9e6cd4  XELOXY-Setup-0.1.1-x64.exe
 ```
 
 Verify the setup before running it. In PowerShell:
@@ -108,6 +108,9 @@ scheduled task or startup entry.
   on a clean build with no cached artifacts.
 - The workspace suite result was 1,350 passed, 0 failed and 2 ignored across
   53 test binaries.
+- The same three checks passed on the GitHub runner on the tagged commit
+  `e3dcc9c`: `fmt, clippy and test`, `interface unit tests` and
+  `computer plugin` (workflow run 11).
 - The staged release layout resolves both runtime lookups: the native helper
   is found beside the program, and the pinned engine imported the computer
   plugin that shipped with the release.
@@ -138,3 +141,25 @@ A clean Windows machine without WebView2, physical webcam and microphone
 hardware, a live desktop check against a real native helper, Arc A380
 hardware, Kiri, and live Slack authentication were not exercised. They are
 recorded as not tested rather than passed.
+
+## Source correspondence
+
+The setup published in the `v0.1.1` release was built from commit
+`e3dcc9c`, and the tag points at that same commit. The binary and the source
+correspond exactly — there is no difference to account for.
+
+That was arranged deliberately. An earlier build of this release was made from
+an older commit, and the repository then moved: the CI toolchain was pinned,
+the storefront purchase was removed, and eight tests that had been asserting
+facts about the machine that ran them were rewritten to assert rules about the
+code instead. One of those eight was a real fault — the session store in
+`crates/xeloxy-ui/src/sessions.rs` compared two paths as strings, so a profile
+folder reached through an 8.3 short name or through a junction was not
+recognised as the profile root, and a conversation with no workspace was
+reported as bound to one. The release was rebuilt from the corrected source
+rather than published with that fix missing.
+
+The bundled engine is the pinned OpenCode V2 2.0.26 build, byte for byte the
+one 0.1.0 shipped, and it is recorded in `checksums.txt` with the other
+fourteen payload files. The build commit is recorded in
+`docs/RELEASE_STATUS.md`.
