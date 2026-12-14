@@ -150,7 +150,7 @@ fn is_runnable(path: &Path) -> bool {
     let Some(extension) = path.extension().and_then(|value| value.to_str()) else {
         return false;
     };
-    if matches!(
+    let by_extension = matches!(
         extension.to_ascii_lowercase().as_str(),
         "sh" | "bash"
             | "zsh"
@@ -171,16 +171,24 @@ fn is_runnable(path: &Path) -> bool {
             | "mjs"
             | "cjs"
             | "ts"
-    ) {
-        return true;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if let Ok(metadata) = std::fs::metadata(path) {
-            return metadata.permissions().mode() & 0o111 != 0;
-        }
-    }
+    );
+    by_extension || has_executable_bit(path)
+}
+
+/// Whether the file carries an executable bit.
+///
+/// This is only meaningful on a system that marks executables with a bit, so
+/// on every other system the answer is no. The check is kept in its own
+/// function because the answer differs by platform, and a function that
+/// changes shape with the target is easy to get wrong.
+#[cfg(unix)]
+fn has_executable_bit(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::metadata(path).is_ok_and(|metadata| metadata.permissions().mode() & 0o111 != 0)
+}
+
+#[cfg(not(unix))]
+fn has_executable_bit(_path: &Path) -> bool {
     false
 }
 
