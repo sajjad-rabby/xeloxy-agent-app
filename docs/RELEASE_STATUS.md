@@ -1,10 +1,14 @@
 # XELOXY release status
 
-This is the release gate record for XELOXY. It holds two records: the
-superseded **0.1.0** release, and the current **0.1.1** release. Each states
-what was verified, the accepted unsigned-distribution position, the disclosed
-asset question, and the tests that remain dependent on a person or other
-hardware.
+This is the release gate record for XELOXY. It holds three records: the
+superseded **0.1.0** release, the stable **0.1.1** release, and the current
+**0.1.2-beta.1** beta. Each states what was verified, the accepted
+unsigned-distribution position, the disclosed asset question, and the tests
+that remain dependent on a person or other hardware.
+
+`0.1.1` is the stable release and remains the one the releases page offers as
+**Latest**. `0.1.2-beta.1` is published as a prerelease for people who want
+to test the current build.
 
 > The branch named below is the branch the 0.1.0 release was built on. It was
 > consolidated into `main` on 2026-12-14; the record keeps the branch as it
@@ -367,6 +371,157 @@ against the pinned engine, the installer suite passed all 27 checks, the
 setup's SHA-256 was recomputed from the file on disk and matches its
 sidecar, and the setup is unsigned with the disclosure stated. XELOXY
 0.1.1 is published on GitHub Releases on that basis. The release does not
+claim a public signature, SmartScreen reputation, cleared portrait rights, a
+live-desktop exercise of the takeover controls, or completion of the
+user-dependent checks listed above.
+
+## The 0.1.2-beta.1 release — current beta
+
+The workspace package version is `0.1.2-beta.1` (`Cargo.toml`,
+`[workspace.package]`), and the desktop and plugin manifests carry the same
+version. This release has been built, verified, committed and published as a
+GitHub Release.
+
+It is marked as a **prerelease**, so `0.1.1` remains the release the releases
+page offers as **Latest**. The beta is published so that people can test it.
+
+### 0.1.2-beta.1 release identity
+
+| | |
+| --- | --- |
+| Version | 0.1.2-beta.1 |
+| Release branch | `main` |
+| Commit at release build | `c91e34870405006e2d87eb1c65b0ee2e81d4bb9b` |
+| Tag `v0.1.2-beta.1` points at | `c91e34870405006e2d87eb1c65b0ee2e81d4bb9b` |
+| Application release folder | `E:\XELOXY-Rust\release\0.1.2-beta.1` |
+| Customer setup | `E:\XELOXY-Rust\release\XELOXY-Setup-0.1.2-beta.1-x64.exe` |
+| Setup size | 96,978,112 bytes |
+| Setup SHA-256 | `21d9333e6b3869cd0d8d6d165869580afe900884c315e173a5ccc9c9c92d35cd` |
+| Engine | OpenCode V2 2.0.26, Windows x64 (same pinned build as 0.1.0 and 0.1.1) |
+| Publisher | Symcora |
+| Windows identity | `XELOXY / 0.1.2-beta.1 / Symcora` |
+| Distribution | GitHub Release `v0.1.2-beta.1` |
+| Release page | `https://github.com/sajjad-rabby/xeloxy-agent-app/releases/tag/v0.1.2-beta.1` |
+| Published | 2026-12-14 14:17:25 UTC |
+| Release id | 481758099 |
+
+The tag sits directly on the build commit, so the binary corresponds exactly
+to the tagged source. Every commit after the tag changes only files under
+`docs/` and the repository's README.
+
+The release was built from the commit that repaired the repository's
+credential gate. The repair changed no shipped runtime code, and that was
+proved rather than assumed: the fourteen payload files were rebuilt from the
+tagged commit and every one of them is **byte-identical** to the build staged
+before the tag.
+
+### 0.1.2-beta.1 continuous integration
+
+The tagged commit was verified by the repository's own CI before the tag was
+cut.
+
+| | |
+| --- | --- |
+| Workflow run | 13 (`49305243254`) |
+| Commit | `c91e34870405006e2d87eb1c65b0ee2e81d4bb9b` |
+| Branch | `main` |
+| Result | `success` |
+| Run URL | `https://github.com/sajjad-rabby/xeloxy-agent-app/actions/runs/49305243254` |
+
+All three jobs passed: `fmt, clippy and test`, `interface unit tests` and
+`computer plugin`. The Rust job additionally ran **Check the secret scanner
+still works** and **Scan the tree for credentials**; both succeeded. That run
+was the first to include them, and the credential scan is now part of every
+build.
+
+### 0.1.2-beta.1 artifacts
+
+| Artifact | Path | Size | SHA-256 |
+| --- | --- | ---: | --- |
+| Setup | `E:\XELOXY-Rust\release\XELOXY-Setup-0.1.2-beta.1-x64.exe` | 96,978,112 bytes | `21d9333e6b3869cd0d8d6d165869580afe900884c315e173a5ccc9c9c92d35cd` |
+| Sidecar | `E:\XELOXY-Rust\release\XELOXY-Setup-0.1.2-beta.1-x64.exe.sha256` | 100 bytes | — |
+| Release folder | `E:\XELOXY-Rust\release\0.1.2-beta.1\` | 16 files | `checksums.txt` records each one |
+
+The release folder holds `xeloxy.exe`, `xeloxy-desktop.exe`,
+`xeloxy-installer.exe`, `xeloxy-computer.exe`, the pinned engine at
+`engine/opencode2.exe`, the OpenCode computer plugin at
+`plugins/xeloxy-computer/`, `checksums.txt` and `RELEASE.md`.
+
+The published `0.1.1` setup is untouched, and so is `0.1.0`.
+
+### 0.1.2-beta.1 release assets
+
+| Asset | Size | SHA-256 |
+| --- | ---: | --- |
+| `XELOXY-Setup-0.1.2-beta.1-x64.exe` | 96,978,112 bytes | `21d9333e6b3869cd0d8d6d165869580afe900884c315e173a5ccc9c9c92d35cd` |
+| `XELOXY-Setup-0.1.2-beta.1-x64.exe.sha256` | 100 bytes | checksum sidecar for the setup |
+
+The release was published and then checked from outside the account, with no
+credential of any kind:
+
+- The unauthenticated release page returned HTTP 200 and carried the setup's
+  name and its SHA-256.
+- Both assets were downloaded without signing in. The downloaded setup is
+  96,978,112 bytes and hashes to
+  `21d9333e6b3869cd0d8d6d165869580afe900884c315e173a5ccc9c9c92d35cd` — the
+  recorded value, and byte for byte the file the installer suite had
+  exercised.
+- The tag was read back from the repository and points at
+  `c91e34870405006e2d87eb1c65b0ee2e81d4bb9b`.
+- `0.1.1` is still the non-prerelease release, so it remains **Latest**.
+
+### 0.1.2-beta.1 release checks that ran
+
+- The source gate, on a clean build with no cached artifacts and
+  `RUSTFLAGS="-D warnings"`: `cargo fmt --all -- --check` clean,
+  `cargo clippy --workspace --all-targets -- -D warnings` clean,
+  `cargo test --workspace --no-fail-fast` reporting **1,345 passed, 0 failed,
+  2 ignored** across 53 test binaries, with no warning anywhere in the output.
+- `node --test tools/ui-smoke/*.test.mjs`: 39 passed, 0 failed.
+- `node --test test/plugin.test.ts` in `plugins/xeloxy-computer`: 9 passed,
+  0 failed.
+- `python tools/security/make-sbom.py --check`: 902 packages, 37 direct
+  dependencies; the files match the lock file.
+- `tools/security/scan-staged-secrets.ps1` over the whole tree: 594 tracked
+  files read, 0 findings.
+- `tools/security/test-scan-staged-secrets.ps1`: 19 of 19 checks passed.
+- `packaging/windows/build-release.ps1` staged the release folder and recorded
+  the checksums of all fourteen payload files.
+- The payload was compared against the build staged before the tag: all
+  fourteen files identical.
+- `packaging/windows/verify-release-layout.ps1` passed: the native helper was
+  found beside the program, the plugin resolved at
+  `plugins/xeloxy-computer` with `index.ts` as its root entry, the shipped
+  engine imported the release plugin, the shipped program named the release
+  plugin, and the engine the program started saw it.
+- `packaging/windows/verify-installer.ps1` passed **27 checks, 0 failed**: a
+  fresh install, an upgrade over the same folder, and an uninstall. The
+  install carried all five program files and the plugin with their exact
+  recorded SHA-256 values, the profile pointer named the isolated profile, the
+  Start Menu group existed, the upgrade kept the profile, and the uninstall
+  removed the program files, the registry entry and the Start Menu group while
+  preserving the profile.
+- The setup's SHA-256 was recomputed from the file on disk and matches its
+  sidecar.
+
+### 0.1.2-beta.1 not exercised
+
+A clean Windows machine without WebView2, physical webcam and microphone
+hardware, a live desktop check against a real native helper, Arc A380
+hardware, Kiri and live Slack authentication were not exercised. They are
+recorded as not tested rather than passed.
+
+The setup is **not code signed**, and the release says so on its own page.
+
+### 0.1.2-beta.1 gate decision
+
+The source gate is green, the tagged commit passed CI, the staged release
+resolves both runtime lookups against the pinned engine, the installer suite
+passed all 27 checks, the setup's SHA-256 was recomputed from the file on disk
+and matches its sidecar, the rebuilt payload is byte-identical to the build
+that was staged before the tag, and the setup is unsigned with the disclosure
+stated. XELOXY 0.1.2-beta.1 is published on GitHub Releases on that basis, as
+a prerelease, with 0.1.1 remaining the stable release. The release does not
 claim a public signature, SmartScreen reputation, cleared portrait rights, a
 live-desktop exercise of the takeover controls, or completion of the
 user-dependent checks listed above.
