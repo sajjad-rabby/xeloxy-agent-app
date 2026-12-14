@@ -26,12 +26,38 @@ You will have been added as a collaborator with write access to `main`.
    - [`docs/UI_SPEC.md`](docs/UI_SPEC.md) — what each screen is for.
    - [`docs/UI_CONTRIBUTING.md`](docs/UI_CONTRIBUTING.md) — how to work on the
      interface, if that is your area.
-4. **Make a branch.** `main` is protected; every change arrives as a pull
-   request from a branch of your own:
+4. **Make a branch.** `main` is the released line. Every change arrives as a
+   pull request from a branch of your own:
    ```powershell
    git switch -c feature/my-change
    ```
 5. **Run the four gates** (below), open the pull request, and wait for CI.
+6. **Ask for a review.** The maintainer reviews and merges every pull
+   request. Nobody's own push merges itself.
+
+### How the gates are enforced
+
+`main` is not a protected branch, and the reason is a plan limit rather than
+a choice: GitHub's branch-protection rules are only available on private
+repositories in the paid plans, and this repository is on the Free plan.
+(Making the repository public would enable them, and it will not be made
+public.)
+
+The gates are enforced instead, and none of these needs a paid plan:
+
+- **CI runs on every pull request.** The [CI workflow](.github/workflows/ci.yml)
+  runs the format check, clippy, the workspace tests, the interface unit
+  tests and the computer plugin's tests on every pull request and on every
+  push to `main`. A red run is on the pull request, in plain sight.
+- **The pull request template has to be filled in.** The checklist in
+  [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md)
+  asks for the counts, not just the ticks.
+- **A review from the maintainer.** [`CODEOWNERS`](CODEOWNERS) names who is
+  asked to review which paths, and nothing merges without the maintainer's
+  merge.
+
+If the project later moves to a paid plan, `main` gets branch protection
+with the CI checks required and the review made mandatory.
 
 If the toolchain on your machine does not live in the default location, set
 `XELOXY_RUSTUP_HOME` and `XELOXY_CARGO_HOME` before building; the launch

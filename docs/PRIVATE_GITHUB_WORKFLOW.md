@@ -35,9 +35,30 @@ sign up for it.
 | | |
 | --- | --- |
 | Model | GitHub collaborators, added by the maintainer |
-| Permission | Write for contributors; admin for the maintainer and the lead developer |
-| Branch protection | `main` requires a pull request and the four gates before it merges |
-| Pull request review | required; a contributor's own push cannot merge itself |
+| Permission | Write for contributors. The owner (`sajjad-rabby`) keeps admin. |
+| Review | The maintainer reviews and merges every pull request; see [`CODEOWNERS`](../CODEOWNERS) for who is asked per path. |
+| Branch protection | **Not available on this plan** — see below. |
+
+### Two limits of the current plan
+
+The repository is on the **GitHub Free** plan, and it stays private. Two
+things that are normally part of "a protected branch" cannot be done there:
+
+1. **Branch protection and rulesets.** GitHub returns *"Upgrade to GitHub
+   Pro or make this repository public to enable this feature."* The
+   repository is not being made public, so the gates are enforced by CI on
+   every pull request, the pull request template, and the maintainer's
+   review instead. When the project moves to a paid plan, `main` gets the
+   protection rules and the CI checks become required.
+2. **The `admin` role for a collaborator.** GitHub refuses it on a
+   repository owned by a personal account — *"Cannot assign … permission of
+   admin"* — and refuses `maintain` for the same reason. `write` is the
+   most a collaborator can be given here. The owner remains the admin, so
+   the practical arrangement is the normal one: the contributor develops and
+   opens pull requests, the owner reviews and merges.
+
+Neither limit is a reason to make the repository public. The private
+repository is the point.
 
 ## Authentication
 
