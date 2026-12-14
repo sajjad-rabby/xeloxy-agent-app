@@ -1,7 +1,7 @@
 # Third party notices
 
 Date: 2026-12-14
-Revision: `df31419` (branch `main`)
+Revision: `19f8ffe` (branch `main`)
 Directive: *XELOXY Post-Build Audit, Workspace Expansion & Upgrade Directive* section 23
 
 ## XELOXY

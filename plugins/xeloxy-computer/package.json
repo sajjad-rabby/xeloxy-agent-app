@@ -1,6 +1,6 @@
 {
   "name": "@xeloxy/opencode-computer-plugin",
-  "version": "0.1.2-beta.1",
+  "version": "0.1.2-beta.2",
   "private": true,
   "description": "XELOXY-owned OpenCode V2 plugin for the seven authenticated local computer tools.",
   "type": "module",

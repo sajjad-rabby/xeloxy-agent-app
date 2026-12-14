@@ -276,8 +276,13 @@ at an explicit path first, ahead of `PATH`. The order is now:
 3. the engine that was shipped beside the program,
 4. `opencode2.exe` on `PATH`,
 5. `opencode2.cmd` on `PATH`,
-6. the desktop application's own sidecar,
-7. `OPENWORK_OPENCODE2_BIN`.
+6. a sidecar a desktop application installed under its own program folder,
+7. the engine such an application installed as an npm package.
+
+The last two are found by shape rather than by the name of any one
+application, so no other product's install layout is carried in this
+source. `XELOXY_OPENCODE_BIN` is the override for anything they do not
+cover.
 
 The evidence is in the release gate for Stage D. The installed profile names
 the shipped binary, the running engine reports that same path, the engine

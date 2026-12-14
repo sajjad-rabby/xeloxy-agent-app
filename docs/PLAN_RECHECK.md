@@ -1011,8 +1011,11 @@ writes the path of the binary it shipped into the profile configuration, and
 the resolver in `crates/xeloxy-engine/src/config.rs` looks at an explicit
 path first, ahead of `PATH`. The order is the explicit path,
 `XELOXY_OPENCODE_BIN`, the engine beside the program, `opencode2.exe` on
-`PATH`, `opencode2.cmd` on `PATH`, the desktop application's own sidecar, and
-`OPENWORK_OPENCODE2_BIN`. The installer refuses a package whose engine is not
+`PATH`, `opencode2.cmd` on `PATH`, a sidecar a desktop application installed
+under its own program folder, and the engine such an application installed
+as an npm package. The last two are found by shape rather than by the name of
+any one application, and `XELOXY_OPENCODE_BIN` is the override for anything
+they do not cover. The installer refuses a package whose engine is not
 an OpenCode V2 build, so a release cannot be put together with the wrong
 engine in it.
 

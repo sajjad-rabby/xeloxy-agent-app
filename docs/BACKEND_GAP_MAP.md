@@ -368,9 +368,11 @@ The release ships its own OpenCode V2 build. The engine sits at
 the binary it shipped into the profile configuration, and the resolver in
 `crates/xeloxy-engine/src/config.rs` looks at an explicit path first, ahead
 of `PATH`. The order is the explicit path, `XELOXY_OPENCODE_BIN`, the engine
-beside the program, `opencode2.exe` on `PATH`, `opencode2.cmd` on `PATH`, the
-desktop application's own sidecar, and the `OPENWORK_OPENCODE2_BIN` variable
-the OpenCode host publishes.
+beside the program, `opencode2.exe` on `PATH`, `opencode2.cmd` on `PATH`, a
+sidecar a desktop application installed under its own program folder, and the
+engine such an application installed as an npm package. The last two are
+found by shape rather than by the name of any one application, and
+`XELOXY_OPENCODE_BIN` is the override for anything they do not cover.
 
 The release gate for this is an install into an isolated folder on the E:
 drive with a temporary profile. The installed profile has to name the shipped

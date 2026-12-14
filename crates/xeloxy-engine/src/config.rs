@@ -106,8 +106,14 @@ impl EngineConfig {
     ///
     /// The search order is: an explicit path, then `XELOXY_OPENCODE_BIN`,
     /// then **the engine the installer shipped beside the program**, then
-    /// `opencode2` on `PATH`, then the desktop application's own V2
-    /// sidecar, then the V2 build the desktop application publishes.
+    /// `opencode2` on `PATH`, then a V2 sidecar a desktop application
+    /// installed under its own program folder, then the V2 build such an
+    /// application installed as an npm package.
+    ///
+    /// The last two are found by shape rather than by the name of any one
+    /// application, so this source carries no other product's install
+    /// layout. `XELOXY_OPENCODE_BIN` is the override for anything they do
+    /// not cover.
     ///
     /// The engine beside the program comes before `PATH` on purpose. An
     /// installed copy carries the build it was tested with, and a program
@@ -162,22 +168,23 @@ impl EngineConfig {
         } else if let Some(found) = find_on_path("opencode2") {
             return Some(found);
         }
-        let sidecar = PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_default())
-            .join("Programs")
-            .join("@openworkdesktop")
-            .join("resources")
-            .join("sidecars")
-            .join("opencode2.exe");
-        if sidecar.exists() {
-            return Some(sidecar.to_string_lossy().to_string());
-        }
-        // The desktop application also publishes the V2 build it runs
-        // itself. It is the last resort, so a machine with its own OpenCode
-        // installation keeps using that one.
-        if let Ok(published) = std::env::var("OPENWORK_OPENCODE2_BIN") {
-            let published = published.trim();
-            if !published.is_empty() && PathBuf::from(published).is_file() {
-                return Some(published.to_string());
+        // A desktop application on the same machine may own the V2 build:
+        // either as a sidecar under its own program folder, or as an npm
+        // package under its own data folder. Both are found by shape rather
+        // than by the name of any one application, so this source carries no
+        // other product's install layout.
+        let local_app_data = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .filter(|path| !path.as_os_str().is_empty());
+        if let Some(local_app_data) = local_app_data.as_deref() {
+            if let Some(sidecar) = sidecar_engine_path_in(local_app_data) {
+                return Some(sidecar.to_string_lossy().to_string());
+            }
+            // The application may also publish the V2 build it runs itself.
+            // It is the last resort, so a machine with its own OpenCode
+            // installation keeps using that one.
+            if let Some(published) = published_engine_path_in(local_app_data) {
+                return Some(published.to_string_lossy().to_string());
             }
         }
         None
@@ -261,6 +268,90 @@ pub fn find_on_path(name: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// The V2 engine a desktop application installed as its own sidecar.
+///
+/// Some desktop applications install the engine under their own program
+/// folder:
+///
+/// ```text
+/// <local application data>\Programs\<application>\resources\sidecars\opencode2.exe
+/// ```
+///
+/// Every application folder under `Programs` is checked, so the engine is
+/// found by its shape and not by the name of any one application. The
+/// candidates are sorted, so the same machine always resolves to the same
+/// engine.
+pub fn sidecar_engine_path_in(local_app_data: &Path) -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    let Ok(entries) = std::fs::read_dir(local_app_data.join("Programs")) else {
+        return None;
+    };
+    for entry in entries.flatten() {
+        let application = entry.path();
+        if !application.is_dir() {
+            continue;
+        }
+        let candidate = application
+            .join("resources")
+            .join("sidecars")
+            .join(engine_file_name());
+        if candidate.is_file() {
+            candidates.push(candidate);
+        }
+    }
+    candidates.sort();
+    candidates.into_iter().next()
+}
+
+/// The V2 engine a desktop application installed as an npm dependency.
+///
+/// Some desktop applications ship the engine as an npm package under their
+/// own data folder:
+///
+/// ```text
+/// <local application data>\<application>\node_modules\@opencode-ai\<package>\bin\opencode2.exe
+/// ```
+///
+/// The application folder is not named in the source: every folder under the
+/// local application data directory is checked, and the engine is found by
+/// the package it belongs to. The candidates are sorted, so the same machine
+/// always resolves to the same engine.
+pub fn published_engine_path_in(local_app_data: &Path) -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    let Ok(entries) = std::fs::read_dir(local_app_data) else {
+        return None;
+    };
+    for entry in entries.flatten() {
+        let application = entry.path();
+        if !application.is_dir() {
+            continue;
+        }
+        let packages = application.join("node_modules").join("@opencode-ai");
+        let Ok(package_entries) = std::fs::read_dir(&packages) else {
+            continue;
+        };
+        for package in package_entries.flatten() {
+            let package = package.path();
+            if !package.is_dir() {
+                continue;
+            }
+            let is_the_engine_package = package
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("cli-"));
+            if !is_the_engine_package {
+                continue;
+            }
+            let candidate = package.join("bin").join(engine_file_name());
+            if candidate.is_file() {
+                candidates.push(candidate);
+            }
+        }
+    }
+    candidates.sort();
+    candidates.into_iter().next()
 }
 
 #[cfg(test)]
@@ -362,5 +453,76 @@ mod tests {
                 .as_deref(),
             Some("C:/env/opencode2.exe")
         );
+    }
+
+    #[test]
+    fn a_sidecar_under_any_program_folder_is_found() {
+        // The application that owns the sidecar is not named in the source.
+        // The engine is found by the shape of its folder.
+        let root = tempfile::tempdir().unwrap();
+        let sidecar = root
+            .path()
+            .join("Programs")
+            .join("some-desktop-application")
+            .join("resources")
+            .join("sidecars");
+        std::fs::create_dir_all(&sidecar).unwrap();
+        let engine = sidecar.join(engine_file_name());
+        std::fs::write(&engine, b"engine").unwrap();
+
+        assert_eq!(
+            sidecar_engine_path_in(root.path()).as_deref(),
+            Some(engine.as_path())
+        );
+    }
+
+    #[test]
+    fn a_machine_without_a_sidecar_has_none() {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(sidecar_engine_path_in(root.path()), None);
+    }
+
+    #[test]
+    fn an_engine_installed_as_an_npm_package_is_found() {
+        // The application folder that holds the package is not named in the
+        // source either: the engine is found by the package it belongs to.
+        let root = tempfile::tempdir().unwrap();
+        let package = root
+            .path()
+            .join("some-desktop-application")
+            .join("node_modules")
+            .join("@opencode-ai")
+            .join("cli-windows-x64-baseline")
+            .join("bin");
+        std::fs::create_dir_all(&package).unwrap();
+        let engine = package.join(engine_file_name());
+        std::fs::write(&engine, b"engine").unwrap();
+
+        assert_eq!(
+            published_engine_path_in(root.path()).as_deref(),
+            Some(engine.as_path())
+        );
+    }
+
+    #[test]
+    fn a_package_that_is_not_the_engine_is_not_offered() {
+        let root = tempfile::tempdir().unwrap();
+        let package = root
+            .path()
+            .join("some-desktop-application")
+            .join("node_modules")
+            .join("@opencode-ai")
+            .join("some-other-package")
+            .join("bin");
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::write(package.join(engine_file_name()), b"engine").unwrap();
+
+        assert_eq!(published_engine_path_in(root.path()), None);
+    }
+
+    #[test]
+    fn a_machine_without_an_installed_package_has_none() {
+        let root = tempfile::tempdir().unwrap();
+        assert_eq!(published_engine_path_in(root.path()), None);
     }
 }
