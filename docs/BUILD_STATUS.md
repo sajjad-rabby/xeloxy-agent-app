@@ -483,6 +483,37 @@ code, was byte-for-byte identical in every comparison, as were `.data`,
 The shipped programs are the build of the tagged source. They are not a
 byte-for-byte rebuild of it, and this record does not say that they are.
 
+#### The reproducibility evidence
+
+Two clean builds of the tagged commit, each into its own target directory,
+produced these four programs. Every one of them differs from the other:
+
+| Program | Size | Build A | Build B |
+| --- | ---: | --- | --- |
+| `xeloxy.exe` | 30,270,464 bytes | `F2DE57C6FB66B0AD16D2382984B0E377287800B27FD69BD5496943E2F6EC3026` | `7F57B738230069B5BDFFB3CC1AF5A6A5C084B84BC721A0D17672DD5A3DF729DD` |
+| `xeloxy-desktop.exe` | 37,309,440 bytes | `4350091F03644CCA54B55B326E55253C9C35CD2C9E7AB3BBDC76471A9A4B5272` | `7DF2FE77B140A53A359404A1F9EAA89B86D1484EE4591B19C818C970C5C4E28D` |
+| `xeloxy-installer.exe` | 1,174,016 bytes | `796360115509CE901E81C26CB1A8ECBAF1CF14FB72A47597955678B8081F0D18` | `6CC9791E3A5B2076435F9D0A46402769ADA178A9733F253C50C58F63C9AB5579` |
+| `xeloxy-computer.exe` | 1,054,720 bytes | `E2E15E1B48409A8D6376E12EFEA851456D894848B89582F2ABBB564C372B36DA` | `8EA24FD3BA7221D365B6C1132C0936CD956B778C3F32AF571DFB1EB672215C8B` |
+
+So the toolchain is not bit-reproducible, and a rebuild cannot be
+byte-compared with the shipped file.
+
+Comparing the staged program with a rebuild of the same source narrows the
+difference down to what it actually is. In `xeloxy.exe`, 24 bytes of
+30,270,464 differ; in `xeloxy-desktop.exe`, 24 bytes of 37,309,440 differ. In
+both, the `.text` section, which holds the compiled code, is byte-for-byte
+identical, and so are `.data`, `.pdata`, `.reloc` and `.rsrc`. The differing
+bytes are:
+
+| What | Detail |
+| --- | --- |
+| PE `TimeDateStamp` | `0x6B20029C` in the staged `xeloxy.exe`, `0x6B20171B` in the rebuild |
+| Linker metadata | the same timestamp copied into three 28-byte-stride records in `.rdata` |
+| CodeView debug GUID | `00000072-00F2-0008-9EBF724F7EC2EFF2` in the staged program, `000000DE-009F-001C-A1A8BCCE4A01436C` in the rebuild |
+
+None of the differing bytes is code. What differs is the build stamp the
+linker writes into every program it links.
+
 ### Commands and results
 
 The full source gate, run on the pinned toolchain with

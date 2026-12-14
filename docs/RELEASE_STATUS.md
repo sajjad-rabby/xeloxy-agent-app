@@ -628,6 +628,10 @@ identical, as were `.data`, `.pdata`, `.reloc` and `.rsrc`.
 The shipped programs are the build of the tagged source, not a byte-for-byte
 rebuild of it.
 
+The full evidence is in `docs/BUILD_STATUS.md`: the hashes of two clean builds
+of the tagged commit, and the byte-level comparison of the staged program
+against a rebuild of the same source.
+
 ### 0.1.2-beta.2 continuous integration
 
 The tagged commit was verified by the repository's own CI before the tag was
