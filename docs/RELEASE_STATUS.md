@@ -154,6 +154,7 @@ unchanged.
 | Version | 0.1.1 |
 | Release branch | `main` |
 | Commit at release build | `e3dcc9c43cc95427fcb4a125a71016e30756e786` |
+| Tag `v0.1.1` points at | `ee783d3b0892782a45c9f700f2fa27d01dcc4a8a` |
 | Application release folder | `E:\XELOXY-Rust\release\0.1.1` |
 | Customer setup | `E:\XELOXY-Rust\release\XELOXY-Setup-0.1.1-x64.exe` |
 | Setup size | 96,961,519 bytes |
@@ -163,12 +164,16 @@ unchanged.
 | Windows identity | `XELOXY / 0.1.1 / Symcora` |
 | Distribution | GitHub Release `v0.1.1` |
 | Release page | `https://github.com/sajjad-rabby/xeloxy-agent-app/releases/tag/v0.1.1` |
+| Published | 2026-12-14 11:36:57 UTC |
+| Release id | 481546156 |
 
-The setup was built from commit `e3dcc9c`. The tag `v0.1.1` points at a later
-commit on `main`, and every commit between them changes only files under
-`docs/` — so **no shipped runtime code differs** and the binary corresponds
-exactly to the tagged source. The tag's commit hash is recorded in the
-GitHub release, because a commit cannot contain its own hash.
+The setup was built from commit `e3dcc9c`. The tag `v0.1.1` points at
+`ee783d3`, three commits later, and every one of those commits changes only
+files under `docs/` — so **no shipped runtime code differs** and the binary
+corresponds exactly to the tagged source.
+
+The tag's commit hash is written here rather than in the tagged commit,
+because a commit cannot contain its own hash.
 
 That was arranged deliberately. An earlier build of this release was made from
 `d52a052`, and the repository then moved: the CI toolchain was pinned, the
@@ -228,6 +233,19 @@ still 95,241,129 bytes with SHA-256
 | --- | ---: | --- |
 | `XELOXY-Setup-0.1.1-x64.exe` | 96,961,519 bytes | `3f58a8f38d2f49e4679427859e84ace22136bf5579d5352757f574f64e9e6cd4` |
 | `XELOXY-Setup-0.1.1-x64.exe.sha256` | 93 bytes | checksum sidecar for the setup |
+
+The release was published and then checked from outside the account, with no
+credential of any kind:
+
+- The unauthenticated release page returned HTTP 200 and carried the setup's
+  name and its SHA-256.
+- Both assets were downloaded without signing in. The downloaded setup is
+  96,961,519 bytes and hashes to
+  `3f58a8f38d2f49e4679427859e84ace22136bf5579d5352757f574f64e9e6cd4` —
+  the recorded value, and byte for byte the file that the installer suite
+  had exercised.
+- The tag was read back from the repository and points at
+  `ee783d3b0892782a45c9f700f2fa27d01dcc4a8a`.
 
 The release folder on the build machine is `E:\XELOXY-Rust\release\0.1.1\`
 and holds 16 files: the 14 payload files that `checksums.txt` records, plus
