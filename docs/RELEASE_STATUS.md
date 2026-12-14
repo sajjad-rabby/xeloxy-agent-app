@@ -375,7 +375,7 @@ claim a public signature, SmartScreen reputation, cleared portrait rights, a
 live-desktop exercise of the takeover controls, or completion of the
 user-dependent checks listed above.
 
-## The 0.1.2-beta.1 release — current beta
+## The 0.1.2-beta.1 release — superseded
 
 The workspace package version is `0.1.2-beta.1` (`Cargo.toml`,
 `[workspace.package]`), and the desktop and plugin manifests carry the same
@@ -405,15 +405,60 @@ page offers as **Latest**. The beta is published so that people can test it.
 | Published | 2026-12-14 14:17:25 UTC |
 | Release id | 481758099 |
 
-The tag sits directly on the build commit, so the binary corresponds exactly
-to the tagged source. Every commit after the tag changes only files under
-`docs/` and the repository's README.
+The tag sits directly on the build commit. Every commit after the tag changes
+only files under `docs/` and the repository's README. The binary does
+**not** correspond to the tagged source — see
+[The staging defect](#the-staging-defect) below.
 
 The release was built from the commit that repaired the repository's
 credential gate. The repair changed no shipped runtime code, and that was
 proved rather than assumed: the fourteen payload files were rebuilt from the
 tagged commit and every one of them is **byte-identical** to the build staged
 before the tag.
+
+> **This was later found to be false, and the record above is corrected
+> below.** The "byte-identical" result was an artifact of a packaging defect,
+> not evidence that the repair changed no runtime code. See
+> [The staging defect](#the-staging-defect) below.
+
+### The staging defect
+
+The release staging script read `<repository>\target\release`, while the
+build it ran wrote to `CARGO_TARGET_DIR`. On this build machine those were
+two different folders, so the script copied the **0.1.1** programs into the
+0.1.2-beta.1 release and recorded their checksums as if they were the
+beta's own.
+
+The evidence, read back from the published release folder and compared with
+both target folders:
+
+| Program | 0.1.1 release | 0.1.2-beta.1 release | What cargo had built |
+| --- | --- | --- | --- |
+| `xeloxy.exe` | `C9ECDEC4F87C…` | `C9ECDEC4F87C…` | `FD1DD3BDAEB0…` |
+| `xeloxy-desktop.exe` | `5D851C4D0798…` | `5D851C4D0798…` | `87E6F01D81A8…` |
+| `xeloxy-installer.exe` | `8D76A88D3184…` | `8D76A88D3184…` | `35A5F7E00670…` |
+| `xeloxy-computer.exe` | `9BCAF41B793D…` | `9BCAF41B793D…` | `7E36F77DEDC4…` |
+
+So the published beta.1 setup carried the 0.1.1 programs. The
+"byte-identical" rebuild result was true and meaningless: both stagings read
+the same stale folder. The source was correct — the tagged commit passed CI,
+and every change listed under "What changed in 0.1.2-beta.1" was in it — but
+none of it was in the setup that was published.
+
+The defect is fixed in the 0.1.2-beta.2 release:
+
+- `packaging/windows/cargo-target.ps1` resolves one target directory, from
+  `CARGO_TARGET_DIR` when it is set and `<repository>/target` otherwise.
+- `packaging/windows/build-release.ps1` passes that directory to cargo with
+  `--target-dir` and reads the programs back from the same place.
+- The staging refuses a program that does not carry the version it claims,
+  and records the commit and the state of the tracked files in the release
+  evidence.
+- `packaging/windows/test-cargo-target.ps1` proves all of that, and CI runs
+  it.
+
+The 0.1.1 release is unaffected: its programs are the 0.1.1 build, and the
+0.1.1 release folder holds exactly those files.
 
 ### 0.1.2-beta.1 continuous integration
 
@@ -515,13 +560,21 @@ The setup is **not code signed**, and the release says so on its own page.
 
 ### 0.1.2-beta.1 gate decision
 
-The source gate is green, the tagged commit passed CI, the staged release
-resolves both runtime lookups against the pinned engine, the installer suite
-passed all 27 checks, the setup's SHA-256 was recomputed from the file on disk
-and matches its sidecar, the rebuilt payload is byte-identical to the build
-that was staged before the tag, and the setup is unsigned with the disclosure
-stated. XELOXY 0.1.2-beta.1 is published on GitHub Releases on that basis, as
-a prerelease, with 0.1.1 remaining the stable release. The release does not
-claim a public signature, SmartScreen reputation, cleared portrait rights, a
-live-desktop exercise of the takeover controls, or completion of the
-user-dependent checks listed above.
+The source gate was green, the tagged commit passed CI, the staged release
+resolved both runtime lookups against the pinned engine, the installer suite
+passed all 27 checks, the setup's SHA-256 was recomputed from the file on
+disk and matched its sidecar, and the setup is unsigned with the disclosure
+stated. XELOXY 0.1.2-beta.1 was published on GitHub Releases on that basis,
+as a prerelease, with 0.1.1 remaining the stable release.
+
+**The gate was not sound.** The checks above were all true, and none of them
+could tell that the setup carried the 0.1.1 programs: the staging read a
+different folder from the one cargo built into. The claim that the rebuilt
+payload was byte-identical was an artifact of that defect. The release was
+therefore **superseded rather than deleted**, its body now says so plainly,
+and `0.1.2-beta.2` was published in its place with the staging fixed and
+the version guard in place.
+
+The release does not claim a public signature, SmartScreen reputation,
+cleared portrait rights, a live-desktop exercise of the takeover controls, or
+completion of the user-dependent checks listed above.

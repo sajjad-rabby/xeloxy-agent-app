@@ -94,6 +94,8 @@ try {
         ($buildScript -match 'Join-Path \$ProgramFolder \$item\.File')
     Check "the release script refuses a program without the release version" `
         ($buildScript -match 'Test-ProgramContainsText \$source \$Version')
+    Check "no program is exempted from the version check" `
+        (-not ($buildScript -match 'CarriesVersion'))
 } finally {
     $env:CARGO_TARGET_DIR = $originalTargetDir
 }

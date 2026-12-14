@@ -104,21 +104,20 @@ try {
 }
 
 $required = @(
-  @{ File = "xeloxy.exe";           Name = "xeloxy.exe";           CarriesVersion = $true },
-  @{ File = "xeloxy-desktop.exe";   Name = "xeloxy-desktop.exe";   CarriesVersion = $true },
-  @{ File = "xeloxy-installer.exe"; Name = "xeloxy-installer.exe"; CarriesVersion = $true },
-  @{ File = "xeloxy-computer.exe";  Name = "xeloxy-computer.exe";  CarriesVersion = $false }
+  @{ File = "xeloxy.exe";           Name = "xeloxy.exe" },
+  @{ File = "xeloxy-desktop.exe";   Name = "xeloxy-desktop.exe" },
+  @{ File = "xeloxy-installer.exe"; Name = "xeloxy-installer.exe" },
+  @{ File = "xeloxy-computer.exe";  Name = "xeloxy-computer.exe" }
 )
 foreach ($item in $required) {
   $source = Join-Path $ProgramFolder $item.File
   if (-not (Test-Path -LiteralPath $source -PathType Leaf)) {
     throw "release binary missing: $source"
   }
-  # A release program carries the version it was built at. A program that
-  # does not is a program from another build, and staging it would publish
-  # a release that does not match its source. The native helper carries no
-  # version of its own, so it is covered by the folder the copy reads from.
-  if ($item.CarriesVersion -and -not (Test-ProgramContainsText $source $Version)) {
+  # Every program in a release carries the version it was built at. A
+  # program that does not is a program from another build, and staging it
+  # would publish a release that does not match its source.
+  if (-not (Test-ProgramContainsText $source $Version)) {
     throw "release binary does not carry the release version $Version : $source"
   }
 }

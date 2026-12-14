@@ -28,18 +28,33 @@ fn run() -> i32 {
             write_response(&writer, check_response());
             0
         }
+        [flag] if flag == "--version" => {
+            print!("{}", version_text());
+            0
+        }
         _ => {
             let writer = output_writer();
             write_response(
                 &writer,
                 Response::failure(
                     None,
-                    HelperError::invalid("usage: xeloxy-computer [--check]"),
+                    HelperError::invalid("usage: xeloxy-computer [--check|--version]"),
                 ),
             );
             2
         }
     }
+}
+
+/// The helper's own version, for a caller that needs to know which build it
+/// is talking to.
+///
+/// The setup carries one helper and one application, and a mismatch between
+/// them would be hard to diagnose from a log. The release gate checks that
+/// this text is in the shipped binary, so a release cannot carry a helper
+/// built at another version.
+fn version_text() -> String {
+    format!("xeloxy-computer {}\n", env!("CARGO_PKG_VERSION"))
 }
 
 fn serve() -> i32 {
@@ -386,5 +401,28 @@ fn read_next_line(reader: &mut impl BufRead, maximum: usize) -> io::Result<NextL
     match String::from_utf8(bytes) {
         Ok(line) => Ok(NextLine::Line(line)),
         Err(_) => Ok(NextLine::InvalidUtf8),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::version_text;
+
+    #[test]
+    fn the_version_text_carries_the_package_version() {
+        // The release gate checks that this text is in the shipped binary,
+        // so that a release cannot carry a helper built at another version.
+        // If this text stops carrying the version, the gate stops working,
+        // so it is checked here.
+        let text = version_text();
+        assert!(
+            text.contains(env!("CARGO_PKG_VERSION")),
+            "the version text does not carry the package version: {text}"
+        );
+        assert!(
+            text.starts_with("xeloxy-computer "),
+            "the version text does not name the helper: {text}"
+        );
+        assert!(text.ends_with('\n'), "the version text has no line break");
     }
 }

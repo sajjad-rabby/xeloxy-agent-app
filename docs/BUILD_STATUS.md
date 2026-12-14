@@ -229,7 +229,7 @@ without drawing it, so the click did nothing until something else redrew the
 page. The earlier `0.1.1` setup carried that defect and was withdrawn; the
 hash above is the rebuilt one.
 
-## 0.1.2-beta.1
+## 0.1.2-beta.1 — superseded
 
 The workspace package version is `0.1.2-beta.1` (`Cargo.toml`,
 `[workspace.package]`), and the desktop and plugin manifests carry the same
@@ -249,15 +249,60 @@ version. This is a **beta**: it is published so that people can test it, and
 | `CARGO_HOME` | `E:\Rust\cargo` |
 | Target | Windows x64, release profile |
 
-The tag sits directly on the build commit, so the binary corresponds exactly
-to the tagged source. Every commit after the tag changes only files under
-`docs/` and the repository's README.
+The tag sits directly on the build commit. Every commit after the tag changes
+only files under `docs/` and the repository's README. The binary does
+**not** correspond to the tagged source — see
+[The staging defect](#the-staging-defect) below.
 
 The release was built from the commit that repaired the repository's
 credential gate. The repair changed no shipped runtime code, and that was
 proved rather than assumed: the fourteen payload files were rebuilt from the
 tagged commit and every one of them is **byte-identical** to the build staged
 before the tag.
+
+> **This was later found to be false, and the record above is corrected
+> below.** The "byte-identical" result was an artifact of a packaging defect,
+> not evidence that the repair changed no runtime code. See
+> [The staging defect](#the-staging-defect) below.
+
+### The staging defect
+
+The release staging script read `<repository>\target\release`, while the
+build it ran wrote to `CARGO_TARGET_DIR`. On this build machine those were
+two different folders, so the script copied the **0.1.1** programs into the
+0.1.2-beta.1 release and recorded their checksums as if they were the
+beta's own.
+
+The evidence, read back from the published release folder and compared with
+both target folders:
+
+| Program | 0.1.1 release | 0.1.2-beta.1 release | What cargo had built |
+| --- | --- | --- | --- |
+| `xeloxy.exe` | `C9ECDEC4F87C…` | `C9ECDEC4F87C…` | `FD1DD3BDAEB0…` |
+| `xeloxy-desktop.exe` | `5D851C4D0798…` | `5D851C4D0798…` | `87E6F01D81A8…` |
+| `xeloxy-installer.exe` | `8D76A88D3184…` | `8D76A88D3184…` | `35A5F7E00670…` |
+| `xeloxy-computer.exe` | `9BCAF41B793D…` | `9BCAF41B793D…` | `7E36F77DEDC4…` |
+
+So the published beta.1 setup carried the 0.1.1 programs. The
+"byte-identical" rebuild result was true and meaningless: both stagings read
+the same stale folder. The source was correct — the tagged commit passed CI,
+and every change listed under "What changed in 0.1.2-beta.1" was in it — but
+none of it was in the setup that was published.
+
+The defect is fixed in the 0.1.2-beta.2 release:
+
+- `packaging/windows/cargo-target.ps1` resolves one target directory, from
+  `CARGO_TARGET_DIR` when it is set and `<repository>/target` otherwise.
+- `packaging/windows/build-release.ps1` passes that directory to cargo with
+  `--target-dir` and reads the programs back from the same place.
+- The staging refuses a program that does not carry the version it claims,
+  and records the commit and the state of the tracked files in the release
+  evidence.
+- `packaging/windows/test-cargo-target.ps1` proves all of that, and CI runs
+  it.
+
+The 0.1.1 release is unaffected: its programs are the 0.1.1 build, and the
+0.1.1 release folder holds exactly those files.
 
 ### Commands and results
 
