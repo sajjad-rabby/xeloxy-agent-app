@@ -134,7 +134,7 @@ rights clearance.
 
 ## Not exercised in release QA
 
-A live customer purchase/download, a clean Windows machine without WebView2,
-physical webcam and microphone hardware, a live desktop check against a real
-native helper, Arc A380 hardware, Kiri, and live Slack authentication were
-not exercised. They are recorded as not tested rather than passed.
+A clean Windows machine without WebView2, physical webcam and microphone
+hardware, a live desktop check against a real native helper, Arc A380
+hardware, Kiri, and live Slack authentication were not exercised. They are
+recorded as not tested rather than passed.
