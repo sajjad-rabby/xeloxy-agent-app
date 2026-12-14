@@ -38,14 +38,11 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install the pinned toolchain
-        # rust-toolchain.toml pins an exact MSVC version, so this runner and
-        # every contributor's machine use the same compiler and the same
-        # clippy. rustfmt and clippy are not in the minimal profile and have
-        # to be added.
-        run: |
-          rustup show active-toolchain
-          rustup component add rustfmt clippy
-          rustup target add wasm32-unknown-unknown
+        # rust-toolchain.toml pins the compiler version. This step pins the
+        # host as well and proves it, so the runner can never build the
+        # Windows resources with the GNU compiler by accident. The script is
+        # in the repository so a developer can run exactly what CI runs.
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/ci/install-toolchain.ps1
 
       - name: Cache the build
         uses: actions/cache@v4
@@ -54,9 +51,11 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          # The toolchain is part of the key: a target directory built by a
+          # different compiler is not worth restoring.
+          key: ${{ runner.os }}-cargo-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-
+            ${{ runner.os }}-cargo-${{ hashFiles('rust-toolchain.toml') }}-
 
       - name: Check the formatting
         run: cargo fmt --all -- --check

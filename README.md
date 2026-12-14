@@ -134,7 +134,11 @@ local engines, an FFT analyser, viseme frames and a ranked voice catalogue.
 git clone https://github.com/sajjad-rabby/xeloxy-agent-app.git
 cd xeloxy-agent-app
 
-# The toolchain is pinned in rust-toolchain.toml (stable MSVC).
+# The toolchain is pinned in rust-toolchain.toml. The desktop shell needs
+# the MSVC host; this script installs it and proves it is the compiler that
+# answers (the same script CI runs).
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/ci/install-toolchain.ps1
+
 cargo build --release --workspace
 
 # Start the UI, the engine supervisor and the MCP hub.

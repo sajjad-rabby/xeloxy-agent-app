@@ -18,9 +18,18 @@ part of the contributor team — see [Getting set up](#getting-set-up).
 You will have been added as a collaborator with write access to `main`.
 
 1. **Clone.** The repository URL is in your invitation email.
-2. **Install the toolchain.** `rust-toolchain.toml` pins an exact MSVC
-   toolchain version. `rustup` picks it up on the first build. Node 24 is
-   needed for the interface tests and the computer plugin.
+2. **Install the toolchain.** `rust-toolchain.toml` pins an exact compiler
+   version, and the desktop shell needs the **MSVC** host: the Tauri
+   resource compiler and the linker both come from the Visual Studio Build
+   Tools, and a GNU host cannot produce the Windows resources the installer
+   carries. On a normal Windows machine `rustup` already defaults to MSVC.
+   If yours does not, run the same script CI runs — it reads the pin out of
+   `rust-toolchain.toml`, installs the exact MSVC toolchain, selects it and
+   proves it is the compiler that answers:
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File tools/ci/install-toolchain.ps1
+   ```
+   Node 24 is needed for the interface tests and the computer plugin.
 3. **Read the three documents that matter.**
    - [`docs/DEVELOPMENT_LAYOUT.md`](docs/DEVELOPMENT_LAYOUT.md) — where the
      three trees are and what belongs in each.
@@ -35,6 +44,21 @@ You will have been added as a collaborator with write access to `main`.
 5. **Run the four gates** (below), open the pull request, and wait for CI.
 6. **Ask for a review.** The maintainer reviews and merges every pull
    request. Nobody's own push merges itself.
+
+### The compiler is pinned, and it is checked
+
+The pin is an exact version, not `stable`. A floating channel lets the
+compiler change underneath the tree, so a contributor's machine and CI run
+different compilers and a lint one enforces can pass on one and fail on the
+other.
+
+The host triple is deliberately **not** written into `rust-toolchain.toml`.
+Some `rustup` versions refuse to parse a channel that carries a target tuple
+and fail with *"target tuple in channel name"*, which is what broke CI once.
+The version is pinned in the file; the host is pinned and proven by
+`tools/ci/install-toolchain.ps1`, which is the same script CI runs. If the
+compiler that answers is not the MSVC one, that script stops with the reason
+instead of letting the build fail later with a confusing linker error.
 
 ### How the gates are enforced
 
@@ -68,7 +92,7 @@ scripts honour both.
 
 | | |
 | --- | --- |
-| Toolchain | `rust-toolchain.toml` pins an exact MSVC toolchain version. Nothing else needs installing. |
+| Toolchain | `rust-toolchain.toml` pins an exact compiler version, and `tools/ci/install-toolchain.ps1` pins and proves the MSVC host. Nothing else needs installing. |
 | Layout | The three trees in [`docs/DEVELOPMENT_LAYOUT.md`](docs/DEVELOPMENT_LAYOUT.md). |
 | Secrets | Credentials live in the OS vault and in a private secrets folder outside the repository. They never enter the repository. |
 | Branches | `main` is the released line and the only long-lived branch. Everything else is a short-lived feature branch that opens a pull request. |

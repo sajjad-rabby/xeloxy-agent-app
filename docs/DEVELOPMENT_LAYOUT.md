@@ -160,6 +160,17 @@ Nothing is installed twice. The Rust toolchain is the one `rustup` already
 manages; `rust-toolchain.toml` pins which one that is, so a fresh clone
 builds with the right toolchain and nothing else.
 
+The pinned toolchain is the **MSVC** one. The desktop shell is a Tauri
+application, and on Windows the resource compiler and the linker both come
+from the Visual Studio Build Tools; a GNU host cannot produce the Windows
+resources the installer carries. The version lives in
+`rust-toolchain.toml` and the host is installed and checked by
+`tools/ci/install-toolchain.ps1`, which is the script CI runs:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/ci/install-toolchain.ps1
+```
+
 ```powershell
 cargo --version
 rustc --version
