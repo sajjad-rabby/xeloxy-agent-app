@@ -41,6 +41,16 @@ pub(crate) mod test_support {
     //! The guard comes from `xeloxy-security` so it also serializes against
     //! the tests in other crates, not only against the tests in this one.
     pub use xeloxy_security::test_support::vault_guard;
+
+    /// A fake Slack bot token for the connector tests.
+    ///
+    /// The `xoxb-` prefix and the long tail are kept, so the value still
+    /// matches the Slack redaction rule if it ever reaches a log. The literal
+    /// is assembled at run time, so no single string in the source reads like
+    /// a credential to a scanner that reads the repository as text.
+    pub fn fixture_slack_token() -> String {
+        format!("xoxb-{}", "XELOXY-FIXTURE-NOT-A-KEY-0123456789")
+    }
 }
 
 /// How a connector reaches its service.

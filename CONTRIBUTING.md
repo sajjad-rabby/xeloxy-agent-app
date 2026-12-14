@@ -114,12 +114,47 @@ node --test tools/ui-smoke/*.test.mjs
 | --- | --- |
 | `fmt` | The file is formatted the way the rest of the tree is. |
 | `clippy` | No new lint. Warnings are errors. |
-| `cargo test` | The whole workspace: 1,350 passing tests across 21 crates. |
+| `cargo test` | The whole workspace: 1,345 passing tests across 21 crates. |
 | `ui-smoke` | The interface itself, driven in the real WebView2 shell. |
 
 `--no-fail-fast` is the flag CI uses too. It lets the suite report every
 failure in one run instead of stopping at the first one, so one round trip
 shows the whole picture.
+
+### The secret scanner
+
+Two more checks guard the credentials. They are not part of the four gates
+because they need a staged change rather than a working tree.
+
+```powershell
+# the gate: read the staged content and refuse anything that looks like a key
+tools/security/scan-staged-secrets.ps1
+
+# the gate's own test: plant one credential of each family in a throwaway
+# repository and check that the scanner still refuses them
+tools/security/test-scan-staged-secrets.ps1
+```
+
+The scanner reads the **staged** content, not the working tree, so a key that
+is still an unstaged edit is not reported and a key that is staged always is.
+CI runs the same gate over the whole tree and runs the self-test on every
+build.
+
+The self-test matters more than it looks. The scanner once tested whether a
+file existed by asking `git cat-file` for it and looking at the *output*;
+that command prints nothing, so every file was skipped and the gate passed
+on anything. The self-test is what catches that class of fault.
+
+A test fixture that has to look like a credential is assembled at run time
+rather than written as one literal, the same way the security crate already
+does it:
+
+```rust
+let key = format!("nvapi-{}", "XELOXY-FIXTURE-NOT-A-KEY-0123456789");
+```
+
+The prefix and a long tail are kept, so the value still trips the redaction
+rule if it ever reaches a log.
 
 ### The interface needs the shell running
 
@@ -278,6 +313,8 @@ message or in the document it changes, not in a separate channel.
 - [ ] `cargo clippy --workspace --all-targets -- -D warnings`
 - [ ] `cargo test --workspace --no-fail-fast`
 - [ ] `node --test tools/ui-smoke/*.test.mjs` (with the shell running)
+- [ ] `tools/security/scan-staged-secrets.ps1` over the staged files
+- [ ] `tools/security/test-scan-staged-secrets.ps1` still passes
 - [ ] No secret, no profile file, no run log and no screenshot of somebody
       else's machine in the diff
 - [ ] `docs/` updated where the change makes a document wrong

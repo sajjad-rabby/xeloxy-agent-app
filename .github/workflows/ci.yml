@@ -69,6 +69,21 @@ jobs:
         # takes a round trip per failure.
         run: cargo test --workspace --no-fail-fast
 
+      - name: Check the secret scanner still works
+        # The scanner is the repository's credential gate. A gate that quietly
+        # stops looking is worse than no gate, because it reports that
+        # everything is fine. Its self-test plants one credential of each
+        # family in a throwaway repository and checks that the scanner still
+        # refuses them.
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools/security/test-scan-staged-secrets.ps1
+
+      - name: Scan the tree for credentials
+        # The scanner reads the staged content, so the whole tree is staged
+        # first. Nothing is committed: this step only reads.
+        run: |
+          git add -A
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools/security/scan-staged-secrets.ps1
+
   interface:
     name: interface unit tests
     runs-on: windows-latest

@@ -15,13 +15,24 @@
 param(
     # Report the findings and set a non-zero exit code without reading the
     # staged content. Used to check the scanner itself.
-    [switch]$WhatIfOnly
+    [switch]$WhatIfOnly,
+
+    # The repository to scan. It defaults to the one this script lives in.
+    # The self-test points it at a throwaway repository, so the gate can be
+    # proved to fail on a planted credential without planting one in the
+    # real tree.
+    [string]$Repository = ''
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-$repository = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$repository = if ($Repository) {
+    (Resolve-Path $Repository).Path
+}
+else {
+    (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+}
 Push-Location $repository
 try {
     # The named patterns are the ones that matter for this project and the
@@ -78,11 +89,27 @@ try {
             Pattern = '\b[0-9A-Za-z]{22}=='
             Note = 'a store credential belongs outside the repository'
         }
+        @{
+            # The shape of a real Slack bot token: `xoxb-`, two numeric
+            # blocks and a 24-character tail. The test fixtures spell
+            # `xoxb-mock-token` and do not match, so the rule can stay exact
+            # instead of banning the word.
+            Name = 'Slack bot token'
+            Pattern = '\bxoxb-[0-9]{10,13}-[0-9]{10,13}-[A-Za-z0-9]{24}'
+            Note = 'a Slack credential belongs in the vault, never in the repository'
+        }
+        @{
+            # A Slack app-level token: `xapp-`, one digit, then the tail.
+            Name = 'Slack app-level token'
+            Pattern = '\bxapp-[0-9]-[A-Za-z0-9]{10,}'
+            Note = 'a Slack credential belongs in the vault, never in the repository'
+        }
     )
 
     # Files that are allowed to hold the words the patterns look for
     # without holding a secret. The scanner's own source is here because it
-    # has to spell the patterns out.
+    # has to spell the patterns out. Its self-test assembles the credentials
+    # it plants at run time, so it does not need to be allowed here.
     $allowed = @(
         'tools/security/scan-staged-secrets.ps1'
     )
@@ -100,7 +127,11 @@ try {
             continue
         }
         # A file that was deleted cannot carry a secret into the commit.
-        if (-not (git cat-file -e ":$path" 2>$null)) {
+        # `git cat-file -e` prints nothing, so only its exit code says
+        # whether the path exists in the index. Testing the output instead
+        # would skip every file, and the gate would pass on anything.
+        git cat-file -e ":$path" 2>$null
+        if ($LASTEXITCODE -ne 0) {
             continue
         }
         $content = git show ":$path" 2>$null

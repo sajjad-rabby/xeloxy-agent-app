@@ -462,7 +462,10 @@ mod tests {
     #[test]
     fn redacts_bearer_headers() {
         let redactor = Redactor::new();
-        let out = redactor.redact("Authorization: Bearer abcdefghijklmnopqrstuvwxyz");
-        assert!(!out.contains("abcdefghijklmnopqrstuvwxyz"));
+        // The value is assembled at run time, so the source holds no literal
+        // that reads like a credential to a scanner that reads the text.
+        let secret = "XELOXY-FIXTURE-NOT-A-KEY-0123456789";
+        let out = redactor.redact(&format!("Authorization: Bearer {secret}"));
+        assert!(!out.contains(secret));
     }
 }

@@ -382,9 +382,10 @@ mod tests {
 
     #[test]
     fn client_debug_never_leaks_the_token() {
-        let client = SlackClient::new("https://slack.com/api", "xoxb-super-secret");
+        let token = crate::test_support::fixture_slack_token();
+        let client = SlackClient::new("https://slack.com/api", token.clone());
         let rendered = format!("{client:?}");
-        assert!(!rendered.contains("xoxb-super-secret"));
+        assert!(!rendered.contains(&token));
         assert!(rendered.contains("redacted"));
     }
 

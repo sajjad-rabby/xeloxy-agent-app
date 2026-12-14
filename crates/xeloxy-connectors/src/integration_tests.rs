@@ -10,6 +10,7 @@ use crate::slack::oauth::SlackOAuthConfig;
 use crate::slack::scopes;
 use crate::slack::store::{SlackToken, SlackTokenStore};
 use crate::slack::{SlackConnector, SlackError, SlackOperation, SlackPolicy};
+use crate::test_support::fixture_slack_token;
 
 fn token_from(response: &crate::slack::oauth::SlackTokenResponse) -> SlackToken {
     SlackToken {
@@ -38,7 +39,8 @@ fn token_from(response: &crate::slack::oauth::SlackTokenResponse) -> SlackToken 
 #[tokio::test]
 async fn oauth_exchange_returns_a_usable_installation() {
     let mock = MockSlack::start().await;
-    mock.state.add_oauth_code("code-123", "xoxb-mock-token");
+    let token = fixture_slack_token();
+    mock.state.add_oauth_code("code-123", &token);
 
     let config = SlackOAuthConfig::new("123.456", "client-secret", "http://127.0.0.1/callback")
         .with_oauth_base(mock.oauth_base())
@@ -50,7 +52,7 @@ async fn oauth_exchange_returns_a_usable_installation() {
         .expect("exchange should succeed");
 
     assert!(response.ok);
-    assert_eq!(response.access_token.as_deref(), Some("xoxb-mock-token"));
+    assert_eq!(response.access_token.as_deref(), Some(token.as_str()));
     assert_eq!(response.team.as_ref().unwrap().name, "Mock Workspace");
     assert!(scopes::scope_allows(
         &scopes::parse_scope_string(response.scope.as_deref().unwrap()),
@@ -77,10 +79,11 @@ async fn oauth_exchange_reports_a_bad_code() {
 #[tokio::test]
 async fn connector_lists_channels_through_the_mock() {
     let mock = MockSlack::start().await;
+    let token = fixture_slack_token();
     let connector = SlackConnector::new(
-        SlackClient::new(mock.base_url.clone(), "xoxb-mock-token"),
+        SlackClient::new(mock.base_url.clone(), token.clone()),
         SlackToken {
-            access_token: "xoxb-mock-token".into(),
+            access_token: token,
             refresh_token: None,
             token_type: "bot".into(),
             scopes: vec![
@@ -124,10 +127,11 @@ async fn connector_lists_channels_through_the_mock() {
 #[tokio::test]
 async fn a_missing_scope_blocks_the_operation_before_the_network_call() {
     let mock = MockSlack::start().await;
+    let token = fixture_slack_token();
     let connector = SlackConnector::new(
-        SlackClient::new(mock.base_url.clone(), "xoxb-mock-token"),
+        SlackClient::new(mock.base_url.clone(), token.clone()),
         SlackToken {
-            access_token: "xoxb-mock-token".into(),
+            access_token: token,
             refresh_token: None,
             token_type: "bot".into(),
             scopes: vec!["channels:read".into()],
@@ -155,10 +159,11 @@ async fn a_missing_scope_blocks_the_operation_before_the_network_call() {
 #[tokio::test]
 async fn posting_a_message_needs_approval_and_then_succeeds() {
     let mock = MockSlack::start().await;
+    let token = fixture_slack_token();
     let mut connector = SlackConnector::new(
-        SlackClient::new(mock.base_url.clone(), "xoxb-mock-token"),
+        SlackClient::new(mock.base_url.clone(), token.clone()),
         SlackToken {
-            access_token: "xoxb-mock-token".into(),
+            access_token: token,
             refresh_token: None,
             token_type: "bot".into(),
             scopes: vec!["channels:read".into(), "chat:write".into()],
@@ -201,10 +206,11 @@ async fn posting_a_message_needs_approval_and_then_succeeds() {
 #[tokio::test]
 async fn uploading_a_file_needs_approval_and_then_succeeds() {
     let mock = MockSlack::start().await;
+    let token = fixture_slack_token();
     let mut connector = SlackConnector::new(
-        SlackClient::new(mock.base_url.clone(), "xoxb-mock-token"),
+        SlackClient::new(mock.base_url.clone(), token.clone()),
         SlackToken {
-            access_token: "xoxb-mock-token".into(),
+            access_token: token,
             refresh_token: None,
             token_type: "bot".into(),
             scopes: vec!["files:write".into()],
@@ -243,10 +249,11 @@ async fn a_denied_connector_permission_blocks_every_operation() {
     let mut permissions = PermissionSet::default_agent();
     permissions.refuse(xeloxy_security::Capability::Connector);
 
+    let token = fixture_slack_token();
     let connector = SlackConnector::new(
-        SlackClient::new(mock.base_url.clone(), "xoxb-mock-token"),
+        SlackClient::new(mock.base_url.clone(), token.clone()),
         SlackToken {
-            access_token: "xoxb-mock-token".into(),
+            access_token: token,
             refresh_token: None,
             token_type: "bot".into(),
             scopes: vec!["channels:read".into()],
@@ -307,21 +314,20 @@ async fn revoking_a_token_is_recorded_by_the_service() {
     let config = SlackOAuthConfig::new("123.456", "client-secret", "http://127.0.0.1/callback")
         .with_api_base(mock.base_url.clone());
 
-    config
-        .revoke("xoxb-mock-token")
-        .await
-        .expect("revoke should succeed");
+    let token = fixture_slack_token();
+    config.revoke(&token).await.expect("revoke should succeed");
 
     let revoked = mock.state.revoked_tokens();
     assert_eq!(revoked.len(), 1);
-    assert_eq!(revoked[0], "xoxb-mock-token");
+    assert_eq!(revoked[0], token);
 }
 
 #[cfg(windows)]
 #[tokio::test]
 async fn a_token_survives_a_vault_round_trip() {
     let mock = MockSlack::start().await;
-    mock.state.add_oauth_code("code-abc", "xoxb-round-trip");
+    let fixture = fixture_slack_token();
+    mock.state.add_oauth_code("code-abc", &fixture);
 
     let config = SlackOAuthConfig::new("123.456", "client-secret", "http://127.0.0.1/callback")
         .with_oauth_base(mock.oauth_base());
@@ -340,7 +346,7 @@ async fn a_token_survives_a_vault_round_trip() {
     let store = SlackTokenStore::with_vault(vault);
     store.save(&token).expect("save");
     let loaded = store.load("T-MOCK").expect("load");
-    assert_eq!(loaded.access_token, "xoxb-round-trip");
+    assert_eq!(loaded.access_token, token.access_token);
     assert_eq!(loaded.workspace_name, "Mock Workspace");
     assert!(loaded.scopes.contains(&"channels:read".to_string()));
 

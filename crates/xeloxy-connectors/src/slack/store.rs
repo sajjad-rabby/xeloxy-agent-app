@@ -200,7 +200,7 @@ mod tests {
 
     fn sample_token() -> SlackToken {
         SlackToken {
-            access_token: "xoxb-test-token".to_string(),
+            access_token: crate::test_support::fixture_slack_token(),
             refresh_token: None,
             token_type: "bot".to_string(),
             scopes: vec!["channels:read".to_string()],
@@ -243,7 +243,7 @@ mod tests {
     fn token_debug_never_leaks_the_access_token() {
         let token = sample_token();
         let rendered = format!("{token:?}");
-        assert!(!rendered.contains("xoxb-test-token"));
+        assert!(!rendered.contains(&token.access_token));
         assert!(rendered.contains("redacted"));
     }
 
@@ -263,7 +263,7 @@ mod tests {
         assert!(store.contains("T123"));
 
         let loaded = store.load("T123").expect("load should succeed");
-        assert_eq!(loaded.access_token, "xoxb-test-token");
+        assert_eq!(loaded.access_token, token.access_token);
         assert_eq!(loaded.workspace_name, "Acme");
 
         assert!(store.delete("T123").expect("delete should succeed"));

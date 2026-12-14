@@ -385,7 +385,7 @@ mod tests {
 
     fn token_with(scopes: &[&str]) -> SlackToken {
         SlackToken {
-            access_token: "xoxb-test".to_string(),
+            access_token: crate::test_support::fixture_slack_token(),
             refresh_token: None,
             token_type: "bot".to_string(),
             scopes: scopes.iter().map(|s| s.to_string()).collect(),
@@ -401,7 +401,10 @@ mod tests {
 
     fn connector(scopes: &[&str], policy: SlackPolicy) -> SlackConnector {
         SlackConnector::new(
-            SlackClient::new("http://127.0.0.1:1/api", "xoxb-test"),
+            SlackClient::new(
+                "http://127.0.0.1:1/api",
+                crate::test_support::fixture_slack_token(),
+            ),
             token_with(scopes),
             policy,
         )
