@@ -578,7 +578,9 @@ pub fn validate_actions(actions: &[Action]) -> Result<(), HelperError> {
             Action::Scroll {
                 delta_x, delta_y, ..
             } => {
-                if delta_x.abs() > MAX_SCROLL_DELTA || delta_y.abs() > MAX_SCROLL_DELTA {
+                if delta_x.unsigned_abs() > MAX_SCROLL_DELTA as u32
+                    || delta_y.unsigned_abs() > MAX_SCROLL_DELTA as u32
+                {
                     return Err(HelperError::invalid("scroll delta is out of range"));
                 }
                 if *delta_x == 0 && *delta_y == 0 {
@@ -870,6 +872,28 @@ mod tests {
                 "process_start_time": "789"
             })
         );
+    }
+
+    #[test]
+    fn extreme_scroll_deltas_are_rejected_without_panicking() {
+        // i32::MIN.abs() panics in debug builds and wraps negative in
+        // release, which used to let the most extreme delta through.
+        for delta in [i32::MIN, i32::MAX, MAX_SCROLL_DELTA + 1] {
+            let actions = [Action::Scroll {
+                x: 0,
+                y: 0,
+                delta_x: 0,
+                delta_y: delta,
+            }];
+            assert!(validate_actions(&actions).is_err(), "delta {delta}");
+        }
+        let actions = [Action::Scroll {
+            x: 0,
+            y: 0,
+            delta_x: 0,
+            delta_y: -120,
+        }];
+        assert!(validate_actions(&actions).is_ok());
     }
 
     #[test]

@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use xeloxy_core::{ApiStyle, ChatMessage, ImagePart, ProviderDefinition, Result, XeloxyError};
 
 use crate::breaker::FailureClass;
+use crate::catalog::{is_placeholder_base_url, placeholder_base_url_error};
 
 /// What a provider call reported back.
 ///
@@ -157,6 +158,10 @@ pub struct ProviderClient {
     base_url: String,
     api_key: Option<String>,
     style: ApiStyle,
+    /// Set when the definition's base URL is a catalogue placeholder
+    /// template. Every call then fails before anything is sent, so a real
+    /// credential can never reach a template host.
+    placeholder: Option<String>,
 }
 
 impl ProviderClient {
@@ -165,11 +170,58 @@ impl ProviderClient {
             .timeout(std::time::Duration::from_secs(60))
             .build()
             .unwrap_or_default();
+        let placeholder = is_placeholder_base_url(&def.base_url)
+            .then(|| placeholder_base_url_error(&def.id, &def.base_url));
         Self {
             http,
             base_url: def.base_url.trim_end_matches('/').to_string(),
             api_key,
             style: def.api_style,
+            placeholder,
+        }
+    }
+
+    /// Build a client, refusing a placeholder-template base URL outright.
+    ///
+    /// [`ProviderClient::new`] keeps its infallible signature for existing
+    /// callers, but a client built that way still refuses every call; this
+    /// constructor surfaces the problem at build time instead.
+    pub fn try_new(
+        def: &ProviderDefinition,
+        api_key: Option<String>,
+    ) -> std::result::Result<Self, ProviderError> {
+        if is_placeholder_base_url(&def.base_url) {
+            return Err(ProviderError::transport(placeholder_base_url_error(
+                &def.id,
+                &def.base_url,
+            )));
+        }
+        Ok(Self::new(def, api_key))
+    }
+
+    /// Fail before sending when this client points at a placeholder host.
+    fn ensure_connectable(&self) -> std::result::Result<(), ProviderError> {
+        match &self.placeholder {
+            Some(message) => Err(ProviderError::transport(message.clone())),
+            None => Ok(()),
+        }
+    }
+
+    /// Attach the credential in the header shape the provider expects.
+    ///
+    /// The key never goes in the URL: a query-string key is copied into
+    /// reqwest error messages, logs and proxies. Gemini takes
+    /// `x-goog-api-key`, Anthropic `x-api-key`, the rest a bearer token.
+    fn authorize(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        let Some(key) = &self.api_key else {
+            return request;
+        };
+        match self.style {
+            ApiStyle::Anthropic => request
+                .header("x-api-key", key)
+                .header("anthropic-version", "2023-06-01"),
+            ApiStyle::Gemini => request.header("x-goog-api-key", key),
+            _ => request.header("Authorization", format!("Bearer {key}")),
         }
     }
 
@@ -204,7 +256,10 @@ impl ProviderClient {
         let body = self.chat_body(model, messages, temperature, max_tokens, false, effort);
         let response = self.post(self.completions_path(), &body).await?;
         let value: Value = response.json().await.map_err(|e| {
-            ProviderError::transport(format!("provider returned invalid JSON: {e}"))
+            ProviderError::transport(format!(
+                "provider returned invalid JSON: {}",
+                e.without_url()
+            ))
         })?;
         let text = extract_text(&value, self.style)
             .ok_or_else(|| ProviderError::transport("provider response had no text".to_string()))?;
@@ -254,8 +309,9 @@ impl ProviderClient {
         let mut stream = response.bytes_stream();
         use futures_util::StreamExt;
         while let Some(chunk) = stream.next().await {
-            let chunk =
-                chunk.map_err(|e| ProviderError::transport(format!("stream read failed: {e}")))?;
+            let chunk = chunk.map_err(|e| {
+                ProviderError::transport(format!("stream read failed: {}", e.without_url()))
+            })?;
             if ttft_ms.is_none() {
                 ttft_ms = Some(started.elapsed().as_millis() as u64);
             }
@@ -288,20 +344,19 @@ impl ProviderClient {
     /// reasoning effort levels and whether images are accepted. A provider
     /// that reports only an id still yields a usable entry.
     pub async fn list_model_details(&self) -> Result<Vec<DiscoveredModel>> {
+        self.ensure_connectable().map_err(XeloxyError::from)?;
         let url = format!("{}/models", self.base_url);
-        let mut request = self.http.get(&url);
-        if let Some(key) = &self.api_key {
-            request = request.header("Authorization", format!("Bearer {key}"));
-        }
-        let response = request
-            .send()
-            .await
-            .map_err(|e| XeloxyError::Engine(format!("list_models request failed: {e}")))?;
+        let request = self.authorize(self.http.get(&url));
+        let response = request.send().await.map_err(|e| {
+            XeloxyError::Engine(format!("list_models request failed: {}", e.without_url()))
+        })?;
         ensure_status(response.status()).map_err(XeloxyError::from)?;
-        let value: Value = response
-            .json()
-            .await
-            .map_err(|e| XeloxyError::Engine(format!("list_models returned invalid JSON: {e}")))?;
+        let value: Value = response.json().await.map_err(|e| {
+            XeloxyError::Engine(format!(
+                "list_models returned invalid JSON: {}",
+                e.without_url()
+            ))
+        })?;
         let items = value
             .get("data")
             .and_then(|d| d.as_array())
@@ -372,7 +427,10 @@ impl ProviderClient {
         let body = self.vision_body(model, system, prompt, images, temperature, max_tokens);
         let response = self.post(self.completions_path(), &body).await?;
         let value: Value = response.json().await.map_err(|e| {
-            ProviderError::transport(format!("provider returned invalid JSON: {e}"))
+            ProviderError::transport(format!(
+                "provider returned invalid JSON: {}",
+                e.without_url()
+            ))
         })?;
         let text = extract_text(&value, self.style)
             .ok_or_else(|| ProviderError::transport("provider response had no text"))?;
@@ -566,6 +624,7 @@ impl ProviderClient {
         path: &str,
         body: &Value,
     ) -> std::result::Result<reqwest::Response, ProviderError> {
+        self.ensure_connectable()?;
         let url = if self.style == ApiStyle::Gemini {
             format!(
                 "{}/models/{}:generateContent",
@@ -576,31 +635,13 @@ impl ProviderClient {
             format!("{}{}", self.base_url, path)
         };
 
-        let mut request = self.http.post(&url).json(body);
-        match self.style {
-            ApiStyle::Anthropic => {
-                if let Some(key) = &self.api_key {
-                    request = request
-                        .header("x-api-key", key)
-                        .header("anthropic-version", "2023-06-01");
-                }
-            }
-            ApiStyle::Gemini => {
-                if let Some(key) = &self.api_key {
-                    request = request.query(&[("key", key)]);
-                }
-            }
-            _ => {
-                if let Some(key) = &self.api_key {
-                    request = request.header("Authorization", format!("Bearer {key}"));
-                }
-            }
-        }
+        let request = self.authorize(self.http.post(&url).json(body));
 
-        let response = request
-            .send()
-            .await
-            .map_err(|e| ProviderError::transport(format!("provider request failed: {e}")))?;
+        let response = request.send().await.map_err(|e| {
+            // `without_url`: the URL must never ride into an error message,
+            // where it would be logged and shown.
+            ProviderError::transport(format!("provider request failed: {}", e.without_url()))
+        })?;
         ensure_status(response.status())?;
         Ok(response)
     }
@@ -899,5 +940,131 @@ mod tests {
             extract_text(&value, ApiStyle::OpenAiCompatible).as_deref(),
             Some("thinking")
         );
+    }
+    /// Serve one HTTP request on loopback and return what arrived, so a
+    /// test can see exactly where the credential was put.
+    fn capture_one_request(
+        response_body: &'static str,
+    ) -> (String, std::sync::mpsc::Receiver<String>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback");
+        let addr = listener.local_addr().expect("local addr");
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let mut received = Vec::new();
+            let mut buffer = [0u8; 4096];
+            // Read until the headers and the whole body have arrived.
+            loop {
+                let read = stream.read(&mut buffer).expect("read request");
+                if read == 0 {
+                    break;
+                }
+                received.extend_from_slice(&buffer[..read]);
+                let text = String::from_utf8_lossy(&received).to_string();
+                if let Some((headers, body)) = text.split_once("\r\n\r\n") {
+                    let length: usize = headers
+                        .lines()
+                        .find_map(|line| {
+                            line.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .and_then(|value| value.trim().parse().ok())
+                        })
+                        .unwrap_or(0);
+                    if body.len() >= length {
+                        break;
+                    }
+                }
+            }
+            let _ = tx.send(String::from_utf8_lossy(&received).to_string());
+            let response = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                response_body.len(),
+                response_body
+            );
+            let _ = stream.write_all(response.as_bytes());
+        });
+        (format!("http://{addr}"), rx)
+    }
+
+    #[tokio::test]
+    async fn the_gemini_key_travels_in_a_header_never_the_url() {
+        let (base, captured) =
+            capture_one_request(r#"{"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}"#);
+        let mut def = a_test_provider(ApiStyle::Gemini);
+        def.base_url = base;
+        let client = ProviderClient::new(&def, Some("gemini-secret-key".to_string()));
+        let (text, _) = client
+            .chat_observed("gemini-test", &[ChatMessage::user("hello")], 0.2, 64, None)
+            .await
+            .expect("the call succeeds");
+        assert_eq!(text, "hi");
+
+        let request = captured.recv().expect("the request was captured");
+        let request_line = request.lines().next().unwrap_or_default();
+        assert!(
+            !request_line.contains("gemini-secret-key"),
+            "key leaked into the request line: {request_line}"
+        );
+        assert!(
+            !request_line.contains("key="),
+            "request line: {request_line}"
+        );
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("x-goog-api-key: gemini-secret-key"),
+            "the key must arrive as the x-goog-api-key header:\n{request}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_gemini_call_never_puts_the_key_in_the_error() {
+        let mut def = a_test_provider(ApiStyle::Gemini);
+        // Nothing listens on port 1, so the transport fails at once.
+        def.base_url = "http://127.0.0.1:1".to_string();
+        let client = ProviderClient::new(&def, Some("gemini-secret-key".to_string()));
+        let error = client
+            .chat_observed("gemini-test", &[ChatMessage::user("hello")], 0.2, 64, None)
+            .await
+            .expect_err("the call must fail");
+        assert!(
+            !error.message.contains("gemini-secret-key"),
+            "key leaked into the error: {}",
+            error.message
+        );
+        assert!(
+            !error.message.contains("127.0.0.1"),
+            "the URL must be stripped from the error: {}",
+            error.message
+        );
+    }
+
+    #[tokio::test]
+    async fn a_placeholder_provider_is_refused_before_anything_is_sent() {
+        for base in [
+            "https://YOUR-RESOURCE.openai.azure.com/openai",
+            "https://your-workspace.cloud.databricks.com/serving-endpoints",
+            "https://api.cloudflare.com/client/v4/accounts/ACCOUNT/ai/run",
+        ] {
+            let mut def = a_test_provider(ApiStyle::OpenAiCompatible);
+            def.id = "placeholder".to_string();
+            def.base_url = base.to_string();
+            assert!(
+                ProviderClient::try_new(&def, Some("real-key".to_string())).is_err(),
+                "try_new must refuse {base}"
+            );
+            let client = ProviderClient::new(&def, Some("real-key".to_string()));
+            let error = client
+                .chat_observed("model", &[ChatMessage::user("hello")], 0.2, 64, None)
+                .await
+                .expect_err("a placeholder client must refuse to send");
+            assert!(
+                error.message.contains("placeholder"),
+                "clear error for {base}: {}",
+                error.message
+            );
+            assert!(client.list_models().await.is_err());
+        }
     }
 }

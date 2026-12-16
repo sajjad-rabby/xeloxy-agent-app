@@ -15,7 +15,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use chrono::{DateTime, Datelike, Duration, Local, TimeZone, Timelike};
+use chrono::{DateTime, Datelike, Duration, Local, LocalResult, NaiveDateTime, TimeZone, Timelike};
 use redb::{Database, ReadableTable, TableDefinition};
 use serde::{Deserialize, Serialize};
 use xeloxy_core::{Result, XeloxyError};
@@ -126,21 +126,53 @@ fn next_local_time(
     minute: u32,
     matches: impl Fn(DateTime<Local>) -> bool,
 ) -> Option<i64> {
-    let now = Local.timestamp_millis_opt(now_ms).single()?;
+    next_local_time_in(&Local, now_ms, hour, minute, matches)
+}
+
+/// Resolve one wall time in a zone.
+///
+/// A wall time can name no instant at all (the spring-forward gap, when
+/// 02:30 never happens) or two instants (the fall-back overlap, when
+/// 01:30 happens twice). The overlap resolves to the earlier instant; the
+/// gap resolves to `None` so the caller can move to the next candidate
+/// day. Neither may abort the whole search: an automation that silently
+/// never runs again after a clock change is the failure this prevents.
+fn resolve_wall_time<Tz: TimeZone>(zone: &Tz, wall: NaiveDateTime) -> Option<DateTime<Tz>> {
+    match wall.and_local_timezone(zone.clone()) {
+        LocalResult::Single(moment) => Some(moment),
+        LocalResult::Ambiguous(earlier, _later) => Some(earlier),
+        LocalResult::None => None,
+    }
+}
+
+/// [`next_local_time`] in an arbitrary zone, so the clock-change behaviour
+/// is testable without depending on the machine's zone.
+fn next_local_time_in<Tz: TimeZone>(
+    zone: &Tz,
+    now_ms: i64,
+    hour: u32,
+    minute: u32,
+    matches: impl Fn(DateTime<Tz>) -> bool,
+) -> Option<i64> {
+    let now = zone.timestamp_millis_opt(now_ms).earliest()?;
     let hour = hour.min(23);
     let minute = minute.min(59);
 
-    /* The candidate is built in the local zone, so the wall time is the one
-    the person asked for. */
+    /* The candidate is built in the zone, so the wall time is the one the
+    person asked for. Fifteen days covers a weekly schedule whose day
+    this week falls in the spring-forward gap: asked for the day after
+    its weekday, its next real slot is thirteen days on. */
     let mut day = now.date_naive();
-    for _ in 0..8 {
-        let candidate = day
-            .and_hms_opt(hour, minute, 0)?
-            .and_local_timezone(Local)
-            .single()?;
-        if candidate > now && matches(candidate) {
-            return Some(candidate.timestamp_millis());
+    for _ in 0..15 {
+        if let Some(candidate) = day
+            .and_hms_opt(hour, minute, 0)
+            .and_then(|wall| resolve_wall_time(zone, wall))
+        {
+            if candidate > now && matches(candidate.clone()) {
+                return Some(candidate.timestamp_millis());
+            }
         }
+        // A gap day is skipped, never fatal.
         day = day.succ_opt()?;
     }
     None
@@ -569,25 +601,33 @@ pub fn parse_day(value: &str) -> Option<u8> {
 /// The time is read in the local zone, so "once at 09:00" means nine in the
 /// morning where the person is.
 pub fn parse_once(value: &str, now_ms: i64) -> Option<i64> {
+    parse_once_in(&Local, value, now_ms)
+}
+
+/// [`parse_once`] in an arbitrary zone, for the same reason as
+/// [`next_local_time_in`].
+fn parse_once_in<Tz: TimeZone>(zone: &Tz, value: &str, now_ms: i64) -> Option<i64> {
     let (hour, minute) = parse_time(value)?;
-    let now = Local.timestamp_millis_opt(now_ms).single()?;
-    let today = now.date_naive();
-    let candidate = today
-        .and_hms_opt(hour, minute, 0)?
-        .and_local_timezone(Local)
-        .single()?;
+    let now = zone.timestamp_millis_opt(now_ms).earliest()?;
     /* A moment that has already passed today is taken to mean tomorrow, so
-    a one-time schedule can be made for a time that is still to come. */
-    let moment = if candidate > now {
-        candidate
-    } else {
-        today
-            .succ_opt()?
-            .and_hms_opt(hour, minute, 0)?
-            .and_local_timezone(Local)
-            .single()?
-    };
-    Some(moment.timestamp_millis())
+    a one-time schedule can be made for a time that is still to come. A
+    moment inside the spring-forward gap does not exist that day, so it
+    rolls to the next day the same way; a fall-back overlap resolves to
+    the earlier instant. The walk is bounded: gaps are a day at most, so
+    a few days always suffice. */
+    let mut day = now.date_naive();
+    for _ in 0..4 {
+        if let Some(candidate) = day
+            .and_hms_opt(hour, minute, 0)
+            .and_then(|wall| resolve_wall_time(zone, wall))
+        {
+            if candidate > now {
+                return Some(candidate.timestamp_millis());
+            }
+        }
+        day = day.succ_opt()?;
+    }
+    None
 }
 
 /// The hour and minute of a moment, in the local zone.
@@ -879,5 +919,79 @@ mod tests {
             assert_eq!(RunStatus::parse(status.as_str()), Some(status));
         }
         assert_eq!(RunStatus::parse("nonsense"), None);
+    }
+    // --- Clock changes (America/New_York) --------------------------------
+    // 2026: clocks spring forward on 8 March (02:00 -> 03:00, so 02:30
+    // never happens) and fall back on 1 November (02:00 -> 01:00, so
+    // 01:30 happens twice).
+
+    fn new_york(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> i64 {
+        chrono_tz::America::New_York
+            .with_ymd_and_hms(year, month, day, hour, minute, 0)
+            .earliest()
+            .expect("the moment exists")
+            .timestamp_millis()
+    }
+
+    #[test]
+    fn a_daily_schedule_skips_the_spring_forward_gap() {
+        let zone = chrono_tz::America::New_York;
+        // The evening before: tomorrow's 02:30 is in the gap, so the next
+        // run is the day after, not never.
+        let next = next_local_time_in(&zone, new_york(2026, 3, 7, 12, 0), 2, 30, |_| true)
+            .expect("the schedule survives the gap");
+        assert_eq!(next, new_york(2026, 3, 9, 2, 30));
+
+        // Asked on the gap day itself, before the clocks move.
+        let next = next_local_time_in(&zone, new_york(2026, 3, 8, 0, 30), 2, 30, |_| true)
+            .expect("the schedule survives the gap");
+        assert_eq!(next, new_york(2026, 3, 9, 2, 30));
+    }
+
+    #[test]
+    fn a_weekly_schedule_skips_the_spring_forward_gap() {
+        let zone = chrono_tz::America::New_York;
+        // 8 March 2026 is a Sunday; a Sunday 02:30 schedule asked for on
+        // Saturday lands on the following Sunday.
+        let next = next_local_time_in(&zone, new_york(2026, 3, 7, 12, 0), 2, 30, |candidate| {
+            candidate.weekday().num_days_from_monday() == 6
+        })
+        .expect("the schedule survives the gap");
+        assert_eq!(next, new_york(2026, 3, 15, 2, 30));
+    }
+
+    #[test]
+    fn a_daily_schedule_takes_the_earlier_fall_back_instant() {
+        let zone = chrono_tz::America::New_York;
+        let next = next_local_time_in(&zone, new_york(2026, 10, 31, 12, 0), 1, 30, |_| true)
+            .expect("the ambiguous time resolves");
+        // The earlier 01:30 is still on daylight time (UTC-4): 05:30 UTC.
+        let expected = chrono::Utc
+            .with_ymd_and_hms(2026, 11, 1, 5, 30, 0)
+            .single()
+            .expect("the moment exists")
+            .timestamp_millis();
+        assert_eq!(next, expected);
+    }
+
+    #[test]
+    fn a_one_time_moment_rolls_over_the_spring_forward_gap() {
+        let zone = chrono_tz::America::New_York;
+        let at =
+            parse_once_in(&zone, "02:30", new_york(2026, 3, 8, 0, 30)).expect("the moment is read");
+        assert_eq!(at, new_york(2026, 3, 9, 2, 30));
+    }
+
+    #[test]
+    fn a_one_time_moment_takes_the_earlier_fall_back_instant() {
+        let zone = chrono_tz::America::New_York;
+        let at = parse_once_in(&zone, "01:30", new_york(2026, 10, 31, 12, 0))
+            .expect("the moment is read");
+        let expected = chrono::Utc
+            .with_ymd_and_hms(2026, 11, 1, 5, 30, 0)
+            .single()
+            .expect("the moment exists")
+            .timestamp_millis();
+        assert_eq!(at, expected);
     }
 }

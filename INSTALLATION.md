@@ -100,7 +100,7 @@ xeloxy.exe --help     # everything else
 
 `paths` prints the source of the answer, so you can tell whether the profile
 came from `XELOXY_HOME`, from the pointer file beside the binary, or from the
-working directory.
+user profile directory.
 
 ## The profile
 
@@ -109,7 +109,11 @@ The profile is resolved in this order:
 1. `XELOXY_HOME`, if it is set.
 2. `profile-path.txt`, next to the binary. The installer writes this file, so
    an installed copy finds its profile with nothing configured.
-3. The working directory's `.xeloxy` folder, for a developer checkout.
+3. The user profile directory. The working directory is never consulted:
+   a profile can name programs to run, so a `.xeloxy` folder inside a
+   cloned repository must not become the profile just because the command
+   was started there. A developer checkout sets `XELOXY_HOME` explicitly
+   (the launcher scripts do this).
 
 The profile holds your work: `config\xeloxy.json` (settings), `config\sessions.json`
 (conversation transcripts), `config\board.redb` (the Kanban board),

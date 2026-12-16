@@ -7,7 +7,9 @@ use xeloxy_core::{
     ProviderDefinition, Result, XeloxyError,
 };
 
-use crate::catalog::{default_catalog, default_models};
+use crate::catalog::{
+    default_catalog, default_models, is_placeholder_base_url, placeholder_base_url_error,
+};
 
 /// The vault entry a provider's API key is stored under.
 ///
@@ -43,11 +45,14 @@ impl ProviderRegistry {
     pub fn with_catalog(catalog: Vec<ProviderDefinition>, models: Vec<ModelDefinition>) -> Self {
         let mut state = HashMap::with_capacity(catalog.len());
         for def in &catalog {
-            let connected = def
-                .env_key
-                .as_deref()
-                .map(xeloxy_core::has_env)
-                .unwrap_or(false);
+            // A placeholder template never auto-connects from the
+            // environment: that would send a real key to a template host.
+            let connected = !is_placeholder_base_url(&def.base_url)
+                && def
+                    .env_key
+                    .as_deref()
+                    .map(xeloxy_core::has_env)
+                    .unwrap_or(false);
             state.insert(
                 def.id.clone(),
                 ProviderState {
@@ -99,11 +104,12 @@ impl ProviderRegistry {
 
     /// Add or replace a provider definition (used by tests and migration).
     pub fn register_provider(&mut self, def: ProviderDefinition) {
-        let connected = def
-            .env_key
-            .as_deref()
-            .map(xeloxy_core::has_env)
-            .unwrap_or(false);
+        let connected = !is_placeholder_base_url(&def.base_url)
+            && def
+                .env_key
+                .as_deref()
+                .map(xeloxy_core::has_env)
+                .unwrap_or(false);
         self.state.insert(
             def.id.clone(),
             ProviderState {
@@ -135,6 +141,12 @@ impl ProviderRegistry {
     }
 
     pub fn set_connected(&mut self, provider_id: &str, connected: bool) {
+        // A placeholder template cannot be marked connected either; that
+        // flag is what lets a credential be sent to its host.
+        let connected = connected
+            && !self
+                .provider(provider_id)
+                .is_some_and(|def| is_placeholder_base_url(&def.base_url));
         self.state
             .entry(provider_id.to_string())
             .or_default()
@@ -154,6 +166,12 @@ impl ProviderRegistry {
             .provider(provider_id)
             .cloned()
             .ok_or_else(|| XeloxyError::NotFound(format!("provider `{provider_id}`")))?;
+        if is_placeholder_base_url(&def.base_url) {
+            return Err(XeloxyError::Config(placeholder_base_url_error(
+                provider_id,
+                &def.base_url,
+            )));
+        }
         let entry = self.state.entry(provider_id.to_string()).or_default();
         entry.connected = true;
         if let Some(k) = key {
@@ -190,6 +208,18 @@ impl ProviderRegistry {
         let family = self.credential_family(provider_id);
         if family.is_empty() {
             return Err(XeloxyError::NotFound(format!("provider `{provider_id}`")));
+        }
+        // Refuse the whole family up front if any member is a placeholder
+        // template, rather than connecting the rest and then failing.
+        for id in &family {
+            if let Some(def) = self.provider(id) {
+                if is_placeholder_base_url(&def.base_url) {
+                    return Err(XeloxyError::Config(placeholder_base_url_error(
+                        id,
+                        &def.base_url,
+                    )));
+                }
+            }
         }
         family
             .iter()

@@ -140,11 +140,19 @@ impl XeloxyPaths {
     /// The order is deliberate, and it is the same for the command line
     /// and the desktop shell, so both always use the same profile:
     ///
-    /// 1. `XELOXY_HOME` â€” an explicit override.
-    /// 2. `profile-path.txt` next to the running program â€” what the
+    /// 1. `XELOXY_HOME` -- an explicit override.
+    /// 2. `profile-path.txt` next to the running program -- what the
     ///    installer writes, so an installed copy uses the profile it was
     ///    installed with.
-    /// 3. The working directory's `.xeloxy` â€” what a checkout wants.
+    /// 3. The user profile directory.
+    ///
+    /// The working directory is deliberately not consulted. A profile
+    /// carries configuration that names programs to run (the engine
+    /// binary, MCP server commands), so honouring a `.xeloxy` folder
+    /// found in whatever directory the command was started from would
+    /// let a cloned repository execute code the moment `xeloxy serve`
+    /// ran inside it. A checkout that wants its own profile sets
+    /// `XELOXY_HOME` explicitly, as the launcher scripts do.
     pub fn discover_default() -> Self {
         if let Some(home) = std::env::var_os("XELOXY_HOME") {
             if !home.is_empty() {
@@ -154,8 +162,7 @@ impl XeloxyPaths {
         if let Some(path) = installed_profile_path() {
             return Self::new(path);
         }
-        let base = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        Self::new(base.join(".xeloxy"))
+        Self::user_root()
     }
 
     /// Root used for user level configuration (not project scoped).
@@ -224,7 +231,7 @@ pub fn profile_source() -> String {
     if installed_profile_path().is_some() {
         return format!("the installed profile pointer ({PROFILE_POINTER})");
     }
-    "the working directory (.xeloxy)".to_string()
+    "the user profile directory".to_string()
 }
 
 #[cfg(test)]

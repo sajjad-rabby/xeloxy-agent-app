@@ -14,6 +14,11 @@ if ($env:XELOXY_CARGO_HOME)   { $env:CARGO_HOME   = $env:XELOXY_CARGO_HOME }
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location -LiteralPath $Root
 
+# A checkout keeps its own profile. This is explicit here because the
+# program never adopts a .xeloxy folder from the working directory on
+# its own.
+if (-not $env:XELOXY_HOME) { $env:XELOXY_HOME = Join-Path $Root ".xeloxy" }
+
 # Cargo writes to <target directory>/<profile>. The launcher reads the same
 # folder, so a machine that keeps its build cache elsewhere still starts the
 # binary it just built.

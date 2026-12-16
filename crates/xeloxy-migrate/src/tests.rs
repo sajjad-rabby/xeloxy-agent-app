@@ -9,7 +9,7 @@ use xeloxy_core::XeloxyPaths;
 use xeloxy_memory::MemoryStore;
 
 use crate::apply::MigrationEngine;
-use crate::plan::{ItemKind, MigrationItem, MigrationPayload, MigrationPlan};
+use crate::plan::{ItemKind, MigrationItem, MigrationPayload, MigrationPlan, ProviderKeyImport};
 use crate::sources::{MigrationSource, SourceDetector};
 use crate::support::{support_matrix, SupportLevel};
 
@@ -557,6 +557,96 @@ fn an_imported_mcp_server_does_not_overwrite_one_that_is_already_there() {
     let _ = std::fs::remove_dir_all(&home);
     let _ = std::fs::remove_dir_all(&workspace);
     let _ = std::fs::remove_dir_all(&target);
+}
+
+/// An engine and plan that merge one MCP server into `target`.
+fn mcp_merge_plan(target: PathBuf) -> MigrationPlan {
+    let mut plan = MigrationPlan::new(MigrationSource::OpenCode);
+    plan.items.push(MigrationItem {
+        kind: ItemKind::McpServer,
+        source_path: PathBuf::from("source.json"),
+        target_path: target,
+        payload: MigrationPayload::McpServers {
+            servers: vec![serde_json::json!({ "id": "drive" })],
+        },
+        label: "MCP servers".to_string(),
+    });
+    plan
+}
+
+/// An engine and plan that merge one provider key into `target`.
+fn provider_merge_plan(target: PathBuf) -> MigrationPlan {
+    let mut plan = MigrationPlan::new(MigrationSource::OpenCode);
+    plan.items.push(MigrationItem {
+        kind: ItemKind::ProviderKey,
+        source_path: PathBuf::from("source.json"),
+        target_path: target,
+        payload: MigrationPayload::ProviderKeys {
+            keys: vec![ProviderKeyImport {
+                provider: "openai".to_string(),
+                env_key: "OPENAI_API_KEY".to_string(),
+                value: None,
+            }],
+        },
+        label: "provider keys".to_string(),
+    });
+    plan
+}
+
+#[test]
+fn a_malformed_mcp_registry_errors_instead_of_panicking_or_losing_data() {
+    for existing in ["[]", r#"{"servers":{"a":1}}"#, r#""just a string""#] {
+        let home = temp_root("bad-registry-home");
+        let workspace = temp_root("bad-registry-workspace");
+        let target = temp_root("bad-registry-target");
+        let paths = XeloxyPaths::new(&target);
+        paths.ensure().expect("ensure");
+        let registry = paths.mcp_servers_file();
+        write(&registry, existing);
+
+        let engine = MigrationEngine::new(paths, SourceDetector::new(&home, &workspace));
+        let err = engine
+            .apply(&mcp_merge_plan(registry.clone()), false)
+            .expect_err("a malformed registry must be refused");
+        assert!(err.to_string().contains("left unchanged"), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(&registry).expect("registry"),
+            existing,
+            "the existing registry must not be rewritten"
+        );
+
+        let _ = std::fs::remove_dir_all(&home);
+        let _ = std::fs::remove_dir_all(&workspace);
+        let _ = std::fs::remove_dir_all(&target);
+    }
+}
+
+#[test]
+fn a_malformed_provider_manifest_errors_instead_of_panicking_or_losing_data() {
+    for existing in ["[]", r#"{"providers":{"a":1}}"#] {
+        let home = temp_root("bad-manifest-home");
+        let workspace = temp_root("bad-manifest-workspace");
+        let target = temp_root("bad-manifest-target");
+        let paths = XeloxyPaths::new(&target);
+        paths.ensure().expect("ensure");
+        let manifest = target.join("config").join("provider-keys.json");
+        write(&manifest, existing);
+
+        let engine = MigrationEngine::new(paths, SourceDetector::new(&home, &workspace));
+        let err = engine
+            .apply(&provider_merge_plan(manifest.clone()), false)
+            .expect_err("a malformed manifest must be refused");
+        assert!(err.to_string().contains("left unchanged"), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(&manifest).expect("manifest"),
+            existing,
+            "the existing manifest must not be rewritten"
+        );
+
+        let _ = std::fs::remove_dir_all(&home);
+        let _ = std::fs::remove_dir_all(&workspace);
+        let _ = std::fs::remove_dir_all(&target);
+    }
 }
 
 #[test]

@@ -21,6 +21,29 @@ use crate::slack::scopes;
 pub const DEFAULT_OAUTH_BASE: &str = "https://slack.com/oauth";
 pub const DEFAULT_API_BASE: &str = "https://slack.com/api";
 
+/// Reduce a Slack base URL to its origin.
+///
+/// Callers name the base three ways: the origin (`https://slack.com`), the
+/// Web API base (`https://slack.com/api`) and the OAuth base
+/// (`https://slack.com/oauth`). Every endpoint path is appended to the
+/// origin, so a trailing `/api` or `/oauth` segment is stripped here;
+/// without this, a production base produced `…/api/api/conversations.list`
+/// and every call 404ed. A mock or proxy base (an origin, possibly with a
+/// path prefix) passes through unchanged.
+pub(crate) fn slack_origin(base: &str) -> String {
+    let mut origin = base.trim().trim_end_matches('/');
+    loop {
+        if let Some(stripped) = origin.strip_suffix("/api") {
+            origin = stripped.trim_end_matches('/');
+        } else if let Some(stripped) = origin.strip_suffix("/oauth") {
+            origin = stripped.trim_end_matches('/');
+        } else {
+            break;
+        }
+    }
+    origin.to_string()
+}
+
 /// Configuration for the Slack OAuth application.
 #[derive(Clone)]
 pub struct SlackOAuthConfig {
@@ -58,20 +81,20 @@ impl SlackOAuthConfig {
             client_id: client_id.into(),
             client_secret: client_secret.into(),
             redirect_uri: redirect_uri.into(),
-            oauth_base: DEFAULT_OAUTH_BASE.to_string(),
-            api_base: DEFAULT_API_BASE.to_string(),
+            oauth_base: slack_origin(DEFAULT_OAUTH_BASE),
+            api_base: slack_origin(DEFAULT_API_BASE),
         }
     }
 
     /// Point the OAuth endpoints at a different host (tests, proxies).
     pub fn with_oauth_base(mut self, base: impl Into<String>) -> Self {
-        self.oauth_base = base.into().trim_end_matches('/').to_string();
+        self.oauth_base = slack_origin(&base.into());
         self
     }
 
     /// Point the Web API at a different host (tests, proxies).
     pub fn with_api_base(mut self, base: impl Into<String>) -> Self {
-        self.api_base = base.into().trim_end_matches('/').to_string();
+        self.api_base = slack_origin(&base.into());
         self
     }
 
@@ -82,13 +105,24 @@ impl SlackOAuthConfig {
     pub fn authorize_url(&self, requested_scopes: &[String], state: &str) -> String {
         let scope = requested_scopes.join(",");
         format!(
-            "{}/v2/authorize?client_id={}&scope={}&redirect_uri={}&state={}",
-            self.oauth_base,
+            "{}/oauth/v2/authorize?client_id={}&scope={}&redirect_uri={}&state={}",
+            slack_origin(&self.oauth_base),
             percent_encode(&self.client_id),
             percent_encode(&scope),
             percent_encode(&self.redirect_uri),
             percent_encode(state),
         )
+    }
+
+    /// The token-exchange endpoint. It lives under `/api`, not `/oauth`,
+    /// whatever convention the configured base used.
+    pub(crate) fn exchange_url(&self) -> String {
+        format!("{}/api/oauth.v2.access", slack_origin(&self.oauth_base))
+    }
+
+    /// The token-revocation endpoint.
+    pub(crate) fn revoke_url(&self) -> String {
+        format!("{}/api/auth.revoke", slack_origin(&self.api_base))
     }
 
     /// Exchange an authorisation code for a token.
@@ -106,7 +140,7 @@ impl SlackOAuthConfig {
         ];
 
         let response = http
-            .post(format!("{}/api/oauth.v2.access", self.oauth_base))
+            .post(self.exchange_url())
             .form(&form)
             .send()
             .await
@@ -142,7 +176,7 @@ impl SlackOAuthConfig {
             .map_err(|e| SlackOAuthError::Transport(e.to_string()))?;
 
         let response = http
-            .post(format!("{}/api/auth.revoke", self.api_base))
+            .post(self.revoke_url())
             .header("Authorization", format!("Bearer {token}"))
             .send()
             .await
@@ -288,6 +322,66 @@ mod tests {
         let requested = default_requested_scopes();
         assert!(requested.contains(&"channels:read".to_string()));
         assert!(!requested.contains(&"chat:write".to_string()));
+    }
+
+    #[test]
+    fn production_endpoints_are_exactly_slacks() {
+        let config = SlackOAuthConfig::new("123.456", "secret", "http://127.0.0.1/callback");
+        assert_eq!(
+            config.exchange_url(),
+            "https://slack.com/api/oauth.v2.access"
+        );
+        assert_eq!(config.revoke_url(), "https://slack.com/api/auth.revoke");
+        assert!(config
+            .authorize_url(&["channels:read".to_string()], "state")
+            .starts_with("https://slack.com/oauth/v2/authorize?"));
+    }
+
+    #[test]
+    fn every_base_convention_produces_the_same_endpoints() {
+        for base in [
+            "https://slack.com",
+            "https://slack.com/",
+            "https://slack.com/api",
+            "https://slack.com/api/",
+            "https://slack.com/oauth",
+            "https://slack.com/oauth/",
+        ] {
+            let config = SlackOAuthConfig::new("123.456", "secret", "http://127.0.0.1/callback")
+                .with_oauth_base(base)
+                .with_api_base(base);
+            assert_eq!(
+                config.exchange_url(),
+                "https://slack.com/api/oauth.v2.access",
+                "base {base}"
+            );
+            assert_eq!(
+                config.revoke_url(),
+                "https://slack.com/api/auth.revoke",
+                "base {base}"
+            );
+            assert!(
+                config
+                    .authorize_url(&["channels:read".to_string()], "state")
+                    .starts_with("https://slack.com/oauth/v2/authorize?"),
+                "base {base}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_mock_origin_base_is_left_alone() {
+        let config = SlackOAuthConfig::new("123.456", "secret", "http://127.0.0.1/callback")
+            .with_oauth_base("http://127.0.0.1:49152")
+            .with_api_base("http://127.0.0.1:49152");
+        assert_eq!(
+            config.exchange_url(),
+            "http://127.0.0.1:49152/api/oauth.v2.access"
+        );
+        assert_eq!(
+            config.revoke_url(),
+            "http://127.0.0.1:49152/api/auth.revoke"
+        );
     }
 
     #[test]

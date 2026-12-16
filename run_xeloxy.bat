@@ -11,6 +11,10 @@ if defined XELOXY_CARGO_HOME set CARGO_HOME=%XELOXY_CARGO_HOME%
 
 cd /d "%~dp0"
 
+REM A checkout keeps its own profile, named explicitly: the program never
+REM adopts a .xeloxy folder from the working directory on its own.
+if not defined XELOXY_HOME set "XELOXY_HOME=%~dp0.xeloxy"
+
 if not exist "target\release\xeloxy.exe" (
     echo [XELOXY] release binary missing - building ^(first run only^)...
     cargo build --release -p xeloxy

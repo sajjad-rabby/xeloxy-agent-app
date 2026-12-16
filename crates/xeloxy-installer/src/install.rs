@@ -14,7 +14,7 @@
 //!    files that were actually written, and the uninstall entry is only
 //!    registered after the files are in place.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -401,6 +401,83 @@ pub fn record_shortcuts(install_dir: &Path, shortcuts: &[PathBuf]) -> std::io::R
     std::fs::write(&manifest_path, raw)
 }
 
+/// Refuse a manifest whose paths could delete anything the installer did
+/// not place.
+///
+/// Payload files must be relative paths that stay inside the install
+/// directory, shortcuts must be the XELOXY links the installer creates,
+/// the manifest must belong to this install directory, and a profile
+/// removal must name a directory that does not overlap the program.
+fn validate_manifest(
+    manifest: &Manifest,
+    install_dir: &Path,
+    remove_profile: bool,
+) -> std::io::Result<()> {
+    fn refuse(message: String) -> std::io::Error {
+        std::io::Error::new(std::io::ErrorKind::InvalidData, message)
+    }
+    let canonical = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+
+    if canonical(&manifest.install_dir) != canonical(install_dir) {
+        return Err(refuse(format!(
+            "the manifest belongs to {} but the uninstall was asked to remove {};              refusing to delete anything",
+            manifest.install_dir.display(),
+            install_dir.display()
+        )));
+    }
+
+    for relative in &manifest.files {
+        let path = Path::new(relative);
+        let escapes = relative.is_empty()
+            || path.is_absolute()
+            || path.components().any(|component| {
+                matches!(
+                    component,
+                    Component::ParentDir | Component::RootDir | Component::Prefix(_)
+                )
+            });
+        if escapes {
+            return Err(refuse(format!(
+                "the manifest names a file outside the install directory: {relative}"
+            )));
+        }
+        // A junction or symlink inside the install directory must not turn
+        // a recorded file into a deletion elsewhere.
+        let joined = install_dir.join(path);
+        if joined.exists() && !canonical(&joined).starts_with(canonical(install_dir)) {
+            return Err(refuse(format!(
+                "the manifest file {relative} resolves outside the install directory"
+            )));
+        }
+    }
+
+    for shortcut in &manifest.shortcuts {
+        if shortcut.file_name().and_then(|name| name.to_str()) != Some("XELOXY.lnk") {
+            return Err(refuse(format!(
+                "the manifest names a shortcut the installer did not create: {}",
+                shortcut.display()
+            )));
+        }
+    }
+
+    if remove_profile {
+        let profile = canonical(&manifest.profile_dir);
+        let install = canonical(install_dir);
+        if manifest.profile_dir.as_os_str().is_empty()
+            || profile.parent().is_none()
+            || profile == install
+            || install.starts_with(&profile)
+            || profile.starts_with(&install)
+        {
+            return Err(refuse(format!(
+                "refusing to remove the profile at {}: it overlaps the program directory",
+                manifest.profile_dir.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Remove the program files.
 ///
 /// The profile is left alone unless `remove_profile` is asked for. The
@@ -417,6 +494,11 @@ pub fn uninstall(install_dir: &Path, remove_profile: bool) -> std::io::Result<Un
         let raw = std::fs::read_to_string(&manifest_path)?;
         let manifest: Manifest = serde_json::from_str(&raw)
             .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
+        // The manifest is a file on disk: it can be corrupt, synced from
+        // another machine, or crafted. Nothing it names is deleted until
+        // every path it carries has been proven to be one the installer
+        // itself could have written.
+        validate_manifest(&manifest, install_dir, remove_profile)?;
         profile_dir = Some(manifest.profile_dir.clone());
 
         for relative in &manifest.files {
@@ -542,6 +624,73 @@ mod tests {
         let profile = prepare_profile(profile_dir, None).unwrap();
         let report = install(&payload(dir), install_dir, profile_dir, version).unwrap();
         (report, profile)
+    }
+
+    fn write_manifest(install_dir: &Path, manifest: &Manifest) {
+        std::fs::create_dir_all(install_dir).unwrap();
+        std::fs::write(
+            install_dir.join(MANIFEST_NAME),
+            serde_json::to_string_pretty(manifest).unwrap(),
+        )
+        .unwrap();
+    }
+
+    fn manifest_for(install_dir: &Path, profile_dir: &Path) -> Manifest {
+        Manifest {
+            version: "0.1.0".to_string(),
+            install_dir: install_dir.to_path_buf(),
+            profile_dir: profile_dir.to_path_buf(),
+            files: Vec::new(),
+            shortcuts: Vec::new(),
+            installed_at: 0,
+        }
+    }
+
+    #[test]
+    fn a_crafted_manifest_cannot_delete_outside_the_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let install_dir = dir.path().join("install");
+        let profile_dir = dir.path().join("profile");
+        let outside = dir.path().join("important.txt");
+        std::fs::write(&outside, b"keep me").unwrap();
+
+        for files in [
+            vec!["../important.txt".to_string()],
+            vec![outside.to_string_lossy().to_string()],
+        ] {
+            let mut manifest = manifest_for(&install_dir, &profile_dir);
+            manifest.files = files;
+            write_manifest(&install_dir, &manifest);
+            assert!(uninstall(&install_dir, false).is_err());
+            assert!(outside.is_file(), "the outside file was deleted");
+        }
+
+        // A shortcut the installer never creates is refused the same way.
+        let mut manifest = manifest_for(&install_dir, &profile_dir);
+        manifest.shortcuts = vec![outside.clone()];
+        write_manifest(&install_dir, &manifest);
+        assert!(uninstall(&install_dir, false).is_err());
+        assert!(outside.is_file());
+
+        // And a manifest belonging to another install removes nothing here.
+        let mut manifest = manifest_for(&dir.path().join("elsewhere"), &profile_dir);
+        manifest.files = vec!["XELOXY.exe".to_string()];
+        write_manifest(&install_dir, &manifest);
+        std::fs::write(install_dir.join("XELOXY.exe"), b"binary").unwrap();
+        assert!(uninstall(&install_dir, false).is_err());
+        assert!(install_dir.join("XELOXY.exe").is_file());
+    }
+
+    #[test]
+    fn profile_removal_refuses_a_directory_that_overlaps_the_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let install_dir = dir.path().join("install");
+        // The profile names the parent of the install: removing it would
+        // take the program and everything beside it.
+        let manifest = manifest_for(&install_dir, dir.path());
+        write_manifest(&install_dir, &manifest);
+        assert!(uninstall(&install_dir, true).is_err());
+        assert!(install_dir.is_dir());
     }
 
     #[test]

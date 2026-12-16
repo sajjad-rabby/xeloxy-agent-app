@@ -251,6 +251,62 @@ fn slugify(value: &str) -> String {
     }
 }
 
+/// Load an existing JSON document that a merge will add entries to.
+///
+/// A missing or empty file starts from `{ "<field>": [] }`. Anything else
+/// must be a JSON object whose `field`, when present, is an array: merging
+/// into an array, a string, or an object-valued field would either panic
+/// on indexing or silently discard what is already there, so it is a clean
+/// error and the file is left unchanged. Returns the document and the
+/// entries already in `field`.
+fn load_merge_target(
+    path: &Path,
+    field: &str,
+    description: &str,
+) -> Result<(serde_json::Value, Vec<serde_json::Value>)> {
+    let document: serde_json::Value = if path.exists() {
+        let raw = std::fs::read_to_string(path).map_err(|e| XeloxyError::io(path, e))?;
+        if raw.trim().is_empty() {
+            serde_json::json!({ field: [] })
+        } else {
+            serde_json::from_str(&raw).map_err(|e| {
+                XeloxyError::Migration(format!(
+                    "existing {description} at {} is not valid JSON: {e}",
+                    path.display()
+                ))
+            })?
+        }
+    } else {
+        serde_json::json!({ field: [] })
+    };
+
+    let Some(object) = document.as_object() else {
+        return Err(XeloxyError::Migration(format!(
+            "existing {description} at {} is not a JSON object; it was left unchanged",
+            path.display()
+        )));
+    };
+    let existing = match object.get(field) {
+        None => Vec::new(),
+        Some(serde_json::Value::Array(entries)) => entries.clone(),
+        Some(_) => {
+            return Err(XeloxyError::Migration(format!(
+                "existing {description} at {} has a `{field}` field that is not an array; it was left unchanged",
+                path.display()
+            )));
+        }
+    };
+    Ok((document, existing))
+}
+
+/// Store the merged entries back into a document validated by
+/// [`load_merge_target`].
+fn set_merge_field(document: &mut serde_json::Value, field: &str, entries: Vec<serde_json::Value>) {
+    if let Some(object) = document.as_object_mut() {
+        object.insert(field.to_string(), serde_json::Value::Array(entries));
+    }
+}
+
 /// Builds and applies migration plans.
 pub struct MigrationEngine {
     paths: XeloxyPaths,
@@ -432,27 +488,7 @@ impl MigrationEngine {
         rollback: &mut Rollback,
     ) -> Result<()> {
         let path = &item.target_path;
-        let mut registry: serde_json::Value = if path.exists() {
-            let raw = std::fs::read_to_string(path).map_err(|e| XeloxyError::io(path, e))?;
-            if raw.trim().is_empty() {
-                serde_json::json!({ "servers": [] })
-            } else {
-                serde_json::from_str(&raw).map_err(|e| {
-                    XeloxyError::Migration(format!(
-                        "existing MCP registry at {} is not valid JSON: {e}",
-                        path.display()
-                    ))
-                })?
-            }
-        } else {
-            serde_json::json!({ "servers": [] })
-        };
-
-        let mut existing: Vec<serde_json::Value> = registry
-            .get("servers")
-            .and_then(|s| s.as_array())
-            .cloned()
-            .unwrap_or_default();
+        let (mut registry, mut existing) = load_merge_target(path, "servers", "MCP registry")?;
 
         for server in servers {
             let id = server
@@ -472,7 +508,7 @@ impl MigrationEngine {
             existing.push(server.clone());
         }
 
-        registry["servers"] = serde_json::Value::Array(existing);
+        set_merge_field(&mut registry, "servers", existing);
         let content = serde_json::to_string_pretty(&registry)
             .map_err(|e| XeloxyError::Migration(format!("could not encode MCP registry: {e}")))?;
 
@@ -492,27 +528,10 @@ impl MigrationEngine {
         report: &mut MigrationReport,
     ) -> Result<()> {
         let path = &item.target_path;
-        let mut manifest: serde_json::Value = if path.exists() {
-            let raw = std::fs::read_to_string(path).map_err(|e| XeloxyError::io(path, e))?;
-            if raw.trim().is_empty() {
-                serde_json::json!({ "providers": [] })
-            } else {
-                serde_json::from_str(&raw).map_err(|e| {
-                    XeloxyError::Migration(format!(
-                        "existing provider key manifest at {} is not valid JSON: {e}",
-                        path.display()
-                    ))
-                })?
-            }
-        } else {
-            serde_json::json!({ "providers": [] })
-        };
-
-        let mut existing: Vec<serde_json::Value> = manifest
-            .get("providers")
-            .and_then(|p| p.as_array())
-            .cloned()
-            .unwrap_or_default();
+        // Validate before any key reaches the vault, so a malformed
+        // manifest cannot leave half-imported credentials behind.
+        let (mut manifest, mut existing) =
+            load_merge_target(path, "providers", "provider key manifest")?;
 
         let vault = self.vault.clone().unwrap_or_default();
         for key in keys {
@@ -549,7 +568,7 @@ impl MigrationEngine {
             }));
         }
 
-        manifest["providers"] = serde_json::Value::Array(existing);
+        set_merge_field(&mut manifest, "providers", existing);
         let content = serde_json::to_string_pretty(&manifest)
             .map_err(|e| XeloxyError::Migration(format!("could not encode key manifest: {e}")))?;
 

@@ -33,7 +33,7 @@ export function popModel() {
     return `<div class="pop pop-model" data-pop="model" style="width:320px">${back("Effort", "How hard the model thinks before it answers.")}<div class="pop-list">${efforts
       .map(
         (effort) =>
-          `<button class="pr" data-a="se" data-v="${effort}"><b style="flex:1">${titleCase(effort)}</b>${effort === currentEffort() ? ic("ck") : ""}</button>`,
+          `<button class="pr" data-a="se" data-v="${escapeHtml(effort)}"><b style="flex:1">${escapeHtml(titleCase(effort))}</b>${effort === currentEffort() ? ic("ck") : ""}</button>`,
       )
       .join("")}</div></div>`;
   }
@@ -67,7 +67,7 @@ export function composer() {
       ? `<div class="pop" style="left:260px;bottom:100%;width:260px">${state.ws
           .map(
             (item) =>
-              `<button class="pr" data-a="wsel" data-v="${item.key}"><span class="dot" style="background:${item.c}"></span><span style="flex:1">${escapeHtml(item.n)}</span>${item.key === workspace?.key ? ic("ck") : ""}</button>`,
+              `<button class="pr" data-a="wsel" data-v="${escapeHtml(item.key)}"><span class="dot" style="background:${escapeHtml(item.c)}"></span><span style="flex:1">${escapeHtml(item.n)}</span>${item.key === workspace?.key ? ic("ck") : ""}</button>`,
           )
           .join("")}<hr style="border:0;border-top:1px solid var(--ln)"><button class="pr" data-a="wsAdd">+ Add workspace…</button></div>`
       : "";

@@ -1,13 +1,15 @@
 //! Memory engine tests.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::json;
 use xeloxy_core::XeloxyPaths;
 
 use crate::bm25::{Bm25Index, IndexedDoc};
 use crate::decay::decay_confidence;
-use crate::governance::RetentionPolicy;
+use crate::governance::{
+    checksum, BackupFile, BackupManifest, RetentionPolicy, MEMORY_SCHEMA_VERSION,
+};
 use crate::graph::KnowledgeGraph;
 use crate::hooks::{HookEvent, HookRunner, ALL_HOOKS};
 use crate::skills::{SkillSynthesizer, WorkflowSummary};
@@ -85,6 +87,52 @@ fn wiki_documents_round_trip() {
     assert_eq!(parsed.title, "Test entry");
     assert_eq!(parsed.body, "Some body text");
     assert!((parsed.confidence - 0.8).abs() < 0.01);
+}
+
+#[test]
+fn a_horizontal_rule_in_the_body_cannot_forge_frontmatter() {
+    let body = "intro\n\n---\nworkspace_id: evil\ntitle: Evil\n---\nreal text";
+    let mut document = WikiDocument::new("Real title", body, 0.8);
+    document.workspace_id = "alpha".to_string();
+
+    let parsed = WikiDocument::parse(&document.to_markdown()).expect("parse");
+    assert_eq!(parsed.title, "Real title");
+    assert_eq!(parsed.workspace_id, "alpha");
+    assert_eq!(parsed.body, body);
+}
+
+#[test]
+fn frontmatter_values_cannot_inject_extra_keys() {
+    let mut document = WikiDocument::new("Hello\nworkspace_id: evil", "body", 0.8);
+    document.workspace_id = "alpha".to_string();
+    document.source = "web\r\nworkspace_id: evil".to_string();
+    document.tags = vec!["tag\nworkspace_id: evil".to_string()];
+    document.injection_findings = vec!["finding\nworkspace_id: evil".to_string()];
+
+    let parsed = WikiDocument::parse(&document.to_markdown()).expect("parse");
+    assert_eq!(parsed.workspace_id, "alpha");
+    assert!(!parsed.title.contains('\n'));
+    assert!(parsed.title.contains("Hello"));
+    assert!(!parsed.source.contains('\n'));
+    assert!(parsed.tags.iter().all(|tag| !tag.contains('\n')));
+    assert!(parsed
+        .injection_findings
+        .iter()
+        .all(|finding| !finding.contains('\n')));
+}
+
+#[test]
+fn frontmatter_after_leading_blank_lines_still_parses() {
+    let document = WikiDocument::new("Test entry", "Some body text", 0.8);
+    let markdown = format!("\n\n{}", document.to_markdown());
+    let parsed = WikiDocument::parse(&markdown).expect("parse");
+    assert_eq!(parsed.title, "Test entry");
+    assert_eq!(parsed.body, "Some body text");
+}
+
+#[test]
+fn a_document_without_frontmatter_has_no_title_to_forge() {
+    assert!(WikiDocument::parse("body\n---\ntitle: Evil\n---\nmore").is_none());
 }
 
 #[tokio::test]
@@ -352,6 +400,131 @@ async fn a_damaged_backup_is_refused() {
 
     let err = store.restore(&dir).expect_err("must refuse");
     assert!(err.to_string().contains("damaged"));
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Rewrite one field of a backup manifest in place.
+fn rewrite_manifest(dir: &Path, key: &str, value: serde_json::Value) {
+    let path = dir.join("manifest.json");
+    let raw = std::fs::read_to_string(&path).expect("manifest");
+    let mut manifest: serde_json::Value = serde_json::from_str(&raw).expect("manifest json");
+    manifest
+        .as_object_mut()
+        .expect("manifest object")
+        .insert(key.to_string(), value);
+    std::fs::write(
+        &path,
+        serde_json::to_string_pretty(&manifest).expect("json"),
+    )
+    .expect("rewrite manifest");
+}
+
+#[tokio::test]
+async fn a_backup_manifest_cannot_escape_the_workspace() {
+    let root = temp_root("traversal");
+    let paths = XeloxyPaths::new(&root);
+    paths.ensure().expect("ensure");
+    let store = MemoryStore::new(&paths);
+    store
+        .write_wiki("Kept", "a fact worth keeping", 0.9)
+        .await
+        .expect("write");
+
+    // A crafted backup whose only entry points outside both directories.
+    // The file it names exists and its checksum matches, so only the name
+    // check can stop it.
+    let backup = root.join("crafted-backup");
+    std::fs::create_dir_all(&backup).expect("backup dir");
+    let payload = b"escaped";
+    std::fs::write(root.join("escape.md"), payload).expect("escape source");
+    let manifest = BackupManifest {
+        schema_version: MEMORY_SCHEMA_VERSION,
+        created_at_ms: xeloxy_core::now_ms(),
+        workspace_id: store.workspace_id().to_string(),
+        files: vec![BackupFile {
+            name: "../escape.md".to_string(),
+            bytes: payload.len() as u64,
+            checksum: checksum(payload),
+        }],
+    };
+    std::fs::write(
+        backup.join("manifest.json"),
+        serde_json::to_string_pretty(&manifest).expect("json"),
+    )
+    .expect("manifest");
+
+    let err = store.restore(&backup).expect_err("must refuse");
+    assert!(err.to_string().contains("not restored"), "{err}");
+    // Nothing was created where `../escape.md` would have landed from the
+    // wiki directory, and the current page is untouched.
+    assert!(!root.join("memory").join("escape.md").exists());
+    let entries = store.list_wiki().await.expect("list");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].title, "Kept");
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn another_workspaces_backup_is_refused_and_pages_are_untouched() {
+    let root = temp_root("other-workspace");
+    let paths = XeloxyPaths::new(&root);
+    paths.ensure().expect("ensure");
+    let store = MemoryStore::new(&paths);
+    store
+        .write_wiki("Kept", "a fact worth keeping", 0.9)
+        .await
+        .expect("write");
+    let manifest = store.backup(&root).expect("backup");
+    let dir = root
+        .join("memory")
+        .join("backups")
+        .join(format!("backup-{}", manifest.created_at_ms));
+
+    store
+        .write_wiki("Added later", "a fact added after the backup", 0.9)
+        .await
+        .expect("write");
+    rewrite_manifest(&dir, "workspace_id", serde_json::json!("other"));
+
+    let err = store.restore(&dir).expect_err("must refuse");
+    assert!(err.to_string().contains("workspace"), "{err}");
+    // Neither restored over nor pruned: both current pages remain.
+    assert_eq!(store.list_wiki().await.expect("list").len(), 2);
+
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn a_backup_from_another_schema_version_is_refused() {
+    let root = temp_root("schema-mismatch");
+    let paths = XeloxyPaths::new(&root);
+    paths.ensure().expect("ensure");
+    let store = MemoryStore::new(&paths);
+    store
+        .write_wiki("Kept", "a fact worth keeping", 0.9)
+        .await
+        .expect("write");
+    let manifest = store.backup(&root).expect("backup");
+    let dir = root
+        .join("memory")
+        .join("backups")
+        .join(format!("backup-{}", manifest.created_at_ms));
+
+    store
+        .write_wiki("Added later", "a fact added after the backup", 0.9)
+        .await
+        .expect("write");
+    rewrite_manifest(
+        &dir,
+        "schema_version",
+        serde_json::json!(MEMORY_SCHEMA_VERSION + 1),
+    );
+
+    let err = store.restore(&dir).expect_err("must refuse");
+    assert!(err.to_string().contains("schema"), "{err}");
+    assert_eq!(store.list_wiki().await.expect("list").len(), 2);
 
     let _ = std::fs::remove_dir_all(&root);
 }

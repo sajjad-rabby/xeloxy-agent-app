@@ -27,7 +27,7 @@ function noteFor(model, note) {
    picker. */
 export function modelRow(model, action = "pm", note = "", selected = state.model) {
   const under = noteFor(model, note);
-  return `<div class="row"><button class="pr" data-a="${action}" data-v="${model.id}">${modelMark(model)}<span style="flex:1;min-width:0"><div>${escapeHtml(model.n)}</div><div class="mu sm">${escapeHtml(under)}</div></span>${model.id === selected ? ic("ck") : ""}</button>${action === "pm" ? `<button class="sm" data-a="mp" data-v="${model.id}">${state.mpin.includes(model.id) ? "Unpin" : "Pin"}</button>` : ""}</div>`;
+  return `<div class="row"><button class="pr" data-a="${action}" data-v="${escapeHtml(model.id)}">${modelMark(model)}<span style="flex:1;min-width:0"><div>${escapeHtml(model.n)}</div><div class="mu sm">${escapeHtml(under)}</div></span>${model.id === selected ? ic("ck") : ""}</button>${action === "pm" ? `<button class="sm" data-a="mp" data-v="${escapeHtml(model.id)}">${state.mpin.includes(model.id) ? "Unpin" : "Pin"}</button>` : ""}</div>`;
 }
 
 /* The models under each provider, the local providers first. */

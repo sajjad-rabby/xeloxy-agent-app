@@ -369,15 +369,10 @@ impl NativePlatform {
     fn scroll(&self, control: &Control, delta_x: i32, delta_y: i32) -> Result<(), HelperError> {
         let mut inputs = Vec::new();
         if delta_y != 0 {
-            inputs.push(mouse_input(0, 0, (delta_y << 16) as u32, MOUSEEVENTF_WHEEL));
+            inputs.push(mouse_input(0, 0, delta_y as u32, MOUSEEVENTF_WHEEL));
         }
         if delta_x != 0 {
-            inputs.push(mouse_input(
-                0,
-                0,
-                (delta_x << 16) as u32,
-                MOUSEEVENTF_HWHEEL,
-            ));
+            inputs.push(mouse_input(0, 0, delta_x as u32, MOUSEEVENTF_HWHEEL));
         }
         send_inputs(control, &inputs)
     }
@@ -1183,13 +1178,23 @@ fn send_inputs_locked(_held: &mut HeldState, inputs: &[INPUT]) -> Result<(), Hel
 }
 
 fn release_all(control: &Control) -> bool {
-    let mut held = control
-        .held
-        .lock()
-        .unwrap_or_else(|error| error.into_inner());
+    // Drain the held set first and attempt each release exactly once. The
+    // old loop pushed a failed item back and popped it again, so one failed
+    // SendInput spun forever while holding the mutex that cancel, pause and
+    // close all need. Failures are put back so a later call can retry them.
+    let (keys, buttons) = {
+        let mut held = control
+            .held
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        (
+            std::mem::take(&mut held.keys),
+            std::mem::take(&mut held.buttons),
+        )
+    };
     let mut success = true;
-
-    while let Some(virtual_key) = held.keys.pop() {
+    let mut failed_keys = Vec::new();
+    for virtual_key in keys {
         let sent = unsafe {
             SendInput(
                 &[keyboard_input(virtual_key, true)],
@@ -1198,10 +1203,11 @@ fn release_all(control: &Control) -> bool {
         };
         if sent != 1 {
             success = false;
-            held.keys.push(virtual_key);
+            failed_keys.push(virtual_key);
         }
     }
-    while let Some(flag) = held.buttons.pop() {
+    let mut failed_buttons = Vec::new();
+    for flag in buttons {
         let sent = unsafe {
             SendInput(
                 &[mouse_input(0, 0, 0, flag)],
@@ -1210,8 +1216,16 @@ fn release_all(control: &Control) -> bool {
         };
         if sent != 1 {
             success = false;
-            held.buttons.push(flag);
+            failed_buttons.push(flag);
         }
+    }
+    if !failed_keys.is_empty() || !failed_buttons.is_empty() {
+        let mut held = control
+            .held
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        held.keys.extend(failed_keys);
+        held.buttons.extend(failed_buttons);
     }
     success
 }

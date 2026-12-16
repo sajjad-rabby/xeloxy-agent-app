@@ -21,8 +21,8 @@ pub mod wiki;
 pub use bm25::{Bm25Index, ScoredDoc};
 pub use decay::decay_confidence;
 pub use governance::{
-    write_atomic, BackupFile, BackupManifest, ExportBundle, ExportedDocument, IndexStatus,
-    RetentionPolicy, DEFAULT_WORKSPACE, MEMORY_SCHEMA_VERSION,
+    write_atomic, write_atomic_bytes, BackupFile, BackupManifest, ExportBundle, ExportedDocument,
+    IndexStatus, RetentionPolicy, DEFAULT_WORKSPACE, MEMORY_SCHEMA_VERSION,
 };
 pub use graph::{Entity, KnowledgeGraph, Relation};
 pub use hooks::{HookEvent, HookOutcome, HookRunner, ALL_HOOKS};

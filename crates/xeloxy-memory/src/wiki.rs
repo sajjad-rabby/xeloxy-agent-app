@@ -84,21 +84,30 @@ impl WikiDocument {
     pub fn to_markdown(&self) -> String {
         let mut out = String::new();
         out.push_str("---\n");
-        out.push_str(&format!("title: {}\n", self.title));
+        // Every frontmatter value is forced onto one line: a value carrying
+        // a newline must not be able to write extra frontmatter keys of its
+        // own (for example a title ending in `\nworkspace_id: evil`).
+        out.push_str(&format!("title: {}\n", single_line(&self.title)));
         out.push_str(&format!("confidence: {:.3}\n", self.confidence));
         out.push_str(&format!("created_at_ms: {}\n", self.created_at_ms));
         out.push_str(&format!("updated_at_ms: {}\n", self.updated_at_ms));
-        out.push_str(&format!("source: {}\n", self.source));
-        out.push_str(&format!("workspace_id: {}\n", self.workspace_id));
+        out.push_str(&format!("source: {}\n", single_line(&self.source)));
+        out.push_str(&format!(
+            "workspace_id: {}\n",
+            single_line(&self.workspace_id)
+        ));
         out.push_str(&format!("schema_version: {}\n", self.schema_version));
         if !self.injection_findings.is_empty() {
-            out.push_str(&format!(
-                "injection_findings: {}\n",
-                self.injection_findings.join(", ")
-            ));
+            let findings: Vec<String> = self
+                .injection_findings
+                .iter()
+                .map(|f| single_line(f))
+                .collect();
+            out.push_str(&format!("injection_findings: {}\n", findings.join(", ")));
         }
         if !self.tags.is_empty() {
-            out.push_str(&format!("tags: {}\n", self.tags.join(", ")));
+            let tags: Vec<String> = self.tags.iter().map(|t| single_line(t)).collect();
+            out.push_str(&format!("tags: {}\n", tags.join(", ")));
         }
         out.push_str("---\n\n");
         out.push_str(&self.body);
@@ -107,7 +116,36 @@ impl WikiDocument {
     }
 
     /// Parse a markdown document written by [`WikiDocument::to_markdown`].
+    ///
+    /// Frontmatter is only the first block: an opening `---` as the first
+    /// non-blank line, closed by the next `---`. Everything after that is
+    /// body verbatim, so a horizontal rule (or a forged frontmatter block)
+    /// in the body can neither consume body text nor set metadata such as
+    /// `workspace_id`.
     pub fn parse(markdown: &str) -> Option<Self> {
+        let markdown = markdown.strip_prefix('\u{feff}').unwrap_or(markdown);
+        let lines: Vec<&str> = markdown.lines().collect();
+
+        // Allow leading blank lines before the opening fence.
+        let first = lines.iter().position(|line| !line.trim().is_empty());
+        let (frontmatter, body_lines): (&[&str], &[&str]) = match first {
+            Some(open) if lines[open].trim() == "---" => {
+                match lines[open + 1..]
+                    .iter()
+                    .position(|line| line.trim() == "---")
+                {
+                    Some(close) => (
+                        &lines[open + 1..open + 1 + close],
+                        &lines[open + 1 + close + 1..],
+                    ),
+                    // An unclosed fence: the rest is frontmatter, no body.
+                    None => (&lines[open + 1..], &[]),
+                }
+            }
+            // No frontmatter block: the whole document is body.
+            _ => (&[], &lines[..]),
+        };
+
         let mut title = String::new();
         let mut confidence = 0.7f32;
         let mut created_at_ms = 0u64;
@@ -117,53 +155,36 @@ impl WikiDocument {
         let mut workspace_id = default_workspace();
         let mut schema_version = default_schema_version();
         let mut injection_findings: Vec<String> = Vec::new();
-        let mut body = String::new();
-        let mut in_frontmatter = false;
-        let mut saw_frontmatter = false;
 
-        for line in markdown.lines() {
+        for line in frontmatter {
             let trimmed = line.trim();
-            if trimmed == "---" {
-                if !saw_frontmatter {
-                    in_frontmatter = true;
-                    saw_frontmatter = true;
-                } else {
-                    in_frontmatter = false;
-                }
-                continue;
+            if let Some(rest) = trimmed.strip_prefix("title:") {
+                title = rest.trim().to_string();
+            } else if let Some(rest) = trimmed.strip_prefix("confidence:") {
+                confidence = rest.trim().parse().unwrap_or(confidence);
+            } else if let Some(rest) = trimmed.strip_prefix("created_at_ms:") {
+                created_at_ms = rest.trim().parse().unwrap_or(0);
+            } else if let Some(rest) = trimmed.strip_prefix("updated_at_ms:") {
+                updated_at_ms = rest.trim().parse().unwrap_or(0);
+            } else if let Some(rest) = trimmed.strip_prefix("source:") {
+                source = rest.trim().to_string();
+            } else if let Some(rest) = trimmed.strip_prefix("workspace_id:") {
+                workspace_id = rest.trim().to_string();
+            } else if let Some(rest) = trimmed.strip_prefix("schema_version:") {
+                schema_version = rest.trim().parse().unwrap_or(schema_version);
+            } else if let Some(rest) = trimmed.strip_prefix("injection_findings:") {
+                injection_findings = rest
+                    .split(',')
+                    .map(|f| f.trim().to_string())
+                    .filter(|f| !f.is_empty())
+                    .collect();
+            } else if let Some(rest) = trimmed.strip_prefix("tags:") {
+                tags = rest
+                    .split(',')
+                    .map(|t| t.trim().to_string())
+                    .filter(|t| !t.is_empty())
+                    .collect();
             }
-            if in_frontmatter {
-                if let Some(rest) = trimmed.strip_prefix("title:") {
-                    title = rest.trim().to_string();
-                } else if let Some(rest) = trimmed.strip_prefix("confidence:") {
-                    confidence = rest.trim().parse().unwrap_or(confidence);
-                } else if let Some(rest) = trimmed.strip_prefix("created_at_ms:") {
-                    created_at_ms = rest.trim().parse().unwrap_or(0);
-                } else if let Some(rest) = trimmed.strip_prefix("updated_at_ms:") {
-                    updated_at_ms = rest.trim().parse().unwrap_or(0);
-                } else if let Some(rest) = trimmed.strip_prefix("source:") {
-                    source = rest.trim().to_string();
-                } else if let Some(rest) = trimmed.strip_prefix("workspace_id:") {
-                    workspace_id = rest.trim().to_string();
-                } else if let Some(rest) = trimmed.strip_prefix("schema_version:") {
-                    schema_version = rest.trim().parse().unwrap_or(schema_version);
-                } else if let Some(rest) = trimmed.strip_prefix("injection_findings:") {
-                    injection_findings = rest
-                        .split(',')
-                        .map(|f| f.trim().to_string())
-                        .filter(|f| !f.is_empty())
-                        .collect();
-                } else if let Some(rest) = trimmed.strip_prefix("tags:") {
-                    tags = rest
-                        .split(',')
-                        .map(|t| t.trim().to_string())
-                        .filter(|t| !t.is_empty())
-                        .collect();
-                }
-                continue;
-            }
-            body.push_str(line);
-            body.push('\n');
         }
 
         if title.is_empty() {
@@ -171,7 +192,7 @@ impl WikiDocument {
         }
         Some(Self {
             title,
-            body: body.trim().to_string(),
+            body: body_lines.join("\n").trim().to_string(),
             confidence: confidence.clamp(0.0, 1.0),
             created_at_ms,
             updated_at_ms,
@@ -182,4 +203,9 @@ impl WikiDocument {
             injection_findings,
         })
     }
+}
+
+/// Force a frontmatter value onto a single line.
+fn single_line(value: &str) -> String {
+    value.replace(['\r', '\n'], " ")
 }

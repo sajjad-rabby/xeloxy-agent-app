@@ -14,8 +14,9 @@ use xeloxy_core::{Result, XeloxyError, XeloxyPaths};
 use crate::bm25::{Bm25Index, IndexedDoc};
 use crate::decay::decay_default;
 use crate::governance::{
-    backup_dir, checksum, write_atomic, BackupFile, BackupManifest, ExportBundle, ExportedDocument,
-    IndexStatus, RetentionPolicy, DEFAULT_WORKSPACE, MEMORY_SCHEMA_VERSION,
+    backup_dir, checksum, write_atomic, write_atomic_bytes, BackupFile, BackupManifest,
+    ExportBundle, ExportedDocument, IndexStatus, RetentionPolicy, DEFAULT_WORKSPACE,
+    MEMORY_SCHEMA_VERSION,
 };
 use crate::graph::KnowledgeGraph;
 use crate::wiki::WikiDocument;
@@ -313,7 +314,8 @@ impl MemoryStore {
                 path: scored.id.clone(),
                 score: scored.score,
                 snippet: xeloxy_core::truncate(&body, 220),
-                confidence: decay_default(confidence, age_days),
+                // `decay_default` takes an age in hours.
+                confidence: decay_default(confidence, age_days * 24.0),
                 source: document
                     .as_ref()
                     .map(|d| d.source.clone())
@@ -511,6 +513,31 @@ impl MemoryStore {
             .map_err(|e| XeloxyError::io(&manifest_path, e))?;
         let manifest: BackupManifest = serde_json::from_str(&raw)?;
 
+        // Refuse a backup that is not this workspace's, or was written by
+        // another schema version, before anything is written or deleted:
+        // restoring either would silently replace this workspace's pages.
+        if manifest.schema_version != MEMORY_SCHEMA_VERSION {
+            return Err(XeloxyError::Memory(format!(
+                "the backup uses memory schema version {} but this build uses {}; it was not restored",
+                manifest.schema_version, MEMORY_SCHEMA_VERSION
+            )));
+        }
+        if manifest.workspace_id != self.workspace_id {
+            return Err(XeloxyError::Memory(format!(
+                "the backup belongs to workspace `{}` but this store is workspace `{}`; it was not restored",
+                manifest.workspace_id, self.workspace_id
+            )));
+        }
+        // A crafted manifest must not point a read or a write outside the
+        // backup or workspace directory (`../escape.md`, absolute names).
+        let name_problems = manifest.file_name_problems();
+        if !name_problems.is_empty() {
+            return Err(XeloxyError::Memory(format!(
+                "the backup manifest names files it must not contain and was not restored: {}",
+                name_problems.join("; ")
+            )));
+        }
+
         let problems = manifest.verify(dir);
         if !problems.is_empty() {
             return Err(XeloxyError::Memory(format!(
@@ -520,17 +547,26 @@ impl MemoryStore {
         }
 
         let target = self.workspace_dir();
-        std::fs::create_dir_all(&target).map_err(|e| XeloxyError::io(&target, e))?;
-        let mut restored = 0usize;
+        // Read every file before writing any of them, so a backup that
+        // cannot be read in full leaves the current pages untouched.
+        let mut pending: Vec<(PathBuf, Vec<u8>)> = Vec::with_capacity(manifest.files.len());
         for file in &manifest.files {
-            let bytes = std::fs::read(dir.join(&file.name))
-                .map_err(|e| XeloxyError::io(dir.join(&file.name), e))?;
+            let source = dir.join(&file.name);
+            let bytes = std::fs::read(&source).map_err(|e| XeloxyError::io(&source, e))?;
             let destination = match file.name.as_str() {
                 "index.json" => self.index_path.clone(),
                 "graph.json" => self.graph_path.clone(),
                 name => target.join(name),
             };
-            write_atomic(&destination, &String::from_utf8_lossy(&bytes))?;
+            pending.push((destination, bytes));
+        }
+
+        std::fs::create_dir_all(&target).map_err(|e| XeloxyError::io(&target, e))?;
+        let mut restored = 0usize;
+        for (destination, bytes) in &pending {
+            // Bytes in, bytes out: a page that is not valid UTF-8 must be
+            // restored exactly, not rewritten with replacement characters.
+            write_atomic_bytes(destination, bytes)?;
             restored += 1;
         }
 
