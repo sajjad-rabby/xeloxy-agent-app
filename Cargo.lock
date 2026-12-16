@@ -10321,6 +10321,7 @@ name = "xeloxy-tasks"
 version = "0.1.2-beta.2"
 dependencies = [
  "chrono",
+ "chrono-tz",
  "redb",
  "serde",
  "serde_json",

@@ -18,3 +18,5 @@ redb = "2"
 
 [dev-dependencies]
 tempfile = "3"
+# Fixed-zone clock-change tests for the automation schedule.
+chrono-tz = "0.10"

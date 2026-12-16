@@ -236,7 +236,10 @@ fn redact_prefixed(text: &str, rule: &RedactionRule) -> String {
             out.push_str(rule.prefix);
             out.push_str(REDACTED);
         } else {
+            // Too short to be a credential (e.g. the word `sk-learn`):
+            // emit the prefix and its tail unchanged.
             out.push_str(rule.prefix);
+            out.push_str(&tail[..end]);
         }
         rest = &tail[end..];
     }
@@ -266,18 +269,56 @@ fn is_secret_key(key: &str) -> bool {
     MARKERS.iter().any(|marker| lower.contains(marker))
 }
 
+/// Advance past Unicode whitespace, staying on char boundaries.
+fn skip_whitespace(text: &str, mut cursor: usize) -> usize {
+    for ch in text[cursor..].chars() {
+        if !ch.is_whitespace() {
+            break;
+        }
+        cursor += ch.len_utf8();
+    }
+    cursor
+}
+
+/// End of an unquoted assignment value starting at `cursor`.
+///
+/// Stops at Unicode whitespace or a `,`/`;`/`&` delimiter, always on a char
+/// boundary.
+fn scan_value_end(text: &str, cursor: usize) -> usize {
+    for (offset, ch) in text[cursor..].char_indices() {
+        if ch.is_whitespace() || matches!(ch, ',' | ';' | '&') {
+            return cursor + offset;
+        }
+    }
+    text.len()
+}
+
 /// Redact `name=value` and `name: value` pairs whose name looks secret.
 ///
 /// The name may be quoted (`"api_key": "..."`) or bare (`api_key=...`).
 /// Auth schemes are handled specially so `Authorization: Bearer <token>`
 /// loses the token, not just the word `Bearer`.
 fn redact_assignments(text: &str) -> String {
-    const NAMES: [&str; 12] = [
+    // Compound names come first: the standalone-token check below rejects a
+    // bare `secret`/`token` that is the tail of `secret_key`/`auth_token`,
+    // so the full compound name has to be matched in its own right.
+    const NAMES: [&str; 23] = [
+        "aws_secret_access_key",
+        "secret_access_key",
+        "secret_key",
+        "secret-key",
+        "auth_token",
+        "auth-token",
+        "access_key",
+        "access-key",
+        "session_key",
+        "session-key",
         "api_key",
         "apikey",
         "api-key",
         "secret",
         "password",
+        "passwd",
         "token",
         "authorization",
         "access_token",
@@ -304,27 +345,30 @@ fn redact_assignments(text: &str) -> String {
             let after_name = name_start + name.len();
 
             // The name must be a standalone token, not the tail of another
-            // word such as `mytoken`.
-            if name_start > 0 {
-                let prev = out.as_bytes()[name_start - 1] as char;
+            // word such as `mytoken`. Inspect the previous *character*, not
+            // the previous byte: casting a UTF-8 continuation byte to `char`
+            // can invent a whitespace/alphanumeric character that is not
+            // there (the second byte of U+00A0 is 0xA0, itself NBSP).
+            if let Some(prev) = out[..name_start].chars().last() {
                 if prev.is_alphanumeric() || prev == '_' || prev == '-' {
                     search_from = after_name;
                     continue;
                 }
             }
 
+            // Whitespace/value scanning below is char-wise (see
+            // `skip_whitespace`/`scan_value_end`). A Unicode whitespace
+            // check on a cast byte can stop in the middle of a multi-byte
+            // character (e.g. `token=\u{a0}abc`) and the following slice
+            // would panic on a non-char-boundary.
             let bytes = out.as_bytes();
             let mut cursor = after_name;
 
             // Optional whitespace, then an optional closing quote.
-            while cursor < out.len() && (bytes[cursor] as char).is_whitespace() {
-                cursor += 1;
-            }
+            cursor = skip_whitespace(&out, cursor);
             if cursor < out.len() && (bytes[cursor] == b'"' || bytes[cursor] == b'\'') {
                 cursor += 1;
-                while cursor < out.len() && (bytes[cursor] as char).is_whitespace() {
-                    cursor += 1;
-                }
+                cursor = skip_whitespace(&out, cursor);
             }
 
             // The separator must be `=` or `:`.
@@ -333,9 +377,7 @@ fn redact_assignments(text: &str) -> String {
                 continue;
             }
             cursor += 1;
-            while cursor < out.len() && (bytes[cursor] as char).is_whitespace() {
-                cursor += 1;
-            }
+            cursor = skip_whitespace(&out, cursor);
 
             let value_start = cursor;
             let mut value_end =
@@ -347,35 +389,16 @@ fn redact_assignments(text: &str) -> String {
                     }
                     (i + 1).min(out.len())
                 } else {
-                    let mut i = cursor;
-                    while i < out.len()
-                        && !(bytes[i] as char).is_whitespace()
-                        && bytes[i] != b','
-                        && bytes[i] != b';'
-                        && bytes[i] != b'&'
-                    {
-                        i += 1;
-                    }
-                    i
+                    scan_value_end(&out, cursor)
                 };
 
             // `Bearer <token>` / `Basic <token>`: the secret is the argument,
             // not the scheme word.
             let scheme = out[value_start..value_end].to_ascii_lowercase();
             if SCHEMES.contains(&scheme.as_str()) {
-                let mut i = value_end;
-                while i < out.len() && (bytes[i] as char).is_whitespace() {
-                    i += 1;
-                }
+                let i = skip_whitespace(&out, value_end);
                 let token_start = i;
-                while i < out.len()
-                    && !(bytes[i] as char).is_whitespace()
-                    && bytes[i] != b','
-                    && bytes[i] != b';'
-                    && bytes[i] != b'&'
-                {
-                    i += 1;
-                }
+                let i = scan_value_end(&out, i);
                 if i > token_start {
                     value_end = i;
                 }
@@ -467,5 +490,50 @@ mod tests {
         let secret = "XELOXY-FIXTURE-NOT-A-KEY-0123456789";
         let out = redactor.redact(&format!("Authorization: Bearer {secret}"));
         assert!(!out.contains(secret));
+    }
+
+    #[test]
+    fn non_breaking_space_after_separator_does_not_panic() {
+        let redactor = Redactor::new();
+        // U+00A0 is two bytes (0xC2 0xA0); byte-wise Unicode whitespace
+        // checks used to stop on the second byte and panic slicing.
+        let out = redactor.redact("token=\u{a0}abc123secret");
+        assert!(!out.contains("abc123secret"), "got: {out}");
+        assert!(out.contains(REDACTED), "got: {out}");
+        // Also before the separator, and in a quoted value.
+        let out = redactor.redact("token\u{a0}= abc123secret");
+        assert!(!out.contains("abc123secret"), "got: {out}");
+        let out = redactor.redact("password: \"p\u{a0}ss word\"");
+        assert!(!out.contains("ss word"), "got: {out}");
+    }
+
+    #[test]
+    fn redacts_compound_secret_names() {
+        let redactor = Redactor::new();
+        for name in [
+            "secret_key",
+            "auth_token",
+            "aws_secret_access_key",
+            "access_key",
+            "session_key",
+            "passwd",
+        ] {
+            let secret = "compound-secret-value-123";
+            let out = redactor.redact(&format!("{name}={secret}"));
+            assert!(!out.contains(secret), "{name} leaked: {out}");
+            assert!(out.contains(REDACTED), "{name} not redacted: {out}");
+            let out = redactor.redact(&format!("\"{name}\": \"{secret}\""));
+            assert!(!out.contains(secret), "quoted {name} leaked: {out}");
+        }
+    }
+
+    #[test]
+    fn short_prefixed_words_are_left_alone() {
+        let redactor = Redactor::new();
+        assert_eq!(redactor.redact("sk-learn"), "sk-learn");
+        assert_eq!(
+            redactor.redact("use sk-learn and ghp_short here"),
+            "use sk-learn and ghp_short here"
+        );
     }
 }

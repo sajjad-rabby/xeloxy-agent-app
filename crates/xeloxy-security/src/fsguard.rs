@@ -79,34 +79,16 @@ impl WorkspaceGuard {
 
         let joined = self.root.join(candidate);
 
-        // Canonicalise the deepest existing ancestor so a symlinked directory
-        // cannot be used to escape, while still allowing not-yet-created files.
-        let mut probe = joined.clone();
-        let mut trailing: Vec<std::ffi::OsString> = Vec::new();
-        loop {
-            if probe.exists() {
-                break;
-            }
-            let Some(name) = probe.file_name().map(|n| n.to_os_string()) else {
-                return Err(PathViolation::Invalid);
-            };
-            trailing.push(name);
-            let Some(parent) = probe.parent().map(Path::to_path_buf) else {
-                return Err(PathViolation::Invalid);
-            };
-            if parent == probe {
-                return Err(PathViolation::Invalid);
-            }
-            probe = parent;
-        }
+        // Resolve every symlink component, including dangling ones. The
+        // old probe used `exists()`, which is false for a broken symlink,
+        // so `root/link -> /outside/missing` was approved lexically and a
+        // later write through `link` would have created the outside file.
+        // `resolve_links` uses `symlink_metadata`/`read_link` instead, so
+        // a link is followed whether or not its target exists yet, and a
+        // link that cannot be proven to stay inside the root is rejected.
+        let resolved = resolve_links(&joined).ok_or(PathViolation::SymlinkEscape)?;
 
-        let real_base = probe.canonicalize().map_err(|_| PathViolation::Invalid)?;
-        let mut resolved = real_base;
-        for name in trailing.iter().rev() {
-            resolved.push(name);
-        }
-
-        if !resolved.starts_with(&self.root) {
+        if !starts_with_normalized(&resolved, &self.root) {
             return Err(PathViolation::SymlinkEscape);
         }
 
@@ -115,8 +97,25 @@ impl WorkspaceGuard {
 
     /// Whether a path stays inside the root.
     pub fn contains(&self, path: &Path) -> bool {
-        let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-        canonical.starts_with(&self.root)
+        if let Ok(canonical) = path.canonicalize() {
+            return starts_with_normalized(&canonical, &self.root);
+        }
+        // Canonicalisation failed (the path, or a symlink target along it,
+        // does not exist). Never approve such a path lexically when it
+        // contains `..`: `root/../nope` starts with the root as a string
+        // of components but points outside it.
+        if path
+            .components()
+            .any(|component| matches!(component, Component::ParentDir))
+        {
+            return false;
+        }
+        // Otherwise follow any symlink components (dangling included) and
+        // only approve when the fully resolved path is inside the root.
+        match resolve_links(path) {
+            Some(resolved) => starts_with_normalized(&resolved, &self.root),
+            None => false,
+        }
     }
 
     /// Render a path relative to the root for display.
@@ -125,6 +124,125 @@ impl WorkspaceGuard {
             .unwrap_or(path)
             .to_string_lossy()
             .replace('\\', "/")
+    }
+}
+
+/// `Path::starts_with` that treats a Windows verbatim prefix (`\\?\C:\`)
+/// and the plain prefix (`C:\`) as the same root.
+///
+/// The guard root is canonicalised, which on Windows yields a verbatim
+/// path, while a symlink target stored on disk is usually a plain path.
+/// Without this, a dangling link to a not-yet-created file *inside* the
+/// root would be misreported as an escape on Windows. (Existing targets
+/// canonicalise to the verbatim form, so only the dangling case differs.)
+fn starts_with_normalized(path: &Path, root: &Path) -> bool {
+    fn normalized(path: &Path) -> Vec<std::ffi::OsString> {
+        path.components()
+            .filter_map(|component| match component {
+                Component::Prefix(prefix) => {
+                    let raw = prefix.as_os_str().to_string_lossy();
+                    let plain = if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
+                        format!(r"\\{rest}")
+                    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
+                        rest.to_string()
+                    } else {
+                        raw.into_owned()
+                    };
+                    Some(std::ffi::OsString::from(plain))
+                }
+                Component::CurDir => None,
+                other => Some(other.as_os_str().to_os_string()),
+            })
+            .collect()
+    }
+
+    let path_parts = normalized(path);
+    let root_parts = normalized(root);
+    path_parts.len() >= root_parts.len() && path_parts[..root_parts.len()] == root_parts[..]
+}
+
+/// Resolve `.`/`..` and every symlink component in `path`, whether or not
+/// the symlink targets exist.
+///
+/// Returns `None` when a symlink cannot be read, when links loop, or when
+/// a component cannot be inspected for a reason other than non-existence —
+/// in all of those cases the path cannot be proven to stay wherever the
+/// caller needs it to stay, so the caller must reject it.
+///
+/// Non-existent ordinary components are kept as-is, so not-yet-created
+/// files inside the root still resolve.
+fn resolve_links(path: &Path) -> Option<PathBuf> {
+    resolve_links_at_depth(path, 0)
+}
+
+fn resolve_links_at_depth(path: &Path, depth: usize) -> Option<PathBuf> {
+    // Bound link chasing so a symlink loop terminates as a rejection.
+    const MAX_LINK_DEPTH: usize = 40;
+    if depth > MAX_LINK_DEPTH {
+        return None;
+    }
+
+    let components: Vec<Component<'_>> = path.components().collect();
+    let mut current = PathBuf::new();
+
+    for (index, component) in components.iter().enumerate() {
+        match component {
+            Component::Prefix(prefix) => current.push(prefix.as_os_str()),
+            Component::RootDir => current.push(component.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                let last_is_parent =
+                    matches!(current.components().next_back(), Some(Component::ParentDir));
+                if last_is_parent || !current.pop() {
+                    // At the filesystem root `..` stays at the root; in a
+                    // relative path a leading `..` must be preserved so the
+                    // caller's `starts_with` check can reject the escape.
+                    if !current.is_absolute()
+                        && !matches!(current.components().next(), Some(Component::Prefix(_)))
+                    {
+                        current.push("..");
+                    }
+                }
+            }
+            Component::Normal(name) => {
+                let candidate = current.join(name);
+                match std::fs::symlink_metadata(&candidate) {
+                    Ok(metadata) if metadata.file_type().is_symlink() => {
+                        let target = std::fs::read_link(&candidate).ok()?;
+                        let mut combined = if target.is_absolute() {
+                            target
+                        } else {
+                            // Relative targets are relative to the link's
+                            // parent directory, which is `current`.
+                            current.join(target)
+                        };
+                        for rest in &components[index + 1..] {
+                            combined.push(rest.as_os_str());
+                        }
+                        return resolve_links_at_depth(&combined, depth + 1);
+                    }
+                    Ok(_) => {}
+                    Err(err)
+                        if matches!(
+                            err.kind(),
+                            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                        ) =>
+                    {
+                        // Not created yet (or below a regular file, which
+                        // later I/O will refuse): keep it lexically. Any
+                        // symlink ancestor was already followed above.
+                    }
+                    Err(_) => return None,
+                }
+                current = candidate;
+            }
+        }
+    }
+
+    if current.as_os_str().is_empty() {
+        Some(PathBuf::from("."))
+    } else {
+        Some(current)
     }
 }
 
@@ -189,6 +307,63 @@ mod tests {
         }
         assert_eq!(
             guard.resolve("escape/file.txt"),
+            Err(PathViolation::SymlinkEscape)
+        );
+    }
+
+    #[test]
+    fn contains_rejects_parent_components_when_canonicalize_fails() {
+        let (dir, guard) = temp_guard();
+        assert!(!guard.contains(&dir.path().join("../nope")));
+        assert!(!guard.contains(&guard.root().join("sub/../../nope")));
+        // A not-yet-created file directly inside the root is still inside.
+        assert!(guard.contains(&guard.root().join("nope.txt")));
+        assert!(guard.contains(guard.root()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_dangling_symlink_escape() {
+        let (dir, guard) = temp_guard();
+        let outside = tempfile::tempdir().unwrap();
+        // Absolute target that does not exist yet: `exists()` is false for
+        // the link, which is exactly how this used to slip through.
+        std::os::unix::fs::symlink(outside.path().join("missing"), dir.path().join("escape"))
+            .unwrap();
+        assert_eq!(guard.resolve("escape"), Err(PathViolation::SymlinkEscape));
+        assert_eq!(
+            guard.resolve("escape/file.txt"),
+            Err(PathViolation::SymlinkEscape)
+        );
+        assert!(!guard.contains(&dir.path().join("escape/file.txt")));
+
+        // Relative dangling target escaping through `..`.
+        std::os::unix::fs::symlink("../outside-missing", dir.path().join("rel-escape")).unwrap();
+        assert_eq!(
+            guard.resolve("rel-escape/file.txt"),
+            Err(PathViolation::SymlinkEscape)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn allows_dangling_symlink_that_stays_inside() {
+        let (dir, guard) = temp_guard();
+        std::os::unix::fs::symlink("subdir-missing", dir.path().join("inside")).unwrap();
+        let resolved = guard.resolve("inside/file.txt").unwrap();
+        assert!(resolved.starts_with(guard.root()));
+        assert!(resolved.ends_with("subdir-missing/file.txt"));
+        assert!(guard.contains(&dir.path().join("inside/file.txt")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlink_loop() {
+        let (dir, guard) = temp_guard();
+        std::os::unix::fs::symlink("loop-b", dir.path().join("loop-a")).unwrap();
+        std::os::unix::fs::symlink("loop-a", dir.path().join("loop-b")).unwrap();
+        assert_eq!(
+            guard.resolve("loop-a/file.txt"),
             Err(PathViolation::SymlinkEscape)
         );
     }

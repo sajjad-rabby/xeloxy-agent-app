@@ -22,9 +22,9 @@ function skillActions(skill) {
   /* A skill that has not been reviewed is not used. The person approves it
      here, and until they do the screen says so. */
   const approve = skill.needsReview
-    ? `<button class="ol" data-a="skapprove" data-v="${skill.id}">Approve</button>`
+    ? `<button class="ol" data-a="skapprove" data-v="${escapeHtml(skill.id)}">Approve</button>`
     : "";
-  return `<button class="tg ${skill.on ? "on" : ""}" data-a="skon" data-v="${skill.id}" role="switch" aria-checked="${!!skill.on}" aria-label="Enable this skill"><i></i></button>${approve}`;
+  return `<button class="tg ${skill.on ? "on" : ""}" data-a="skon" data-v="${escapeHtml(skill.id)}" role="switch" aria-checked="${!!skill.on}" aria-label="Enable this skill"><i></i></button>${approve}`;
 }
 
 function skillMeta(skill) {

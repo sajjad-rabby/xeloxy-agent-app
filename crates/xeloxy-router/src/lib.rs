@@ -29,7 +29,7 @@ pub mod score;
 pub mod usage;
 
 pub use breaker::{BreakerRegistry, CircuitBreaker, CircuitState, FailureClass};
-pub use catalog::{catalog_summary, default_catalog, default_models};
+pub use catalog::{catalog_summary, default_catalog, default_models, is_placeholder_base_url};
 pub use classify::{
     benchmark_classifier, benchmark_prompt, classify, classify_timed, ClassifierBenchmark,
 };

@@ -276,10 +276,22 @@ impl FileService {
     pub fn rename(&self, from: &str, to: &str) -> FileResult<()> {
         self.require(Capability::FsWrite)?;
         let source = self.resolve(from)?;
+        // `.`/`./` resolve to the workspace root itself; renaming the root
+        // out from under the project (or onto it) is never intended.
+        if source == self.guard.root() {
+            return Err(FileDenied::Io(
+                "refusing to rename the workspace root".to_string(),
+            ));
+        }
         if !source.exists() {
             return Err(FileDenied::NotFound(from.to_string()));
         }
         let target = self.resolve(to)?;
+        if target == self.guard.root() {
+            return Err(FileDenied::Io(
+                "refusing to rename onto the workspace root".to_string(),
+            ));
+        }
         if target.exists() {
             return Err(FileDenied::AlreadyExists(to.to_string()));
         }
@@ -300,6 +312,13 @@ impl FileService {
     pub fn delete(&self, relative: &str) -> FileResult<()> {
         self.require(Capability::FsDelete)?;
         let path = self.resolve(relative)?;
+        // `.`/`./` resolve to the workspace root itself; deleting it would
+        // remove the whole project, not a file inside it.
+        if path == self.guard.root() {
+            return Err(FileDenied::Io(
+                "refusing to delete the workspace root".to_string(),
+            ));
+        }
         if !path.exists() {
             return Err(FileDenied::NotFound(relative.to_string()));
         }
@@ -424,6 +443,31 @@ mod tests {
         svc.write("a.txt", "x").unwrap();
         svc.delete("a.txt").unwrap();
         assert!(!dir.path().join("a.txt").exists());
+    }
+
+    #[test]
+    fn delete_refuses_the_workspace_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut perms = PermissionSet::default_agent();
+        perms.grant(Capability::FsDelete);
+        let svc = FileService::new(dir.path(), perms);
+        svc.write("a.txt", "x").unwrap();
+        for root_path in [".", "./"] {
+            assert!(svc.delete(root_path).is_err(), "delete({root_path:?})");
+        }
+        assert!(dir.path().exists());
+        assert!(dir.path().join("a.txt").exists());
+    }
+
+    #[test]
+    fn rename_refuses_the_workspace_root() {
+        let (dir, svc) = service();
+        svc.write("a.txt", "x").unwrap();
+        assert!(svc.rename(".", "moved").is_err());
+        assert!(svc.rename("./", "moved").is_err());
+        assert!(svc.rename("a.txt", ".").is_err());
+        assert!(dir.path().exists());
+        assert!(dir.path().join("a.txt").exists());
     }
 
     #[test]

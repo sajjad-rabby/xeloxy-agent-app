@@ -38,6 +38,20 @@ pub fn desktop_shortcut() -> Option<PathBuf> {
     desktop_dir().map(|dir| dir.join("XELOXY.lnk"))
 }
 
+/// The command Windows runs to uninstall.
+///
+/// The install directory is named explicitly. Without `--target` the
+/// uninstaller falls back to the default location, so an install placed
+/// in a custom folder (say `E:\\Apps\\XELOXY`) would unregister itself
+/// while leaving its files behind — or remove a different copy entirely.
+fn uninstall_command(uninstaller: &Path, install_dir: &Path) -> String {
+    format!(
+        "\"{}\" uninstall --target \"{}\"",
+        uninstaller.display(),
+        install_dir.display()
+    )
+}
+
 /// Write the uninstall entry.
 ///
 /// The entry names the program, the version, the publisher and the
@@ -83,7 +97,7 @@ fn register_uninstall_at(
         (
             "UninstallString",
             "REG_SZ",
-            format!("\"{}\" uninstall", uninstaller.display()),
+            uninstall_command(uninstaller, install_dir),
         ),
         ("NoModify", "REG_DWORD", "1".to_string()),
         ("NoRepair", "REG_DWORD", "1".to_string()),
@@ -198,6 +212,24 @@ mod tests {
         assert!(UNINSTALL_KEY.starts_with(r"Software\Microsoft\Windows\CurrentVersion\Uninstall"));
         // The installer never writes to the machine-wide hive.
         assert!(!UNINSTALL_KEY.contains("HKEY_LOCAL_MACHINE"));
+    }
+
+    #[test]
+    fn the_uninstall_command_names_the_install_directory() {
+        let command = uninstall_command(
+            Path::new(r"E:\Apps\XELOXY\xeloxy-installer.exe"),
+            Path::new(r"E:\Apps\XELOXY"),
+        );
+        assert_eq!(
+            command,
+            r#""E:\Apps\XELOXY\xeloxy-installer.exe" uninstall --target "E:\Apps\XELOXY""#
+        );
+        // A directory with spaces stays one argument.
+        let command = uninstall_command(
+            Path::new(r"C:\Program Files\XELOXY\xeloxy-installer.exe"),
+            Path::new(r"C:\Program Files\XELOXY"),
+        );
+        assert!(command.contains(r#"--target "C:\Program Files\XELOXY""#));
     }
 
     #[test]

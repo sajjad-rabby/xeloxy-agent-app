@@ -4,6 +4,10 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
+# A checkout keeps its own profile, named explicitly: the program never
+# adopts a .xeloxy folder from the working directory on its own.
+export XELOXY_HOME="${XELOXY_HOME:-$PWD/.xeloxy}"
+
 # Cargo writes to <target directory>/<profile>. The launcher reads the same
 # folder, so a machine that keeps its build cache elsewhere still starts the
 # binary it just built.

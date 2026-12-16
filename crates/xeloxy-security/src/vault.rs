@@ -9,6 +9,7 @@
 //! `CredDeleteW` directly. That keeps the dependency surface tiny (no
 //! `windows` crate, no C toolchain) while still using the real OS vault.
 
+#[cfg(windows)]
 use std::ptr;
 
 use serde::{Deserialize, Serialize};
@@ -41,6 +42,7 @@ pub enum VaultError {
 /// and the operating system refuses to put such a value in a child process's
 /// environment. The wide form is decoded here instead, so the secret stays
 /// usable.
+#[cfg(any(windows, test))]
 fn decode_blob(bytes: &[u8]) -> Result<String, VaultError> {
     if !bytes.contains(&0) {
         return String::from_utf8(bytes.to_vec()).map_err(|_| VaultError::NotUtf8);
@@ -53,6 +55,7 @@ fn decode_blob(bytes: &[u8]) -> Result<String, VaultError> {
 /// The shape is checked strictly: an even number of bytes, a NUL after every
 /// character, and no character outside printable ASCII. A blob that does not
 /// match is left alone rather than guessed at.
+#[cfg(any(windows, test))]
 fn decode_utf16le_ascii(bytes: &[u8]) -> Option<String> {
     if bytes.is_empty() || !bytes.len().is_multiple_of(2) {
         return None;
@@ -284,12 +287,14 @@ struct VaultInner {
     /// The index holds credential *names*, never secrets, but it is still
     /// part of the profile, so it follows the profile root rather than
     /// landing in a fixed location on the system drive.
+    #[cfg(windows)]
     index_dir: Option<std::path::PathBuf>,
     /// The names this vault has stored.
     ///
     /// The Windows credential manager cannot be enumerated without another
     /// Win32 call, so the vault keeps its own list of the names it wrote.
     /// A test vault uses that list to remove what it created.
+    #[cfg(windows)]
     stored: std::sync::Mutex<Vec<String>>,
     /// Whether every credential this vault stored is removed when the last
     /// copy of the vault is dropped.
@@ -297,6 +302,7 @@ struct VaultInner {
     /// Only a test vault sets this. A production vault keeps its
     /// credentials, because the person who connected a provider expects the
     /// key to still be there next time.
+    #[cfg(windows)]
     cleanup_on_drop: bool,
 }
 
@@ -337,11 +343,17 @@ impl CredentialVault {
         prefix: impl Into<String>,
         dir: impl Into<std::path::PathBuf>,
     ) -> Self {
+        // The index directory only exists on Windows, where the vault is.
+        #[cfg(not(windows))]
+        let _ = dir;
         Self {
             inner: std::sync::Arc::new(VaultInner {
                 prefix: prefix.into(),
+                #[cfg(windows)]
                 index_dir: Some(dir.into()),
+                #[cfg(windows)]
                 stored: std::sync::Mutex::new(Vec::new()),
+                #[cfg(windows)]
                 cleanup_on_drop: false,
             }),
         }
@@ -359,11 +371,17 @@ impl CredentialVault {
         prefix: impl Into<String>,
         dir: impl Into<std::path::PathBuf>,
     ) -> Self {
+        // The index directory only exists on Windows, where the vault is.
+        #[cfg(not(windows))]
+        let _ = dir;
         Self {
             inner: std::sync::Arc::new(VaultInner {
                 prefix: prefix.into(),
+                #[cfg(windows)]
                 index_dir: Some(dir.into()),
+                #[cfg(windows)]
                 stored: std::sync::Mutex::new(Vec::new()),
+                #[cfg(windows)]
                 cleanup_on_drop: true,
             }),
         }
@@ -582,6 +600,7 @@ impl CredentialVault {
     }
 }
 
+#[cfg(windows)]
 impl VaultInner {
     /// Record a name this vault has written.
     fn remember_stored(&self, name: &str) {
@@ -612,16 +631,15 @@ impl VaultInner {
 
 impl Drop for VaultInner {
     fn drop(&mut self) {
-        if !self.cleanup_on_drop {
-            return;
-        }
         /* A test vault removes what it wrote, so the machine-wide
          * credential store does not fill up with test entries. */
         #[cfg(windows)]
-        for name in self.stored_names() {
-            let target = format!("{}{}", self.prefix, name);
-            let target_w = ffi::wide(&target);
-            unsafe { ffi::CredDeleteW(target_w.as_ptr(), ffi::CRED_TYPE_GENERIC, 0) };
+        if self.cleanup_on_drop {
+            for name in self.stored_names() {
+                let target = format!("{}{}", self.prefix, name);
+                let target_w = ffi::wide(&target);
+                unsafe { ffi::CredDeleteW(target_w.as_ptr(), ffi::CRED_TYPE_GENERIC, 0) };
+            }
         }
     }
 }

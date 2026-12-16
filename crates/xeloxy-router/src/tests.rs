@@ -5,7 +5,7 @@ use xeloxy_core::{
     ProviderKind, TaskClass,
 };
 
-use crate::catalog::{catalog_summary, default_catalog, default_models};
+use crate::catalog::{catalog_summary, default_catalog, default_models, is_placeholder_base_url};
 use crate::classify::classify;
 use crate::failover::{build_failover_plan, is_retryable_status};
 use crate::registry::ProviderRegistry;
@@ -480,4 +480,88 @@ async fn live_nvidia_nim_answers_a_real_prompt() {
     );
     assert!(!text.trim().is_empty(), "the provider returned no text");
     println!("reply: {}", text.trim());
+}
+
+#[test]
+fn the_catalogue_placeholder_templates_are_recognised() {
+    for base in [
+        "https://YOUR-RESOURCE.openai.azure.com/openai",
+        "https://your-workspace.cloud.databricks.com/serving-endpoints",
+        "https://api.cloudflare.com/client/v4/accounts/ACCOUNT/ai/run",
+        "https://{resource}.openai.azure.com/openai",
+    ] {
+        assert!(is_placeholder_base_url(base), "{base} is a template");
+    }
+    for base in [
+        "https://api.openai.com/v1",
+        "https://my-resource.openai.azure.com/openai",
+        "https://acme.cloud.databricks.com/serving-endpoints",
+        "https://api.cloudflare.com/client/v4/accounts/0123abcd/ai/run",
+        "http://localhost:11434/v1",
+        "local://kokoro",
+    ] {
+        assert!(!is_placeholder_base_url(base), "{base} is a real endpoint");
+    }
+    // The shipped catalogue's templates are exactly the three known ones.
+    let catalog = default_catalog();
+    let placeholders: Vec<&str> = catalog
+        .iter()
+        .filter(|def| is_placeholder_base_url(&def.base_url))
+        .map(|def| def.id.as_str())
+        .collect();
+    assert_eq!(placeholders, ["azure-openai", "cloudflare", "databricks"]);
+}
+
+#[test]
+fn a_placeholder_provider_cannot_be_connected() {
+    let mut registry = ProviderRegistry::new();
+    for id in ["azure-openai", "cloudflare", "databricks"] {
+        let error = registry
+            .connect(id, Some("real-key".to_string()))
+            .expect_err("a placeholder must refuse to connect");
+        assert!(
+            error.to_string().contains("placeholder"),
+            "clear error for {id}: {error}"
+        );
+        assert!(!registry.is_connected(id));
+        registry.set_connected(id, true);
+        assert!(
+            !registry.is_connected(id),
+            "set_connected must not bypass {id}"
+        );
+    }
+}
+
+#[test]
+fn a_placeholder_provider_never_auto_connects_from_the_environment() {
+    const KEY: &str = "XELOXY_TEST_PLACEHOLDER_AUTO_CONNECT_KEY";
+    std::env::set_var(KEY, "real-key-value");
+
+    let mut placeholder = provider("placeholder-env", 1, false, false);
+    placeholder.base_url = "https://YOUR-RESOURCE.openai.azure.com/openai".to_string();
+    placeholder.env_key = Some(KEY.to_string());
+
+    let mut real = provider("real-env", 2, false, false);
+    real.env_key = Some(KEY.to_string());
+
+    let registry = ProviderRegistry::with_catalog(vec![placeholder, real], Vec::new());
+    assert!(
+        !registry.is_connected("placeholder-env"),
+        "an env key must not auto-connect a template host"
+    );
+    assert!(
+        registry.is_connected("real-env"),
+        "the same env key still auto-connects a real endpoint"
+    );
+
+    // Registering later follows the same rule, and vault resolution (which
+    // goes through `connect`) cannot connect it either.
+    let mut registry = registry;
+    let mut late = provider("placeholder-late", 3, false, false);
+    late.base_url = "https://your-workspace.cloud.databricks.com/serving-endpoints".to_string();
+    late.env_key = Some(KEY.to_string());
+    registry.register_provider(late);
+    assert!(!registry.is_connected("placeholder-late"));
+
+    std::env::remove_var(KEY);
 }

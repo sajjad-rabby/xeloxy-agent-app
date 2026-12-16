@@ -7,7 +7,10 @@
 //! retention, and a schema version that tells a reader when an artifact was
 //! written by an older build.
 
-use std::path::{Path, PathBuf};
+use std::collections::HashSet;
+use std::io::Write;
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 use xeloxy_core::{Result, XeloxyError};
@@ -21,42 +24,92 @@ pub const MEMORY_SCHEMA_VERSION: u32 = 1;
 
 /// Write a file so that a crash never leaves a half-written artifact.
 ///
-/// The content goes to a temporary file in the same directory, the previous
-/// version is moved aside, and only then is the new name put in place. If
-/// the rename fails the previous version is put back.
+/// The content goes to a uniquely named temporary file in the same
+/// directory, is flushed to disk, and is then renamed over the destination
+/// in a single operation. The destination therefore always holds either the
+/// complete previous version or the complete new one, and concurrent
+/// writers never share a temporary name.
 pub fn write_atomic(path: &Path, contents: &str) -> Result<()> {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    std::fs::create_dir_all(parent).map_err(|e| XeloxyError::io(parent, e))?;
+    write_atomic_bytes(path, contents.as_bytes())
+}
+
+/// Byte-oriented form of [`write_atomic`], for content that is not
+/// guaranteed to be valid UTF-8 (for example a restored backup file).
+pub fn write_atomic_bytes(path: &Path, contents: &[u8]) -> Result<()> {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    let parent = match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    std::fs::create_dir_all(&parent).map_err(|e| XeloxyError::io(&parent, e))?;
 
     let file_name = path
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_else(|| "memory".to_string());
-    let temp = parent.join(format!(".{file_name}.tmp"));
-    let backup = parent.join(format!(".{file_name}.bak"));
 
-    std::fs::write(&temp, contents).map_err(|e| XeloxyError::io(&temp, e))?;
+    // Create the temporary file exclusively, retrying with a fresh suffix
+    // on the (vanishingly unlikely) chance of a name collision, so two
+    // writers can never truncate each other's temporary file.
+    let (temp, mut file) = loop {
+        let sequence = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let candidate = parent.join(format!(
+            ".{file_name}.tmp-{}-{sequence}-{nanos:x}",
+            std::process::id()
+        ));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => break (candidate, file),
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(XeloxyError::io(&candidate, error)),
+        }
+    };
 
-    let had_previous = path.exists();
-    if had_previous {
-        let _ = std::fs::remove_file(&backup);
-        std::fs::rename(path, &backup).map_err(|e| XeloxyError::io(path, e))?;
+    let write_result = file.write_all(contents).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(error) = write_result {
+        let _ = std::fs::remove_file(&temp);
+        return Err(XeloxyError::io(&temp, error));
     }
 
-    match std::fs::rename(&temp, path) {
-        Ok(()) => {
-            let _ = std::fs::remove_file(&backup);
-            Ok(())
-        }
-        Err(error) => {
-            // Put the previous version back rather than leaving a gap.
-            if had_previous && backup.exists() {
-                let _ = std::fs::rename(&backup, path);
+    // `rename` replaces an existing destination atomically on Unix and on
+    // Windows, so there is no window in which the destination is missing.
+    // A bounded retry absorbs the transient sharing violations Windows can
+    // report when several writers replace the same destination at once.
+    let mut attempt = 0;
+    loop {
+        match std::fs::rename(&temp, path) {
+            Ok(()) => break,
+            Err(error) => {
+                attempt += 1;
+                if attempt >= 5 {
+                    let _ = std::fs::remove_file(&temp);
+                    return Err(XeloxyError::io(path, error));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5 * attempt));
             }
-            let _ = std::fs::remove_file(&temp);
-            Err(XeloxyError::io(path, error))
         }
     }
+
+    // Make the rename itself durable. Best effort: the new content is
+    // already in place, so a failure here must not report the write as
+    // failed.
+    #[cfg(unix)]
+    {
+        if let Ok(dir) = std::fs::File::open(&parent) {
+            let _ = dir.sync_all();
+        }
+    }
+
+    Ok(())
 }
 
 /// A corruption check for a stored file.
@@ -130,11 +183,60 @@ pub struct BackupManifest {
     pub files: Vec<BackupFile>,
 }
 
+/// Whether a manifest entry names a file a backup may legitimately hold.
+///
+/// Only plain file names are accepted: a wiki page (`*.md`) or one of the
+/// two derived artifacts. Anything carrying a path separator, a drive or
+/// stream qualifier, or a parent reference (`../escape.md`, an absolute
+/// path, `sub/page.md`) is rejected, so joining the name onto a directory
+/// can never escape that directory on Unix or on Windows.
+pub fn is_valid_backup_file_name(name: &str) -> bool {
+    if name == "index.json" || name == "graph.json" {
+        return true;
+    }
+    if !name.ends_with(".md") || name.len() <= ".md".len() {
+        return false;
+    }
+    // Reject both separators and `:` (drive letters / NTFS streams) on
+    // every platform, not just the one this build runs on.
+    if name.contains(['/', '\\', ':']) || name.chars().any(char::is_control) {
+        return false;
+    }
+    // Exactly one normal component, identical to the whole name.
+    let mut components = Path::new(name).components();
+    matches!(components.next(), Some(Component::Normal(part)) if part == name)
+        && components.next().is_none()
+}
+
 impl BackupManifest {
+    /// Problems with the file names in the manifest, without touching disk.
+    ///
+    /// A restore checks this before reading or writing anything, so a
+    /// crafted manifest cannot point a read or a write outside the backup
+    /// or workspace directory. Duplicate names are rejected too (compared
+    /// case-insensitively, since they would collide on Windows).
+    pub fn file_name_problems(&self) -> Vec<String> {
+        let mut problems = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        for file in &self.files {
+            if !is_valid_backup_file_name(&file.name) {
+                problems.push(format!("{} is not a plain backup file name", file.name));
+            }
+            if !seen.insert(file.name.to_lowercase()) {
+                problems.push(format!("{} appears more than once", file.name));
+            }
+        }
+        problems
+    }
+
     /// Check every file against its recorded checksum.
     pub fn verify(&self, dir: &Path) -> Vec<String> {
-        let mut problems = Vec::new();
+        let mut problems = self.file_name_problems();
         for file in &self.files {
+            if !is_valid_backup_file_name(&file.name) {
+                // Never read through an unchecked name.
+                continue;
+            }
             let path = dir.join(&file.name);
             let Ok(bytes) = std::fs::read(&path) else {
                 problems.push(format!("{} is missing", file.name));
@@ -236,6 +338,78 @@ mod tests {
         assert!(leftovers.is_empty(), "unexpected leftovers: {leftovers:?}");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn concurrent_atomic_writes_never_tear_or_leak_temp_files() {
+        let dir = std::env::temp_dir().join(format!(
+            "xeloxy-atomic-concurrent-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("page.md");
+        write_atomic(&path, "seed").expect("seed");
+
+        let payloads: Vec<String> = (0..8)
+            .map(|i| format!("payload-{i}-{}", "x".repeat(4096)))
+            .collect();
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(payloads.len()));
+        let handles: Vec<_> = payloads
+            .iter()
+            .map(|payload| {
+                let path = path.clone();
+                let payload = payload.clone();
+                let barrier = std::sync::Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    for _ in 0..10 {
+                        write_atomic(&path, &payload).expect("concurrent write");
+                    }
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().expect("writer thread");
+        }
+
+        let final_content = std::fs::read_to_string(&path).expect("read");
+        assert!(
+            payloads.contains(&final_content),
+            "the final content must be exactly one complete payload"
+        );
+        let leftovers: Vec<String> = std::fs::read_dir(&dir)
+            .expect("read dir")
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name != "page.md")
+            .collect();
+        assert!(leftovers.is_empty(), "unexpected leftovers: {leftovers:?}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_plain_backup_file_names_are_accepted() {
+        for good in ["page.md", ".hidden.md", "index.json", "graph.json"] {
+            assert!(is_valid_backup_file_name(good), "{good} must be accepted");
+        }
+        for bad in [
+            "../escape.md",
+            "..\\escape.md",
+            "/etc/escape.md",
+            "C:\\escape.md",
+            "sub/page.md",
+            "page.txt",
+            "manifest.json",
+            ".md",
+            "",
+        ] {
+            assert!(!is_valid_backup_file_name(bad), "{bad} must be rejected");
+        }
     }
 
     #[test]

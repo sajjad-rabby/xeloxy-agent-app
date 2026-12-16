@@ -2,7 +2,9 @@
 
 use std::time::Instant;
 
-use xeloxy_core::{now_ms, HealthReport, HealthState, ProviderDefinition, ProviderKind};
+use xeloxy_core::{now_ms, ApiStyle, HealthReport, HealthState, ProviderDefinition, ProviderKind};
+
+use crate::catalog::{is_placeholder_base_url, placeholder_base_url_error};
 
 /// Cheap availability probes for provider endpoints.
 #[derive(Debug, Default, Clone)]
@@ -33,10 +35,29 @@ impl HealthChecker {
             };
         }
 
+        if is_placeholder_base_url(&def.base_url) {
+            // Never probe a template host with a real credential.
+            return HealthReport {
+                provider_id: def.id.clone(),
+                state: HealthState::Unknown,
+                latency_ms: None,
+                checked_at_ms: now_ms(),
+                detail: Some(placeholder_base_url_error(&def.id, &def.base_url)),
+            };
+        }
+
         let url = probe_url(def);
         let mut request = self.http.get(&url);
         if let Some(key) = api_key {
-            request = request.header("Authorization", format!("Bearer {key}"));
+            // Header only, in the shape the provider expects; a key in a
+            // URL would leak through error messages and logs.
+            request = match def.api_style {
+                ApiStyle::Anthropic => request
+                    .header("x-api-key", key)
+                    .header("anthropic-version", "2023-06-01"),
+                ApiStyle::Gemini => request.header("x-goog-api-key", key),
+                _ => request.header("Authorization", format!("Bearer {key}")),
+            };
         }
 
         let started = Instant::now();
@@ -66,7 +87,7 @@ impl HealthChecker {
                 state: HealthState::Degraded,
                 latency_ms: Some(latency_ms),
                 checked_at_ms: now_ms(),
-                detail: Some(truncate_error(&err.to_string())),
+                detail: Some(truncate_error(&err.without_url().to_string())),
             },
         }
     }

@@ -6,7 +6,7 @@
 //!
 //! The registry is persisted as JSON so the workspace survives a restart.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use xeloxy_core::{Result, XeloxyError};
@@ -206,14 +206,47 @@ impl ProjectRegistry {
                 parent.display()
             )));
         }
+        // The folder name must be a single normal path component.
+        // `parent.join(folder_name)` would otherwise happily follow
+        // `..`, a nested `a/b`, or an absolute path and create (and
+        // register) a project somewhere other than directly under
+        // `parent`. Both separators are rejected on every platform so a
+        // name created on one OS cannot become a path on another.
+        let mut components = Path::new(folder_name).components();
+        let single_normal_component = matches!(
+            (components.next(), components.next()),
+            (Some(Component::Normal(_)), None)
+        );
+        if !single_normal_component || folder_name.contains('/') || folder_name.contains('\\') {
+            return Err(XeloxyError::config(format!(
+                "folder name {folder_name:?} must be a single folder name, not a path"
+            )));
+        }
+        let parent_canonical = parent
+            .canonicalize()
+            .map_err(|e| XeloxyError::io(parent, e))?;
         let target = parent.join(folder_name);
-        if target.exists() {
+        // `symlink_metadata`, not `exists()`: a dangling symlink with this
+        // name still occupies it and must not be followed.
+        if target.symlink_metadata().is_ok() {
             return Err(XeloxyError::config(format!(
                 "{} already exists",
                 target.display()
             )));
         }
-        std::fs::create_dir_all(&target).map_err(|e| XeloxyError::io(&target, e))?;
+        // `create_dir`, not `create_dir_all`: exactly one new directory,
+        // directly under the parent.
+        std::fs::create_dir(&target).map_err(|e| XeloxyError::io(&target, e))?;
+        let target_canonical = target
+            .canonicalize()
+            .map_err(|e| XeloxyError::io(&target, e))?;
+        if target_canonical.parent() != Some(parent_canonical.as_path()) {
+            return Err(XeloxyError::config(format!(
+                "{} is not directly under {}",
+                target_canonical.display(),
+                parent_canonical.display()
+            )));
+        }
         self.add(name, target)
     }
 
@@ -395,6 +428,40 @@ mod tests {
         let (dir, mut reg) = registry();
         reg.create_folder("fresh", dir.path(), "dup").unwrap();
         assert!(reg.create_folder("fresh", dir.path(), "dup").is_err());
+    }
+
+    #[test]
+    fn create_folder_rejects_path_like_folder_names() {
+        let (dir, mut reg) = registry();
+        let parent = dir.path().join("parent");
+        std::fs::create_dir_all(&parent).unwrap();
+        let absolute = dir.path().join("absolute-project");
+        for bad in [
+            "..",
+            ".",
+            "",
+            "../evil",
+            "nested/project",
+            "nested\\project",
+            absolute.to_str().unwrap(),
+        ] {
+            assert!(
+                reg.create_folder("bad", &parent, bad).is_err(),
+                "folder_name {bad:?} must be rejected"
+            );
+        }
+        assert!(!dir.path().join("evil").exists());
+        assert!(!parent.join("nested").exists());
+        assert!(!absolute.exists());
+        assert!(reg.list().is_empty());
+
+        // A plain single-component name still works and lands directly
+        // under the parent.
+        let project = reg.create_folder("good", &parent, "good-project").unwrap();
+        assert_eq!(
+            project.root.parent(),
+            Some(parent.canonicalize().unwrap().as_path())
+        );
     }
 
     #[test]

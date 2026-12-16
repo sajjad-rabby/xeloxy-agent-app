@@ -163,12 +163,7 @@ impl TtsEngine {
         api_key: Option<&str>,
     ) -> Result<AudioChunk> {
         let key = require_key(api_key, "minimax")?;
-        let payload = serde_json::json!({
-            "model": "speech-02-turbo",
-            "text": text,
-            "stream": false,
-            "voice_setting": { "voice_id": bare_voice_id(voice) },
-        });
+        let payload = minimax_payload(bare_voice_id(voice), text);
         let response = self
             .client
             .post("https://api.minimax.io/v1/t2a_v2")
@@ -205,7 +200,7 @@ impl TtsEngine {
             })?;
         let audio = hex_decode(hex_audio)
             .ok_or_else(|| XeloxyError::Voice("minimax tts audio is not valid hex".to_string()))?;
-        Ok(chunk(base64_encode(&audio)))
+        pcm_chunk(&audio, "minimax")
     }
 
     /// OpenAI speech: the response body is the raw audio bytes.
@@ -216,11 +211,7 @@ impl TtsEngine {
         api_key: Option<&str>,
     ) -> Result<AudioChunk> {
         let key = require_key(api_key, "openai")?;
-        let payload = serde_json::json!({
-            "model": "gpt-4o-mini-tts",
-            "voice": bare_voice_id(voice),
-            "input": text,
-        });
+        let payload = openai_payload(bare_voice_id(voice), text);
         let response = self
             .client
             .post("https://api.openai.com/v1/audio/speech")
@@ -230,7 +221,7 @@ impl TtsEngine {
             .await
             .map_err(|error| XeloxyError::Voice(format!("openai tts request failed: {error}")))?;
         let bytes = audio_body(response, "openai").await?;
-        Ok(chunk(base64_encode(&bytes)))
+        pcm_chunk(&bytes, "openai")
     }
 
     /// ElevenLabs text to speech: the response body is the raw audio bytes.
@@ -241,12 +232,8 @@ impl TtsEngine {
         api_key: Option<&str>,
     ) -> Result<AudioChunk> {
         let key = require_key(api_key, "elevenlabs")?;
-        let voice_id = bare_voice_id(voice);
-        let url = format!("https://api.elevenlabs.io/v1/text-to-speech/{voice_id}");
-        let payload = serde_json::json!({
-            "text": text,
-            "model_id": "eleven_multilingual_v2",
-        });
+        let url = elevenlabs_url(bare_voice_id(voice));
+        let payload = elevenlabs_payload(text);
         let response = self
             .client
             .post(url)
@@ -258,7 +245,7 @@ impl TtsEngine {
                 XeloxyError::Voice(format!("elevenlabs tts request failed: {error}"))
             })?;
         let bytes = audio_body(response, "elevenlabs").await?;
-        Ok(chunk(base64_encode(&bytes)))
+        pcm_chunk(&bytes, "elevenlabs")
     }
 
     /// Local engines (Piper, Kokoro): pipe the text to the binary's stdin and
@@ -387,6 +374,89 @@ impl TtsEngine {
         let _ = voice;
         Ok(chunk(base64_encode(&pcm)))
     }
+}
+
+/// The OpenAI speech request. `response_format: "pcm"` is what makes the
+/// body raw 24 kHz mono PCM; without it OpenAI answers MP3, which would be
+/// mislabelled as PCM downstream.
+fn openai_payload(voice_id: &str, text: &str) -> serde_json::Value {
+    serde_json::json!({
+        "model": "gpt-4o-mini-tts",
+        "voice": voice_id,
+        "input": text,
+        "response_format": "pcm",
+    })
+}
+
+/// The ElevenLabs request URL. The output format is a query parameter;
+/// `pcm_24000` is raw 24 kHz mono PCM. Without it ElevenLabs answers MP3.
+fn elevenlabs_url(voice_id: &str) -> String {
+    format!("https://api.elevenlabs.io/v1/text-to-speech/{voice_id}?output_format=pcm_24000")
+}
+
+/// The ElevenLabs speech request body.
+fn elevenlabs_payload(text: &str) -> serde_json::Value {
+    serde_json::json!({
+        "text": text,
+        "model_id": "eleven_multilingual_v2",
+    })
+}
+
+/// The MiniMax T2A request. `audio_setting` pins the answer to raw PCM at
+/// the standard output rate, mono; without it MiniMax answers MP3.
+fn minimax_payload(voice_id: &str, text: &str) -> serde_json::Value {
+    serde_json::json!({
+        "model": "speech-02-turbo",
+        "text": text,
+        "stream": false,
+        "voice_setting": { "voice_id": voice_id },
+        "audio_setting": {
+            "sample_rate": OUTPUT_RATE,
+            "format": "pcm",
+            "channel": 1,
+        },
+    })
+}
+
+/// True when the bytes look like an MP3 stream: an ID3 tag, or an MPEG
+/// audio frame sync with a plausible header.
+///
+/// Raw PCM has no header, so a provider that ignored the PCM request and
+/// answered MP3 is recognised here instead of being played as noise.
+fn looks_like_mp3(bytes: &[u8]) -> bool {
+    if bytes.starts_with(b"ID3") {
+        return true;
+    }
+    if bytes.len() < 3 {
+        return false;
+    }
+    // Frame sync: eleven set bits.
+    if bytes[0] != 0xFF || bytes[1] & 0xE0 != 0xE0 {
+        return false;
+    }
+    let version = (bytes[1] >> 3) & 0b11;
+    let layer = (bytes[1] >> 1) & 0b11;
+    let bitrate = (bytes[2] >> 4) & 0b1111;
+    let sample_rate = (bytes[2] >> 2) & 0b11;
+    // Reserved version, reserved layer, and the forbidden/free bitrate and
+    // reserved sample-rate indices never appear in a real frame header.
+    version != 0b01 && layer != 0 && bitrate != 0 && bitrate != 0b1111 && sample_rate != 0b11
+}
+
+/// Wrap cloud audio as the canonical PCM chunk, refusing anything that is
+/// not PCM.
+fn pcm_chunk(bytes: &[u8], provider: &str) -> Result<AudioChunk> {
+    if bytes.is_empty() {
+        return Err(XeloxyError::Voice(format!(
+            "{provider} tts returned no audio"
+        )));
+    }
+    if looks_like_mp3(bytes) {
+        return Err(XeloxyError::Voice(format!(
+            "{provider} tts returned MP3 audio instead of the requested PCM; refusing to mislabel it"
+        )));
+    }
+    Ok(chunk(base64_encode(bytes)))
 }
 
 /// Linear resampling for mono 16 bit audio.
@@ -541,5 +611,54 @@ mod tests {
         };
         let result = engine.synthesize(&profile, "hello", None).await;
         assert!(result.is_err());
+    }
+    #[test]
+    fn cloud_requests_ask_for_pcm() {
+        let openai = openai_payload("alloy", "hello");
+        assert_eq!(openai["response_format"], "pcm");
+        assert_eq!(openai["voice"], "alloy");
+        assert_eq!(openai["input"], "hello");
+
+        assert_eq!(
+            elevenlabs_url("voice-123"),
+            "https://api.elevenlabs.io/v1/text-to-speech/voice-123?output_format=pcm_24000"
+        );
+        assert_eq!(elevenlabs_payload("hello")["text"], "hello");
+
+        let minimax = minimax_payload("turbo", "hello");
+        assert_eq!(minimax["audio_setting"]["sample_rate"], 24_000);
+        assert_eq!(minimax["audio_setting"]["format"], "pcm");
+        assert_eq!(minimax["audio_setting"]["channel"], 1);
+    }
+
+    #[test]
+    fn mp3_bodies_are_refused_instead_of_mislabelled_as_pcm() {
+        // ID3-tagged MP3.
+        let mut id3 = b"ID3".to_vec();
+        id3.extend_from_slice(&[0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x21]);
+        assert!(looks_like_mp3(&id3));
+        let error = pcm_chunk(&id3, "openai").expect_err("ID3 must be refused");
+        assert!(error.to_string().contains("MP3"), "{error}");
+
+        // A bare MPEG frame: sync, MPEG-1 Layer III, 128 kbps, 44.1 kHz.
+        let frame = [0xFF, 0xFB, 0x90, 0x00, 0x00, 0x00];
+        assert!(looks_like_mp3(&frame));
+        assert!(pcm_chunk(&frame, "elevenlabs").is_err());
+        assert!(pcm_chunk(&frame, "minimax").is_err());
+    }
+
+    #[test]
+    fn real_pcm_is_accepted() {
+        // Quiet 16-bit samples, including a loud one whose bytes are not a
+        // frame sync.
+        let pcm: Vec<u8> = [0i16, 120, -240, 30_000, -30_000]
+            .iter()
+            .flat_map(|sample| sample.to_le_bytes())
+            .collect();
+        assert!(!looks_like_mp3(&pcm));
+        let chunk = pcm_chunk(&pcm, "openai").expect("pcm is accepted");
+        assert_eq!(chunk.sample_rate, 24_000);
+        assert_eq!(chunk.channels, 1);
+        assert!(pcm_chunk(&[], "openai").is_err());
     }
 }

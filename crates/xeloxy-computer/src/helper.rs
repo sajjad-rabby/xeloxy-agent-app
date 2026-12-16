@@ -458,8 +458,11 @@ mod tests {
         let status = helper.status();
         assert_eq!(status["phase"], "paused");
         assert_eq!(status["input_rejected_while_paused"], true);
+        // Continuation needs a supported platform as well as a clean
+        // pause; on the stub platform there is nothing to continue with.
         assert_eq!(
-            status["continuation_possible"], true,
+            status["continuation_possible"],
+            crate::platform::platform_supported(),
             "a paused helper with no pending cleanup can continue"
         );
     }

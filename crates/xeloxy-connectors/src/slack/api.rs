@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::slack::oauth::SlackOAuthError;
+use crate::slack::oauth::{slack_origin, SlackOAuthError};
 
 /// A Slack channel.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -145,7 +145,10 @@ impl SlackClient {
             .unwrap_or_default();
         Self {
             http,
-            base_url: base_url.into().trim_end_matches('/').to_string(),
+            // Normalised to the origin: production passes
+            // `https://slack.com/api`, the mock passes its origin, and
+            // method paths are appended as `/api/{method}` either way.
+            base_url: slack_origin(&base_url.into()),
             token: token.into(),
         }
     }
@@ -153,6 +156,11 @@ impl SlackClient {
     /// The API base this client talks to.
     pub fn base_url(&self) -> &str {
         &self.base_url
+    }
+
+    /// The full URL of one Web API method.
+    pub(crate) fn method_url(&self, method: &str) -> String {
+        format!("{}/api/{method}", slack_origin(&self.base_url))
     }
 
     /// List the channels the bot can see.
@@ -270,7 +278,7 @@ impl SlackClient {
 
         let response = self
             .http
-            .post(format!("{}/api/files.upload", self.base_url))
+            .post(self.method_url("files.upload"))
             .header("Authorization", format!("Bearer {}", self.token))
             .multipart(form)
             .send()
@@ -312,7 +320,7 @@ impl SlackClient {
     ) -> Result<serde_json::Value, SlackApiError> {
         let response = self
             .http
-            .get(format!("{}/api/{method}", self.base_url))
+            .get(self.method_url(method))
             .header("Authorization", format!("Bearer {}", self.token))
             .query(query)
             .send()
@@ -339,7 +347,7 @@ impl SlackClient {
     ) -> Result<serde_json::Value, SlackApiError> {
         let response = self
             .http
-            .post(format!("{}/api/{method}", self.base_url))
+            .post(self.method_url(method))
             .header("Authorization", format!("Bearer {}", self.token))
             .form(form)
             .send()
@@ -387,6 +395,33 @@ mod tests {
         let rendered = format!("{client:?}");
         assert!(!rendered.contains(&token));
         assert!(rendered.contains("redacted"));
+    }
+
+    #[test]
+    fn every_base_convention_produces_the_production_method_url() {
+        for base in [
+            "https://slack.com",
+            "https://slack.com/",
+            "https://slack.com/api",
+            "https://slack.com/api/",
+            "https://slack.com/oauth",
+        ] {
+            let client = SlackClient::new(base, "token");
+            assert_eq!(
+                client.method_url("conversations.list"),
+                "https://slack.com/api/conversations.list",
+                "base {base}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_mock_origin_base_is_left_alone() {
+        let client = SlackClient::new("http://127.0.0.1:49152", "token");
+        assert_eq!(
+            client.method_url("conversations.list"),
+            "http://127.0.0.1:49152/api/conversations.list"
+        );
     }
 
     #[test]

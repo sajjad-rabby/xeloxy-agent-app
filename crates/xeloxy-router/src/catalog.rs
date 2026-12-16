@@ -37,6 +37,42 @@ fn p(
     }
 }
 
+/// True when a base URL is a catalogue template that still names a
+/// placeholder instead of a real endpoint — Azure's
+/// `YOUR-RESOURCE.openai.azure.com`, Databricks'
+/// `your-workspace.cloud.databricks.com`, Cloudflare's
+/// `accounts/ACCOUNT`, or a `{…}`/`<…>` template segment.
+///
+/// Such a provider must never be connected: auto-connecting it from an
+/// environment key would send a real credential to a host the user does
+/// not own (whoever registers `your-workspace…` first would collect it).
+/// The provider becomes usable only once its base URL is replaced with
+/// the real endpoint.
+pub fn is_placeholder_base_url(base_url: &str) -> bool {
+    let lower = base_url.to_ascii_lowercase();
+    if lower.contains('{') || lower.contains('}') || lower.contains('<') || lower.contains('>') {
+        return true;
+    }
+    if lower.contains("your-resource") || lower.contains("your-workspace") {
+        return true;
+    }
+    // A path segment that is exactly the template word, e.g.
+    // `…/accounts/ACCOUNT/ai/run`. A real account id is never the bare
+    // word, and segments merely containing it (`my-account`) are fine.
+    let segments: Vec<&str> = lower.split(['/', '.', ':', '?', '#']).collect();
+    segments
+        .windows(2)
+        .any(|pair| pair[0] == "accounts" && pair[1] == "account")
+}
+
+/// The error shown when a placeholder provider is asked to connect.
+pub fn placeholder_base_url_error(provider_id: &str, base_url: &str) -> String {
+    format!(
+        "provider `{provider_id}` has a placeholder base URL ({base_url}); \
+         set its real endpoint before connecting — refusing to send credentials to a template host"
+    )
+}
+
 fn local(mut def: ProviderDefinition) -> ProviderDefinition {
     def.local = true;
     def.kind = ProviderKind::Local;

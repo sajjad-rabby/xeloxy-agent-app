@@ -32,10 +32,10 @@ function table() {
       (server) =>
         `<tr><td><b>${escapeHtml(server.n)}</b></td><td class="mu">${escapeHtml(server.f)}</td><td class="${statusClass(server.s)}">● ${escapeHtml(server.d)}</td><td style="text-align:right">${
           server.s === "auth"
-            ? `<button class="ol" data-a="mcpd" data-v="${server.id}">Sign in needed</button>`
+            ? `<button class="ol" data-a="mcpd" data-v="${escapeHtml(server.id)}">Sign in needed</button>`
             : server.s === "fail"
-              ? `<button class="ol" data-a="mcpd" data-v="${server.id}">Issue</button>`
-              : `<button class="ol" data-a="mcpd" data-v="${server.id}">Details</button>`
+              ? `<button class="ol" data-a="mcpd" data-v="${escapeHtml(server.id)}">Issue</button>`
+              : `<button class="ol" data-a="mcpd" data-v="${escapeHtml(server.id)}">Details</button>`
         }</td></tr>`,
     )
     .join("")}</table></div>`;

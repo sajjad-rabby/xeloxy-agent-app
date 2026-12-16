@@ -1,5 +1,5 @@
 use super::{unsupported_platform, CaptureFrame, DispatchOutcome};
-use crate::protocol::{Action, AppInfo, ErrorCode, HelperError, WindowIdentity, WindowInfo};
+use crate::protocol::{Action, AppInfo, HelperError, WindowIdentity, WindowInfo};
 use crate::state::Observation;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -10,6 +10,9 @@ pub struct Control {
 }
 
 impl Control {
+    // Kept for parity with the Windows control surface; nothing on a
+    // stub platform constructs or polls it yet.
+    #[allow(dead_code)]
     fn new() -> Self {
         Self {
             cancelled: AtomicBool::new(false),
@@ -31,6 +34,7 @@ impl Control {
         }
     }
 
+    #[allow(dead_code)]
     fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)
     }

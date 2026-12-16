@@ -98,9 +98,12 @@ the other.
 | Cache | `%LOCALAPPDATA%\XELOXY-cache` — named after the profile, so a generic `cache` folder is never dropped into the user's own application data |
 | Logs | `<profile>\logs` |
 
-A checkout uses the working directory's `.xeloxy` as its profile and
-`.xeloxy-cache` as its cache, so a development run and an installed run
-behave the same way.
+A checkout's launcher scripts set `XELOXY_HOME` to the checkout's
+`.xeloxy` folder (cache: `.xeloxy-cache`), so a development run and an
+installed run behave the same way. The program itself never adopts a
+`.xeloxy` folder from the working directory: a profile can name programs
+to run, and a cloned repository must not gain that power by being the
+directory a command was started in.
 
 The profile is separate from the program folder because uninstalling must
 never take the person's conversations with it.
