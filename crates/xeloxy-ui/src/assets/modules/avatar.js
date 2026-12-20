@@ -13,6 +13,7 @@
    See docs/AVATAR_MODULE.md. */
 
 import { createNanoCubeAvatar } from "/assets/avatar/nanocube.js";
+import { state } from "./state.js";
 
 let handle = null;
 let canvas = null;
@@ -126,10 +127,14 @@ export function ensureAvatar() {
   });
 
   if (handle && handle.mode === "webgl") {
-    current.hidden = false;
+    /* Only the 3D hologram choice shows this canvas. Another avatar choice
+       keeps it hidden so it cannot cover that avatar. */
+    current.hidden = state.avStyle !== "hologram";
     hideFallback();
-  } else {
+  } else if (state.avStyle === "hologram") {
     showFallback(handle?.error || "the 3D avatar is unavailable on this machine.");
+  } else {
+    hideFallback();
   }
 }
 

@@ -34,6 +34,33 @@ use crate::state::SharedState;
 /// The engine name the OpenCode session binding is stored under.
 const ENGINE_OPENCODE: &str = "opencode";
 
+/// Models whose readiness check recently failed, with the time of the failure.
+///
+/// The readiness cache keeps only the latest check. Checking a fallback model
+/// replaces the failed result, so the next message would wait for the same
+/// failing model to time out again. This record skips that wait.
+static FAILED_MODELS: std::sync::Mutex<Vec<(String, std::time::Instant)>> =
+    std::sync::Mutex::new(Vec::new());
+const FAILED_MODEL_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+fn model_recently_failed(model: &str) -> bool {
+    FAILED_MODELS
+        .lock()
+        .map(|failed| {
+            failed
+                .iter()
+                .any(|(id, at)| id == model && at.elapsed() < FAILED_MODEL_RETRY_AFTER)
+        })
+        .unwrap_or(false)
+}
+
+fn remember_failed_model(model: &str) {
+    if let Ok(mut failed) = FAILED_MODELS.lock() {
+        failed.retain(|(id, at)| id != model && at.elapsed() < FAILED_MODEL_RETRY_AFTER);
+        failed.push((model.to_string(), std::time::Instant::now()));
+    }
+}
+
 /// How many earlier messages a model is given.
 ///
 /// The canonical record keeps every message. This is the window the model
@@ -434,7 +461,7 @@ pub(crate) async fn execute(
     // refused here rather than failing on the provider, and a model without
     // an effort control never sees one. This check follows model selection so
     // a frame-selected model is checked too.
-    let effort = match (&chosen, &effort) {
+    let mut effort = match (&chosen, &effort) {
         (Some(model_id), Some(level)) => {
             let router = state.router.read().await;
             match router.registry().model(model_id) {
@@ -468,7 +495,92 @@ pub(crate) async fn execute(
     // The engine is chosen once, before anything runs. Auto asks what the
     // task needs, so the task class is read first.
     let engine_state = state.engine.readiness();
-    let rig_report = state.rig_readiness.ensure(state, chosen.as_deref()).await;
+    let mut rig_report = if chosen.as_deref().is_some_and(model_recently_failed) {
+        crate::rig_readiness::RigReadinessReport::failed(
+            "this model did not respond to a recent request".to_string(),
+            "Another connected model is used".to_string(),
+        )
+    } else {
+        state.rig_readiness.ensure(state, chosen.as_deref()).await
+    };
+    if rig_report.state == crate::rig_readiness::RigReadinessState::Failed {
+        if let Some(model) = chosen.as_deref() {
+            remember_failed_model(model);
+        }
+    }
+    // Keep the model the chat was using, so a fallback for one answer does
+    // not replace the selection the person made.
+    let selection_model = chosen.clone();
+    let selection_effort = effort.clone();
+
+    // A model whose readiness check fails cannot answer. A voice call sends
+    // its voice brain, and when that model does not respond the call would
+    // otherwise end with a failed request and no spoken reply. Try another
+    // connected model that does respond.
+    if !rig_report.ready && frame.is_none() {
+        let candidates = {
+            let router = state.router.read().await;
+            let registry = router.registry();
+            let preferred = [
+                "nvidia-nim/nemotron-3.5-super-vl",
+                "nvidia-nim/nemotron-3-nano-omni",
+            ];
+            let mut ids: Vec<String> = preferred
+                .iter()
+                .filter(|id| {
+                    registry
+                        .model(id)
+                        .is_some_and(|model| registry.is_connected(&model.provider_id))
+                })
+                .map(|id| (*id).to_string())
+                .collect();
+            for model in registry.connected_models() {
+                if !ids.contains(&model.id) {
+                    ids.push(model.id);
+                }
+            }
+            ids.retain(|id| Some(id.as_str()) != chosen.as_deref());
+            ids.truncate(4);
+            ids
+        };
+        for candidate in candidates {
+            if model_recently_failed(&candidate) {
+                continue;
+            }
+            let report = state.rig_readiness.ensure(state, Some(&candidate)).await;
+            if !report.ready {
+                if report.state == crate::rig_readiness::RigReadinessState::Failed {
+                    remember_failed_model(&candidate);
+                }
+                continue;
+            }
+            if report.ready {
+                tracing::warn!(
+                    target: "xeloxy::ui",
+                    failed = chosen.as_deref().unwrap_or("automatic"),
+                    fallback = %candidate,
+                    reason = rig_report.reason.as_deref().unwrap_or(""),
+                    "the selected model did not respond; answering with another connected model"
+                );
+                let accepts_effort = match effort.as_deref() {
+                    Some(level) => {
+                        let router = state.router.read().await;
+                        router
+                            .registry()
+                            .model(&candidate)
+                            .is_some_and(|model| model.accepts_effort(level))
+                    }
+                    None => true,
+                };
+                if !accepts_effort {
+                    effort = None;
+                }
+                chosen = Some(candidate);
+                rig_report = report;
+                break;
+            }
+        }
+    }
     let rig_ready = rig_report.ready;
     let task = xeloxy_router::classify(&prompt);
     let mut selection = engine_router::select_for_task(
@@ -746,8 +858,8 @@ pub(crate) async fn execute(
         let store = state.sessions.read().await;
         if let Err(err) = store.set_selection(
             &conversation_id,
-            chosen.clone(),
-            effort.clone(),
+            selection_model,
+            selection_effort,
             engine_choice,
         ) {
             tracing::warn!(target: "xeloxy::ui", "the chat selection could not be stored: {err}");

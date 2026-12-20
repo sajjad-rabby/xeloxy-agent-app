@@ -40,12 +40,47 @@ export function modelsModal() {
     .join("")}</div>` : '<div class="mu sm" style="padding:8px 0">This model has no effort levels.</div>'}</details><div class="row" style="margin-top:16px"><button class="pr mu" data-a="sub" data-v="providers" style="width:auto">Connect more providers</button><span class="sp"></span><button class="ol" data-a="sub" data-v="providers">My model connections</button><button class="pb" data-a="mx">Done</button></div></div>`;
 }
 
-/* Create a workspace: two steps, as the reference has it. */
+/* Create a workspace. Only local folders exist today, so the sheet opens on
+   the folder pick instead of a one-option “type” step. */
 export function wsModal() {
-  if (!state.wstep) {
-    return `<div class="md"><div class="row"><b style="font-size:16px">Create Workspace</b><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div><div class="mu sm">Initialize a new folder-based workspace.</div><button class="cd pad row" style="width:100%;margin-top:16px;text-align:left" data-a="wnext"><span style="flex:1"><b>Local workspace</b><div class="mu sm">Create a workspace on this device.</div></span>${ic("ch")}</button></div>`;
-  }
-  return `<div class="md"><div class="row"><button data-a="wback" aria-label="Back">${ic("bk")}</button><b style="font-size:16px">Local workspace</b><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div><div class="mu sm">Create a workspace on this device.</div><div class="cd pad" style="margin-top:14px"><b>Pick a folder</b><p class="mu">This folder becomes your workspace. XELOXY will be able to:</p><div>✓ Read files you put in there</div><div>✓ Create and edit files for you (writes still ask first)</div><div>✓ Work with spreadsheets, docs and images in the folder</div><div class="cd pad mu" style="margin:12px 0">${escapeHtml(state.folder || "No folder selected yet.")}</div><button class="ol" data-a="wpick">Select folder</button></div><div class="row" style="margin-top:16px"><span class="sp"></span><button class="ol" data-a="mx">Cancel</button><button class="pb" data-a="wcreate" ${state.folder ? "" : 'disabled style="opacity:.5"'} aria-disabled="${state.folder ? "false" : "true"}">Create Workspace</button></div></div>`;
+  const folder = state.folder || "";
+  const ready = !!folder;
+  const name = folder.split(/[\\/]/).filter(Boolean).pop() || "";
+
+  return `<div class="md ws-md">
+    <header class="ws-md-head">
+      <div>
+        <b>Create workspace</b>
+        <p>Choose a folder on this computer. Sessions in this workspace can read and edit files there — writes still ask first.</p>
+      </div>
+      <button data-a="mx" aria-label="Close">×</button>
+    </header>
+    <div class="ws-md-body">
+      <section class="ws-md-pick">
+        <div class="ws-md-pick-copy">
+          <span class="ws-md-icon" aria-hidden="true">${ic("folder")}</span>
+          <div>
+            <b>${ready ? escapeHtml(name) : "No folder selected"}</b>
+            <p class="mu sm" title="${escapeHtml(folder)}">${ready ? escapeHtml(folder) : "Pick the project folder you want XELOXY to work in."}</p>
+          </div>
+        </div>
+        <button class="${ready ? "ol" : "pb"}" data-a="wpick">${ready ? "Change folder" : "Choose folder"}</button>
+      </section>
+      <section class="ws-md-perms">
+        <b>What XELOXY can do here</b>
+        <ul>
+          <li><span>✓</span><span>Read files you put in the folder</span></li>
+          <li><span>✓</span><span>Create and edit files (writes still ask first)</span></li>
+          <li><span>✓</span><span>Work with docs, spreadsheets and images in the folder</span></li>
+        </ul>
+      </section>
+    </div>
+    <footer class="ws-md-foot">
+      <button class="ol" data-a="mx">Cancel</button>
+      <span class="sp"></span>
+      <button class="pb" data-a="wcreate"${ready ? "" : " disabled"} aria-disabled="${ready ? "false" : "true"}">Create workspace</button>
+    </footer>
+  </div>`;
 }
 
 /* Delete a chat, or a list. */

@@ -3,7 +3,7 @@
    that drawing and nothing else, so the views, the actions and the entry
    point all agree on what is on screen. */
 
-import { state } from "./state.js";
+import { state, currentTheme } from "./state.js";
 import { rememberDraft } from "./drafts.js";
 import { $, escapeHtml } from "./dom.js";
 import { shell } from "./views/shell.js";
@@ -16,8 +16,8 @@ import { skills, skillModal } from "./views/skills.js";
 import { tools, mcpModal } from "./views/tools.js";
 import { settings, voiceBrainPopover } from "./views/settings.js";
 import { provModal, modelsModal, wsModal, delModal, camModal, micModal, promptModal, mcpPermModal, slackModal, cacheModal, shortcutModal, passwordModal, profilesModal, deleteProfileModal, exportModal, subagentModal } from "./views/modals.js";
-import { accountMenu, sessionMenu, workspaceMenu } from "./components/menus.js";
-import { avatarPanel, avatarVisible } from "./components/avatar-panel.js";
+import { accountMenu, avatarMenu, listMenu, sessionMenu, workspaceMenu } from "./components/menus.js";
+import { avatarModal, avatarPanel, avatarVisible, callStage } from "./components/avatar-panel.js";
 import { ensureAvatar } from "./avatar.js";
 import { signInScreen, setupScreen } from "./gate.js";
 
@@ -65,6 +65,8 @@ function popovers() {
   if (state.pop.t === "acct") return accountMenu();
   if (state.pop.t === "chat") return sessionMenu();
   if (state.pop.t === "wm") return workspaceMenu();
+  if (state.pop.t === "list") return listMenu();
+  if (state.pop.t === "avmenu") return avatarMenu();
   if (state.pop.t === "vbrain") return voiceBrainPopover();
   return "";
 }
@@ -94,6 +96,7 @@ function modalHost() {
     deleteprofile: deleteProfileModal,
     exportprofile: exportModal,
     subagent: subagentModal,
+    avatar: avatarModal,
   };
   const body = (modals[state.modal] || delModal)();
   /* The overlay carries no action of its own. A click on the backdrop is
@@ -109,12 +112,12 @@ function alarmBox() {
   return `<div class="cd pad fx" style="top:16px;right:16px;z-index:60;width:min(300px,calc(100vw - 32px));border-color:var(--ac)"><b>${kind === "alarm" ? "Alarm" : "Reminder"}</b><div style="margin:6px 0 12px">${escapeHtml(state.alarm.title || "")}</div><div class="row"><button class="ol" data-a="snz">Snooze 5 min</button><button class="pb" data-a="dis">Dismiss</button></div></div>`;
 }
 
-/* The model popover is anchored to the chip it was opened from.
+/* Composer popovers are anchored to the chip they were opened from.
    It opens above the chip when there is room and below it when there is
    not, and it is never allowed to leave the window. */
-function placeModelPopover() {
-  const pop = document.querySelector("[data-pop=model]");
-  const chip = document.querySelector("[data-a=mdl]");
+function placeComposerPopover() {
+  const pop = document.querySelector(".cmp [data-pop]");
+  const chip = document.querySelector(".cmp-controls [aria-expanded=true]");
   if (!pop || !chip) return;
   const box = chip.getBoundingClientRect();
   const width = pop.offsetWidth || 380;
@@ -156,6 +159,20 @@ function placeVoiceBrainPopover() {
   pop.style.top = `${Math.round(top)}px`;
 }
 
+/* The panel is drawn again on every streamed word, which restarts its CSS
+   animations. The laptop's animations take their delay from these clocks,
+   so a redraw resumes them in phase and the slide-in plays only once. */
+let workingSince = 0;
+function syncWorkClock() {
+  const now = performance.now();
+  const working = !!state.run && !state.speaking;
+  if (working && !workingSince) workingSince = now;
+  if (!working) workingSince = 0;
+  const style = document.documentElement.style;
+  style.setProperty("--av-clock", `${-Math.round(now)}ms`);
+  style.setProperty("--av-in", `${working ? -Math.round(now - workingSince) : 0}ms`);
+}
+
 /* Draw everything. */
 export function render() {
   const draft = $("#dr");
@@ -165,6 +182,8 @@ export function render() {
   if (draft && draft.dataset.conversation === (state.cur || "__new__")) {
     rememberDraft(draft.value, state.cur);
   }
+  const panelDraft = $("#avm");
+  if (panelDraft) state.avDraft = panelDraft.value;
 
   /* The field the person is typing in keeps the focus and the caret when
      the screen is drawn again. */
@@ -173,6 +192,8 @@ export function render() {
   const caret = focused && typeof focused.selectionStart === "number" ? focused.selectionStart : 0;
 
   const root = $("#root");
+  const dashboardScroll = state.view === "dash" && root.querySelector(".dashboard")?.scrollTop;
+  document.documentElement.dataset.theme = currentTheme();
 
   /* The avatar's canvas is kept across draws. A new canvas would lose the
      WebGL context, and the face would blink on every change. */
@@ -182,12 +203,10 @@ export function render() {
      person has signed in. */
   if (state.locked) {
     root.innerHTML = signInScreen(state.gateError);
-    document.documentElement.dataset.theme = state.theme === "light" ? "light" : "dark";
     return;
   }
   if (state.needsSetup) {
     root.innerHTML = setupScreen(state.gateError);
-    document.documentElement.dataset.theme = state.theme === "light" ? "light" : "dark";
     return;
   }
 
@@ -196,14 +215,17 @@ export function render() {
     popovers() +
     modalHost() +
     alarmBox() +
+    callStage() +
     (state.toast ? `<div class="tst">${escapeHtml(state.toast)}</div>` : "");
 
   const newCanvas = document.querySelector("#av");
   if (oldCanvas && newCanvas && oldCanvas !== newCanvas) {
+    /* The kept canvas carries the visibility the previous draw gave it.
+       The new draw decides whether the 3D hologram is the chosen avatar. */
+    oldCanvas.hidden = newCanvas.hidden;
     newCanvas.replaceWith(oldCanvas);
   }
 
-  document.documentElement.dataset.theme = state.theme === "light" ? "light" : "dark";
   /* Two switches change the shell itself, so they are set on the document
      for the stylesheet to pick up. */
   document.documentElement.classList.toggle("compact", !!state.t.compact);
@@ -220,10 +242,12 @@ export function render() {
   /* The sidebar's width lives on the document, so it survives a redraw. */
   document.documentElement.style.setProperty("--sdw", `${state.sidebarWidth}px`);
 
-  placeModelPopover();
+  if (dashboardScroll) root.querySelector(".dashboard")?.scrollTo(0, dashboardScroll);
+  placeComposerPopover();
   placeVoiceBrainPopover();
 
   ensureAvatar();
+  syncWorkClock();
 
   /* The camera preview keeps its stream across a redraw, the same way the
      avatar keeps its canvas. A new element with no stream would be black. */

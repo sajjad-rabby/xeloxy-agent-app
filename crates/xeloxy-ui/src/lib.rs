@@ -148,6 +148,10 @@ const MODULE_FILES: &[(&str, &str)] = &[
     ("fixtures.js", include_str!("assets/modules/fixtures.js")),
     ("avatar.js", include_str!("assets/modules/avatar.js")),
     ("actions.js", include_str!("assets/modules/actions.js")),
+    (
+        "call-audio.js",
+        include_str!("assets/modules/call-audio.js"),
+    ),
     ("drafts.js", include_str!("assets/modules/drafts.js")),
     ("gate.js", include_str!("assets/modules/gate.js")),
     ("loader.js", include_str!("assets/modules/loader.js")),

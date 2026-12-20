@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Value};
-use xeloxy_core::{AvatarState, Viseme};
+use xeloxy_core::{AvatarState, Viseme, XeloxyError};
 use xeloxy_voice::{base64_decode, is_stt_engine, select_voice_stack, FftAnalyzer};
 
 use crate::state::SharedState;
@@ -56,6 +56,7 @@ pub async fn speak(
         return bad_request("text is too long");
     }
 
+    let automatic_voice = request.voice_id.is_none();
     let (voice, key) = {
         let router = state.router.read().await;
         let discovered = state.voice.discover_all(router.registry()).await;
@@ -83,13 +84,66 @@ pub async fn speak(
     state.bus.publish(xeloxy_core::AppEvent::AvatarState {
         state: AvatarState::Speaking,
     });
+    let mut voice = voice;
+    // The hosted NVIDIA speech endpoint has not been reachable from this
+    // computer. After it fails once, speak with the Windows voice directly
+    // for a while instead of waiting for the same request to time out again.
+    let skip_nvidia =
+        automatic_voice && voice.provider_id.contains("nvidia") && nvidia_speech_recently_failed();
+    if skip_nvidia {
+        let local = {
+            let router = state.router.read().await;
+            state
+                .voice
+                .discover_all(router.registry())
+                .await
+                .into_iter()
+                .find(|item| item.engine == "sapi" && item.available)
+        };
+        if let Some(local) = local {
+            voice = local;
+        }
+    }
+    let key = if voice.engine == "sapi" { None } else { key };
     let chunk = match state.tts.synthesize(&voice, &text, key.as_deref()).await {
         Ok(chunk) => chunk,
         Err(error) => {
-            state.bus.publish(xeloxy_core::AppEvent::AvatarState {
-                state: AvatarState::Error,
-            });
-            return upstream(&error.to_string());
+            if voice.provider_id.contains("nvidia") {
+                remember_nvidia_speech_failure();
+            }
+            // If the cloud voice cannot be reached, speak with the Windows
+            // voice on this computer so a call still has an audible reply.
+            let local = {
+                let router = state.router.read().await;
+                state
+                    .voice
+                    .discover_all(router.registry())
+                    .await
+                    .into_iter()
+                    .find(|item| item.engine == "sapi" && item.available && item.id != voice.id)
+            };
+            let fallback = match local {
+                Some(local) if automatic_voice => {
+                    match state.tts.synthesize(&local, &text, None).await {
+                        Ok(chunk) => {
+                            tracing::warn!(error = %error, "cloud speech failed; using Windows SAPI");
+                            voice = local;
+                            Some(chunk)
+                        }
+                        Err(_) => None,
+                    }
+                }
+                _ => None,
+            };
+            match fallback {
+                Some(chunk) => chunk,
+                None => {
+                    state.bus.publish(xeloxy_core::AppEvent::AvatarState {
+                        state: AvatarState::Error,
+                    });
+                    return upstream(&error.to_string());
+                }
+            }
         }
     };
     let Some(pcm) = base64_decode(&chunk.pcm_base64) else {
@@ -147,6 +201,7 @@ pub async fn transcribe(
         return bad_request("sample_rate is out of range");
     }
 
+    let automatic_stt = request.voice_id.is_none();
     let (voice, key) = {
         let router = state.router.read().await;
         let discovered = state.voice.discover_all(router.registry()).await;
@@ -180,7 +235,47 @@ pub async fn transcribe(
     state.bus.publish(xeloxy_core::AppEvent::AvatarState {
         state: AvatarState::Listening,
     });
-    match state.stt.transcribe(&voice, &bytes, key.as_deref()).await {
+    let mut voice = voice;
+    // The hosted NVIDIA Whisper function is not available to this account,
+    // and it answers 404. Automatic transcription goes straight to
+    // Nemotron 3 Nano Omni, which accepts the audio through chat completions.
+    let transcription = if voice.engine.contains("nvidia-whisper") && automatic_stt {
+        match state
+            .stt
+            .transcribe_nvidia_omni(&bytes, key.as_deref())
+            .await
+        {
+            Ok(text) => {
+                voice.display_name = "Nemotron 3 Nano Omni 30B (NIM)".to_string();
+                voice.engine = "nvidia-omni".to_string();
+                Ok(text)
+            }
+            Err(error) => Err(error),
+        }
+    } else {
+        match state.stt.transcribe(&voice, &bytes, key.as_deref()).await {
+            Ok(text) => Ok(text),
+            Err(error) if voice.provider_id.contains("nvidia") && automatic_stt => {
+                match state
+                    .stt
+                    .transcribe_nvidia_omni(&bytes, key.as_deref())
+                    .await
+                {
+                    Ok(text) => {
+                        tracing::warn!(error = %error, "NVIDIA speech recognition failed; using Nemotron 3 Nano Omni");
+                        voice.display_name = "Nemotron 3 Nano Omni 30B (NIM)".to_string();
+                        voice.engine = "nvidia-omni".to_string();
+                        Ok(text)
+                    }
+                    Err(fallback) => {
+                        Err(XeloxyError::Voice(format!("{error}; fallback: {fallback}")))
+                    }
+                }
+            }
+            Err(error) => Err(error),
+        }
+    };
+    match transcription {
         Ok(text) => {
             state.bus.publish(xeloxy_core::AppEvent::AvatarState {
                 state: AvatarState::Idle,
@@ -206,6 +301,27 @@ pub async fn transcribe(
             });
             upstream(&error.to_string())
         }
+    }
+}
+
+/// When the hosted NVIDIA speech endpoint last failed to answer.
+static NVIDIA_SPEECH_FAILED_AT: std::sync::Mutex<Option<std::time::Instant>> =
+    std::sync::Mutex::new(None);
+
+/// How long a failed NVIDIA speech request keeps replies on the Windows voice.
+const NVIDIA_SPEECH_RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+fn nvidia_speech_recently_failed() -> bool {
+    NVIDIA_SPEECH_FAILED_AT
+        .lock()
+        .ok()
+        .and_then(|failed| *failed)
+        .is_some_and(|failed| failed.elapsed() < NVIDIA_SPEECH_RETRY_AFTER)
+}
+
+fn remember_nvidia_speech_failure() {
+    if let Ok(mut failed) = NVIDIA_SPEECH_FAILED_AT.lock() {
+        *failed = Some(std::time::Instant::now());
     }
 }
 

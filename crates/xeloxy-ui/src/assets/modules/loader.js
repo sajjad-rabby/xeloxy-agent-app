@@ -116,6 +116,8 @@ function applySessions(sessions, settings) {
     workspace.chats.push({
       id: session.id,
       t: session.title || "New session",
+      createdAt: session.created_at_ms,
+      updatedAt: session.updated_at_ms,
       model: session.model,
       engine: session.engine,
       effort: session.effort,
@@ -140,14 +142,15 @@ export async function refreshSessions() {
   const sessions = await api("/api/sessions").catch(() => null);
   if (!sessions) return false;
 
-  const before = JSON.stringify(
-    state.ws.map((workspace) => [workspace.key, workspace.n, (workspace.chats || []).map((chat) => [chat.id, chat.t])]),
-  );
+  const snapshot = () => JSON.stringify(state.ws.map((workspace) => [
+    workspace.key, workspace.n,
+    (workspace.chats || []).map((chat) => [
+      chat.id, chat.t, ...(state.view === "dash" ? [chat.createdAt, chat.updatedAt] : []),
+    ]),
+  ]));
+  const before = snapshot();
   applySessions(sessions, null);
-  const after = JSON.stringify(
-    state.ws.map((workspace) => [workspace.key, workspace.n, (workspace.chats || []).map((chat) => [chat.id, chat.t])]),
-  );
-  return before !== after;
+  return before !== snapshot();
 }
 
 /* Put the board into the store.
@@ -650,7 +653,7 @@ export async function loadAll() {
       api("/api/mcp/servers").catch(() => null),
       api("/api/connectors").catch(() => null),
       api("/api/mcp/permissions").catch(() => null),
-      api("/api/voices").catch(() => null),
+      Promise.resolve(null),
       api("/api/profile").catch(() => null),
       api("/api/migration/sources").catch(() => null),
       api("/api/memory/status").catch(() => null),
@@ -910,6 +913,20 @@ export async function loadAll() {
   if (Array.isArray(preferences.workspaces)) {
     state.folders = preferences.workspaces.map((workspace) => workspace.folder || workspace);
   }
+
+  /* Voice discovery can call outside services. Load it after the rest of
+     the data, so a slow voice list cannot keep the first screen blank. */
+  api("/api/voices")
+    .then((voices) => {
+      if (!voices) return;
+      if (voices.voices) {
+        state.vprov = voices.voices.filter((voice) => voice.available).map((voice) => voice.id);
+      }
+      state.voiceBrain = voices.preferred_voice_brain || "";
+      state.voiceSelection = voices.selection || null;
+      if (!state.locked && !state.needsSetup) render();
+    })
+    .catch(() => {});
 
   return state;
 }

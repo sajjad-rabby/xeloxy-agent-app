@@ -63,7 +63,11 @@ export function row(title, description, control) {
 }
 
 const heading = (title, description) =>
-  `<h1 style="margin:0">${title}</h1><div class="mu" style="margin-bottom:18px">${description}</div>`;
+  `<header class="set-head"><h1>${title}</h1><p>${description}</p></header>`;
+
+const card = (inner) => `<section class="set-card">${inner}</section>`;
+const section = (title, inner) =>
+  `<section class="set-section">${title ? `<b>${title}</b>` : ""}${card(inner)}</section>`;
 
 /* The cache, in one line.
    The backend is the authority on what is in the cache and on whether the
@@ -119,26 +123,64 @@ function voiceSettings() {
     : "No model can answer out loud yet";
   const brainControl = `<button class="ol" data-a="vb" aria-haspopup="listbox" aria-expanded="${state.pop?.t === "vbrain"}">${state.voiceBrain ? "Change" : "Choose"}</button>`;
 
-  return `<h1 style="margin:0">Voice & avatar</h1><div class="mu" style="margin-bottom:18px">Speech, the avatar and the camera.</div>
-<b>Voice</b><div class="cd pad" style="margin:10px 0 22px">${row("Speech output", "Spoken on this machine", select(["Windows SAPI TTS (local)", "Kokoro TTS (local)", "Piper TTS (local)"]))}${row("Speech input", "Speech to text", select(["Whisper STT (local, Python)", "whisper.cpp STT (local)"]))}${row("Brain for voice", "A fast model for spoken replies", `<span class="row"><span class="mu">${escapeHtml(brainNote)}</span>${brainControl}</span>`)}<div class="row" style="margin-top:12px"><input class="in" value="Hello, I am your assistant."><button class="pb" data-a="speak">Try the voice</button></div><p class="mu sm">${escapeHtml(brainName || "No voice brain")} + Windows SAPI TTS (local) + Whisper STT (local, Python) for speech input. The voice is spoken on this machine and the face follows the sound.</p></div>
-<b>Cloud voice providers</b><p class="mu sm">A cloud voice needs a key for its provider. The key goes to the operating system's credential store, never to a file the app owns.</p><div class="cd" style="margin-bottom:22px">${CLOUD.map(
+  const cloudRows = CLOUD.map(
     (cloud, index) =>
-      `<div class="sr" style="padding:12px 16px;${index ? "" : "border-top:0"}"><div><b>${cloud[0]}</b><div class="mu sm">${cloud[1]}</div></div>${
+      `<div class="sr"${index ? "" : ' style="border-top:0"'}><div><b>${cloud[0]}</b><div class="mu sm">${cloud[1]}</div></div>${
         state.vprov.includes(cloud[0])
           ? `<span class="row"><span class="ok sm">● Connected</span><button class="ol" data-a="vc" data-v="${cloud[0]}">Disconnect</button></span>`
           : `<button class="ol" data-a="vc" data-v="${cloud[0]}">Connect</button>`
       }</div>`,
-  ).join("")}</div>
-<b>Available voices</b><div class="cd" style="margin:10px 0 22px">${VOICES.map(
+  ).join("");
+
+  const voiceRows = VOICES.map(
     (voice, index) =>
-      `<div class="sr" style="padding:12px 16px;${index ? "" : "border-top:0"}"><div><b>${voice[0]}</b><div class="mu sm">${voice[1]}</div></div><span class="sm ${voice[2] ? "ok" : "mu"}">● on this machine · ${voice[2] ? "ready" : "not available"}</span></div>`,
-  ).join("")}</div>
-<b>Avatar</b><div class="cd pad" style="margin:10px 0 22px">${row("Show the avatar", "The nano-cube face is the app's own. It needs WebGL; without it the panel says so instead of showing another face.", toggle("showav"))}${row("Speak the replies out loud", "Replies from typed chat are spoken too", toggle("speakout"))}<p class="mu sm">When the face speaks, the mouth follows the voice engine's viseme frames on the audio clock, so the lips stay in step with the sound.</p></div>
-<b>Camera</b><div class="cd pad" style="margin-top:10px">${row("Keep camera frames on this device", "With this on, only a model that runs on this machine may see a camera frame. A frame that would leave the machine is not sent, and the reply says so.", toggle("camlocal"))}<p class="mu sm">${state.t.camlocal ? "On: frames stay on this machine." : "Off: the frame goes to the provider named in the consent, which is shown when the camera is turned on."}</p></div>`;
+      `<div class="sr"${index ? "" : ' style="border-top:0"'}><div><b>${voice[0]}</b><div class="mu sm">${voice[1]}</div></div><span class="sm ${voice[2] ? "ok" : "mu"}">● on this machine · ${voice[2] ? "ready" : "not available"}</span></div>`,
+  ).join("");
+
+  return (
+    heading("Voice & avatar", "Speech, the avatar and the camera.") +
+    section(
+      "Voice",
+      row("Speech output", "Spoken on this machine", select(["Windows SAPI TTS (local)", "Kokoro TTS (local)", "Piper TTS (local)"])) +
+        row("Speech input", "Speech to text", select(["Whisper STT (local, Python)", "whisper.cpp STT (local)"])) +
+        row("Brain for voice", "A fast model for spoken replies", `<span class="row"><span class="mu">${escapeHtml(brainNote)}</span>${brainControl}</span>`) +
+        `<div class="sr" style="border-top:0;padding-top:4px"><div class="row" style="width:100%;gap:10px"><input class="in" value="Hello, I am your assistant." style="flex:1"><button class="pb" data-a="speak">Try the voice</button></div></div>` +
+        `<p class="mu sm" style="padding:0 0 12px">${escapeHtml(brainName || "No voice brain")} + Windows SAPI TTS (local) + Whisper STT (local, Python) for speech input. The voice is spoken on this machine and the face follows the sound.</p>`,
+    ) +
+    section("Cloud voice providers", cloudRows) +
+    section("Available voices", voiceRows) +
+    section(
+      "Avatar",
+      row("Show the avatar", "The nano-cube face is the app's own. It needs WebGL; without it the panel says so instead of showing another face.", toggle("showav")) +
+        row("Speak the replies out loud", "Replies from typed chat are spoken too", toggle("speakout")) +
+        `<p class="mu sm" style="padding:0 0 12px">When the face speaks, the mouth follows the voice engine's viseme frames on the audio clock, so the lips stay in step with the sound.</p>`,
+    ) +
+    section(
+      "Camera",
+      row("Keep camera frames on this device", "With this on, only a model that runs on this machine may see a camera frame. A frame that would leave the machine is not sent, and the reply says so.", toggle("camlocal")) +
+        `<p class="mu sm" style="padding:0 0 12px">${state.t.camlocal ? "On: frames stay on this machine." : "Off: the frame goes to the provider named in the consent, which is shown when the camera is turned on."}</p>`,
+    )
+  );
 }
 
 function skillSettings() {
-  return `<h1 style="margin:0">Skills</h1><div class="mu" style="margin-bottom:18px">Where skills come from and how the agent uses them.</div><b>Skill folders</b><div class="cd pad" style="margin:10px 0 22px">${row("My skills", "Stored in your XELOXY profile", '<span class="mu sm">profile/skills</span>')}${row("Workspace skills", "Each workspace can add skills in its own folder", '<span class="mu sm"><workspace>/.xeloxy/skills</span>')}<div class="row" style="margin-top:12px"><button class="ol" data-a="T" data-v="Opens the native folder picker">Add a skills folder</button></div></div><b>Behavior</b><div class="cd pad" style="margin-top:10px">${row("Let the agent pick skills automatically", "Matches skills to the task by name and description", toggle("skauto"))}${row("Show which skills a chat used", "A small chip in the transcript", toggle("skshow"))}${row("Ask before running bundled scripts", "Scripts that come with a skill need approval each time", toggle("sktrust"))}${row("Default scope for new skills", "Where a new skill is available", '<select class="in" style="width:190px"><option>All workspaces</option><option>Current workspace only</option></select>')}<div class="mu sm" style="margin-top:8px">Skills work with both engines. A skill can never grant itself permissions.</div></div>`;
+  return (
+    heading("Skills", "Where skills come from and how the agent uses them.") +
+    section(
+      "Skill folders",
+      row("My skills", "Stored in your XELOXY profile", '<span class="mu sm">profile/skills</span>') +
+        row("Workspace skills", "Each workspace can add skills in its own folder", '<span class="mu sm"><workspace>/.xeloxy/skills</span>') +
+        `<div class="sr" style="border-top:0;padding-top:4px"><button class="ol" data-a="T" data-v="Opens the native folder picker">Add a skills folder</button></div>`,
+    ) +
+    section(
+      "Behavior",
+      row("Let the agent pick skills automatically", "Matches skills to the task by name and description", toggle("skauto")) +
+        row("Show which skills a chat used", "A small chip in the transcript", toggle("skshow")) +
+        row("Ask before running bundled scripts", "Scripts that come with a skill need approval each time", toggle("sktrust")) +
+        row("Default scope for new skills", "Where a new skill is available", '<select class="in" style="width:190px"><option>All workspaces</option><option>Current workspace only</option></select>') +
+        `<p class="mu sm" style="padding:0 0 12px">Skills work with both engines. A skill can never grant itself permissions.</p>`,
+    )
+  );
 }
 
 function integrations() {
@@ -154,23 +196,32 @@ function integrations() {
   /* The Slack connector. The backend carries the whole flow, so the screen
      shows what is connected and offers the steps that are left. */
   const slack = state.slack || {};
-  const slackCard = `<div class="cd pad" style="margin-top:14px"><div class="row"><div style="flex:1"><b>Slack</b> <span class="mu sm">team messaging</span><div class="mu sm">Connect a workspace so the agent can read a channel and post a message. Every send asks you first.</div></div>${slack.workspace ? `<span class="ok sm">● ${escapeHtml(slack.workspace)}</span>` : '<span class="mu sm">Not connected</span>'}</div>${
+  const slackInner = `<div class="sr" style="border-top:0"><div style="flex:1"><b>Slack</b> <span class="mu sm">team messaging</span><div class="mu sm">Connect a workspace so the agent can read a channel and post a message. Every send asks you first.</div></div>${slack.workspace ? `<span class="ok sm">● ${escapeHtml(slack.workspace)}</span>` : '<span class="mu sm">Not connected</span>'}</div>${
     slack.workspace
-      ? `<div class="row" style="margin-top:12px"><button class="ol" data-a="slackch">Load channels</button><button class="ol er" data-a="slackdisc">Disconnect</button></div>${
+      ? `<div class="sr"><button class="ol" data-a="slackch">Load channels</button><button class="ol er" data-a="slackdisc">Disconnect</button></div>${
           slack.channels.length
-            ? `<div style="margin-top:10px">${slack.channels
+            ? slack.channels
                 .map(
                   (channel) =>
                     `<div class="sr"><span style="flex:1">${escapeHtml(channel.name || channel.id || "")}${channel.is_private ? " · private" : ""}</span><span class="mu sm">${escapeHtml(channel.id || "")}</span></div>`,
                 )
-                .join("")}</div>`
+                .join("")
             : ""
         }`
-      : `<div class="row" style="margin-top:12px"><button class="pb" data-a="slacknew">${slack.configured ? "Change the application" : "Set up the application"}</button>${slack.configured ? '<button class="ol" data-a="slackauth">Connect a workspace</button>' : ""}</div>`
-  }</div>`;
+      : `<div class="sr"><button class="pb" data-a="slacknew">${slack.configured ? "Change the application" : "Set up the application"}</button>${slack.configured ? '<button class="ol" data-a="slackauth">Connect a workspace</button>' : ""}</div>`
+  }`;
 
-  return `<h1 style="margin:0">Integrations</h1><div class="mu" style="margin-bottom:18px">Optional tools on this machine that XELOXY can connect to.</div><div class="cd pad"><div class="row"><div style="flex:1"><b>Kiri</b> <span class="mu sm">container runtime, separate download</span><div class="mu sm">A small Docker-compatible runtime. XELOXY checks whether it is installed and can open it. Nothing runs inside a container in this build.</div></div></div>${row("Status", state.kiriInfo?.detail || "Checked by looking for the executable, the Docker context and a health check", `<span class="${label[0]}">${label[1]}</span>`)}${found ? "" : row("Get Kiri", "Download and install it yourself; XELOXY never downloads or installs it", '<button class="pb" data-a="kget">Download Kiri</button>')}<div class="row" style="margin-top:12px"><button class="ol" data-a="kdet">Re-check</button>${found ? '<button class="ol" data-a="kopen">Open Kiri</button>' : ""}</div></div>
-${slackCard}`;
+  return (
+    heading("Integrations", "Optional tools on this machine that XELOXY can connect to.") +
+    section(
+      "Kiri",
+      `<div class="sr" style="border-top:0"><div style="flex:1"><b>Kiri</b> <span class="mu sm">container runtime, separate download</span><div class="mu sm">A small Docker-compatible runtime. XELOXY checks whether it is installed and can open it. Nothing runs inside a container in this build.</div></div></div>` +
+        row("Status", state.kiriInfo?.detail || "Checked by looking for the executable, the Docker context and a health check", `<span class="${label[0]}">${label[1]}</span>`) +
+        (found ? "" : row("Get Kiri", "Download and install it yourself; XELOXY never downloads or installs it", '<button class="pb" data-a="kget">Download Kiri</button>')) +
+        `<div class="sr"><button class="ol" data-a="kdet">Re-check</button>${found ? '<button class="ol" data-a="kopen">Open Kiri</button>' : ""}</div>`,
+    ) +
+    section("Messaging", slackInner)
+  );
 }
 
 /* The migration screen: detect sources, preview a plan, then import. */
@@ -183,15 +234,15 @@ function migration() {
 
   const sourceRows = all.length
     ? all
-        .map((source) => {
+        .map((source, index) => {
           const name = typeof source === "string" ? source : source.source || source.id;
           const label = typeof source === "string" ? source : source.label || name;
           const found = detected.has(name);
           const info = supportOf(name);
-          return `<div class="sr"><div style="flex:1"><b>${escapeHtml(label)}</b><div class="mu sm">${found ? "Detected on this machine" : "Not detected"}${info?.skills ? ` · skills: ${escapeHtml(String(info.skills))}` : ""}</div></div><button class="ol" data-a="migscan" data-v="${escapeHtml(name)}">Scan</button></div>`;
+          return `<div class="sr"${index ? "" : ' style="border-top:0"'}><div style="flex:1"><b>${escapeHtml(label)}</b><div class="mu sm">${found ? "Detected on this machine" : "Not detected"}${info?.skills ? ` · skills: ${escapeHtml(String(info.skills))}` : ""}</div></div><button class="ol" data-a="migscan" data-v="${escapeHtml(name)}">Scan</button></div>`;
         })
         .join("")
-    : '<div class="mu sm">Loading sources…</div>';
+    : '<div class="mu sm" style="padding:12px 0">Loading sources…</div>';
 
   let preview = "";
   if (state.migPlan) {
@@ -203,21 +254,31 @@ function migration() {
               `<div class="sr"><div style="flex:1"><b>${escapeHtml(item.label || item.kind)}</b><div class="mu sm">${escapeHtml(item.kind)} · ${escapeHtml(item.source_path || "")}</div></div></div>`,
           )
           .join("")
-      : '<div class="mu sm">Nothing to import from this source.</div>';
+      : '<div class="mu sm" style="padding:8px 0">Nothing to import from this source.</div>';
     const warnings = (state.migPlan.warnings || [])
-      .map((w) => `<div class="mu sm" style="color:var(--wn)">● ${escapeHtml(w)}</div>`)
+      .map((w) => `<div class="mu sm" style="color:var(--wn);padding:2px 0">● ${escapeHtml(w)}</div>`)
       .join("");
-    preview = `<div class="cd pad" style="margin-top:14px"><div class="row"><b>Preview</b><span class="sp"></span><span class="mu sm">${items.length} item(s)</span></div><div style="margin-top:8px">${rows}${warnings}</div>${items.length ? `<div class="row" style="margin-top:12px"><span class="sp"></span><button class="pb" data-a="migapply">Import ${items.length} item(s)</button></div>` : ""}</div>`;
+    preview = section(
+      "Preview",
+      `<div class="sr" style="border-top:0"><b>Items</b><span class="mu sm">${items.length} item(s)</span></div>${rows}${warnings}${items.length ? `<div class="sr"><span class="sp"></span><button class="pb" data-a="migapply">Import ${items.length} item(s)</button></div>` : ""}`,
+    );
   }
 
   let report = "";
   if (state.migReport) {
     const r = state.migReport;
-    report = `<div class="cd pad" style="margin-top:14px"><b>Import result</b><div class="mu sm" style="margin-top:6px">${r.imported || 0} imported · ${r.skipped || 0} skipped · ${r.keys_imported || 0} keys stored</div>${(r.warnings || []).map((w) => `<div class="mu sm">● ${escapeHtml(w)}</div>`).join("")}</div>`;
+    report = section(
+      "Import result",
+      `<div class="sr" style="border-top:0"><div class="mu sm">${r.imported || 0} imported · ${r.skipped || 0} skipped · ${r.keys_imported || 0} keys stored</div></div>${(r.warnings || []).map((w) => `<div class="mu sm" style="padding:4px 0">● ${escapeHtml(w)}</div>`).join("")}`,
+    );
   }
 
-  return heading("Migration", "Bring skills and settings in from another agent application.") +
-    `<div class="cd pad"><div class="row"><b>Sources</b><span class="sp"></span><button class="ol" data-a="migrefresh">Refresh</button></div><div style="margin-top:8px">${sourceRows}</div></div>${preview}${report}`;
+  return (
+    heading("Migration", "Bring skills and settings in from another agent application.") +
+    section("Sources", `<div class="sr" style="border-top:0"><b>Detected sources</b><button class="ol" data-a="migrefresh">Refresh</button></div>${sourceRows}`) +
+    preview +
+    report
+  );
 }
 
 /* The diagnostics panel: what the backend knows about memory, usage, the
@@ -243,7 +304,14 @@ function diagnostics() {
     ? `${hal.cpu?.brand || "CPU"} · ${Math.round((hal.memory?.total_bytes || 0) / 1073741824)} GB of memory · ${hal.gpus?.length ?? 0} adapter(s) · ${hal.tier || "unknown tier"}`
     : "Not read yet";
 
-  return `<div class="cd pad" style="margin-top:14px"><div class="row"><b>Diagnostics</b><span class="sp"></span><button class="ol" data-a="diagref">Read now</button></div>${row("Memory", memoryLine, "")}${row("Usage", usageLine, "")}${row("Circuit breakers", breakerLine, "")}${row("Machine", machineLine, "")}</div>`;
+  return section(
+    "Diagnostics",
+    `<div class="sr" style="border-top:0"><b>Live snapshot</b><button class="ol" data-a="diagref">Read now</button></div>` +
+      row("Memory", memoryLine, "") +
+      row("Usage", usageLine, "") +
+      row("Circuit breakers", breakerLine, "") +
+      row("Machine", machineLine, ""),
+  );
 }
 
 export function settings() {
@@ -253,7 +321,7 @@ export function settings() {
       group[1]
         .map(
           (item) =>
-            `<button class="it ${state.sub === item[0] ? "on" : ""}" data-a="sub" data-v="${item[0]}"><span class="lb">${item[1]}</span></button>`,
+            `<button class="it ${state.sub === item[0] ? "on" : ""}" data-a="sub" data-v="${item[0]}"${state.sub === item[0] ? ' aria-current="page"' : ""}><span class="lb">${item[1]}</span></button>`,
         )
         .join(""),
   ).join("")}</nav>`;
@@ -265,12 +333,12 @@ export function settings() {
       heading("Settings", "Overview of all settings") +
       GROUPS.map(
         (group) =>
-          `<div class="grp" style="padding-left:0">${group[0].toUpperCase()}</div><div class="g2">${group[1]
+          `<section class="set-section"><b>${group[0]}</b><div class="set-hub">${group[1]
             .map(
               (item) =>
-                `<button class="cd pad" style="text-align:left" data-a="sub" data-v="${item[0]}"><b>${item[1]}</b><div class="mu sm">${item[2]}</div></button>`,
+                `<button class="set-hub-card" data-a="sub" data-v="${item[0]}"><b>${item[1]}</b><div class="mu sm">${item[2]}</div></button>`,
             )
-            .join("")}</div>`,
+            .join("")}</div></section>`,
       ).join("");
   }
 
@@ -281,56 +349,77 @@ export function settings() {
   if (state.sub === "prefs") {
     content =
       heading("Preferences", "Default model, reasoning and compaction") +
-      row("Show model reasoning", "Expand reasoning traces when a model exposes them.", toggle("reason")) +
-      row("Auto context compaction", "Applies to OpenCode runs; reload the engine after changing it.", toggle("compact")) +
-      row("Default model", "Used for new sessions", '<button class="chip" data-a="sub" data-v="providers">Default ▾</button>') +
-      row("Notify me", "Native desktop notifications", '<select class="in" style="width:140px"><option>All</option><option>None</option></select>') +
-      row("Open links in", "Where links open by default", '<select class="in" style="width:170px"><option>External browser</option><option>In app</option></select>');
+      section(
+        "Defaults",
+        row("Show model reasoning", "Expand reasoning traces when a model exposes them.", toggle("reason")) +
+          row("Auto context compaction", "Applies to OpenCode runs; reload the engine after changing it.", toggle("compact")) +
+          row("Default model", "Used for new sessions", '<button class="chip" data-a="sub" data-v="providers">Default ▾</button>') +
+          row("Notify me", "Native desktop notifications", '<select class="in" style="width:140px"><option>All</option><option>None</option></select>') +
+          row("Open links in", "Where links open by default", '<select class="in" style="width:170px"><option>External browser</option><option>In app</option></select>'),
+      );
   }
 
   if (state.sub === "perms") {
+    const folders = state.folders.length
+      ? state.folders
+          .map(
+            (folder, index) =>
+              `<div class="sr"${index ? "" : ' style="border-top:0"'}><div><b>${escapeHtml(folder.split("/").pop())}</b> ${index ? "" : '<span class="chip sm">Project root</span>'}<div class="mu sm">${escapeHtml(folder)}</div></div>${index ? `<button class="ib" data-a="fr" data-v="${index}" aria-label="Remove">×</button>` : ""}</div>`,
+          )
+          .join("")
+      : '<div class="mu sm" style="padding:12px 0">No folders yet.</div>';
+    const grants = state.grants.length
+      ? state.grants.map((grant, index) => `<div class="sr"><span>${escapeHtml(grant)}</span><button class="ol" data-a="gr" data-v="${index}">Revoke</button></div>`).join("")
+      : '<div class="mu sm" style="padding:12px 0;border-top:1px solid var(--ln)">No grants.</div>';
+
     content =
       heading("Permissions", "Authorized folders and file access") +
-      `<div class="row"><b>Authorized folders</b><span class="sp"></span><button class="pb" data-a="wsAdd">+ Add folder</button></div>` +
-      state.folders
-        .map(
-          (folder, index) =>
-            `<div class="cd pad row" style="margin-top:10px"><div><b>${escapeHtml(folder.split("/").pop())}</b> ${index ? "" : '<span class="chip sm">Project root</span>'}<div class="mu sm">${escapeHtml(folder)}</div></div><span class="sp"></span>${index ? `<button class="ib" data-a="fr" data-v="${index}" aria-label="Remove">×</button>` : ""}</div>`,
-        )
-        .join("") +
-      `<div style="margin-top:22px"><b>Always allowed</b></div>` +
-      state.grants
-        .map((grant, index) => `<div class="sr"><span>${escapeHtml(grant)}</span><button class="ol" data-a="gr" data-v="${index}">Revoke</button></div>`)
-        .join("") +
-      (state.grants.length ? "" : '<div class="mu">No grants.</div>') +
-      row("New tool requests", "Shell and network stay off until you allow them", '<select class="in" style="width:200px"><option>Ask every time</option><option>Ask for writes and shell</option><option>Read-only</option></select>');
+      section(
+        "Authorized folders",
+        `<div class="sr" style="border-top:0"><b>Folders</b><button class="pb" data-a="wsAdd">+ Add folder</button></div>${folders}`,
+      ) +
+      section("Always allowed", grants) +
+      section(
+        "New tool requests",
+        row("Shell and network", "Stay off until you allow them", '<select class="in" style="width:200px"><option>Ask every time</option><option>Ask for writes and shell</option><option>Read-only</option></select>'),
+      );
   }
 
   if (state.sub === "adv") {
     content =
       heading("Advanced", "Runtime health, engines and developer options") +
-      `<b>Runtime</b>` +
-      row("OpenCode engine", "Local runtime for agents and tools", '<span class="ok">● Connected</span>') +
-      row("Rig engine", "In-process Rust agent", '<span class="ok">● Ready</span>') +
-      row("Default engine", "Auto routes by task; you can always override", '<select class="in" style="width:140px"><option>Auto</option><option>OpenCode</option><option>Rig</option></select>') +
-      `<div style="margin-top:22px"><b>How agents run here</b></div>` +
-      [["Shell commands", "Asks you"], ["File edits", "Asks you"], ["Web fetches", "Asks you"], ["MCP tools", "Asks you"], ["Files outside authorized folders", "Asks you"], [".env files", "Asks you"]]
-        .map((item) => row(item[0], 0, item[1]))
-        .join("") +
-      `<div style="margin-top:22px"><b>Developer</b></div>` +
-      row("Developer mode", "Debug tools and diagnostics", toggle("dev")) +
-      row("Local cache", cacheSummary(), '<button class="ol" data-a="cacherepair">Repair</button>') +
-      row("Repair and reset", "Progress, cancel, repair and reset", '<button class="ol" data-a="cacheopen">Open</button>') +
+      section(
+        "Runtime",
+        row("OpenCode engine", "Local runtime for agents and tools", '<span class="ok">● Connected</span>') +
+          row("Rig engine", "In-process Rust agent", '<span class="ok">● Ready</span>') +
+          row("Default engine", "Auto routes by task; you can always override", '<select class="in" style="width:140px"><option>Auto</option><option>OpenCode</option><option>Rig</option></select>'),
+      ) +
+      section(
+        "How agents run here",
+        [["Shell commands", "Asks you"], ["File edits", "Asks you"], ["Web fetches", "Asks you"], ["MCP tools", "Asks you"], ["Files outside authorized folders", "Asks you"], [".env files", "Asks you"]]
+          .map((item) => row(item[0], "", item[1]))
+          .join(""),
+      ) +
+      section(
+        "Developer",
+        row("Developer mode", "Debug tools and diagnostics", toggle("dev")) +
+          row("Local cache", cacheSummary(), '<button class="ol" data-a="cacherepair">Repair</button>') +
+          row("Repair and reset", "Progress, cancel, repair and reset", '<button class="ol" data-a="cacheopen">Open</button>'),
+      ) +
       diagnostics();
   }
 
   if (state.sub === "providers") {
-    content = `<div class="row"><div><h1 style="margin:0">AI Providers</h1><div class="mu">Keys stay on this device.</div></div><span class="sp"></span><button class="pb" data-a="pa">Connect a provider</button></div><div class="cd" style="margin-top:18px">${state.prov
+    const rows = state.prov
       .map(
-        (provider) =>
-          `<div class="row sr provider-row" style="padding:14px 16px"><div class="provider-identity">${providerMark(provider, 36)}<div><b>${escapeHtml(provider.n)}</b> <span class="ok sm">● Ready to use</span><div class="mu sm">${escapeHtml(provider.d || "Ready to use")}</div></div></div><span class="sp"></span><button class="ol" data-a="pd" data-v="${escapeHtml(provider.id)}">Disconnect</button></div>`,
+        (provider, index) =>
+          `<div class="sr provider-row"${index ? "" : ' style="border-top:0"'}><div class="provider-identity">${providerMark(provider, 36)}<div><b>${escapeHtml(provider.n)}</b> <span class="ok sm">● Ready to use</span><div class="mu sm">${escapeHtml(provider.d || "Ready to use")}</div></div></div><button class="ol" data-a="pd" data-v="${escapeHtml(provider.id)}">Disconnect</button></div>`,
       )
-      .join("")}</div>`;
+      .join("");
+    content =
+      heading("AI Providers", "Keys stay on this device.") +
+      `<div class="row" style="margin:0 0 4px"><span class="sp"></span><button class="pb" data-a="pa">Connect a provider</button></div>` +
+      card(rows || '<div class="mu sm" style="padding:16px 0">No providers connected yet.</div>');
   }
 
   if (state.sub === "ollama") {
@@ -340,58 +429,73 @@ export function settings() {
     const budgetGb = ((runtime.budget || 0) / 1024).toFixed(1);
     const banner = runtime.loaded
       ? runtime.running
-        ? `<div class="cd pad ok" style="margin:12px 0">● Ollama running (${state.oll.length} models)</div>`
-        : `<div class="cd pad er" style="margin:12px 0">● Ollama is not running. ${escapeHtml(runtime.reason || "")}</div>`
-      : `<div class="cd pad" style="margin:12px 0">Reading the local runtime…</div>`;
+        ? `<div class="set-banner ok">● Ollama running (${state.oll.length} models)</div>`
+        : `<div class="set-banner er">● Ollama is not running. ${escapeHtml(runtime.reason || "")}</div>`
+      : `<div class="set-banner">Reading the local runtime…</div>`;
+    const models = state.oll
+      .map((model, index) => {
+        /* An embedding model cannot answer a chat, so it is shown but not
+           offered as a choice. */
+        const chosen = state.model === `ollama/${model.id}`;
+        const dot = `<span class="dot" style="background:${chosen ? "var(--ac)" : "var(--ln)"}"></span>`;
+        const label = `<b style="flex:1">${escapeHtml(model.n)}</b><span class="mu sm">${escapeHtml(model.s)} · ${escapeHtml(model.f)}</span>`;
+        if (model.embedding) {
+          return `<div class="pr" style="margin:4px 0">${dot}${label}</div>`;
+        }
+        return `<button class="pr" style="margin:4px 0;width:100%" data-a="os" data-v="${index}">${dot}${label}</button>`;
+      })
+      .join("");
     content =
       heading("Ollama", "Connect to Ollama and manage local models") +
-      `<div class="cd pad"><div class="row"><b>Configuration</b><span class="sp"></span><button class="ib" data-a="ollr" aria-label="Refresh">${ic("cl")}</button></div>${banner}${state.oll
-        .map((model, index) => {
-          /* An embedding model cannot answer a chat, so it is shown but not
-             offered as a choice. */
-          const chosen = state.model === `ollama/${model.id}`;
-          const dot = `<span class="dot" style="background:${chosen ? "var(--ac)" : "var(--ln)"}"></span>`;
-          const label = `<b style="flex:1">${escapeHtml(model.n)}</b><span class="mu sm">${escapeHtml(model.s)} · ${escapeHtml(model.f)}</span>`;
-          if (model.embedding) {
-            return `<div class="pr cd" style="margin-bottom:6px">${dot}${label}</div>`;
-          }
-          return `<button class="pr cd" style="margin-bottom:6px" data-a="os" data-v="${index}">${dot}${label}</button>`;
-        })
-        .join("")}<div class="mu sm">Fit is estimated for this machine's VRAM${budgetGb !== "0.0" ? ` (${budgetGb} GB is left for local models)` : ""}.</div></div>`;
+      section(
+        "Configuration",
+        `<div class="sr" style="border-top:0"><b>Local runtime</b><button class="ib" data-a="ollr" aria-label="Refresh">${ic("cl")}</button></div>${banner}<div style="padding:8px 0">${models}</div><p class="mu sm" style="padding:0 0 12px">Fit is estimated for this machine's VRAM${budgetGb !== "0.0" ? ` (${budgetGb} GB is left for local models)` : ""}.</p>`,
+      );
   }
 
   if (state.sub === "appearance") {
     content =
       heading("Appearance", "Theme, language and window") +
-      `<b>Theme</b><div class="row" role="radiogroup" aria-label="Theme" style="margin:10px 0 18px">${["system", "light", "dark"]
-        .map(
-          (theme) =>
-            `<button class="cd pad" role="radio" aria-checked="${state.theme === theme}" style="width:130px;${state.theme === theme ? "border-color:var(--ac)" : ""}" data-a="th" data-v="${theme}">${theme[0].toUpperCase() + theme.slice(1)}</button>`,
-        )
-        .join("")}</div>` +
-      row("Language", "Preferred language", '<select class="in" style="width:150px"><option>English</option></select>') +
-      row("Hide titlebar", "Useful for tiling windows", toggle("hidebar")) +
-      row("Display menu bar", "Show the native menu bar", toggle("menubar"));
+      section(
+        "Theme",
+        `<div class="set-theme" role="radiogroup" aria-label="Theme" style="padding:14px 0">${["system", "light", "dark"]
+          .map(
+            (theme) =>
+              `<button role="radio" aria-checked="${state.theme === theme}" data-a="th" data-v="${theme}">${theme[0].toUpperCase() + theme.slice(1)}</button>`,
+          )
+          .join("")}</div>`,
+      ) +
+      section(
+        "Window",
+        row("Language", "Preferred language", '<select class="in" style="width:150px"><option>English</option></select>') +
+          row("Hide titlebar", "Useful for tiling windows", toggle("hidebar")) +
+          row("Display menu bar", "Show the native menu bar", toggle("menubar")),
+      );
   }
 
   if (state.sub === "keys") {
     const assigned = state.models.filter((model) => state.shortcuts[model.id]).length;
     content =
       heading("Keyboard shortcuts", "Keys that switch to the models you use most") +
-      `<div class="row"><b>Model shortcuts</b> <span class="mu sm">${assigned} of ${state.models.length} keys set</span><span class="sp"></span><button class="pb" data-a="shortcutadd">+ Add model shortcut</button></div>` +
-      state.models
-        .map((model) => {
-          const key = state.shortcuts[model.id];
-          const control = key
-            ? `<button class="kb" data-a="shortcut" data-v="${escapeHtml(model.id)}" title="Change this shortcut">${escapeHtml(shortcutLabel(key))}</button>`
-            : `<button class="ol" data-a="shortcut" data-v="${escapeHtml(model.id)}">Assign a key</button>`;
-          return row(escapeHtml(model.n), 0, control);
-        })
-        .join("") +
-      `<div style="margin-top:22px"><b>Chat</b></div>` +
-      [["New chat", "Ctrl+N"], ["Command palette", "Ctrl+K"], ["Next saved model", "Ctrl+Shift+M"], ["Cycle reasoning", "Ctrl+Alt+T"]]
-        .map((key) => row(key[0], 0, `<span class="kb">${key[1]}</span>`))
-        .join("");
+      section(
+        "Model shortcuts",
+        `<div class="sr" style="border-top:0"><div><b>Assigned</b><div class="mu sm">${assigned} of ${state.models.length} keys set</div></div><button class="pb" data-a="shortcutadd">+ Add model shortcut</button></div>` +
+          state.models
+            .map((model) => {
+              const key = state.shortcuts[model.id];
+              const control = key
+                ? `<button class="kb" data-a="shortcut" data-v="${escapeHtml(model.id)}" title="Change this shortcut">${escapeHtml(shortcutLabel(key))}</button>`
+                : `<button class="ol" data-a="shortcut" data-v="${escapeHtml(model.id)}">Assign a key</button>`;
+              return row(escapeHtml(model.n), "", control);
+            })
+            .join(""),
+      ) +
+      section(
+        "Chat",
+        [["New chat", "Ctrl+N"], ["Command palette", "Ctrl+K"], ["Next saved model", "Ctrl+Shift+M"], ["Cycle reasoning", "Ctrl+Alt+T"]]
+          .map((key) => row(key[0], "", `<span class="kb">${key[1]}</span>`))
+          .join(""),
+      );
   }
 
   if (state.sub === "updates") {
@@ -419,7 +523,27 @@ export function settings() {
         : "XELOXY may look for a new engine version once the updater is built.";
     content =
       heading("Updates", "App and engine versions. XELOXY never reaches for a version on its own.") +
-      `<div class="cd pad"><b>XELOXY app</b>${row("Current version", 0, `<span class="mu">${escapeHtml(state.appVersion || "Not reported")}</span>`)}${row("How updates arrive", "XELOXY has no in-app updater yet. A new version comes with a new installer.", '<span class="mu sm">Installer</span>')}<div class="row"><button class="ol" disabled title="There is no in-app updater yet, so there is nothing to check">Check now</button><button class="ol" disabled title="There is no in-app updater yet, so there is nothing to download">Download</button></div></div><div class="cd pad" style="margin-top:14px"><b>OpenCode engine</b> <span class="mu sm">${escapeHtml(opencode.source || "")}</span>${row("Readiness", 0, `<span class="mu">${escapeHtml(opencode.label || "Not checked")}${opencode.reason ? ` · ${escapeHtml(opencode.reason)}` : ""}</span>`)}${row("Installed version", 0, `<span class="mu">${escapeHtml(opencode.version || "Not reported")}</span>`)}${row("Update mode", modeNote, `<select class="in" style="width:170px" data-a="updatemode">${modeOptions}</select>`)}<div class="row"><button class="ol" disabled title="The updater is built with the installer, so there is nothing to check yet">Check now</button><button class="ol" disabled title="No update has been installed, so there is no earlier version to go back to">Roll back</button></div><div class="mu sm" style="margin-top:10px">${escapeHtml(opencode.update_note || "")}</div></div><div class="cd pad" style="margin-top:14px"><b>Rig engine</b>${row("Readiness", 0, `<span class="mu">${escapeHtml(rig.label || "Not checked")}${rig.reason ? ` · ${escapeHtml(rig.reason)}` : ""}</span>`)}${row("Built-in version", 0, `<span class="mu">${escapeHtml(rig.version || "Not reported")}</span>`)}<div class="mu sm">Rig is updated together with XELOXY releases.</div></div>`;
+      section(
+        "XELOXY app",
+        row("Current version", "", `<span class="mu">${escapeHtml(state.appVersion || "Not reported")}</span>`) +
+          row("How updates arrive", "XELOXY has no in-app updater yet. A new version comes with a new installer.", '<span class="mu sm">Installer</span>') +
+          `<div class="sr"><button class="ol" disabled title="There is no in-app updater yet, so there is nothing to check">Check now</button><button class="ol" disabled title="There is no in-app updater yet, so there is nothing to download">Download</button></div>`,
+      ) +
+      section(
+        "OpenCode engine",
+        `<div class="sr" style="border-top:0"><b>Source</b><span class="mu sm">${escapeHtml(opencode.source || "")}</span></div>` +
+          row("Readiness", "", `<span class="mu">${escapeHtml(opencode.label || "Not checked")}${opencode.reason ? ` · ${escapeHtml(opencode.reason)}` : ""}</span>`) +
+          row("Installed version", "", `<span class="mu">${escapeHtml(opencode.version || "Not reported")}</span>`) +
+          row("Update mode", modeNote, `<select class="in" style="width:170px" data-a="updatemode">${modeOptions}</select>`) +
+          `<div class="sr"><button class="ol" disabled title="The updater is built with the installer, so there is nothing to check yet">Check now</button><button class="ol" disabled title="No update has been installed, so there is no earlier version to go back to">Roll back</button></div>` +
+          (opencode.update_note ? `<p class="mu sm" style="padding:0 0 12px">${escapeHtml(opencode.update_note)}</p>` : ""),
+      ) +
+      section(
+        "Rig engine",
+        row("Readiness", "", `<span class="mu">${escapeHtml(rig.label || "Not checked")}${rig.reason ? ` · ${escapeHtml(rig.reason)}` : ""}</span>`) +
+          row("Built-in version", "", `<span class="mu">${escapeHtml(rig.version || "Not reported")}</span>`) +
+          `<p class="mu sm" style="padding:0 0 12px">Rig is updated together with XELOXY releases.</p>`,
+      );
   }
 
   if (state.sub === "account") {
@@ -444,34 +568,43 @@ export function settings() {
       : '<button class="ol" disabled title="Set a password first, then the profile can be locked">Lock now</button>';
     content =
       heading("Account", "Local profile. Everything stays on this device.") +
-      `<div class="cd pad row"><span class="logo" style="border-radius:50%;width:40px;height:40px">${escapeHtml(initial)}</span><div><b>${escapeHtml(state.profileName || "Local profile")}</b><div class="mu sm">Local profile</div></div><span class="sp"></span><button class="ol" data-a="editname">Edit name</button></div>` +
-      row(
-        "Password",
-        hasPassword
-          ? "Locks access to the app. Provider keys stay in the Windows vault."
-          : "No password is set, so the app opens without one.",
-        `<button class="ol" data-a="password">${hasPassword ? "Change password" : "Set password"}</button>`,
+      section(
+        "Profile",
+        `<div class="sr" style="border-top:0"><span class="logo" style="border-radius:50%;width:40px;height:40px;flex:none">${escapeHtml(initial)}</span><div style="flex:1"><b>${escapeHtml(state.profileName || "Local profile")}</b><div class="mu sm">Local profile</div></div><button class="ol" data-a="editname">Edit name</button></div>`,
       ) +
-      row(
-        "Auto-lock",
-        hasPassword
-          ? "Lock after the app has been left alone."
-          : "Needs a password. Set one first.",
-        `<select class="in" style="width:150px" data-a="autolock" ${hasPassword ? "" : "disabled"}>${autoLockOptions}</select>`,
+      section(
+        "Security",
+        row(
+          "Password",
+          hasPassword
+            ? "Locks access to the app. Provider keys stay in the Windows vault."
+            : "No password is set, so the app opens without one.",
+          `<button class="ol" data-a="password">${hasPassword ? "Change password" : "Set password"}</button>`,
+        ) +
+          row(
+            "Auto-lock",
+            hasPassword
+              ? "Lock after the app has been left alone."
+              : "Needs a password. Set one first.",
+            `<select class="in" style="width:150px" data-a="autolock" ${hasPassword ? "" : "disabled"}>${autoLockOptions}</select>`,
+          ) +
+          row(
+            "Lock now",
+            hasPassword ? "Ask for the password again." : "Set a password first, then the profile can be locked.",
+            lockControl,
+          ),
       ) +
-      row(
-        "Lock now",
-        hasPassword ? "Ask for the password again." : "Set a password first, then the profile can be locked.",
-        lockControl,
-      ) +
-      row("Switch profile", "Each profile has its own data folder", '<button class="ol" data-a="switchprofile">Switch</button>') +
-      row("Back up or restore", "Export this profile to a file", '<button class="ol" data-a="exportprofile">Export</button>') +
-      row("Delete profile", "Removes this profile and its data after confirmation", '<button class="ol er" data-a="deleteprofile">Delete</button>');
+      section(
+        "Data",
+        row("Switch profile", "Each profile has its own data folder", '<button class="ol" data-a="switchprofile">Switch</button>') +
+          row("Back up or restore", "Export this profile to a file", '<button class="ol" data-a="exportprofile">Export</button>') +
+          row("Delete profile", "Removes this profile and its data after confirmation", '<button class="ol er" data-a="deleteprofile">Delete</button>'),
+      );
   }
 
   if (state.sub === "voice") content = voiceSettings();
   if (state.sub === "skills") content = skillSettings();
   if (state.sub === "integrations") content = integrations();
 
-  return `<div class="set">${nav}<div class="sc"><div style="max-width:760px;margin:0 auto">${content}</div></div></div>`;
+  return `<div class="set">${nav}<div class="sc"><div class="set-wrap">${content}</div></div></div>`;
 }

@@ -1,8 +1,117 @@
 /* Speak a piece of text and move the mouth on the audio clock. The voice
    engine answers with the audio and the viseme frames that go with it. */
+/* Words that are meant to be heard, without the marks that only matter on
+   the page. */
+function speechText(text) {
+  return String(text || "")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/[*_#>~]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/* The language of a reply written in a script other than Latin, so the
+   system voice can read it in that language when one is installed. */
+function scriptLanguage(text) {
+  const scripts = [
+    [/[\u0980-\u09FF]/, "bn"],
+    [/[\u0900-\u097F]/, "hi"],
+    [/[\u0600-\u06FF]/, "ar"],
+    [/[\u0400-\u04FF]/, "ru"],
+    [/[\u3040-\u30FF]/, "ja"],
+    [/[\uAC00-\uD7AF]/, "ko"],
+    [/[\u4E00-\u9FFF]/, "zh"],
+    [/[\u0B80-\u0BFF]/, "ta"],
+    [/[\u0C00-\u0C7F]/, "te"],
+    [/[\u0E00-\u0E7F]/, "th"],
+  ];
+  for (const [pattern, language] of scripts) {
+    if (pattern.test(text)) return language;
+  }
+  return "";
+}
+
+let speechPlayback = null;
+let speechUtterance = null;
+
+function stopSpeechPlayback() {
+  if (speechPlayback) {
+    try {
+      speechPlayback.source.stop();
+    } catch {
+      /* The sound has already ended. */
+    }
+    speechPlayback = null;
+  }
+  if (speechUtterance && window.speechSynthesis) {
+    window.speechSynthesis.cancel();
+    speechUtterance = null;
+  }
+  if (state.speaking) {
+    state.speaking = 0;
+    setAvatarMouth(0, "rest");
+    setAvatarState("idle");
+  }
+}
+
+/* Speak with a voice installed on this computer. Used for a reply in a
+   language the configured voice may not pronounce, and when that voice
+   cannot produce audio. Resolves when the words have finished. */
+function speakWithSystemVoice(text, language) {
+  if (!window.speechSynthesis || typeof SpeechSynthesisUtterance !== "function") return Promise.resolve(false);
+  const voices = window.speechSynthesis.getVoices() || [];
+  const match = language
+    ? voices.find((voice) => String(voice.lang || "").toLowerCase().startsWith(language))
+    : null;
+  if (language && !match) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const utterance = new SpeechSynthesisUtterance(text);
+    if (match) {
+      utterance.voice = match;
+      utterance.lang = match.lang;
+    } else if (language) {
+      utterance.lang = language;
+    }
+    speechUtterance = utterance;
+    state.speaking = 1;
+    setAvatarState("speaking");
+    render();
+    const done = (spoken) => {
+      if (speechUtterance === utterance) speechUtterance = null;
+      state.speaking = 0;
+      setAvatarMouth(0, "rest");
+      setAvatarState("idle");
+      render();
+      resolve(spoken);
+    };
+    utterance.onend = () => done(true);
+    utterance.onerror = () => done(false);
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(utterance);
+  });
+}
+
 async function speakText(text) {
-  const spoken = await call("/api/voice/speak", { method: "POST", body: { text } }, "The voice could not speak.");
-  if (!spoken) return;
+  const words = speechText(text);
+  if (!words) return;
+  if (state.callActive && state.callSpeakerMuted) return;
+  const language = scriptLanguage(words);
+  if (language && (await speakWithSystemVoice(words, language))) return;
+  /* Surface the backend reason (for example a missing TTS voice) instead of
+     a generic failure, so the person knows what to fix. */
+  const { body: spoken } = await callWithReason(
+    "/api/voice/speak",
+    { method: "POST", body: { text: words } },
+    "The voice could not speak.",
+  );
+  if (!spoken) {
+    await speakWithSystemVoice(words, language);
+    return;
+  }
+  if (state.callActive && state.callSpeakerMuted) return;
   state.speaking = 1;
   setAvatarState("speaking");
   render();
@@ -30,24 +139,29 @@ async function speakText(text) {
   };
   requestAnimationFrame(drive);
 
-  const stop = () => {
-    if (finished) return;
-    finished = true;
-    state.speaking = 0;
-    setAvatarMouth(0, "rest");
-    setAvatarState("idle");
-    if (audio) {
-      try {
-        audio.source.stop();
-      } catch {
-        /* The sound has already ended. */
+  if (audio) speechPlayback = audio;
+  await new Promise((resolve) => {
+    const stop = () => {
+      if (finished) return;
+      finished = true;
+      state.speaking = 0;
+      setAvatarMouth(0, "rest");
+      setAvatarState("idle");
+      if (audio) {
+        try {
+          audio.source.stop();
+        } catch {
+          /* The sound has already ended. */
+        }
+        audio.context.close().catch(() => {});
+        if (speechPlayback === audio) speechPlayback = null;
       }
-      audio.context.close().catch(() => {});
-    }
-    render();
-  };
-  if (audio) audio.source.onended = stop;
-  else setTimeout(stop, spoken.audio?.duration_ms || 2500);
+      render();
+      resolve();
+    };
+    if (audio) audio.source.onended = stop;
+    else setTimeout(stop, spoken.audio?.duration_ms || 2500);
+  });
 }
 
 /* The actions.
@@ -60,6 +174,8 @@ import { state, setState, currentEffort, currentWorkspace } from "./state.js";
 import { api } from "./api.js";
 import { $ } from "./dom.js";
 import { setAvatarState, setAvatarMouth } from "./avatar.js";
+import { narrowPanel } from "./components/avatar-panel.js";
+import { closeCallAudio, openCallAudio, setCallAudioMuted } from "./call-audio.js";
 import { render, toast } from "./render.js";
 import { clearDraft, flushDraft, forgetDraft, hasDirtyDraft, rememberDraft, restoreDraft, restoreFailedDraft, scheduleDraftSave } from "./drafts.js";
 import { classifyChatReply, followUpItemPath, isFollowUpDelivery, resolveDelivery } from "./followups.js";
@@ -268,6 +384,7 @@ async function playSpeech(spoken) {
   if (!pcm || !rate) return null;
   const context = audioContext();
   if (!context) return null;
+  if (context.state === "suspended") await context.resume().catch(() => {});
   const samples = base64ToInt16(pcm);
   const frames = Math.max(1, Math.floor(samples.length / channels));
   const buffer = context.createBuffer(channels, frames, rate);
@@ -376,12 +493,94 @@ async function transcribe(chunks) {
     return;
   }
   const field = $("#dr");
+  /* During a call, the spoken words are the message, so they are sent
+     straight away and the reply can be spoken back. */
+  if (state.callActive && field) {
+    field.value = text;
+    render();
+    await actions.send();
+    return;
+  }
   const current = (field?.value || state.draft || "").trim();
   const next = current ? `${current} ${text}` : text;
   if (field) field.value = next;
   rememberDraft(next, state.cur);
   scheduleDraftSave();
   render();
+}
+
+/* Call turns. A generation changes when the call ends, so audio that was
+   still being transcribed cannot be sent into the chat afterwards. */
+let callGeneration = 0;
+let callTranscribing = false;
+let callListenAfter = 0;
+const callTurns = [];
+let callTurnRunning = false;
+
+async function handleCallUtterance(pcm, generation) {
+  if (!state.callActive || generation !== callGeneration || !pcm?.length) return;
+  callTurns.push({ pcm, generation });
+  if (callTurnRunning) return;
+  callTurnRunning = true;
+  try {
+    while (callTurns.length) {
+      const turn = callTurns.shift();
+      if (!state.callActive || turn.generation !== callGeneration) continue;
+      await transcribeCallTurn(turn.pcm, turn.generation);
+    }
+  } finally {
+    callTurnRunning = false;
+  }
+}
+
+async function transcribeCallTurn(pcm, generation) {
+  callTranscribing = true;
+  state.callPhase = "transcribing";
+  render();
+  let result = null;
+  try {
+    result = await api("/api/voice/transcribe", {
+      method: "POST",
+      body: { pcm_base64: int16ToBase64(pcm), sample_rate: 16000 },
+    });
+  } catch (error) {
+    if (state.callActive && generation === callGeneration) {
+      toast(error?.message || "The speech could not be transcribed.", true);
+    }
+  }
+  callTranscribing = false;
+  if (!state.callActive || generation !== callGeneration) return;
+  const text = String(result?.text || "").trim();
+  if (!text) {
+    state.callPhase = state.callMuted ? "muted" : "listening";
+    render();
+    return;
+  }
+
+  /* The spoken words become the user's message in the open chat. Anything
+     already typed in the composer is put back afterwards. */
+  const field = $("#dr");
+  const typed = field ? field.value : state.draft || "";
+  if (field) field.value = text;
+  else state.draft = text;
+  state.callBusy = true;
+  state.callPhase = "thinking";
+  render();
+  try {
+    await actions.send();
+  } finally {
+    state.callBusy = false;
+    callListenAfter = Date.now() + 500;
+    if (state.callActive && generation === callGeneration) {
+      state.callPhase = state.callMuted ? "muted" : "listening";
+      const composer = $("#dr");
+      if (typed.trim() && composer && !composer.value.trim()) {
+        composer.value = typed;
+        rememberDraft(typed, state.cur);
+      }
+      render();
+    }
+  }
 }
 
 /* Open the camera gate, register the devices the browser can see and start
@@ -656,7 +855,8 @@ export const actions = {
   },
   wsAdd() {
     state.modal = "ws";
-    state.wstep = 0;
+    /* Only local folders are offered, so skip the empty type chooser. */
+    state.wstep = 1;
     state.folder = "";
     state.pop = null;
   },
@@ -1061,7 +1261,10 @@ export const actions = {
       }
       /* The backend answers with the session it made. */
       const session = created?.session;
-      const chat = { id: session?.id ?? Date.now(), t: session?.title || text.slice(0, 40) };
+      const chat = {
+        id: session?.id ?? Date.now(), t: session?.title || text.slice(0, 40),
+        createdAt: session?.created_at_ms, updatedAt: session?.updated_at_ms,
+      };
       if (workspace) {
         workspace.chats = [chat, ...(workspace.chats || [])];
         workspace.open = true;
@@ -1170,7 +1373,7 @@ export const actions = {
             if (body.cancelled) {
               state.msgs.push({ k: "ai", t: "The run was stopped.", error: 1 });
             }
-            if (spoken) speakText(result.answer);
+            if (spoken || state.callActive) await speakText(result.answer);
           } else {
             state.msgs.push({ k: "ai", t: "The engine returned no answer.", error: 1 });
           }
@@ -1361,6 +1564,9 @@ export const actions = {
   },
 
   /* ---- dashboard ---- */
+  dashRange(value) {
+    state.dashboardDays = Number(value);
+  },
   async tdadd() {
     const title = ($("#tdt")?.value || "").trim();
     if (!title) {
@@ -1379,6 +1585,7 @@ export const actions = {
       snoozedUntil: 0,
     };
     state.todos.push(task);
+    state.taskDraft = {};
     await saveTodos();
     toast(due ? "The reminder was added." : "The task was added.");
   },
@@ -1475,19 +1682,43 @@ export const actions = {
     };
     render();
   },
-  async lren(value) {
+  lren(value, element) {
     const column = state.board.find((item) => item.id === value);
+    if (!column || !element) return;
+    const open = state.pop?.t === "list" && state.pop.id === value;
+    if (open) {
+      state.pop = null;
+      return;
+    }
+    const box = element.getBoundingClientRect();
+    state.pop = { t: "list", id: value, x: box.right - 6, y: box.bottom + 4 };
+  },
+  lrename() {
+    const column = state.board.find((item) => item.id === state.pop?.id);
+    state.pop = null;
     if (!column) return;
     state.prompt = {
       title: "Rename list",
-      description: "Clear the name to delete the list and its cards.",
+      description: "The name is shown at the top of this column.",
       value: column.n,
       placeholder: "List name",
       confirm: "Rename",
       action: "list",
       id: column.id,
     };
-    render();
+  },
+  ladd() {
+    const id = state.pop?.id;
+    state.pop = null;
+    if (!id) return;
+    setTimeout(() => document.getElementById(`nc${id}`)?.focus(), 0);
+  },
+  ldel() {
+    const column = state.board.find((item) => item.id === state.pop?.id);
+    state.pop = null;
+    if (!column) return;
+    state.modal = "del";
+    state.del = { kind: "list", id: column.id };
   },
   async clb(value) {
     const card = state.board.flatMap((item) => item.cards).find((item) => item.id === state.cardSel);
@@ -2008,9 +2239,7 @@ export const actions = {
   },
   th(value) {
     state.theme = value;
-    /* The theme is drawn by the document, so the screen is drawn again for
-       the change to be seen. */
-    render();
+    call("/api/settings", { method: "POST", body: { theme: value } }, "The theme could not be saved.");
   },
   /* How the app looks for a new engine version. The backend owns the
      mode, so the screen is drawn again from what the backend kept. */
@@ -2169,9 +2398,199 @@ export const actions = {
     await speakText(text);
   },
 
+  /* ---- live voice call ----
+     Clicking Call connects the microphone and keeps it open. Each time the
+     person finishes speaking, the words are transcribed in the language
+     they were spoken, added to the chat, and sent. The answer is added to
+     the chat and spoken, and then the call listens again. */
+  async call() {
+    if (state.callActive || state.callConnecting) return;
+    state.callConnecting = true;
+    state.callPhase = "connecting";
+    render();
+    const allowed = await call(
+      "/api/hardware/microphone",
+      { method: "POST", body: { allowed: true } },
+      "The microphone could not be opened.",
+    );
+    if (!allowed) {
+      state.callConnecting = false;
+      state.callPhase = "";
+      render();
+      return;
+    }
+    callGeneration += 1;
+    const generation = callGeneration;
+    try {
+      await openCallAudio({
+        canListen: () =>
+          state.callActive &&
+          !state.callMuted &&
+          !state.callBusy &&
+          !state.speaking &&
+          !state.run &&
+          !callTranscribing &&
+          Date.now() >= callListenAfter,
+        onUtterance: (pcm) => {
+          handleCallUtterance(pcm, generation);
+        },
+      });
+    } catch (error) {
+      state.callConnecting = false;
+      state.callPhase = "";
+      toast(error?.name === "NotAllowedError" ? "Microphone permission was not given." : "The microphone is not available.", true);
+      render();
+      return;
+    }
+    if (generation !== callGeneration) {
+      closeCallAudio();
+      return;
+    }
+    state.callConnecting = false;
+    state.t.showav = 1;
+    state.t.speakout = 1;
+    if (narrowPanel?.matches) state.avFloating = true;
+    else state.avOpen = true;
+    state.callActive = true;
+    state.callMuted = false;
+    state.callSpeakerMuted = false;
+    state.callBusy = false;
+    state.callPhase = "listening";
+    state.callStartedAt = Date.now();
+    if (globalThis.__xeloxyCallTimer) clearInterval(globalThis.__xeloxyCallTimer);
+    globalThis.__xeloxyCallTimer = setInterval(() => {
+      if (!state.callActive) {
+        clearInterval(globalThis.__xeloxyCallTimer);
+        globalThis.__xeloxyCallTimer = 0;
+        return;
+      }
+      render();
+    }, 1000);
+    toast("Call connected");
+    render();
+  },
+  callend() {
+    callGeneration += 1;
+    closeCallAudio();
+    stopSpeechPlayback();
+    if (state.listening) actions.micstop();
+    if (globalThis.__xeloxyCallTimer) {
+      clearInterval(globalThis.__xeloxyCallTimer);
+      globalThis.__xeloxyCallTimer = 0;
+    }
+    state.callActive = false;
+    state.callConnecting = false;
+    state.callMuted = false;
+    state.callSpeakerMuted = false;
+    state.callBusy = false;
+    state.callPhase = "";
+    state.callStartedAt = 0;
+    callTranscribing = false;
+    toast("Call ended");
+  },
+  callmute() {
+    state.callMuted = !state.callMuted;
+    setCallAudioMuted(state.callMuted);
+    if (state.callMuted && state.listening) actions.micstop();
+  },
+  callspeaker() {
+    state.callSpeakerMuted = !state.callSpeakerMuted;
+    if (state.callSpeakerMuted) stopSpeechPlayback();
+  },
+  async calltalk() {
+    if (state.callMuted) {
+      state.callMuted = false;
+      setCallAudioMuted(false);
+    }
+  },
+
   /* ---- avatar ---- */
   avt() {
-    state.avOpen = !state.avOpen;
+    if (narrowPanel?.matches) state.avFloating = !state.avFloating;
+    else state.avOpen = !state.avOpen;
+  },
+  avtab(value) {
+    state.avTab = value;
+  },
+  avfold(value) {
+    state.avFold = { ...state.avFold, [value]: !state.avFold[value] };
+  },
+  avmenu(value, element) {
+    if (state.pop?.t === "avmenu" || !element) {
+      state.pop = null;
+      return;
+    }
+    const box = element.getBoundingClientRect();
+    state.pop = { t: "avmenu", x: box.right, y: box.bottom };
+  },
+  avm(value) {
+    state.pop = null;
+    if (value === "change") {
+      state.modal = "avatar";
+      return;
+    }
+    if (value === "speakout" || value === "hide") return actions.tg(value === "hide" ? "showav" : value);
+    if (value === "cam") return actions.cam();
+    if (value === "min") return actions.avt();
+    if (value === "settings") return actions.sub("voice");
+  },
+  avstyle(value) {
+    if (value === "custom" && !state.avImage) return;
+    if (!["companion", "hologram", "custom"].includes(value)) return;
+    state.avStyle = value;
+    try {
+      localStorage.setItem("xeloxy.avatar.style", value);
+    } catch {}
+  },
+  avdone() {
+    state.modal = null;
+    try {
+      localStorage.setItem("xeloxy.avatar.style", state.avStyle || "companion");
+      if (state.avImage) localStorage.setItem("xeloxy.avatar.custom", state.avImage);
+    } catch {}
+  },
+  avpick() {
+    /* The picker lives outside #root. Every click redraws #root, and a file
+       input inside that redraw is removed while the file dialog is open, so
+       the chosen image never reaches the change listener. */
+    let input = document.getElementById("av-file");
+    if (!input) {
+      input = document.createElement("input");
+      input.type = "file";
+      input.id = "av-file";
+      input.accept = "image/*";
+      input.hidden = true;
+      document.body.appendChild(input);
+    }
+    input.value = "";
+    input.click();
+  },
+  avclear() {
+    state.avImage = "";
+    state.avStyle = "companion";
+    try {
+      localStorage.removeItem("xeloxy.avatar.custom");
+      localStorage.setItem("xeloxy.avatar.style", "companion");
+    } catch {}
+  },
+  /* The panel's message field sends through the composer, so a message
+     from either place is the same message: same chat, model and queue. */
+  async avsend() {
+    const field = $("#avm");
+    const text = (field?.value || "").trim();
+    if (!text) {
+      toast("Type a message first");
+      return;
+    }
+    const composer = $("#dr");
+    if (!composer) {
+      toast("Open a chat to send a message.", true);
+      return;
+    }
+    composer.value = text;
+    field.value = "";
+    state.avDraft = "";
+    await actions.send();
   },
   to(value) {
     const message = state.msgs[Number(value)];
@@ -2387,16 +2806,9 @@ export const actions = {
 
     if (ask.action === "list") {
       if (ask.id) {
-        /* An empty name deletes the list, which is what the reference
-           says the field does. */
+        /* Delete lives on the list menu. An empty rename just closes. */
         const column = state.board.find((item) => item.id === ask.id);
-        if (!column) {
-          render();
-          return;
-        }
-        if (!name) {
-          state.modal = "del";
-          state.del = { kind: "list", id: column.id };
+        if (!column || !name) {
           render();
           return;
         }

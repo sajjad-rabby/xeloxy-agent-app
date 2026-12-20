@@ -3,6 +3,7 @@
 import { state, chatTitle, currentModel } from "../state.js";
 import { composer } from "../components/composer.js";
 import { ic } from "../components/icons.js";
+import { callControls } from "../components/avatar-panel.js";
 import { escapeHtml } from "../dom.js";
 
 /* One transcript block. */
@@ -47,6 +48,6 @@ export function chatView() {
   const live = state.streamText
     ? `<div style="line-height:1.6">${escapeHtml(state.streamText)}</div>`
     : "";
-  return `<div class="hd"><b>${escapeHtml(title)}</b><span class="mu">· ${escapeHtml(workspace)}</span><span class="sp"></span><span class="chip"><span class="dot" style="background:var(--ok)"></span>${engine} · Model ready</span></div>
+  return `<div class="hd"><b>${escapeHtml(title)}</b><span class="mu">· ${escapeHtml(workspace)}</span><span class="sp"></span><span class="chip"><span class="dot" style="background:var(--ok)"></span>${engine} · Model ready</span>${callControls()}</div>
 <div class="body"><div class="wrap" style="display:flex;flex-direction:column;gap:14px">${state.msgs.map(block).join("")}${live}</div></div>${composer()}`;
 }
