@@ -153,6 +153,15 @@ fn cost_rank(tier: CostTier) -> u8 {
 /// Pick the voice brain: the connected, voice capable model with the lowest
 /// `ttft_ms`, tie broken by cost tier (cheapest first) then by model id.
 pub fn select_voice_brain(registry: &ProviderRegistry) -> Option<ModelDefinition> {
+    // Nemotron 3.5 Super VL answers conversation requests on the connected
+    // NVIDIA account. Nemotron 3.5 Bolt is marked as the fastest voice
+    // model, but its readiness request times out, so a call that used it
+    // received no answer.
+    if let Some(model) = registry.model("nvidia-nim/nemotron-3.5-super-vl") {
+        if registry.is_connected(&model.provider_id) {
+            return Some(model.clone());
+        }
+    }
     let mut best: Option<ModelDefinition> = None;
     for model in registry.models() {
         if !model.voice_capable || !registry.is_connected(&model.provider_id) {

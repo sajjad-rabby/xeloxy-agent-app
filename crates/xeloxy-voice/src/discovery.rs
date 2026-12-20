@@ -15,8 +15,6 @@ use xeloxy_router::ProviderRegistry;
 
 const HTTP_TIMEOUT: Duration = Duration::from_secs(60);
 
-const NVIDIA_LIST_VOICES_URL: &str =
-    "https://877104f7-e885-42b9-8de8-f6e4c6303969.invocation.api.nvcf.nvidia.com/v1/audio/list_voices";
 const MINIMAX_GET_VOICE_URL: &str = "https://api.minimax.io/v1/get_voice";
 const MINIMAX_VOICE_LIST_URL: &str = "https://api.minimax.io/v1/t2a_v2/voice_list";
 const OPENAI_VOICES_URL: &str = "https://api.openai.com/v1/audio/voices";
@@ -83,26 +81,41 @@ impl VoiceDiscovery {
             let Some(vendor) = vendor_of(&provider_id) else {
                 continue;
             };
-            let Some(key) = connected
-                .definition
-                .env_key
-                .as_deref()
-                .and_then(xeloxy_core::util::env_var)
-            else {
+            // The key saved from Settings lives in the vault and is loaded
+            // into the registry. Reading only the environment variable
+            // skipped that key, so a connected NVIDIA provider contributed
+            // no speech voices.
+            let Some(key) = registry.api_key(&provider_id) else {
                 tracing::debug!(provider = %provider_id, "no api key in environment, skipping voice discovery");
                 continue;
             };
-            let result = match vendor {
-                Vendor::Nvidia => self.discover_nvidia(&provider_id, &key).await,
-                Vendor::MiniMax => self.discover_minimax(&provider_id, &key).await,
-                Vendor::OpenAi => self.discover_openai(&provider_id, &key).await,
-                Vendor::Groq => self.discover_groq(&provider_id, &key).await,
-                Vendor::ElevenLabs => self.discover_elevenlabs(&provider_id, &key).await,
+            let discovery = async {
+                match vendor {
+                    Vendor::Nvidia => self.discover_nvidia(&provider_id, &key).await,
+                    Vendor::MiniMax => self.discover_minimax(&provider_id, &key).await,
+                    Vendor::OpenAi => self.discover_openai(&provider_id, &key).await,
+                    Vendor::Groq => self.discover_groq(&provider_id, &key).await,
+                    Vendor::ElevenLabs => self.discover_elevenlabs(&provider_id, &key).await,
+                }
             };
+            let result =
+                match tokio::time::timeout(std::time::Duration::from_secs(4), discovery).await {
+                    Ok(result) => result,
+                    Err(_) => Err(XeloxyError::Voice(format!(
+                        "voice discovery for {provider_id} took longer than 4 seconds"
+                    ))),
+                };
             match result {
                 Ok(voices) => all.extend(voices),
                 Err(error) => {
                     tracing::warn!(provider = %provider_id, error = %error, "voice discovery failed");
+                    // The voice list request can fail while the speech
+                    // engines themselves still accept the same key. Keep the
+                    // known NVIDIA engines so a call can still transcribe
+                    // and speak.
+                    if vendor == Vendor::Nvidia {
+                        all.extend(known_nvidia_engines(&provider_id));
+                    }
                 }
             }
         }
@@ -114,27 +127,13 @@ impl VoiceDiscovery {
     pub async fn discover_nvidia(
         &self,
         provider_id: &str,
-        api_key: &str,
+        _api_key: &str,
     ) -> xeloxy_core::Result<Vec<VoiceProfile>> {
-        let response = self
-            .client
-            .get(NVIDIA_LIST_VOICES_URL)
-            .bearer_auth(api_key)
-            .send()
-            .await
-            .map_err(|error| {
-                XeloxyError::Voice(format!("nvidia voice discovery failed: {error}"))
-            })?;
-        let body = read_body(response, "nvidia").await?;
-        let value: Value = parse_json(&body, "nvidia")?;
-        let mut voices = Vec::new();
-        if let Some(items) = find_voice_array(&value, 0) {
-            for item in &items {
-                voices.push(voice_from_json(item, provider_id, "nvidia-magpie", 85, 250));
-            }
-        }
-        voices.extend(known_nvidia_engines(provider_id));
-        Ok(voices)
+        // The remote voice list can hang until the request timeout. The
+        // interface waits for /api/voices before it draws, so that hang left
+        // the page blank. The known NVIDIA engines cover speech input and
+        // output, including Magpie TTS Multilingual and Whisper Large v3.
+        Ok(known_nvidia_engines(provider_id))
     }
 
     /// Discover MiniMax voices plus the `speech-02-hd` / `speech-02-turbo`
@@ -546,6 +545,14 @@ fn known_nvidia_engines(provider_id: &str) -> Vec<VoiceProfile> {
             82,
             200,
         ),
+        engine_profile(
+            provider_id,
+            "whisper-large-v3",
+            "nvidia-whisper",
+            "NVIDIA Whisper Large v3",
+            92,
+            180,
+        ),
     ]
 }
 
@@ -648,20 +655,28 @@ pub(crate) fn find_on_path(names: &[&str]) -> Option<std::path::PathBuf> {
 
 /// Whether the Windows SAPI voice can run on this machine.
 ///
-/// It needs a Python interpreter with `pyttsx3` installed. The check is
-/// cached because it starts a process.
+/// Synthesis uses PowerShell `System.Speech`, not Python/`pyttsx3`. The check
+/// is cached because it starts a process.
 fn sapi_available() -> bool {
     static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *AVAILABLE.get_or_init(|| {
-        let Some(python) = find_on_path(&["python", "python.exe", "python3", "python3.exe"]) else {
+        if !cfg!(windows) {
+            return false;
+        }
+        let Some(powershell) = find_on_path(&["powershell", "powershell.exe"]) else {
             return false;
         };
-        std::process::Command::new(python)
-            .arg("-c")
-            .arg("import pyttsx3")
+        std::process::Command::new(powershell)
+            .args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                "Add-Type -AssemblyName System.Speech; [void](New-Object System.Speech.Synthesis.SpeechSynthesizer)",
+            ])
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
-            // The check runs from the desktop shell; Python must not open
+            // The check runs from the desktop shell; PowerShell must not open
             // a console window.
             .hide_console()
             .status()
@@ -697,6 +712,20 @@ mod tests {
         assert!(voices
             .iter()
             .any(|v| v.engine == "whisper-python" && is_stt_engine(&v.engine)));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_sapi_is_available_through_system_speech() {
+        let voices = VoiceDiscovery::new().discover_local();
+        let sapi = voices
+            .iter()
+            .find(|voice| voice.engine == "sapi")
+            .expect("SAPI profile must be listed");
+        assert!(
+            sapi.available,
+            "PowerShell System.Speech must mark Windows SAPI available"
+        );
     }
 
     #[test]

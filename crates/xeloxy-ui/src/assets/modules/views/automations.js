@@ -18,6 +18,80 @@ const statusClass = (status) =>
 
 const workspaceName = (id) => (state.ws.find((workspace) => workspace.key === id) || { n: "?" }).n;
 
+/* Preview-only rows. They never write to the profile or the scheduler. */
+const SAMPLES = [
+  {
+    n: "Morning standup summary",
+    type: "daily",
+    time: "09:00",
+    ws: "This machine",
+    on: true,
+    last: "Succeeded",
+    hint: "Summarize overnight commits and open pull requests.",
+  },
+  {
+    n: "Weekly dependency audit",
+    type: "weekly",
+    day: "Mon",
+    time: "10:00",
+    ws: "XELOXY app",
+    on: false,
+    last: "Never run",
+    hint: "Check outdated packages and draft a short risk note.",
+  },
+  {
+    n: "Inbox triage",
+    type: "interval",
+    every: 60,
+    ws: "This machine",
+    on: true,
+    last: "Running",
+    hint: "Sort waiting approvals and flag anything blocked.",
+  },
+];
+
+function statusPill(label) {
+  const text = label || "Never run";
+  return `<span class="page-pill ${statusClass(text)}"><i></i>${escapeHtml(text)}</span>`;
+}
+
+function autoCard(automation, { sample = false } = {}) {
+  const last = sample ? automation.last : automation.runs[0]?.s || "Never run";
+  const meta = sample
+    ? `${schedule(automation)} · ${escapeHtml(automation.ws)}`
+    : `${schedule(automation)} · ${escapeHtml(workspaceName(automation.ws))}`;
+  const actions = sample
+    ? `<button class="ol" data-a="aadd" title="Create your own">Use as template</button>`
+    : `<button class="ol" data-a="arun" data-v="${escapeHtml(automation.id)}">Run now</button>
+       <button class="tg ${automation.on ? "on" : ""}" data-a="aon" data-v="${escapeHtml(automation.id)}" role="switch" aria-checked="${!!automation.on}" aria-label="Run this automation"><i></i></button>`;
+  const open = sample
+    ? `<div class="auto-main"><b>${escapeHtml(automation.n)}</b><div class="mu sm">${meta}</div>${automation.hint ? `<p class="auto-hint">${escapeHtml(automation.hint)}</p>` : ""}</div>`
+    : `<button class="auto-main" data-a="asel" data-v="${escapeHtml(automation.id)}"><b>${escapeHtml(automation.n)}</b><div class="mu sm">${meta}</div></button>`;
+
+  return `<div class="cd pad row auto-row${sample ? " is-sample" : ""}">${open}${statusPill(last)}${actions}</div>`;
+}
+
+function emptyState() {
+  return `<section class="page-empty">
+    <div class="page-empty-icon">${ic("cl")}</div>
+    <b>No automations yet</b>
+    <p>Run a task on a schedule, on this computer. Model and engine follow your defaults; anything that needs approval still waits for you.</p>
+    <button class="pb" data-a="aadd">${ic("pl")} New automation</button>
+  </section>
+  <div class="page-sample-banner"><span class="chip sm">Sample preview</span><span class="mu sm">Not saved on this computer. Create one to make it real.</span></div>
+  <div class="auto-list">${SAMPLES.map((item) => autoCard(item, { sample: true })).join("")}</div>`;
+}
+
+function stats(list) {
+  const on = list.filter((item) => item.on).length;
+  const ran = list.filter((item) => item.runs?.length).length;
+  return `<dl class="page-stats">
+    <div><dt>Total</dt><dd>${list.length}</dd></div>
+    <div><dt>Enabled</dt><dd>${on}</dd></div>
+    <div><dt>Have run</dt><dd>${ran}</dd></div>
+  </dl>`;
+}
+
 /* The list and the detail view. */
 export function autos() {
   if (state.autoSel) {
@@ -39,17 +113,14 @@ export function autos() {
   }
 
   const list = state.autos.length
-    ? state.autos
-        .map(
-          (automation) =>
-            `<div class="cd pad row" style="margin-bottom:10px"><button style="flex:1;min-width:0;text-align:left" data-a="asel" data-v="${escapeHtml(automation.id)}"><b>${escapeHtml(automation.n)}</b><div class="mu sm">${schedule(automation)} · ${escapeHtml(workspaceName(automation.ws))}</div></button><span class="${statusClass(automation.runs[0]?.s || "")} sm" style="flex:none;min-width:96px;text-align:right">${automation.runs[0] ? `● ${escapeHtml(automation.runs[0].s)}` : "Never run"}</span><button class="ol" data-a="arun" data-v="${escapeHtml(automation.id)}">Run now</button><button class="tg ${automation.on ? "on" : ""}" data-a="aon" data-v="${escapeHtml(automation.id)}" role="switch" aria-checked="${!!automation.on}" aria-label="Run this automation"><i></i></button></div>`,
-        )
-        .join("")
-    : '<div class="cd pad" style="text-align:center"><b>No automations yet</b><p class="mu sm" style="margin:6px 0 14px">Run a task on a schedule, on this computer.</p><button class="pb" data-a="aadd">New automation</button></div>';
+    ? `${stats(state.autos)}<div class="auto-list">${state.autos.map((item) => autoCard(item)).join("")}</div>`
+    : emptyState();
 
-  /* The list and the detail view share one measure, so moving between them
-     does not move the content sideways. */
-  return `<div class="hd"><b>Automations</b><span class="sp"></span><button class="pb" data-a="aadd">New automation</button></div><div class="body"><div class="wrap">${list}</div></div>`;
+  return `<div class="hd"><b>Automations</b><span class="sp"></span><button class="pb" data-a="aadd">${ic("pl")} New automation</button></div>
+<div class="body page auto-page"><div class="wrap">
+<p class="page-lead">Scheduled tasks that run on this machine. Approvals still wait for you.</p>
+${list}
+</div></div>`;
 }
 
 /* The create modal. */

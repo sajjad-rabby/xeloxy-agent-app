@@ -5,7 +5,8 @@
    network in modules/api.js. This file wires them together and owns
    nothing else. */
 
-import { state } from "./modules/state.js";
+import { state, lightSystem, currentTheme } from "./modules/state.js";
+import { narrowPanel, avatarVisible } from "./modules/components/avatar-panel.js";
 import { api, events } from "./modules/api.js";
 import { $, delegate } from "./modules/dom.js";
 import { render, toast } from "./modules/render.js";
@@ -85,11 +86,42 @@ function dragSidebar(event) {
   window.addEventListener("pointerup", up);
 }
 
+/* The avatar image picker stays on the body, outside #root, because a redraw
+   replaces everything inside #root and would discard the input while the
+   person is still choosing a file. */
+function ensureAvatarFileInput() {
+  let input = document.getElementById("av-file");
+  if (input && input.parentElement === document.body) return input;
+  if (input) input.remove();
+  input = document.createElement("input");
+  input.type = "file";
+  input.id = "av-file";
+  input.accept = "image/*";
+  input.hidden = true;
+  document.body.appendChild(input);
+  return input;
+}
+
 /* The events. */
 function wireEvents() {
+  ensureAvatarFileInput();
+  narrowPanel?.addEventListener("change", () => {
+    state.avFloating = false;
+    if (!state.locked && !state.needsSetup && avatarVisible()) render();
+  });
+  lightSystem?.addEventListener("change", () => {
+    if (state.theme !== "system") return;
+    document.documentElement.dataset.theme = currentTheme();
+    if (!state.locked && !state.needsSetup && ["new", "dash"].includes(state.view)) render();
+  });
+
   delegate(document, "click", "[data-a]", (event, target) => {
     const name = target.dataset.a;
     if (name === "mq" || name === "bq" || name === "skq") return;
+    if (name === "avpick") {
+      actions.avpick();
+      return;
+    }
     /* Select controls dispatch on change, not on the click that opens them. */
     if (target.tagName === "SELECT") return;
     const handler = actions[name];
@@ -123,6 +155,11 @@ function wireEvents() {
 
   document.addEventListener("input", (event) => {
     const name = event.target.dataset.a;
+    // Keep an unfinished reminder when the chart range or session data changes.
+    if (["tdt", "tdd", "tdy"].includes(event.target.id)) {
+      state.taskDraft[event.target.id] = event.target.value;
+      return;
+    }
     /* The composer belongs to the open conversation. Keep that copy live
        and save it after typing stops. */
     if (event.target.id === "dr") {
@@ -195,6 +232,11 @@ function wireEvents() {
     if (event.key === "Enter" && !event.shiftKey && event.target.id === "dr") {
       event.preventDefault();
       actions.send();
+      return;
+    }
+    if (event.key === "Enter" && !event.shiftKey && event.target.id === "avm") {
+      event.preventDefault();
+      actions.avsend().then(() => render());
       return;
     }
     /* The prompt field submits on Enter. */
@@ -316,6 +358,51 @@ function wireEvents() {
     /* How the app looks for a new engine version. */
     if (event.target.dataset.a === "updatemode") {
       actions.updatemode(event.target.value);
+      return;
+    }
+    /* Custom avatar image upload: center-crop to a 256px square so it stays
+       crisp inside the round portrait and fits cleanly in localStorage. */
+    if (event.target.id === "av-file") {
+      const file = event.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const size = 256;
+          const canvas = document.createElement("canvas");
+          canvas.width = size;
+          canvas.height = size;
+          const ctx = canvas.getContext("2d");
+          if (!ctx || !img.width || !img.height) {
+            toast("That image could not be used. Choose another image.", true);
+            return;
+          }
+          const side = Math.min(img.width, img.height);
+          const sx = (img.width - side) / 2;
+          const sy = (img.height - side) / 2;
+          ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+          const dataUrl = canvas.toDataURL("image/webp", 0.9);
+          state.avImage = dataUrl;
+          state.avStyle = "custom";
+          state.modal = "avatar";
+          try {
+            localStorage.setItem("xeloxy.avatar.custom", dataUrl);
+            localStorage.setItem("xeloxy.avatar.style", "custom");
+          } catch {}
+          event.target.value = "";
+          render();
+        };
+        img.onerror = () => {
+          event.target.value = "";
+          toast("That image could not be read. Choose a PNG, JPG, or WebP image.", true);
+        };
+        img.src = String(reader.result || "");
+      };
+      reader.onerror = () => {
+        toast("That image could not be read. Choose another image.", true);
+      };
+      reader.readAsDataURL(file);
     }
   });
 

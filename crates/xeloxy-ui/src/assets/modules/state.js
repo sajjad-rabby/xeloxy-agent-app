@@ -36,7 +36,25 @@ export const state = {
   /* shell */
   theme: "dark",
   avOpen: true,
+  avFloating: false,
+  avTab: "activity",
+  /* The avatar look: "companion" (new original mascot), "hologram" (3D nano-cube),
+     or "custom" (user-uploaded image). Persisted in localStorage. */
+  avStyle: (typeof localStorage !== "undefined" && localStorage.getItem("xeloxy.avatar.style")) || "companion",
+  avImage: (typeof localStorage !== "undefined" && localStorage.getItem("xeloxy.avatar.custom")) || "",
+  /* The days folded shut in the panel's activity list. */
+  avFold: {},
+  /* What has been typed in the voice panel's message field. */
+  avDraft: "",
   speaking: 0,
+  /* Live voice call mode */
+  callActive: false,
+  callMuted: false,
+  callStartedAt: 0,
+  callConnecting: false,
+  callSpeakerMuted: false,
+  callBusy: false,
+  callPhase: "",
   run: 0,
   /* The run that is in flight, and the answer as it arrives. The pieces
      come from the backend's event stream, so the person reads the answer
@@ -119,6 +137,8 @@ export const state = {
   autos: [],
 
   /* dashboard */
+  dashboardDays: 7,
+  taskDraft: {},
   folder: "",
   /* The reminder that is firing, or null when none is. */
   alarm: null,
@@ -274,6 +294,12 @@ export function notify() {
 export function subscribe(listener) {
   listeners.add(listener);
   return () => listeners.delete(listener);
+}
+
+export const lightSystem = globalThis.matchMedia?.("(prefers-color-scheme: light)");
+
+export function currentTheme() {
+  return state.theme === "light" || (state.theme === "system" && lightSystem?.matches) ? "light" : "dark";
 }
 
 /* The model that is selected, or null when none is known yet. */

@@ -19,31 +19,73 @@ function statusClass(status) {
   return status === "ok" ? "ok" : status === "auth" ? "wn" : "er";
 }
 
+/* Preview-only MCP rows. Never persisted and never clickable as real servers. */
+const MCP_SAMPLES = [
+  {
+    n: "filesystem",
+    f: "Local process",
+    d: "Read and list files in a bound workspace",
+    s: "ok",
+  },
+  {
+    n: "github",
+    f: "Remote server",
+    d: "Needs sign-in",
+    s: "auth",
+  },
+  {
+    n: "docs-search",
+    f: "Local process",
+    d: "Search local documentation indexes",
+    s: "ok",
+  },
+];
+
+function serverAction(server, { sample = false } = {}) {
+  if (sample) return `<button class="ol" data-a="mcpa">Add similar</button>`;
+  if (server.s === "auth") return `<button class="ol" data-a="mcpd" data-v="${escapeHtml(server.id)}">Sign in needed</button>`;
+  if (server.s === "fail") return `<button class="ol" data-a="mcpd" data-v="${escapeHtml(server.id)}">Issue</button>`;
+  return `<button class="ol" data-a="mcpd" data-v="${escapeHtml(server.id)}">Details</button>`;
+}
+
+function serverCard(server, { sample = false } = {}) {
+  return `<article class="mcp-card${sample ? " is-sample" : ""}">
+    <div class="mcp-card-main">
+      <span class="mcp-mark" aria-hidden="true">${ic("pg")}</span>
+      <div>
+        <b>${escapeHtml(server.n)}</b>
+        <div class="mu sm">${escapeHtml(server.f)}</div>
+      </div>
+    </div>
+    <div class="mcp-card-status ${statusClass(server.s)}"><i></i>${escapeHtml(server.d)}</div>
+    ${serverAction(server, { sample })}
+  </article>`;
+}
+
 function table() {
   /* The filter narrows the list by name. It is kept in the store so a
      redraw does not throw away what was typed. */
   const needle = (state.mcpFilter || "").trim().toLowerCase();
   const rows = state.mcp.filter((server) => !needle || server.n.toLowerCase().includes(needle));
-  if (!rows.length) {
-    return `<div class="cd"><table class="tb"><tr><th>Name</th><th>Kind</th><th>What it does</th><th></th></tr><tr><td colspan="4" class="mu">${needle ? `No server is called “${escapeHtml(state.mcpFilter.trim())}”.` : "No MCP server is set up yet."}</td></tr></table></div>`;
+  if (!state.mcp.length && !needle) {
+    return `<div class="page-empty compact">
+      <b>No MCP server is set up yet</b>
+      <p>Connect a local process or a remote server. New servers start with no shell, no file writes and no network grants.</p>
+      <button class="pb" data-a="mcpa">${ic("pl")} Add MCP server</button>
+    </div>
+    <div class="page-sample-banner"><span class="chip sm">Sample preview</span><span class="mu sm">Example servers only — not connected on this computer.</span></div>
+    <div class="mcp-grid">${MCP_SAMPLES.map((server) => serverCard(server, { sample: true })).join("")}</div>`;
   }
-  return `<div class="cd"><table class="tb"><tr><th>Name</th><th>Kind</th><th>What it does</th><th></th></tr>${rows
-    .map(
-      (server) =>
-        `<tr><td><b>${escapeHtml(server.n)}</b></td><td class="mu">${escapeHtml(server.f)}</td><td class="${statusClass(server.s)}">● ${escapeHtml(server.d)}</td><td style="text-align:right">${
-          server.s === "auth"
-            ? `<button class="ol" data-a="mcpd" data-v="${escapeHtml(server.id)}">Sign in needed</button>`
-            : server.s === "fail"
-              ? `<button class="ol" data-a="mcpd" data-v="${escapeHtml(server.id)}">Issue</button>`
-              : `<button class="ol" data-a="mcpd" data-v="${escapeHtml(server.id)}">Details</button>`
-        }</td></tr>`,
-    )
-    .join("")}</table></div>`;
+  if (!rows.length) {
+    return `<div class="page-empty compact"><b>No server is called “${escapeHtml(state.mcpFilter.trim())}”</b><p>Clear the filter or add a new server.</p></div>`;
+  }
+  return `<div class="mcp-grid">${rows.map((server) => serverCard(server)).join("")}</div>`;
 }
 
 /* The MCP section of Tools & MCP. */
 function mcpOverview() {
   const needsSignIn = state.mcp.filter((server) => server.s === "auth").length;
+  const connected = state.mcp.filter((server) => server.s === "ok").length;
 
   /* The connectors the backend sees, labelled by kind. Native OAuth and
      MCP servers are shown separately so one is not mistaken for the other. */
@@ -59,9 +101,23 @@ function mcpOverview() {
         .join("")
     : '<div class="mu sm">No connectors are connected yet.</div>';
 
-  return `<div class="row" style="margin-bottom:14px"><span class="chip">All</span><span class="chip wn">● Needs sign-in ${needsSignIn}</span><span class="sp"></span><input class="in" data-a="mcpfilter" style="width:220px" placeholder="Filter by name" value="${escapeHtml(state.mcpFilter || "")}"><button class="ib" data-a="mcprf" aria-label="Refresh">${ic("cl")}</button></div><div class="mu sm" style="margin-bottom:6px">On this computer</div>${table()}
- <details class="cd pad" style="margin-top:18px"><summary><b>Connected integrations</b> <span class="mu">Native OAuth and MCP servers the app sees</span></summary><div style="margin-top:8px">${connectorRows}</div></details>
- <details class="cd pad" style="margin-top:18px"><summary><b>MCP settings</b> <span class="mu">Add and manage servers by hand</span></summary><div class="row" style="margin-top:12px"><button class="ol" data-a="mcpa">+ Add MCP server</button></div><p class="mu sm">Servers are stored in your XELOXY profile. New servers start with no shell, no file writes and no network grants.</p></details>`;
+  return `<p class="page-lead">Connect tools the agent can call. Permissions stay off until you grant them.</p>
+<dl class="page-stats">
+  <div><dt>Servers</dt><dd>${state.mcp.length}</dd></div>
+  <div><dt>Connected</dt><dd>${connected}</dd></div>
+  <div><dt>Needs sign-in</dt><dd>${needsSignIn}</dd></div>
+</dl>
+<div class="sk-toolbar row">
+  <span class="chip on">All</span>
+  <span class="chip wn">● Needs sign-in ${needsSignIn}</span>
+  <span class="sp"></span>
+  <input class="in sk-search" data-a="mcpfilter" placeholder="Filter by name" value="${escapeHtml(state.mcpFilter || "")}" aria-label="Filter MCP servers by name">
+  <button class="ib" data-a="mcprf" aria-label="Refresh">${ic("cl")}</button>
+</div>
+<div class="mu sm mcp-section-label">On this computer</div>
+${table()}
+<details class="cd pad mcp-panel"><summary><b>Connected integrations</b> <span class="mu">Native OAuth and MCP servers the app sees</span></summary><div style="margin-top:8px">${connectorRows}</div></details>
+<details class="cd pad mcp-panel"><summary><b>MCP settings</b> <span class="mu">Add and manage servers by hand</span></summary><div class="row" style="margin-top:12px"><button class="ol" data-a="mcpa">+ Add MCP server</button></div><p class="mu sm">Servers are stored in your XELOXY profile. New servers start with no shell, no file writes and no network grants.</p></details>`;
 }
 
 /* The bound workspaces the disassembler may read. */
@@ -150,16 +206,61 @@ export function tools() {
   }
 
   const disassembler = state.toolsSub === "disasm";
-  return `<div class="hd"><b>Tools & MCP</b><span class="sp"></span>${disassembler ? "" : '<button class="pb" data-a="mcpa">Add MCP server</button>'}</div><div class="body"><div class="wrap" style="max-width:1120px"><nav class="tool-tabs" aria-label="Tools sections"><button class="tool-tab ${disassembler ? "" : "on"}" data-a="toolsSub" data-v="mcp" aria-pressed="${disassembler ? "false" : "true"}">MCP servers</button><button class="tool-tab ${disassembler ? "on" : ""}" data-a="toolsSub" data-v="disasm" aria-pressed="${disassembler ? "true" : "false"}">Disassembler</button></nav>${disassembler ? disassemblerPanel() : mcpOverview()}</div></div>`;
+  return `<div class="hd"><b>Tools & MCP</b><span class="sp"></span>${disassembler ? "" : `<button class="pb" data-a="mcpa">${ic("pl")} Add MCP server</button>`}</div><div class="body page tools-page"><div class="wrap tools-wrap"><nav class="tool-tabs" aria-label="Tools sections"><button class="tool-tab ${disassembler ? "" : "on"}" data-a="toolsSub" data-v="mcp" aria-pressed="${disassembler ? "false" : "true"}">MCP servers</button><button class="tool-tab ${disassembler ? "on" : ""}" data-a="toolsSub" data-v="disasm" aria-pressed="${disassembler ? "true" : "false"}">Disassembler</button></nav>${disassembler ? disassemblerPanel() : mcpOverview()}</div></div>`;
 }
 
 export function mcpModal() {
   const remote = state.mcpType === "remote";
   const draft = state.mcpDraft || { name: "", url: "" };
-  return `<div class="md"><div class="row"><b style="font-size:16px">Add MCP server</b><span class="sp"></span><button data-a="mx" aria-label="Close">×</button></div><label class="lb2 mu sm">Name</label><input class="in" id="mn" data-a="mn" placeholder="e.g. files" value="${escapeHtml(draft.name)}"><div class="mu sm" style="margin:12px 0 6px">Type</div><div class="row"><button class="chip" data-a="mt" data-v="remote" style="${remote ? "background:var(--hv)" : ""}">Remote server (URL)</button><button class="chip" data-a="mt" data-v="local" style="${remote ? "" : "background:var(--hv)"}">Local process (command)</button></div>
- <div class="mu sm" style="margin:12px 0 6px">${remote ? "Server URL" : "Command"}</div><input class="in" id="mu" data-a="mu" placeholder="${remote ? "https://example.com/mcp" : "npx -y @modelcontextprotocol/server-filesystem"}" value="${escapeHtml(draft.url)}">${remote ? `<button class="cd pad" style="width:100%;margin-top:12px;text-align:left" data-a="mo"><b>OAuth on this device</b> <span class="mu" style="float:right">${state.mcpOAuth ? "−" : "+"}</span></button>${state.mcpOAuth ? `<div class="cd pad" style="margin-top:6px"><input class="in" id="mci" data-a="mci" placeholder="Client ID" value="${escapeHtml(state.mcpOAuthDraft.clientId)}"><input class="in" id="mcs" data-a="mcs" type="password" placeholder="Client secret (stored in the vault)" value="${escapeHtml(state.mcpOAuthDraft.clientSecret)}"><input class="in" id="mcp-scope" data-a="mcpscope" placeholder="Scopes (optional)" value="${escapeHtml(state.mcpOAuthDraft.scope)}"><p class="mu sm">Credentials stay in the protected vault on this device.</p></div>` : ""}<p class="mu sm" style="margin:12px 0 0">A remote server that needs a sign-in gets one after it is added: open its Details screen and press Sign in. The sign-in page opens in your own browser and the token goes to the vault on this device.</p>` : ""}
-<div class="row" style="margin-top:18px"><button class="ol" data-a="mcptest">Test connection</button><span class="sp"></span><button class="ol" data-a="mx">Cancel</button><button class="pb" data-a="ms">Add server</button></div></div>`;
+  const oauth = state.mcpOAuthDraft || { clientId: "", clientSecret: "", scope: "" };
+  const oauthOpen = !!state.mcpOAuth;
+
+  const oauthBlock = remote
+    ? `<section class="mcp-md-panel">
+        <button class="mcp-md-toggle" data-a="mo" type="button" aria-expanded="${oauthOpen}">
+          <span><b>OAuth on this device</b><span class="mu sm">Optional client credentials for servers that need them</span></span>
+          <span class="mcp-md-chevron" aria-hidden="true">${oauthOpen ? "−" : "+"}</span>
+        </button>
+        ${
+          oauthOpen
+            ? `<div class="mcp-md-oauth">
+                <label class="mcp-md-field"><span>Client ID</span><input class="in" id="mci" data-a="mci" placeholder="Client ID" value="${escapeHtml(oauth.clientId || "")}" autocomplete="off"></label>
+                <label class="mcp-md-field"><span>Client secret</span><input class="in" id="mcs" data-a="mcs" type="password" placeholder="Stored in the vault" value="${escapeHtml(oauth.clientSecret || "")}" autocomplete="new-password"></label>
+                <label class="mcp-md-field"><span>Scopes <span class="mu">(optional)</span></span><input class="in" id="mcp-scope" data-a="mcpscope" placeholder="e.g. read write" value="${escapeHtml(oauth.scope || "")}" autocomplete="off"></label>
+                <p class="mcp-md-note">Credentials stay in the protected vault on this device.</p>
+              </div>`
+            : ""
+        }
+      </section>
+      <p class="mcp-md-note">A remote server that needs a sign-in gets one after it is added. Open Details and press Sign in; the page opens in your browser and the token goes to the vault here.</p>`
+    : `<p class="mcp-md-note">A local process runs with your account on this computer. Permissions still ask before tools can act.</p>`;
+
+  return `<div class="md mcp-md">
+    <header class="mcp-md-head">
+      <div><b>Add MCP server</b><p>Connect a remote URL or a local command. New servers start with no shell, file writes or network grants.</p></div>
+      <button data-a="mx" aria-label="Close">×</button>
+    </header>
+    <div class="mcp-md-body">
+      <label class="mcp-md-field"><span>Name</span><input class="in" id="mn" data-a="mn" placeholder="e.g. files" value="${escapeHtml(draft.name)}" autocomplete="off"></label>
+      <div class="mcp-md-field">
+        <span>Type</span>
+        <div class="mcp-md-type" role="group" aria-label="Server type">
+          <button class="mcp-md-choice${remote ? " on" : ""}" data-a="mt" data-v="remote" aria-pressed="${remote}">Remote server<span class="mu sm">URL endpoint</span></button>
+          <button class="mcp-md-choice${remote ? "" : " on"}" data-a="mt" data-v="local" aria-pressed="${!remote}">Local process<span class="mu sm">Command on this machine</span></button>
+        </div>
+      </div>
+      <label class="mcp-md-field"><span>${remote ? "Server URL" : "Command"}</span><input class="in" id="mu" data-a="mu" placeholder="${remote ? "https://example.com/mcp" : "npx -y @modelcontextprotocol/server-filesystem"}" value="${escapeHtml(draft.url)}" autocomplete="off" spellcheck="false"></label>
+      ${oauthBlock}
+    </div>
+    <footer class="mcp-md-foot">
+      <button class="ol" data-a="mctest">Test connection</button>
+      <span class="sp"></span>
+      <button class="ol" data-a="mx">Cancel</button>
+      <button class="pb" data-a="ms">Add server</button>
+    </footer>
+  </div>`;
 }
+
 
 /* A labelled row, the shape the reference uses throughout. */
 export function row(title, description, control) {

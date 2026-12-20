@@ -108,11 +108,8 @@ impl TtsEngine {
     ) -> Result<AudioChunk> {
         let key = require_key(api_key, "nvidia")?;
         let boundary = multipart_boundary();
-        let language = if voice.language.trim().is_empty() {
-            "en-US"
-        } else {
-            voice.language.trim()
-        };
+        let language = nvidia_language_for(text, &voice.language);
+        let language = language.as_str();
         let voice_name = nvidia_voice_name(voice);
         let mut fields: Vec<(&str, &str)> = vec![
             ("text", text),
@@ -127,6 +124,7 @@ impl TtsEngine {
         let response = self
             .client
             .post(NVIDIA_SYNTHESIZE_URL)
+            .timeout(Duration::from_secs(15))
             .bearer_auth(key)
             .header(
                 reqwest::header::CONTENT_TYPE,
@@ -492,6 +490,32 @@ fn bare_voice_id(voice: &VoiceProfile) -> &str {
     voice.id.rsplit('/').next().unwrap_or(&voice.id)
 }
 
+/// Magpie Multilingual speaks these languages. Choose the language from the
+/// script of the reply so a reply in one of them is not read as English.
+fn nvidia_language_for(text: &str, configured: &str) -> String {
+    let has = |start: char, end: char| text.chars().any(|ch| ch >= start && ch <= end);
+    if has('\u{0900}', '\u{097F}') {
+        return "hi-IN".to_string();
+    }
+    if has('\u{0600}', '\u{06FF}') {
+        return "ar-XA".to_string();
+    }
+    if has('\u{3040}', '\u{30FF}') {
+        return "ja-JP".to_string();
+    }
+    if has('\u{AC00}', '\u{D7AF}') {
+        return "ko-KR".to_string();
+    }
+    if has('\u{4E00}', '\u{9FFF}') {
+        return "zh-CN".to_string();
+    }
+    if configured.trim().is_empty() {
+        "en-US".to_string()
+    } else {
+        configured.trim().to_string()
+    }
+}
+
 /// The NVIDIA voice to request, when the profile names a real voice.
 ///
 /// The known engine profiles (`magpie-tts-multilingual` and friends) are
@@ -612,6 +636,31 @@ mod tests {
         let result = engine.synthesize(&profile, "hello", None).await;
         assert!(result.is_err());
     }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn windows_sapi_synthesizes_audio() {
+        let engine = TtsEngine::new();
+        let profile = VoiceProfile {
+            id: "local/sapi".to_string(),
+            provider_id: "local".to_string(),
+            engine: "sapi".to_string(),
+            display_name: "Windows SAPI TTS (local)".to_string(),
+            language: "en-US".to_string(),
+            gender: Some("female".to_string()),
+            quality: 45,
+            latency_ms: 250,
+            local: true,
+            available: true,
+        };
+        let chunk = engine
+            .synthesize(&profile, "Hello, I am your assistant.", None)
+            .await
+            .expect("SAPI must synthesize on Windows");
+        assert!(!chunk.pcm_base64.is_empty());
+        assert_eq!(chunk.sample_rate, 24_000);
+    }
+
     #[test]
     fn cloud_requests_ask_for_pcm() {
         let openai = openai_payload("alloy", "hello");

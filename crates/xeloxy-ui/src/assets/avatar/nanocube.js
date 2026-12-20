@@ -126,7 +126,11 @@ export function createNanoCubeAvatar(options = {}) {
 
   let renderer;
   try {
-    renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: "high-performance" });
+    // Composite the hologram over the panel's CSS background. Rendering the
+    // additive particles directly onto a white scene would bleach their colour.
+    renderer = new THREE.WebGLRenderer({
+      canvas, alpha: true, premultipliedAlpha: false, antialias: false, powerPreference: "high-performance",
+    });
   } catch (err) {
     return createFallbackAvatar(`WebGL could not start: ${err?.message || err}`);
   }
@@ -136,25 +140,18 @@ export function createNanoCubeAvatar(options = {}) {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 100);
 
-  /* Vertical gradient backdrop, generated locally. */
-  {
-    const c = document.createElement("canvas");
-    c.width = 2; c.height = 512;
-    const x = c.getContext("2d");
-    const g = x.createLinearGradient(0, 0, 0, 512);
-    g.addColorStop(0, "#04191c");
-    g.addColorStop(0.5, "#0a3a3a");
-    g.addColorStop(1, "#021214");
-    x.fillStyle = g;
-    x.fillRect(0, 0, 2, 512);
-    const t = new THREE.CanvasTexture(c);
-    t.colorSpace = THREE.SRGBColorSpace;
-    scene.background = t;
-  }
-
   const composer = new EffectComposer(renderer);
   composer.addPass(new RenderPass(scene, camera));
   const bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), GAIN.bloom, 0.5, 0.9);
+  // Bloom's blur textures have opaque alpha even outside the portrait.
+  // Keep its additive RGB but preserve the scene's original coverage.
+  bloom.blendMaterial.setValues({
+    blending: THREE.CustomBlending,
+    blendSrc: THREE.SrcAlphaFactor,
+    blendDst: THREE.OneFactor,
+    blendSrcAlpha: THREE.ZeroFactor,
+    blendDstAlpha: THREE.OneFactor,
+  });
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
 
@@ -228,31 +225,6 @@ export function createNanoCubeAvatar(options = {}) {
     scene.add(m);
     return m;
   });
-
-  /* Room: pillars, floor grid and back-glow.
-     The distant planet and the vertical light strips were removed: both read
-     as a stray sphere and a stray vertical line behind the face, which
-     competed with the avatar instead of supporting it. The face, the
-     platform and the grid are untouched. */
-  for (const s of [-1, 1]) {
-    const p = new THREE.Mesh(new THREE.BoxGeometry(0.3, 10, 0.3), new THREE.MeshBasicMaterial({ color: 0x0d3a38 }));
-    p.position.set(s * 6.2, 0.5, -6);
-    scene.add(p);
-  }
-  const grid = new THREE.GridHelper(60, 60, 0x2a9d94, 0x0d3a38);
-  grid.position.y = -2.15;
-  grid.material.transparent = true;
-  grid.material.opacity = 0.4;
-  scene.add(grid);
-  const backGlow = new THREE.Mesh(
-    new THREE.PlaneGeometry(14, 14),
-    new THREE.MeshBasicMaterial({
-      map: radialTex("rgba(90,209,200,.3)", "rgba(10,60,58,0)"),
-      transparent: true, blending: AD, depthWrite: false,
-    }),
-  );
-  backGlow.position.set(0, 0.3, -4);
-  scene.add(backGlow);
 
   /* Floating translucent cubes + light dust. */
   const FC = 150;
@@ -349,6 +321,9 @@ void main(){
   a*=smoothstep(0.,.07,tt.x)*(1.-smoothstep(.93,1.,tt.x))*(1.-smoothstep(.76,.93,tt.y))*smoothstep(0.,.03,tt.y);
   if(inM){float t=dm/mw.y;col=mix(vec3(.7,.72,.8),vec3(.1,.012,.09),smoothstep(.12,.4,t));col=mix(col,vec3(.5,.1,.3),smoothstep(.55,.95,t)*.8);col+=uEmo*.04;a=1.;}
   float fr=q((tt.x-.52)/.19)+q((tt.y-.37)/.2);
+  // Dark eyes and lips are portrait detail, not gaps in the hologram.
+  // Keep the luminance mask only at the edge and on the scattered cubes.
+  a=max(a,1.-smoothstep(.62,1.12,fr));
   col+=uEmo*(.05*(1.-smoothstep(.3,1.,fr))+g*.3*(.25+lum));
   col+=vec3(.15,.4,1.)*.3*pow(.5+.5*sin(vW.y*7.-uTime*1.4),12.);
   col+=vPls*vec3(.4,.7,1.);

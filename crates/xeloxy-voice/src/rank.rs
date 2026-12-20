@@ -74,10 +74,17 @@ pub fn select_voice_stack_with_brain(
     // Prefer a cloud TTS voice; fall back to local only when no cloud voice exists.
     let tts = tts_candidates
         .iter()
-        .find(|voice| !voice.local)
+        .find(|voice| voice.engine.contains("magpie-tts-multilingual"))
+        .or_else(|| tts_candidates.iter().find(|voice| !voice.local))
         .or_else(|| tts_candidates.first())
         .map(|voice| (*voice).clone());
-    let stt = stt_candidates.first().map(|voice| (*voice).clone());
+    // Whisper Large v3 on NVIDIA detects the spoken language, including
+    // Bengali. Prefer it for call transcription when it is available.
+    let stt = stt_candidates
+        .iter()
+        .find(|voice| voice.engine.contains("nvidia-whisper"))
+        .or_else(|| stt_candidates.first())
+        .map(|voice| (*voice).clone());
 
     let mut rationale = String::new();
     if let Some(id) = preferred_brain {

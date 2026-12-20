@@ -674,8 +674,8 @@ class Cdp {
       return JSON.stringify({
         open: !!body,
         chars: (body?.innerText || '').trim().length,
-        groups: [...document.querySelectorAll('.sc .grp')].map(g => g.textContent.trim()),
-        cards: document.querySelectorAll('.sc .cd.pad').length,
+        groups: [...document.querySelectorAll('.sc .set-section > b')].map(g => g.textContent.trim()),
+        cards: document.querySelectorAll('.sc .set-hub-card').length,
       });
     })()`),
   );

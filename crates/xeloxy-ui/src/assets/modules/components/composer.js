@@ -61,10 +61,12 @@ export function popModel() {
 export function composer() {
   const isNew = state.view === "new";
   const workspace = currentWorkspace();
+  const modelLabel = escapeHtml(chipLabel());
+  const folderLabel = escapeHtml(workspace?.n || "No workspace");
   const modelPop = state.pop && state.pop.t === "model" ? popModel() : "";
   const workspacePop =
     state.pop && state.pop.t === "wsp"
-      ? `<div class="pop" style="left:260px;bottom:100%;width:260px">${state.ws
+      ? `<div class="pop fx" data-pop="workspace" style="width:260px">${state.ws
           .map(
             (item) =>
               `<button class="pr" data-a="wsel" data-v="${escapeHtml(item.key)}"><span class="dot" style="background:${escapeHtml(item.c)}"></span><span style="flex:1">${escapeHtml(item.n)}</span>${item.key === workspace?.key ? ic("ck") : ""}</button>`,
@@ -102,5 +104,15 @@ export function composer() {
     : `<button type="button" class="pb sq" data-a="send" aria-label="Send">${ic("up")}</button>`;
 
   return `<div class="cmp">${modelPop}${workspacePop}${camera}${computer}${tracker}${followups}
-<div class="cb"><textarea id="dr" data-conversation="${escapeHtml(state.cur || "__new__")}" placeholder="Describe your task…">${escapeHtml(state.draft || "")}</textarea><div class="row cmp-controls"><button type="button" class="ib" data-a="attach" data-v="Attach a camera frame" aria-label="Attach">${ic("pl")}</button><button type="button" class="chip" data-a="mdl">${escapeHtml(chipLabel())} ▾</button>${isNew ? `<button type="button" class="chip" data-a="wchip"><span class="dot" style="background:${workspace?.c || "var(--ln)"}"></span>${escapeHtml(workspace?.n || "No workspace")} ▾</button>` : ""}<span class="sp"></span><button type="button" class="ib" data-a="${state.listening ? "micstop" : "mic"}" aria-label="${state.listening ? "Stop recording" : "Voice input"}" title="${state.listening ? "Stop recording" : "Voice input"}" style="${state.listening ? "color:var(--ac)" : ""}">${ic(state.listening ? "sq" : "mic")}</button>${followUpControls}</div></div></div>`;
+<div class="cb">
+  <textarea id="dr" aria-label="Describe your task" data-conversation="${escapeHtml(state.cur || "__new__")}" placeholder="Describe your task…">${escapeHtml(state.draft || "")}</textarea>
+  <div class="row cmp-controls">
+    <button type="button" class="ib" data-a="attach" data-v="Attach a camera frame" aria-label="Attach" title="Attach a camera frame">${ic("pl")}</button>
+    <button type="button" class="chip" data-a="mdl" aria-expanded="${!!modelPop}" title="${modelLabel}">${ic("stack")}<span>${modelLabel}</span>${ic("down")}</button>
+    ${isNew ? `<button type="button" class="chip" data-a="wchip" aria-expanded="${!!workspacePop}" title="${folderLabel}">${ic("folder")}<span>${folderLabel}</span>${ic("down")}</button>` : ""}
+    <span class="sp"></span>
+    <button type="button" class="ib" data-a="${state.listening ? "micstop" : "mic"}" aria-label="${state.listening ? "Stop recording" : "Voice input"}" title="${state.listening ? "Stop recording" : "Voice input"}">${ic(state.listening ? "sq" : "mic")}</button>
+    ${followUpControls}
+  </div>
+</div></div>`;
 }

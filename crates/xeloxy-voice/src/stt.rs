@@ -23,7 +23,14 @@ const WORKER_REPLY_TIMEOUT: Duration = Duration::from_secs(120);
 const WORKER_SCRIPT: &str = include_str!("worker.py");
 
 const GROQ_TRANSCRIPTIONS_URL: &str = "https://api.groq.com/openai/v1/audio/transcriptions";
-const NVIDIA_TRANSCRIPTIONS_URL: &str = "https://integrate.api.nvidia.com/v1/audio/transcriptions";
+/// Hosted NVIDIA Parakeet CTC endpoint. The general
+/// `integrate.api.nvidia.com/v1/audio/transcriptions` route returns 404.
+const NVIDIA_TRANSCRIPTIONS_URL: &str =
+    "https://1598d209-5e27-4d3c-8079-4751568b1081.invocation.api.nvcf.nvidia.com/v1/audio/transcriptions";
+/// Hosted NVIDIA Whisper Large v3 endpoint. Whisper detects the spoken
+/// language, including Bengali, when the language is `multi`.
+const NVIDIA_WHISPER_TRANSCRIPTIONS_URL: &str =
+    "https://b702f636-f60c-4a3d-a6f4-f3568c13bd7d.invocation.api.nvcf.nvidia.com/v1/audio/transcriptions";
 const OPENAI_TRANSCRIPTIONS_URL: &str = "https://api.openai.com/v1/audio/transcriptions";
 
 static BOUNDARY_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -88,7 +95,9 @@ impl SttEngine {
             return Err(XeloxyError::Voice("stt received no audio".to_string()));
         }
         let engine = profile.engine.to_ascii_lowercase();
-        if engine.contains("parakeet") {
+        if engine.contains("nvidia-whisper") {
+            self.transcribe_nvidia_whisper(pcm_bytes, api_key).await
+        } else if engine.contains("parakeet") {
             self.transcribe_nvidia(pcm_bytes, api_key).await
         } else if engine.contains("whisper-cpp") || (profile.local && engine.contains("whisper")) {
             self.transcribe_local(pcm_bytes).await
@@ -135,13 +144,113 @@ impl SttEngine {
         Ok(transcript_from_json(&bytes, "groq"))
     }
 
+    /// Transcribe with NVIDIA Nemotron 3 Nano Omni through the hosted chat
+    /// completions API. Used when the dedicated speech recognition function
+    /// is not available to the account. This model supports English speech.
+    pub async fn transcribe_nvidia_omni(
+        &self,
+        pcm_bytes: &[u8],
+        api_key: Option<&str>,
+    ) -> Result<String> {
+        let key = require_key(api_key, "nvidia")?;
+        let wav = crate::codec::wav_bytes(pcm_bytes, 16_000);
+        let audio = format!(
+            "data:audio/wav;base64,{}",
+            crate::codec::base64_encode(&wav)
+        );
+        let body = serde_json::json!({
+            "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+            "messages": [{
+                "role": "user",
+                "content": [
+                    { "type": "audio_url", "audio_url": { "url": audio } },
+                    { "type": "text", "text": "Transcribe this audio exactly as spoken, in the language and writing system the speaker used. Return only the transcript, with no explanation." }
+                ]
+            }],
+            "max_tokens": 1024,
+            "temperature": 0.2,
+            "chat_template_kwargs": { "enable_thinking": false }
+        });
+        let response = self
+            .client
+            .post("https://integrate.api.nvidia.com/v1/chat/completions")
+            .bearer_auth(key)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|error| {
+                XeloxyError::Voice(format!("nvidia omni transcription request failed: {error}"))
+            })?;
+        let status = response.status();
+        let bytes = response.bytes().await.map_err(|error| {
+            XeloxyError::Voice(format!(
+                "nvidia omni transcription response failed: {error}"
+            ))
+        })?;
+        if !status.is_success() {
+            return Err(XeloxyError::Voice(format!(
+                "nvidia omni transcription failed: HTTP {} {}",
+                status.as_u16(),
+                String::from_utf8_lossy(&bytes)
+                    .chars()
+                    .take(240)
+                    .collect::<String>()
+            )));
+        }
+        let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|error| {
+            XeloxyError::Voice(format!(
+                "nvidia omni transcription returned invalid json: {error}"
+            ))
+        })?;
+        let text = value
+            .pointer("/choices/0/message/content")
+            .and_then(|item| item.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        Ok(text)
+    }
+
+    /// NVIDIA-hosted Whisper Large v3, with automatic language detection.
+    async fn transcribe_nvidia_whisper(
+        &self,
+        pcm_bytes: &[u8],
+        api_key: Option<&str>,
+    ) -> Result<String> {
+        let key = require_key(api_key, "nvidia")?;
+        let boundary = next_boundary();
+        let body = multipart_body(
+            &boundary,
+            &[("language", "multi")],
+            "audio.wav",
+            "audio/wav",
+            &crate::codec::wav_bytes(pcm_bytes, 16_000),
+        );
+        let response = self
+            .client
+            .post(NVIDIA_WHISPER_TRANSCRIPTIONS_URL)
+            .bearer_auth(key)
+            .header(
+                reqwest::header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .body(body)
+            .send()
+            .await
+            .map_err(|error| {
+                XeloxyError::Voice(format!("nvidia whisper request failed: {error}"))
+            })?;
+        let bytes = read_body(response, "nvidia whisper").await?;
+        Ok(transcript_from_json(&bytes, "nvidia whisper"))
+    }
+
     /// NVIDIA Parakeet: multipart `file` upload.
     async fn transcribe_nvidia(&self, pcm_bytes: &[u8], api_key: Option<&str>) -> Result<String> {
         let key = require_key(api_key, "nvidia")?;
         let boundary = next_boundary();
         let body = multipart_body(
             &boundary,
-            &[],
+            &[("language", "en-US")],
             "audio.wav",
             "audio/wav",
             &crate::codec::wav_bytes(pcm_bytes, 16_000),
@@ -297,6 +406,11 @@ impl SttEngine {
                 .arg("-f")
                 .arg(wav)
                 .arg("-otxt")
+                // Detect the spoken language instead of assuming English,
+                // so speech in Bangla and other languages is transcribed
+                // in the language it was spoken.
+                .arg("-l")
+                .arg("auto")
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped())
                 // A desktop application must not open a console window

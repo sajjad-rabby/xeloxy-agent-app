@@ -12,6 +12,24 @@ export const LABELS = [
   ["#5ad1c8", "Agent"],
 ];
 
+/* Preview cards only. Class is intentionally not `.bc` so smoke and drag
+   handlers never treat them as real board cards. */
+const SAMPLE_CARDS = {
+  0: [
+    { t: "Clarify agent permission copy", lb: [3], due: "Apr 18", ck: "0/3" },
+    { t: "Draft weekly status prompt", lb: [4], due: "", ck: "" },
+  ],
+  1: [
+    { t: "Polish Automations empty state", lb: [4, 0], due: "Today", ck: "2/4" },
+  ],
+  2: [
+    { t: "Verify dashboard chart ranges", lb: [1], due: "Apr 16", ck: "3/3" },
+  ],
+  3: [
+    { t: "Ship black & white shell theme", lb: [0], due: "", ck: "" },
+  ],
+};
+
 export function findCard(id) {
   for (const column of state.board) {
     for (const card of column.cards) {
@@ -28,27 +46,55 @@ function blockedBy(card) {
   return dependency && column !== state.board[state.board.length - 1] ? dependency : null;
 }
 
+function labels(indexes) {
+  return `<div class="row" style="flex-wrap:wrap;gap:4px">${indexes
+    .map((index) => `<span class="lbp"><span class="dot" style="background:${LABELS[index][0]};width:7px;height:7px"></span>${LABELS[index][1]}</span>`)
+    .join("")}</div>`;
+}
+
 function cardFace(card) {
   const blocker = blockedBy(card);
   const checklist = card.ck.length ? `${card.ck.filter((item) => item.done).length}/${card.ck.length}` : "";
-  return `<div class="bc" draggable="true" data-card="${card.id}" data-a="cardo" data-v="${card.id}"><div class="row" style="flex-wrap:wrap;gap:4px">${card.lb
-    .map((index) => `<span class="lbp"><span class="dot" style="background:${LABELS[index][0]};width:7px;height:7px"></span>${LABELS[index][1]}</span>`)
-    .join("")}</div><div style="margin:6px 0">${escapeHtml(card.t)}</div><div class="mu sm row" style="gap:10px;flex-wrap:wrap">${card.due ? `<span>Due ${escapeHtml(card.due)}</span>` : ""}${checklist ? `<span>Checklist ${checklist}</span>` : ""}${card.cmc ? `<span>${card.cmc} comments</span>` : ""}${blocker ? `<span class="er">Blocked by: ${escapeHtml(blocker.t)}</span>` : ""}</div></div>`;
+  return `<div class="bc" draggable="true" data-card="${card.id}" data-a="cardo" data-v="${card.id}">${labels(card.lb)}
+<div class="bc-title">${escapeHtml(card.t)}</div>
+<div class="mu sm row bc-meta">${card.due ? `<span>${ic("calendar")} ${escapeHtml(card.due)}</span>` : ""}${checklist ? `<span>${ic("ck")} ${checklist}</span>` : ""}${card.cmc ? `<span>${card.cmc} comments</span>` : ""}${blocker ? `<span class="er">Blocked by: ${escapeHtml(blocker.t)}</span>` : ""}</div></div>`;
+}
+
+function sampleFace(card) {
+  return `<div class="bc-demo" aria-hidden="true">${labels(card.lb)}
+<div class="bc-title">${escapeHtml(card.t)}</div>
+<div class="mu sm row bc-meta">${card.due ? `<span>${escapeHtml(card.due)}</span>` : ""}${card.ck ? `<span>${escapeHtml(card.ck)}</span>` : ""}</div></div>`;
 }
 
 export function boardView() {
   const query = state.bq.toLowerCase();
+  const total = state.board.reduce((sum, column) => sum + column.cards.length, 0);
+  const showSamples = total === 0 && !query;
+
   const columns = state.board
-    .map(
-      (column) =>
-        `<div class="bl" data-list="${column.id}"><div class="row"><b style="flex:1">${escapeHtml(column.n)}</b><span class="mu sm">${column.cards.length}</span><button class="ib" data-a="lren" data-v="${column.id}" aria-label="List menu">${ic("dt")}</button></div>${column.cards
-          .filter((card) => card.t.toLowerCase().includes(query))
-          .map(cardFace)
-          .join("")}<div class="row"><input class="in" id="nc${column.id}" placeholder="Add a card" style="flex:1"><button class="ol" data-a="cadd" data-v="${column.id}">Add</button></div></div>`,
-    )
+    .map((column, index) => {
+      const cards = column.cards.filter((card) => card.t.toLowerCase().includes(query));
+      const body = cards.length
+        ? cards.map(cardFace).join("")
+        : showSamples
+          ? (SAMPLE_CARDS[index] || []).map(sampleFace).join("")
+          : '<div class="bl-empty mu sm">No cards in this list</div>';
+      return `<div class="bl" data-list="${column.id}" data-tone="${index}">
+<div class="bl-head"><div class="bl-title"><span class="bl-dot"></span><b>${escapeHtml(column.n)}</b></div>
+<span class="bl-count">${cards.length}</span>
+<button class="ib" data-a="lren" data-v="${column.id}" aria-label="List menu">${ic("dt")}</button></div>
+<div class="bl-cards">${body}</div>
+<div class="bl-add row"><input class="in" id="nc${column.id}" placeholder="Add a card" aria-label="Add a card to ${escapeHtml(column.n)}"><button class="ol" data-a="cadd" data-v="${column.id}">Add</button></div>
+</div>`;
+    })
     .join("");
 
-  return `<div class="hd"><b>Board</b><span class="mu">· XELOXY app</span><span class="sp"></span><input class="in" style="width:220px" data-a="bq" placeholder="Filter cards" value="${escapeHtml(state.bq)}"><button class="ol" data-a="lst">+ Add list</button></div><div class="bd">${columns}</div>`;
+  const banner = showSamples
+    ? `<div class="page-sample-banner board-banner"><span class="chip sm">Sample preview</span><span class="mu sm">Example cards only — add a real card to replace them.</span></div>`
+    : "";
+
+  return `<div class="hd"><div class="hd-stack"><b>Board</b><span class="mu sm">XELOXY app · ${total} card${total === 1 ? "" : "s"}</span></div><span class="sp"></span><input class="in board-filter" data-a="bq" placeholder="Filter cards" value="${escapeHtml(state.bq)}" aria-label="Filter cards"><button class="ol" data-a="lst">${ic("pl")} Add list</button></div>
+${banner}<div class="bd">${columns}</div>`;
 }
 
 /* One line of the card's history. The backend names the action, so the

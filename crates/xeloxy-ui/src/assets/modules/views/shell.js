@@ -68,14 +68,21 @@ export function side() {
     })
     .join("");
 
+  const [create, ...primary] = NAV;
+  const navBtn = ([view, label, icon], extras = "") =>
+    `<button class="it ${state.view === view ? "on" : ""}" data-a="nav" data-v="${view}" aria-label="${label}" title="${label}" ${state.view === view ? 'aria-current="page"' : ""}>${ic(icon)}<span class="lb">${label}</span>${extras}</button>`;
+
   return `<aside class="sd">
-<div class="sd-top"><div class="row sd-brand"><span class="logo">X</span><b class="lb">XELOXY</b><span class="sp"></span><button class="ib" data-a="search" aria-label="Search">${ic("q")}</button><button class="ib" data-a="T" data-v="Notifications" aria-label="Notifications">${ic("bell")}</button></div>
-${NAV.map((n) => `<button class="it ${state.view === n[0] ? "on" : ""}" data-a="nav" data-v="${n[0]}" aria-label="${n[1]}" title="${n[1]}">${ic(n[2])}<span class="lb">${n[1]}</span>${n[0] === "new" ? '<span class="sp"></span><span class="mu sm lb">Ctrl+N</span>' : ""}</button>`).join("")}</div>
+<div class="sd-top">
+<div class="row sd-brand"><span class="logo">${ic("mark")}</span><b class="lb">XELOXY</b><span class="sp"></span><button class="ib" data-a="search" aria-label="Search">${ic("q")}</button><button class="ib" data-a="T" data-v="Notifications" aria-label="Notifications">${ic("bell")}</button></div>
+${navBtn(create, '<span class="sp"></span><kbd class="lb">Ctrl+N</kbd>')}
+<nav class="sd-nav" aria-label="Main">${primary.map((item) => navBtn(item)).join("")}</nav>
+</div>
 <div class="sd-mid">${pinned.length ? `<div class="grp">Pinned</div>${pinned.map((chat) => chatRow(chat)).join("")}` : ""}
 ${unboundRows}
-<div class="grp">Workspaces<span class="sp"></span><button class="ib" data-a="wsAdd" aria-label="Add workspace">${ic("pl")}</button></div>
-${workspaces}</div>
-<div class="sd-bot"><div class="row" style="padding:8px;border-top:1px solid var(--ln)"><span class="logo" style="border-radius:50%">${escapeHtml((state.profileName || "L")[0].toUpperCase())}</span><div class="lb"><b>${escapeHtml(state.profileName || "Local profile")}</b><div class="mu sm">Local profile</div></div><span class="sp"></span><button class="ib" data-a="acct" aria-label="Account menu">${ic("dt")}</button></div></div>
+<div class="grp">Workspaces<span class="sp"></span>${workspaces ? `<button class="ib" data-a="wsAdd" aria-label="Add workspace">${ic("pl")}</button>` : ""}</div>
+${workspaces || `<button class="it add-folder" data-a="wsAdd" aria-label="Add workspace" title="Add workspace">${ic("folder")}<span class="lb">Add workspace</span>${ic("pl")}</button>`}</div>
+<div class="sd-bot"><div class="row"><span class="logo">${escapeHtml((state.profileName || "L")[0].toUpperCase())}</span><div class="lb"><b>${escapeHtml(state.profileName || "Local profile")}</b><div class="mu sm">Local profile</div></div><span class="sp"></span><button class="ib" data-a="acct" aria-label="Account menu">${ic("dt")}</button></div></div>
 <div class="sd-rz" data-rz="1" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the sidebar" aria-valuemin="180" aria-valuemax="480" aria-valuenow="${state.sidebarWidth}"></div></aside>`;
 }
 
