@@ -122,6 +122,37 @@ scripts honour both.
 | Secrets | Credentials live in the OS vault and in a private secrets folder outside the repository. They never enter the repository. |
 | Branches | `main` is the released line and the only long-lived branch. Everything else is a short-lived feature branch that opens a pull request. |
 
+## Staying in sync
+
+GitHub `main` is the single source of truth; every machine syncs through
+it, never through a shared folder (OneDrive/Dropbox-style sync corrupts
+`.git`). The routine that keeps developers and machines aligned:
+
+1. **Before starting work:** `git checkout main && git pull --rebase`,
+   then branch: `git checkout -b <topic>`. Never start from a stale
+   `main` — that is where merge conflicts are born.
+2. **While working:** commit small and push your branch early and
+   often. A pushed branch is backed up and visible; an unpushed one
+   exists on one machine only.
+3. **Open the pull request early** (draft is fine). CI runs on every
+   push, and auto-merge can be enabled on the PR so it lands by itself
+   once the required checks are green and review requirements are met.
+   Head branches are deleted automatically after merge.
+4. **If `main` moved under your branch:** `git fetch origin &&
+   git rebase origin/main`, re-run the gates, then push. Never
+   force-push a branch somebody else is working on.
+5. **After your PR merges:** `git checkout main && git pull --rebase`
+   before starting the next piece of work.
+6. **Never auto-pull into a dirty working tree.** Fetching is always
+   safe; pulling is a decision. The committed `.vscode/settings.json`
+   turns on auto-fetch and prune-on-fetch so new commits are visible
+   immediately without touching your files.
+
+`main` is protected by the "Protect main" ruleset: pull request, one
+approval, Code Owner review, conversation resolution, and the three
+required CI checks. Maintainer-approved bypass actors are the only
+exception.
+
 ---
 
 ## The four gates
