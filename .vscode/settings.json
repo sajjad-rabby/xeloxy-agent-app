@@ -1,0 +1,11 @@
+{
+  // Keep every developer machine aware of new commits without ever
+  // touching the working tree: fetch in the background, prune deleted
+  // remote branches, rebase (not merge) when syncing a feature branch.
+  "git.autofetch": true,
+  "git.autofetchPeriod": 180,
+  "git.pruneOnFetch": true,
+  "git.rebaseWhenSync": true,
+  "git.confirmSync": false,
+  "git.openRepositoryInParentFolders": "never"
+}
